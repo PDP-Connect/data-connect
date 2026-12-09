@@ -16,12 +16,16 @@ import {
 } from "../server/explore-timeline-substrate.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-session-constants.ts";
 import {
+  detachFromRequest,
   type PersonScope,
+  personScopeForConnectionOwner,
   personScopeFromBearer,
   personScopeFromOwnerSession,
   personScopeFromOwnerToken,
   requirePersonScope,
   requireStorageScope,
+  requireSystemScope,
+  runAsRequest,
   systemScope,
 } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -47,6 +51,41 @@ test("an install-wide scope is not a person scope", () => {
   assert.equal(requireStorageScope(sweep).kind, "system");
   assert.throws(() => requirePersonScope(sweep), /not an install-wide scope \(nightly sweep\)/);
   assert.throws(() => systemScope("  "), /must name its purpose/);
+  assert.equal(requireSystemScope(sweep).purpose, "nightly sweep");
+  assert.throws(() => requireSystemScope(personScopeFromOwnerToken({ tokenInfo: { subject_id: "alice" } })), /not one person's scope/);
+  assert.throws(() => requireSystemScope({ kind: "system", purpose: "forged" }), /install-wide scope is required/);
+});
+
+test("a connection owner's scope is made only during install-wide work", () => {
+  const sweep = systemScope("scheduled syncs");
+  const owner = personScopeForConnectionOwner(sweep, "alice");
+  assert.equal(requirePersonScope(owner).personId, "alice");
+  assert.equal(owner.source, "connection_owner");
+  const alice = personScopeFromOwnerToken({ tokenInfo: { subject_id: "alice" } });
+  assert.throws(
+    () => personScopeForConnectionOwner(alice as never, "bob"),
+    /only during install-wide work/
+  );
+  assert.throws(
+    () => personScopeForConnectionOwner({ kind: "system", purpose: "forged" } as never, "bob"),
+    /only during install-wide work/
+  );
+  assert.throws(() => personScopeForConnectionOwner(sweep, ""), /no default owner/);
+});
+
+test("a request cannot act as a connection's owner, unless it hands the work off", async () => {
+  const sweep = systemScope("repair a new connection's summary evidence");
+  await runAsRequest(async () => {
+    assert.throws(() => personScopeForConnectionOwner(sweep, "alice"), /a request cannot act as a connection's owner/);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.throws(() => personScopeForConnectionOwner(sweep, "alice"), /a request cannot act as a connection's owner/);
+    const handedOff = await detachFromRequest(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      return personScopeForConnectionOwner(sweep, "alice");
+    });
+    assert.equal(handedOff.personId, "alice");
+  });
+  assert.equal(personScopeForConnectionOwner(sweep, "alice").personId, "alice");
 });
 
 test("a made scope cannot be changed", () => {

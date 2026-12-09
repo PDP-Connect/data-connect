@@ -15,7 +15,14 @@ import { findPolicy } from "../scripts/compact-record-history.ts";
 // `compaction_class` ONCE per request, batched, before the per-row loop.
 import { getConnectorManifest } from "./auth.ts";
 import { getDb } from "./db.ts";
-import { requireStorageScope, type StorageScope } from "./person-scope.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  requireSystemScope,
+  type SystemScope,
+  sqlitePersonConnectionFilter,
+} from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 import { listRetainedSizeStreams } from "./retained-size-read-model.ts";
 import {
@@ -53,16 +60,20 @@ interface StreamKey {
 
 /** Optional connector-instance / stream filter for a ground-truth read. */
 interface StreamFilter {
-  /** Narrow an already-authorized scan; this selector grants no access. */
-  subjectId?: string | undefined;
   connectorInstanceId?: string | undefined;
   stream?: string | undefined;
 }
 
+/** An install-wide ground-truth read may narrow itself to one person's connections. */
+interface InstallStreamFilter extends StreamFilter {
+  person?: PersonScope | undefined;
+}
+
 /** The store adapter over the record-version ground-truth aggregates. */
 interface RecordVersionStatsStore {
-  listGroundTruthForKeys: (keyList: StreamKey[]) => Row[] | Promise<Row[]>;
-  listGroundTruthStreams: (scope: StorageScope, params?: StreamFilter) => Row[] | Promise<Row[]>;
+  listGroundTruthForKeys: (system: SystemScope, keyList: StreamKey[]) => Row[] | Promise<Row[]>;
+  listPersonGroundTruthForKeys: (scope: PersonScope, keyList: StreamKey[]) => Row[] | Promise<Row[]>;
+  listGroundTruthStreams: (params?: InstallStreamFilter) => Row[] | Promise<Row[]>;
 }
 
 export function clampRecordVersionStatsLimit(value: unknown): number {
@@ -128,9 +139,13 @@ export function classifyRecordVersionChurn({
   return { riskLevel: "normal", riskReasons, versionsPerRecord };
 }
 
+/** Opens the "connection exists and is owned by" test; the caller adds the bound person and `)`. */
+function ownedConnection(column: string): string {
+  return `${column} IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id`;
+}
+
 function buildGroundTruthWhere(
-  scope: StorageScope,
-  { connectorInstanceId, stream, subjectId }: StreamFilter,
+  { connectorInstanceId, stream, person }: InstallStreamFilter,
   dialect: "sqlite" | "postgres"
 ): { params: string[]; where: string } {
   const clauses: string[] = [];
@@ -144,18 +159,21 @@ function buildGroundTruthWhere(
     clauses.push(`stream = ${placeholder()}`);
     params.push(stream);
   }
-  // A subject selector only narrows rows. It cannot replace the person
-  // authorized by the authenticated scope. System diagnostics may narrow
-  // their already-authorized install-wide view to a single subject.
-  if (scope.kind === "person" && (!scope.personId || (subjectId && subjectId !== scope.personId))) {
-    return { params: [], where: "WHERE 1 = 0" };
-  }
-  const owner = scope.kind === "person" ? scope.personId : subjectId;
-  if (owner) {
-    clauses.push(
-      `connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${placeholder()})`
-    );
-    params.push(owner);
+  // A person's read always narrows to that person's connections. Only an install-wide
+  // diagnostic read (a `SystemScope` entry point) names no person.
+  if (person) {
+    if (dialect === "postgres") {
+      const filter = postgresPersonConnectionFilter(person, params.length + 1);
+      clauses.push(filter.sql);
+      // A row counts only when its connection exists and this person owns it.
+      clauses.push(`${ownedConnection("connector_instance_id")} = $${params.length + 1})`);
+      params.push(filter.param);
+    } else {
+      const filter = sqlitePersonConnectionFilter(person);
+      clauses.push(filter.sql);
+      clauses.push(`${ownedConnection("connector_instance_id")} = ?)`);
+      params.push(...filter.binds, ...filter.binds);
+    }
   }
   return {
     params,
@@ -186,7 +204,8 @@ function shapeGroundTruthRow(row: Row) {
 function getRecordVersionStatsStore(): RecordVersionStatsStore {
   if (isPostgresStorageBackend()) {
     return {
-      async listGroundTruthForKeys(keyList: StreamKey[]) {
+      async listGroundTruthForKeys(system: SystemScope, keyList: StreamKey[]) {
+        requireSystemScope(system);
         // Build a VALUES list so a single bounded query covers every candidate key.
         const params: string[] = [];
         const tuples = keyList.map((k) => {
@@ -234,8 +253,60 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
         );
         return result.rows;
       },
-      async listGroundTruthStreams(scope: StorageScope, filters: StreamFilter = {}) {
-        const historyFilter = buildGroundTruthWhere(requireStorageScope(scope), filters, "postgres");
+      async listPersonGroundTruthForKeys(scope: PersonScope, keyList: StreamKey[]) {
+        // Build a VALUES list so a single bounded query covers every candidate key.
+        const params: string[] = [];
+        const tuples = keyList.map((k) => {
+          params.push(k.connectorInstanceId, k.stream);
+          return `($${params.length - 1}, $${params.length})`;
+        });
+        const valuesClause = tuples.join(", ");
+        const historyPerson = postgresPersonConnectionFilter(scope, params.length + 1, "rc.connector_instance_id");
+        const currentPerson = postgresPersonConnectionFilter(scope, params.length + 1, "r.connector_instance_id");
+        params.push(historyPerson.param);
+        const result = await postgresQuery(
+          `WITH wanted(connector_instance_id, stream) AS (
+              VALUES ${valuesClause}
+            ),
+            history AS (
+              SELECT rc.connector_instance_id, rc.connector_id, rc.stream,
+                     COUNT(*)::bigint AS record_history_count,
+                     COUNT(DISTINCT rc.record_key)::bigint AS record_key_count,
+                     MAX(rc.emitted_at) AS last_history_at
+                FROM record_changes rc
+                JOIN wanted w
+                  ON w.connector_instance_id = rc.connector_instance_id
+                 AND w.stream = rc.stream
+               WHERE ${historyPerson.sql} AND ${ownedConnection("rc.connector_instance_id")} = $${params.length})
+               GROUP BY rc.connector_instance_id, rc.connector_id, rc.stream
+            ),
+            current_records AS (
+              SELECT r.connector_instance_id, r.stream,
+                     COUNT(*)::bigint AS current_record_count,
+                     MAX(r.emitted_at) AS last_current_at
+                FROM records r
+                JOIN wanted w
+                  ON w.connector_instance_id = r.connector_instance_id
+                 AND w.stream = r.stream
+               WHERE r.deleted = FALSE AND ${currentPerson.sql} AND ${ownedConnection("r.connector_instance_id")} = $${params.length})
+               GROUP BY r.connector_instance_id, r.stream
+            )
+            SELECT history.connector_instance_id, history.connector_id, history.stream,
+                   COALESCE(current_records.current_record_count, 0)::bigint AS current_record_count,
+                   history.record_history_count,
+                   history.record_key_count,
+                   current_records.last_current_at,
+                   history.last_history_at
+              FROM history
+              LEFT JOIN current_records
+                ON current_records.connector_instance_id = history.connector_instance_id
+               AND current_records.stream = history.stream`,
+          params
+        );
+        return result.rows;
+      },
+      async listGroundTruthStreams(filters: InstallStreamFilter = {}) {
+        const historyFilter = buildGroundTruthWhere(filters, "postgres");
         const currentWhere = historyFilter.where
           ? `${historyFilter.where} AND deleted = FALSE`
           : "WHERE deleted = FALSE";
@@ -275,7 +346,8 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
   }
 
   return {
-    listGroundTruthForKeys(keyList: StreamKey[]) {
+    listGroundTruthForKeys(system: SystemScope, keyList: StreamKey[]) {
+      requireSystemScope(system);
       // SQLite has no row-VALUES join idiom as ergonomic as Postgres'; a temp
       // filter table keeps the query bounded and avoids an N-placeholder IN
       // list blowing the SQLite variable limit on large candidate sets.
@@ -335,9 +407,72 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
         return rows;
       })();
     },
+    listPersonGroundTruthForKeys(scope: PersonScope, keyList: StreamKey[]) {
+      // SQLite has no row-VALUES join idiom as ergonomic as Postgres'; a temp
+      // filter table keeps the query bounded and avoids an N-placeholder IN
+      // list blowing the SQLite variable limit on large candidate sets.
+      const db = getDb();
+      return db.transaction(() => {
+        const historyPerson = sqlitePersonConnectionFilter(scope, "rc.connector_instance_id");
+        const currentPerson = sqlitePersonConnectionFilter(scope, "r.connector_instance_id");
+        db.prepare(
+          `CREATE TEMP TABLE IF NOT EXISTS _vstats_wanted_keys(
+             connector_instance_id TEXT NOT NULL,
+             stream TEXT NOT NULL,
+             PRIMARY KEY(connector_instance_id, stream)
+           )`
+        ).run();
+        db.prepare("DELETE FROM _vstats_wanted_keys").run();
+        const insert = db.prepare(
+          "INSERT OR IGNORE INTO _vstats_wanted_keys(connector_instance_id, stream) VALUES (?, ?)"
+        );
+        for (const k of keyList) {
+          insert.run(k.connectorInstanceId, k.stream);
+        }
+        const rows = db
+          .prepare(
+            `WITH history AS (
+                SELECT rc.connector_instance_id, rc.connector_id, rc.stream,
+                       COUNT(*) AS record_history_count,
+                       COUNT(DISTINCT rc.record_key) AS record_key_count,
+                       MAX(rc.emitted_at) AS last_history_at
+                  FROM record_changes rc
+                  JOIN _vstats_wanted_keys w
+                    ON w.connector_instance_id = rc.connector_instance_id
+                   AND w.stream = rc.stream
+                 WHERE ${historyPerson.sql} AND ${ownedConnection("rc.connector_instance_id")} = ?)
+                 GROUP BY rc.connector_instance_id, rc.connector_id, rc.stream
+              ),
+              current_records AS (
+                SELECT r.connector_instance_id, r.stream,
+                       COUNT(*) AS current_record_count,
+                       MAX(r.emitted_at) AS last_current_at
+                  FROM records r
+                  JOIN _vstats_wanted_keys w
+                    ON w.connector_instance_id = r.connector_instance_id
+                   AND w.stream = r.stream
+                 WHERE r.deleted = 0 AND ${currentPerson.sql} AND ${ownedConnection("r.connector_instance_id")} = ?)
+                 GROUP BY r.connector_instance_id, r.stream
+              )
+              SELECT history.connector_instance_id, history.connector_id, history.stream,
+                     COALESCE(current_records.current_record_count, 0) AS current_record_count,
+                     history.record_history_count,
+                     history.record_key_count,
+                     current_records.last_current_at,
+                     history.last_history_at
+                FROM history
+                LEFT JOIN current_records
+                  ON current_records.connector_instance_id = history.connector_instance_id
+                 AND current_records.stream = history.stream`
+          )
+          .all(...historyPerson.binds, ...historyPerson.binds, ...currentPerson.binds, ...currentPerson.binds);
+        db.prepare("DELETE FROM _vstats_wanted_keys").run();
+        return rows;
+      })();
+    },
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared RecordVersionStatsStore contract.
-    async listGroundTruthStreams(scope: StorageScope, filters: StreamFilter = {}) {
-      const filter = buildGroundTruthWhere(requireStorageScope(scope), filters, "sqlite");
+    async listGroundTruthStreams(filters: InstallStreamFilter = {}) {
+      const filter = buildGroundTruthWhere(filters, "sqlite");
       const currentWhere = filter.where ? `${filter.where} AND deleted = 0` : "WHERE deleted = 0";
       return getDb()
         .prepare(
@@ -374,11 +509,26 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
   };
 }
 
+/** A person's ground truth: always narrowed to the connections the person owns. */
 export async function listRecordVersionGroundTruthStreams(
-  scope: StorageScope,
-  { connectorInstanceId, stream, subjectId }: StreamFilter = {}
+  scope: PersonScope,
+  { connectorInstanceId, stream }: StreamFilter = {}
 ) {
-  const rows = await getRecordVersionStatsStore().listGroundTruthStreams(scope, { connectorInstanceId, stream, subjectId });
+  const rows = await getRecordVersionStatsStore().listGroundTruthStreams({
+    connectorInstanceId,
+    person: requirePersonScope(scope),
+    stream,
+  });
+  return rows.map(shapeGroundTruthRow);
+}
+
+/** Install-wide ground truth for diagnostics; it may narrow itself to one person. */
+export async function listInstallRecordVersionGroundTruthStreams(
+  system: SystemScope,
+  { connectorInstanceId, person, stream }: InstallStreamFilter = {}
+) {
+  requireSystemScope(system);
+  const rows = await getRecordVersionStatsStore().listGroundTruthStreams({ connectorInstanceId, person, stream });
   return rows.map(shapeGroundTruthRow);
 }
 
@@ -390,16 +540,39 @@ export async function listRecordVersionGroundTruthStreams(
  * proportional to the candidate set, not the whole `record_changes` corpus. The
  * unfiltered hot path uses this for candidate + dirty streams only; the full
  * scan (`listRecordVersionGroundTruthStreams`) is reserved for explicit filters
- * and the dirty-global fallback.
+ * and the dirty-global fallback. This is the install-wide form.
  */
-export async function listRecordVersionGroundTruthForKeys({ keys }: { keys?: StreamKey[] } = {}) {
-  const keyList = Array.isArray(keys) ? keys.filter((k) => k?.connectorInstanceId && k.stream) : [];
+export async function listRecordVersionGroundTruthForKeys(
+  system: SystemScope,
+  { keys }: { keys?: StreamKey[] } = {}
+) {
+  requireSystemScope(system);
+  const keyList = boundedKeys(keys);
   if (keyList.length === 0) {
     return [];
   }
 
-  const rows = await getRecordVersionStatsStore().listGroundTruthForKeys(keyList);
+  const rows = await getRecordVersionStatsStore().listGroundTruthForKeys(system, keyList);
   return rows.map(shapeGroundTruthRow);
+}
+
+/** The bounded scan for one person: the keys it names are narrowed again to that person's connections. */
+export async function listPersonRecordVersionGroundTruthForKeys(
+  scope: PersonScope,
+  { keys }: { keys?: StreamKey[] } = {}
+) {
+  requirePersonScope(scope);
+  const keyList = boundedKeys(keys);
+  if (keyList.length === 0) {
+    return [];
+  }
+
+  const rows = await getRecordVersionStatsStore().listPersonGroundTruthForKeys(scope, keyList);
+  return rows.map(shapeGroundTruthRow);
+}
+
+function boundedKeys(keys: StreamKey[] | undefined): StreamKey[] {
+  return Array.isArray(keys) ? keys.filter((k) => k?.connectorInstanceId && k.stream) : [];
 }
 
 /**
@@ -612,7 +785,7 @@ export async function buildRecordVersionStatsEnvelope(
     connectorInstanceStore = null,
     listStreams = listRetainedSizeStreams,
     listGroundTruthStreams,
-    listGroundTruthForKeys = listRecordVersionGroundTruthForKeys,
+    listGroundTruthForKeys,
     getProjection,
     resolveConnectorManifest = getConnectorManifest,
   }: {
