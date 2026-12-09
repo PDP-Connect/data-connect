@@ -5,7 +5,7 @@
 
 import { IcInput } from "@pdpp/brand-react";
 import { Select } from "@/components/ui/select.tsx";
-import { type ReactNode, type SyntheticEvent, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useId, useState } from "react";
 import { manualUploadSingleFileMessage } from "../../../../../../../../reference-implementation/server/manual-upload-limits.ts";
 import { FilePicker } from "../../../components/file-picker.tsx";
 import { accountCopy, acceptedFilesLine, fileCopy, fileRejectionCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
@@ -527,6 +527,8 @@ export function ManualUploadForm({
 }) {
   const [state, setState] = useState<UploadState>({ ok: null });
   const [pending, setPending] = useState(false);
+  const [fileChosen, setFileChosen] = useState(false);
+  const chooseFirstId = useId();
   const [addToExisting, setAddToExisting] = useState(false);
   const acceptAttribute = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(",");
   const rejected = state.ok === false;
@@ -568,7 +570,7 @@ export function ManualUploadForm({
         <h2>{fileCopy.alreadyImported}</h2>
         <p>{fileCopy.nothingNew}</p>
         <a className={buttonClass({ tone: "outlined" })} href={sourceRecordsHref({ connection_id: state.importedConnectionId })}>{firstSyncWords.openRecords}</a>
-        <Button tone="quiet" onClick={() => setState({ ok: null })}>{firstSyncWords.chooseDifferentFile}</Button>
+        <Button tone="quiet" onClick={() => { setFileChosen(false); setState({ ok: null }); }}>{firstSyncWords.chooseDifferentFile}</Button>
       </section>
     );
   }
@@ -647,7 +649,7 @@ export function ManualUploadForm({
           disabled={pending}
           id="manual-upload-file"
           name="import_file"
-          onChange={() => setState({ ok: null })}
+          onChange={(fileCount) => { setFileChosen(fileCount > 0); setState({ ok: null }); }}
           replacementLabel={rejected ? firstSyncWords.chooseDifferentFile : undefined}
           required
         />
@@ -657,16 +659,17 @@ export function ManualUploadForm({
       {note}
       {rejected ? null : (
         <div className="rr-g-form__submit">
-          <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
+          <Button aria-describedby={fileChosen ? undefined : chooseFirstId} tone="filled" disabled={pending || !fileChosen} name="intent" type="submit" value="import">
             {pending ? "Importing…" : fileCopy.button}
           </Button>
           {canCheck ? (
-            <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
+            <Button aria-describedby={fileChosen ? undefined : chooseFirstId} tone="outlined" disabled={pending || !fileChosen} name="intent" type="submit" value="preview">
               {pending ? "Checking…" : fileCopy.checkFirst}
             </Button>
           ) : null}
         </div>
       )}
+      {rejected || fileChosen ? null : <p className="rr-g-second" id={chooseFirstId}>{fileCopy.chooseFirst}</p>}
     </form>
   );
 }

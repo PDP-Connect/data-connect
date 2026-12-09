@@ -19,3 +19,22 @@ export function fieldLabelWords(label: string | null | undefined, name: string):
   const spaced = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").trim().toLowerCase();
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : "Details";
 }
+
+/**
+ * The first field, in displayed order, that the form still needs before it can be sent: one the manifest marks
+ * `required`, left empty (spaces only count as empty, as the server reads it). Nothing is needed when the whole
+ * capture is optional (`enforced` false) or when no field is individually required.
+ */
+export function firstEmptyRequiredField<F extends { label: string; name: string; required: boolean }>(
+  fields: readonly F[],
+  valueOf: (name: string) => string,
+  enforced: boolean,
+): F | null {
+  if (!enforced) return null;
+  return fields.find((field) => field.required && valueOf(field.name).trim() === "") ?? null;
+}
+
+/** The one line beside a greyed submit that names the field it waits for. */
+export function fillInFirst(field: { label: string; name: string }): string {
+  return `Fill in ${fieldLabelWords(field.label, field.name)} first.`;
+}
