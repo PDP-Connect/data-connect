@@ -34,6 +34,7 @@ import { getGrantPackageAccess, introspect, registerConnector } from "../server/
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
 import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { installCollectionProfiles } from "./helpers/installed-collection-profiles.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -776,6 +777,12 @@ peopleTest("review-8-provider-app-settings-require-admin", async () => {
 	const manifest = readShippedManifests().find((entry) => entry.file === "google_calendar.json");
 	assert.ok(manifest);
 	await registerConnector(manifest.manifest as Record<string, unknown>);
+	// The app settings page offers the settings of installed connectors: install the calendar connector into the
+	// server's own install store (its artifacts under that store's data directory), and put back what was there.
+	const installStore = createConnectorInstallStore();
+	const previousInstall = await installStore.getActive("google-calendar");
+	assert.ok(installStore.dataDir, "the server's install store has a data directory");
+	await installCollectionProfiles(installStore.dataDir, [manifest.manifest as Record<string, unknown>], installStore);
 	const previousKey = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "people-provider-settings-test-key";
 	const group = "shared-google-oauth-app";
@@ -804,6 +811,8 @@ peopleTest("review-8-provider-app-settings-require-admin", async () => {
 		await store.delete({ identityGroup: group, logicalKey: "client_secret" });
 		if (previousKey === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = previousKey;
+		if (previousInstall) await installStore.activate(previousInstall);
+		else await installStore.deactivate("google-calendar");
 	}
 });
 
