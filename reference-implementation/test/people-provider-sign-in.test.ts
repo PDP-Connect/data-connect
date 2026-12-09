@@ -22,6 +22,7 @@ import { enableOidc, isOidcIdentityLinked, readOidcConfig, recordOidcTest, saveO
 import { changePersonAccess, createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, previewPeopleInvite, setPersonAdmin, sqlAll } from "../server/stores/people-store.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { whileFenceCommit, whileFenceIsBlocked } from "./helpers/people/fence-faults.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -160,6 +161,21 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 
 		const revision = (await body<{ draft: { revision: string } }>(await get("/owner/provider/config", admin))).draft.revision;
 		assert.equal((await post("/owner/provider/enable", { revision }, admin)).status, 409);
+		if (databaseUrl) {
+			// The fence giving up answers 503 with Retry-After: busy when it never reached COMMIT, unknown when the
+			// COMMIT was sent and its answer never came (the page shows its own "try again" words for both).
+			const code = async (response: Response) => {
+				assert.equal(response.status, 503);
+				assert.ok(Number(response.headers.get("retry-after")) > 0);
+				return (await body<{ error: { code: string } }>(response)).error.code;
+			};
+			assert.equal(await code(await whileFenceIsBlocked(databaseUrl, () => post("/owner/provider/enable", { revision }, admin))), "people_busy");
+			assert.equal(
+				await code(await whileFenceCommit("reset before it arrives", () => post("/owner/provider/enable", { revision }, admin))),
+				"people_outcome_unknown",
+			);
+			assert.equal((await post("/owner/provider/enable", { revision }, admin)).status, 409);
+		}
 		const browserConfig = await get("/owner/provider/config", admin);
 		const { csrfToken: setupCsrfToken, canConfirmWithProvider } = await body<{
 			csrfToken?: string;
