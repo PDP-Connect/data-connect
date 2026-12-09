@@ -15,7 +15,7 @@ const SUCCESS = "2026-11-24T10:00:00.000Z";
 
 test("a retired setup shell is never connected even with unavailable counts and leftover kinds", () => {
   const value = source({ source_visibility: "setup_failed", status: "revoked", total_records_state: "unobserved", total_records: 0, streams: ["messages"], last_successful_run: null, connection_health: health({ last_success_at: null }) });
-  assert.equal(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, "Example source was never connected.");
+  assert.equal(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, "Northwind was never connected.");
   assert.equal(sourceStatusWords(value, { now: NOW }).action?.label, "Set up again");
 });
 
@@ -528,7 +528,7 @@ test("only the sole unmeasured-completeness maintainer cause gets the plain sync
 
 test("retired setup visibility is authoritative despite leftover measurement evidence", () => {
   const base = source({ source_visibility: "setup_failed", total_records: 0, total_records_state: "known_zero", connection_health: health({ last_success_at: null }) });
-  assert.equal(sourceStateSentence(base, { now: NOW, name: "Northwind" }).text, "Example source was never connected.");
+  assert.equal(sourceStateSentence(base, { now: NOW, name: "Northwind" }).text, "Northwind was never connected.");
   assert.equal(sourceStatusWords(base, { now: NOW }).action?.label, "Set up again");
   for (const change of [{ total_records: 1 }, { total_records_state: "unknown" as const }, { connection_health: health() }]) {
     assert.match(sourceStateSentence({ ...base, ...change }, { now: NOW, name: "Northwind" }).text, /was never connected/);

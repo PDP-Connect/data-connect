@@ -31,7 +31,7 @@ test("the technical request and timeline remain unfolded and facts identify page
 
 test("the sync page omits the internal server address and keeps one source breadcrumb", () => {
   assert.doesNotMatch(source, /getAsInternalUrl|raw: \$\{/);
-  assert.match(source, /\{ href: sourceHref, label: connectorName \}/);
+  assert.match(source, /\{ href: sourceHref, label: sourceTitle \}/);
   assert.doesNotMatch(source, /connectorLabel|font-mono text-foreground underline/);
   // DIRECTION.md, “What must stay true” #4: both source navigation and the timeline controls remain reachable.
   assert.match(source, /navTrail\("\/sync-history"/);

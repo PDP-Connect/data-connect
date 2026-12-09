@@ -38,7 +38,7 @@
       "runConnectorNowAction(connectorId,connectionId,{force,retryOlderItems})"
     ],
     "remove": [
-      "name=\"cancel_run_id\" value={activeRunId};name=\"confirm_delete\" value={confirmed?connectionId:\"\"};name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"erase\";name=\"typed_name\" value={displayName}",
+      "name=\"cancel_run_id\" value={activeRunId};name=\"confirm_delete\" value={confirmed?connectionId:\"\"};name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"erase\";name=\"typed_name\" value={confirmName}",
       "name=\"confirm_revoke\" value=\"yes\";name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"keep\""
     ],
     "removeConnectionInPlaceAction": [
