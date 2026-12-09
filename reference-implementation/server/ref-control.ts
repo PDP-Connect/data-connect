@@ -191,9 +191,9 @@ import {
   timestampWithinWindow,
 } from "./ref-record-utils.ts";
 import {
-  listRetainedSizeConnections,
+  listPersonalRetainedSizeConnections,
+  listPersonalRetainedSizeStreams,
   listRetainedSizeConnectionsByInstanceIds,
-  listRetainedSizeStreams,
   listRetainedSizeStreamsByInstanceIds,
 } from "./retained-size-read-model.ts";
 import {
@@ -783,6 +783,27 @@ export interface ConnectorDetailGapStoreLike {
     connectorInstanceIds: readonly string[],
     options: { status: string; reasons?: readonly string[] | null }
   ) => Promise<Map<string, number>> | Map<string, number>;
+  /** The count-by-status reads for one person's request path; a connection another person owns counts nothing. */
+  countGapsByStatusByStreamForPerson?: (
+    person: PersonScope,
+    connectorId: string,
+    options: { status: string; connectorInstanceId?: string | null }
+  ) => Promise<readonly { stream?: unknown; count?: unknown }[]> | readonly { stream?: unknown; count?: unknown }[];
+  countGapsByStatusForPerson?: (
+    person: PersonScope,
+    connectorId: string,
+    options: { status: string; reasons?: readonly string[] | null; connectorInstanceId?: string | null }
+  ) => Promise<number> | number;
+  latestPendingGapReasonsForPerson?: (
+    person: PersonScope,
+    connectorId: string,
+    options: { connectorInstanceId: string }
+  ) => Promise<readonly LatestPendingGapReason[]> | readonly LatestPendingGapReason[];
+  listTerminalGapsForPerson?: (
+    person: PersonScope,
+    connectorId: string,
+    options?: { connectorInstanceId?: string | null; limit?: number }
+  ) => Promise<readonly PendingDetailGapSummary[]> | readonly PendingDetailGapSummary[];
   latestPendingGapReasonsByStream?: (
     connectorId: string,
     options?: { connectorInstanceId?: string | null }
@@ -795,6 +816,17 @@ export interface ConnectorDetailGapStoreLike {
     limit?: number;
     now?: string;
   }) => Promise<readonly PendingDetailGapSummary[]> | readonly PendingDetailGapSummary[];
+  /** The same read for one person's request path; a connection another person owns lists nothing. */
+  listPendingGapsForPerson?: (
+    person: PersonScope,
+    input: {
+      connectorId: string;
+      connectorInstanceId?: string;
+      includeNonRetryable?: boolean;
+      limit?: number;
+      now?: string;
+    }
+  ) => Promise<readonly PendingDetailGapSummary[]> | readonly PendingDetailGapSummary[];
   listPendingGapsByConnectorInstanceIds?: (
     connectorInstanceIds: readonly string[],
     options?: { limit?: number; now?: string }
@@ -1783,9 +1815,10 @@ function isRetainedSizeConnectionReliable(row: RetainedSizeConnectionProjectionR
 }
 
 async function getRetainedSizeConnectionRow(
+  scope: PersonScope,
   connectorInstanceId: string
 ): Promise<RetainedSizeConnectionProjectionRow | undefined> {
-  return (await listRetainedSizeConnections({ connectorInstanceId }))[0] as
+  return (await listPersonalRetainedSizeConnections(scope, { connectorInstanceId }))[0] as
     | RetainedSizeConnectionProjectionRow
     | undefined;
 }
@@ -1909,6 +1942,7 @@ function projectStreamRecordSummariesWithDeclaredZeros(
 }
 
 async function getConnectorRecordProjection(
+  scope: PersonScope,
   connectorId: string,
   connectorInstanceId?: string,
   snapshot?: RetainedSizeProjectionSnapshot
@@ -1931,7 +1965,7 @@ async function getConnectorRecordProjection(
   }
   if (connectorInstanceId) {
     rows = (
-      (await listRetainedSizeStreams({ connectorInstanceId })) as unknown as Array<{
+      (await listPersonalRetainedSizeStreams(scope, { connectorInstanceId })) as unknown as Array<{
         connector_id?: string;
         connector_instance_id?: string;
         stream: string;
@@ -1946,7 +1980,7 @@ async function getConnectorRecordProjection(
     })) as unknown as RecordProjectionRow[];
   } else {
     rows = (
-      (await listRetainedSizeStreams({})) as unknown as Array<{
+      (await listPersonalRetainedSizeStreams(scope, {})) as unknown as Array<{
         connector_id?: string;
         connector_instance_id?: string;
         stream: string;
@@ -1962,7 +1996,7 @@ async function getConnectorRecordProjection(
         stream: row.stream,
       })) as unknown as RecordProjectionRow[];
   }
-  const connectionRow = connectorInstanceId ? await getRetainedSizeConnectionRow(connectorInstanceId) : undefined;
+  const connectionRow = connectorInstanceId ? await getRetainedSizeConnectionRow(scope, connectorInstanceId) : undefined;
   return buildRecordProjectionFromRetainedRows({
     retainedBytes: retainedBytesFromConnectionRow(connectionRow),
     retainedSizeReliable: connectorInstanceId ? isRetainedSizeConnectionReliable(connectionRow) : false,
@@ -2038,42 +2072,33 @@ export async function getConnectorAttentionProjection(
 const DETAIL_GAP_PROJECTION_LIMIT = 100;
 
 async function getConnectorDetailGapProjection(
+  scope: PersonScope,
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string
 ): Promise<DetailGapProjection> {
   try {
     const store = getDefaultConnectorDetailGapStore() as ConnectorDetailGapStoreLike;
-    // Console rollups need connector-wide gaps; the single-instance read can
-    // hide local-collector gaps from non-default devices.
-    let gaps: readonly PendingDetailGapSummary[];
-    if (connectorInstanceId) {
-      gaps = await Promise.resolve(
-        store.listPendingGaps({
-          connectorId,
-          connectorInstanceId,
-          includeNonRetryable: true,
-          limit: DETAIL_GAP_PROJECTION_LIMIT,
-        })
-      );
-    } else if (typeof store.listPendingGapsForConnector === "function") {
-      gaps = await Promise.resolve(
-        store.listPendingGapsForConnector(connectorId, {
-          limit: DETAIL_GAP_PROJECTION_LIMIT,
-        })
-      );
-    } else {
-      gaps = await Promise.resolve(
-        store.listPendingGaps({ connectorId, includeNonRetryable: true, limit: DETAIL_GAP_PROJECTION_LIMIT })
-      );
+    // One exact connection, read for the person asking. A store that cannot
+    // read for a person leaves the backlog unreadable, never install-wide.
+    if (typeof store.listPendingGapsForPerson !== "function") {
+      throw new Error("detail-gap store cannot read for a person");
     }
+    const gaps: readonly PendingDetailGapSummary[] = await Promise.resolve(
+      store.listPendingGapsForPerson(scope, {
+        connectorId,
+        connectorInstanceId,
+        includeNonRetryable: true,
+        limit: DETAIL_GAP_PROJECTION_LIMIT,
+      })
+    );
     return {
       gaps,
-      latestGapReasons: await getLatestPendingGapReasons(store, connectorId, connectorInstanceId),
+      latestGapReasons: await getLatestPendingGapReasons(store, scope, connectorId, connectorInstanceId),
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
-      recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
-      terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
-      terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
-      terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
+      recovered: await getRecoveredSourcePressureGapCount(store, scope, connectorId, connectorInstanceId),
+      terminal: await getTerminalGapCount(store, scope, connectorId, connectorInstanceId),
+      terminalByStream: await getTerminalGapCountsByStream(store, scope, connectorId, connectorInstanceId),
+      terminalGapEvidence: await getTerminalGapEvidence(store, scope, connectorId, connectorInstanceId),
       unreliable: false,
     };
   } catch {
@@ -2097,16 +2122,15 @@ async function getConnectorDetailGapProjection(
  */
 async function getLatestPendingGapReasons(
   store: ConnectorDetailGapStoreLike,
+  scope: PersonScope,
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string
 ): Promise<readonly LatestPendingGapReason[]> {
-  if (typeof store.latestPendingGapReasonsByStream !== "function") {
+  if (typeof store.latestPendingGapReasonsForPerson !== "function") {
     return [];
   }
   try {
-    return await Promise.resolve(
-      store.latestPendingGapReasonsByStream(connectorId, { connectorInstanceId: connectorInstanceId ?? null })
-    );
+    return await Promise.resolve(store.latestPendingGapReasonsForPerson(scope, connectorId, { connectorInstanceId }));
   } catch {
     return [];
   }
@@ -2124,16 +2148,17 @@ async function getLatestPendingGapReasons(
  */
 async function getRecoveredSourcePressureGapCount(
   store: ConnectorDetailGapStoreLike,
+  scope: PersonScope,
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string
 ): Promise<number | null> {
-  if (typeof store.countGapsByStatusForConnector !== "function") {
+  if (typeof store.countGapsByStatusForPerson !== "function") {
     return null;
   }
   try {
     const recovered = await Promise.resolve(
-      store.countGapsByStatusForConnector(connectorId, {
-        connectorInstanceId: connectorInstanceId ?? null,
+      store.countGapsByStatusForPerson(scope, connectorId, {
+        connectorInstanceId,
         reasons: [...SOURCE_PRESSURE_GAP_REASONS],
         status: "recovered",
       })
@@ -2155,16 +2180,17 @@ async function getRecoveredSourcePressureGapCount(
  */
 async function getTerminalGapCount(
   store: ConnectorDetailGapStoreLike,
+  scope: PersonScope,
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string
 ): Promise<number | null> {
-  if (typeof store.countGapsByStatusForConnector !== "function") {
+  if (typeof store.countGapsByStatusForPerson !== "function") {
     return null;
   }
   try {
     const terminal = await Promise.resolve(
-      store.countGapsByStatusForConnector(connectorId, {
-        connectorInstanceId: connectorInstanceId ?? null,
+      store.countGapsByStatusForPerson(scope, connectorId, {
+        connectorInstanceId,
         status: "terminal",
       })
     );
@@ -2176,16 +2202,17 @@ async function getTerminalGapCount(
 
 async function getTerminalGapCountsByStream(
   store: ConnectorDetailGapStoreLike,
+  scope: PersonScope,
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string
 ): Promise<ReadonlyMap<string, number> | null> {
-  if (typeof store.countGapsByStatusByStreamForConnector !== "function") {
+  if (typeof store.countGapsByStatusByStreamForPerson !== "function") {
     return null;
   }
   try {
     const rows = await Promise.resolve(
-      store.countGapsByStatusByStreamForConnector(connectorId, {
-        connectorInstanceId: connectorInstanceId ?? null,
+      store.countGapsByStatusByStreamForPerson(scope, connectorId, {
+        connectorInstanceId,
         status: "terminal",
       })
     );
@@ -2226,19 +2253,16 @@ async function getTerminalGapCountsByStream(
  */
 async function getTerminalGapEvidence(
   store: ConnectorDetailGapStoreLike,
+  scope: PersonScope,
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string
 ): Promise<ReadonlyMap<string, TerminalGapStreamEvidence> | null> {
-  if (typeof store.listTerminalGapsForConnector !== "function") {
+  if (typeof store.listTerminalGapsForPerson !== "function") {
     return null;
   }
   try {
     return terminalGapEvidenceFromRows(
-      await Promise.resolve(
-        store.listTerminalGapsForConnector(connectorId, {
-          connectorInstanceId: connectorInstanceId ?? null,
-        })
-      )
+      await Promise.resolve(store.listTerminalGapsForPerson(scope, connectorId, { connectorInstanceId }))
     );
   } catch {
     return null;
@@ -6621,10 +6645,10 @@ function groupRetainedSizeRowsByConnector(
   return map;
 }
 
-async function loadRetainedSizeProjectionSnapshot(): Promise<RetainedSizeProjectionSnapshot> {
+async function loadRetainedSizeProjectionSnapshot(scope: PersonScope): Promise<RetainedSizeProjectionSnapshot> {
   const [streamRows, connectionRows] = await Promise.all([
-    listRetainedSizeStreams({}) as unknown as Promise<readonly RecordProjectionRow[]>,
-    listRetainedSizeConnections({}) as unknown as Promise<readonly RetainedSizeConnectionProjectionRow[]>,
+    listPersonalRetainedSizeStreams(scope, {}) as unknown as Promise<readonly RecordProjectionRow[]>,
+    listPersonalRetainedSizeConnections(scope, {}) as unknown as Promise<readonly RetainedSizeConnectionProjectionRow[]>,
   ]);
   const connectionsByInstanceId = new Map<string, RetainedSizeConnectionProjectionRow>();
   for (const row of connectionRows) {
@@ -7962,6 +7986,8 @@ function connectorImplementationForSummary(
 async function projectConnectorSummaryForInstance(
   instance: ConnectorInstanceRow,
   deps: ConnectorSummaryProjectionDeps,
+  /** Whose connection this is; the projection's exact-connection reads are filtered by it. */
+  scope: PersonScope,
   options: {
     readonly activeVisibleConnectionCount?: number;
     readonly liveCounts?: readonly StreamLiveCount[] | null;
@@ -8014,6 +8040,7 @@ async function projectConnectorSummaryForInstance(
     activeVisibleConnectionCount
   );
   const live = await getConnectorRecordProjection(
+    scope,
     recordStorageConnectorIdForConnection(instance),
     connectorInstanceId,
     deps.retainedSizeSnapshot
@@ -8093,7 +8120,7 @@ async function projectConnectorSummaryForInstance(
             unreliable: true,
           }
         )
-      : getConnectorDetailGapProjection(connectorId, connectorInstanceId),
+      : getConnectorDetailGapProjection(scope, connectorId, connectorInstanceId),
     pageProductEvidence
       ? Promise.resolve(
           pageProductEvidence.outboxByInstanceId?.get(connectorInstanceId) ?? {
@@ -8483,7 +8510,7 @@ async function loadConnectorSummaryProjectionDeps(
     scheduleRows,
   ] = await Promise.all([
     listRegisteredConnectorRows(),
-    options.includeRetainedSizeSnapshot ? loadRetainedSizeProjectionSnapshot() : Promise.resolve(undefined),
+    options.includeRetainedSizeSnapshot ? loadRetainedSizeProjectionSnapshot(scope) : Promise.resolve(undefined),
     Promise.resolve()
       .then(() => schedulerStore.listActiveRuns())
       .catch(() => []),
@@ -9273,7 +9300,7 @@ async function projectConnectorSummaryIdentityPage(
   return (
     await runWithConcurrency(rows, LIST_CONNECTOR_SUMMARIES_CONCURRENCY, async (instance) => {
       let runtime: EphemeralBrowserRuntimeProjection | null = null;
-      const summary = await projectConnectorSummaryForInstance(instance, pageDeps, {
+      const summary = await projectConnectorSummaryForInstance(instance, pageDeps, scope, {
         activeVisibleConnectionCount: activeConnectionCounts.get(instance.connectorId) ?? 0,
         liveCounts: liveCounts.get(instance.connectorInstanceId) ?? null,
         onRuntimeProjected: (projectedRuntime) => {
@@ -9628,7 +9655,7 @@ export async function getConnectorSummaryForRoute(
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
-  return projectConnectorSummaryForInstance(match, deps, {
+  return projectConnectorSummaryForInstance(match, deps, scope, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
   });
@@ -9734,7 +9761,7 @@ export async function getConnectorDetail(
     getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
-  const summary = await projectConnectorSummaryForInstance(match, deps, {
+  const summary = await projectConnectorSummaryForInstance(match, deps, scope, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
   });
@@ -9899,14 +9926,19 @@ const RECOVERY_DIAGNOSTICS_READ_LIMIT = 100;
 // cooling down, so diagnostics could not answer "waiting until <time>".
 // Observe-only: it computes evidence and never admits work or mutates a row.
 async function buildOwnerConnectionDiagnosticsRecovery(
+  scope: PersonScope,
   connectorId: string,
   connectorInstanceId: string,
   nowMs: number
 ): Promise<OwnerConnectionDiagnosticsRecovery> {
   try {
     const store = getDefaultConnectorDetailGapStore() as ConnectorDetailGapStoreLike;
+    // A store that cannot read for a person is an unreadable backlog, never an install-wide one.
+    if (typeof store.listPendingGapsForPerson !== "function") {
+      return emptyRecoveryDiagnostics(true);
+    }
     const pending = await Promise.resolve(
-      store.listPendingGaps({
+      store.listPendingGapsForPerson(scope, {
         connectorId,
         connectorInstanceId,
         includeNonRetryable: true,
@@ -9983,6 +10015,7 @@ export async function getOwnerConnectionDiagnostics(
   // `summary.connection_id` (the resolved connector_instance_id) so "why did
   // recovery not run" is answered for this binding, never a sibling backlog.
   const recovery = await buildOwnerConnectionDiagnosticsRecovery(
+    scopeOrInstallOwner(options.scope),
     summary.connector_id,
     summary.connection_id,
     Date.now()
