@@ -404,7 +404,9 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 	record("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
 	record("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
 	record("DELETE FROM consent_challenges WHERE owner_subject_id = ?", [subject]);
-	record("DELETE FROM people_invites WHERE inviter_id = ?", [person.personId]);
+	// Their open invitations stop working. Closed, not deleted: each keeps its attempt key reserved until it would
+	// have expired, so a retry from their browser after access is given back cannot make it again (LIVE_INVITE).
+	record("UPDATE people_invites SET closed_at = ? WHERE inviter_id = ? AND closed_at IS NULL", [now, person.personId]);
 
 	record("UPDATE device_enrollment_codes SET status = 'revoked', revoked_at = ? WHERE owner_subject_id = ? AND status = 'pending'", [at, subject]);
 	record(
