@@ -1099,7 +1099,7 @@ test("an older missing-password observation cannot overwrite a newer true poll",
 
 test("a route preparation read stops applying after the selected way changes", async () => {
   const oldState = deferred<Result>();
-  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") };
   const signIn = action({ step: { actor: "owner", purpose: "authorize" } });
   const handler = host({
     "/catalog": ok({ ...catalog, providers: [provider, alternate] }),

@@ -967,7 +967,7 @@ test("the Tailscale setup card names the family, not the way", () => {
   });
   const catalog = { providers: ["tailscale-funnel", "localhost-run"].map((id) => ({ providerId: id, ...libraryWayFacts(id) })) };
   const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")], (id) => serviceHeading(wayWordsById(catalog, id)));
-  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "Temporary address"]);
+  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "The temporary address"]);
 });
 
 test("copied details show a local time, never an ISO time", () => {
