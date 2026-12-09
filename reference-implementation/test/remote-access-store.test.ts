@@ -440,3 +440,21 @@ test("save never persists an observation that arrived in a request", async () =>
     assert.equal(onDisk.origin_verified, undefined);
   });
 });
+
+// The two reasons a saved "Same Wi-Fi only" setting can be refused. Both name the way as the page does, and
+// neither says "LAN", "private range" or "detected" to the person.
+test("the Same Wi-Fi only refusals name the way exactly as the way picker does", async () => {
+  const { validateRemoteAccessConfig } = await import("../server/remote-access-config.ts");
+  const { WAY_TEXT } = await import("../../apps/console/src/app/(console)/settings/way-text.ts");
+  const name = WAY_TEXT.lan!.title;
+  assert.equal(name, "Same Wi-Fi only");
+  const attempt = (lan_host: string | null) =>
+    validateRemoteAccessConfig({ ...offRemoteAccessConfig(), posture: "my_devices_only", my_devices_only: lan_host === null ? null : { lan_host } });
+  const missing = attempt(null);
+  const publicAddress = attempt("203.0.113.9");
+  assert.ok(!missing.ok && !publicAddress.ok);
+  assert.equal(missing.message, `“${name}” needs this computer's address on your network, and DataConnect could not find one.`);
+  assert.equal(publicAddress.message, `“${name}” works only with an address on your own network. The address DataConnect found is a public one.`);
+  for (const result of [missing, publicAddress]) assert.doesNotMatch(result.message, /LAN|private range|detected|my devices/i);
+  assert.ok(attempt("192.168.1.20").ok, "an address on the person's own network is still accepted");
+});
