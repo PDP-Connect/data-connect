@@ -14,6 +14,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
+import { CONSOLE_SEGMENTS } from "@pdpp/operator-ui/components/views/routes"
 import type { APIRequestContext, BrowserContext } from "playwright"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
@@ -362,11 +363,13 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
         page.getByRole("button", { name: step.button }).click(),
       ])
       await page.waitForLoadState("networkidle").catch(() => null)
-      const onStatus = /\/connect\/status\/([^/?]+)/.exec(page.url())
-      const onRun = /\/syncs\/([^/?]+)/.exec(page.url())
+      const { pathname } = new URL(page.url())
+      const onStatus = /^\/connect\/status\/([^/]+)/.exec(pathname)
+      const [, section, runSegment] = pathname.split("/")
+      const onRun = (section === CONSOLE_SEGMENTS.runs || section === "syncs") && runSegment
       if (!(onStatus || onRun)) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
       let connectionId = onStatus ? decodeURIComponent(onStatus[1]!) : ""
-      let runId = onRun ? decodeURIComponent(onRun[1]!) : ""
+      let runId = onRun ? decodeURIComponent(onRun) : ""
       for (let attempt = 0; attempt < 100 && !(connectionId && runId); attempt++) {
         const row = (runId
           ? db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE run_id = ?").get(runId)
