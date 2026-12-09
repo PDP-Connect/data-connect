@@ -184,6 +184,8 @@ export interface ScenePage {
   readonly failReadBeforePress?: string
   /** Expected fault states are photographed and still checked for their expected text. */
   readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
+  /** Visible progress to see before the same region offers Reload in a prolonged-loading capture. */
+  readonly beforeRecovery?: string
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
   /**
