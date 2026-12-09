@@ -58,6 +58,14 @@ function startedBy(trigger: string | null, viewerIsRunOwner: boolean): string | 
   return null;
 }
 
+/** Who asked for a sync that never started, in words that do not call it started; null when the run does not say. */
+function askedBy(trigger: string | null, viewerIsRunOwner: boolean): string | null {
+  if (trigger === "manual") return viewerIsRunOwner ? "You asked for this sync" : "This sync was asked for by hand";
+  if (trigger === "scheduled") return "DataConnect scheduled this sync";
+  if (trigger === "retry") return "DataConnect tried this sync again after a failure";
+  return null;
+}
+
 export interface OneSyncSentenceFacts {
   outcome: OneSyncModel["outcome"];
   trigger: string | null;
@@ -94,11 +102,15 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
       if (f.rejectionWarning) return then(f.rejectionWarning);
       return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
+      // With a starter the time rides in its sentence ("You started this sync 3 minutes ago."), so "started" is said once.
+      if (starter) return `${starter}${f.startedAgo ? ` ${f.startedAgo}` : ""}. Syncing now.`;
       return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
     case "needs_you":
       return then(f.waiting ?? `${needsYouOf(it)} to finish signing in.`);
-    case "could_not_start":
-      return COULD_NOT_START_SYNC;
+    case "could_not_start": {
+      const asked = askedBy(f.trigger, f.viewerIsRunOwner);
+      return asked ? `${asked}. ${COULD_NOT_START_SYNC}` : COULD_NOT_START_SYNC;
+    }
     case "interrupted":
       return then(CUT_OFF_BY_CLOSE);
     case "stopped": {
@@ -114,11 +126,12 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
 }
 
 /**
- * Why one kind did not copy: the cause the run recorded for it, said as recorded. Only a kind with no recorded cause on
- * a sync the person stopped is put down to the stop; any other kind with none says DataConnect does not know why.
+ * Why one kind did not copy: the cause the run recorded for it, said as recorded. A kind with no recorded cause says
+ * DataConnect does not know why, on a stopped sync too: the saved history drops per-kind causes, and a kind may have
+ * been rate-limited or skipped before the person stopped the run.
  */
-export function missingRowReason(outcome: OneSyncModel["outcome"], reason: string | null | undefined): string {
-  return reason ?? (outcome === "stopped" ? "Not copied because the sync was stopped." : "DataConnect doesn’t know why.");
+export function missingRowReason(reason: string | null | undefined): string {
+  return reason ?? "DataConnect doesn’t know why.";
 }
 
 export function durationWords(started: string | null, completed: string | null, language = "en-US"): string | null {
