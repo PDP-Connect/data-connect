@@ -24,6 +24,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -7584,6 +7585,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
+      typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);
 
     // SQLite connection settings are not part of a serialized database. The
