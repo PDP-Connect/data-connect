@@ -15,6 +15,8 @@ import {
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 // The recovery continuation must honor the connector manifest's automation
 // policy: no unattended manual-only relaunch.
@@ -239,7 +241,7 @@ async function seedCurrentRecoveryConnection(manifest: Record<string, unknown>) 
         connector_instance_id: CONNECTION,
       })
     );
-  await reconcileDirtyConnectorSummaryEvidence([CONNECTION]);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [CONNECTION]);
 }
 
 /**

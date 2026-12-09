@@ -44,11 +44,33 @@ import {
 } from "./connector-summary-evidence-engine.ts";
 import type { ConnectorSummaryReconcileObservation } from "./connector-summary-reconcile-observability.ts";
 import { getDb } from "./db.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requireStorageScope,
+  requireSystemScope,
+  type SystemScope,
+  sqlitePersonConnectionFilter,
+} from "./person-scope.ts";
 import { isPostgresStorageBackend, PostgresStatementTimeoutError, postgresQuery } from "./postgres-storage.ts";
 import type { ConnectorMaintenanceCursorLease } from "./stores/connector-maintenance-cursor-store.ts";
 
 /** A raw database row (column-keyed) crossing the untyped storage boundary. */
 type Row = Record<string, unknown>;
+
+/**
+ * Maintenance in this module (the sweep, the rebuild, the terminal-facts fold
+ * and their markers) works across every person's connections, so it takes the
+ * install-wide scope and refuses anything else. A request on behalf of one
+ * person reads through `listConnectorSummaryEvidence`, which takes a person.
+ */
+function requireSystem(system: SystemScope): SystemScope {
+  const checked = requireStorageScope(system);
+  if (checked.kind !== "system") {
+    throw new TypeError("an install-wide scope is required");
+  }
+  return checked;
+}
 
 type ConnectorSummaryReconcileObservationSink = (observation: ConnectorSummaryReconcileObservation) => void;
 
@@ -247,8 +269,24 @@ export function normalizeSourceEventSeq(sourceEventSeq: unknown): number | null 
 }
 
 // ---------------------------------------------------------------------------
-/** Attach the canonical connection kind to a shaped evidence-row query. */
-function withCanonicalSourceKind(query: string): string {
+/**
+ * Attach the canonical connection kind to a shaped evidence-row query for one
+ * person: the kind is read only from a connection that person owns.
+ * `ownerPlaceholder` is the bind slot (`?` or `$n`) that holds the person.
+ */
+function withCanonicalSourceKindForPerson(query: string, ownerPlaceholder: string): string {
+  return `SELECT evidence.*, instance.connector_instance_id AS canonical_connector_instance_id,
+                 instance.source_kind AS canonical_source_kind
+            FROM (${query}) AS evidence
+            LEFT JOIN connector_instances AS instance
+              ON instance.connector_instance_id = evidence.connector_instance_id
+             AND instance.owner_subject_id = ${ownerPlaceholder}
+            ORDER BY evidence.connector_instance_id ASC`;
+}
+
+/** The install-wide form of `withCanonicalSourceKindForPerson`. */
+function withCanonicalSourceKindAcrossPeople(system: SystemScope, query: string): string {
+  requireSystem(system);
   return `SELECT evidence.*, instance.connector_instance_id AS canonical_connector_instance_id,
                  instance.source_kind AS canonical_source_kind
             FROM (${query}) AS evidence
@@ -257,7 +295,159 @@ function withCanonicalSourceKind(query: string): string {
             ORDER BY evidence.connector_instance_id ASC`;
 }
 
+/** The evidence columns every listing reads; `revisionExpr` is the dialect's text cast of `source_revision`. */
+function evidenceColumnsSql(revisionExpr: string): string {
+  return `connector_instance_id, connector_id, display_name, status, source_kind,
+                  revoked_at, total_records, stream_count, last_record_updated_at,
+                  stream_records_json, retained_bytes_json, total_retained_bytes,
+                  record_checkpoint_json, manifest_fingerprint,
+                  record_snapshot_state, record_snapshot_reason_code,
+                  terminal_facts_state, terminal_facts_reason_code,
+                  manifest_declaration_state, manifest_declaration_reason_code,
+                  retained_bytes_state, retained_bytes_reason_code,
+                  stream_latest_facts_json, stream_facts_event_seq, stream_facts_fold_version,
+                  dirty, computed_at, source_event_seq, state, last_error,
+                  canonical_evidence_revision,
+                  ${revisionExpr} AS source_revision,
+                  manifest_generation, schedule_checkpoint, run_lifecycle_event_seq,
+                  list_summary_projection_reason_code`;
+}
+
+/**
+ * The person's own evidence reads, and the one write (`markDirty`) that is
+ * still keyed by a connection id alone: its callers hold no person scope yet.
+ */
 function createConnectorSummaryStore() {
+  if (isPostgresStorageBackend()) {
+    return {
+      async listEvidence(
+        scope: PersonScope,
+        {
+          connectorInstanceId,
+          connectorInstanceIds,
+        }: {
+          connectorInstanceId?: string | null | undefined;
+          connectorInstanceIds?: readonly string[] | null | undefined;
+        } = {}
+      ) {
+        const params: unknown[] = [];
+        const conditions: string[] = [];
+        if (connectorInstanceId) {
+          params.push(connectorInstanceId);
+          conditions.push(`connector_instance_id = $${params.length}`);
+        } else if (connectorInstanceIds) {
+          if (connectorInstanceIds.length === 0) {
+            return [];
+          }
+          params.push(connectorInstanceIds);
+          conditions.push(`connector_instance_id = ANY($${params.length}::text[])`);
+        }
+        const person = postgresPersonConnectionFilter(scope, params.length + 1);
+        params.push(person.param);
+        conditions.push(person.sql);
+        const result = await postgresQuery(
+          withCanonicalSourceKindForPerson(
+            `SELECT ${evidenceColumnsSql("source_revision::text")}
+             FROM connector_summary_evidence
+             WHERE ${conditions.join(" AND ")}`,
+            `$${params.length}`
+          ),
+          params
+        );
+        return result.rows;
+      },
+      async markDirty({
+        connectorInstanceId,
+        sanitized,
+        sourceEventSeq,
+      }: {
+        connectorInstanceId?: string | null;
+        sanitized?: string | null;
+        sourceEventSeq?: unknown;
+      }) {
+        // Every write-hook call site omits `sourceEventSeq`; `Number(undefined)`
+        // is `NaN`, which Postgres's bigint column rejects, so nullish binds
+        // SQL `NULL`.
+        const boundSourceEventSeq = normalizeSourceEventSeq(sourceEventSeq);
+        await postgresQuery(
+          `UPDATE connector_summary_evidence
+              SET dirty = 1,
+                  state = 'stale',
+                  last_error = $2,
+                  canonical_evidence_revision = canonical_evidence_revision + 1,
+                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
+                  source_event_seq = COALESCE($3, source_event_seq)
+            WHERE connector_instance_id = $1`,
+          [connectorInstanceId, sanitized, boundSourceEventSeq]
+        );
+      },
+    };
+  }
+  return {
+    listEvidence(
+      scope: PersonScope,
+      {
+        connectorInstanceId,
+        connectorInstanceIds,
+      }: {
+        connectorInstanceId?: string | null | undefined;
+        connectorInstanceIds?: readonly string[] | null | undefined;
+      } = {}
+    ) {
+      const binds: unknown[] = [];
+      const conditions: string[] = [];
+      if (connectorInstanceId) {
+        binds.push(connectorInstanceId);
+        conditions.push("connector_instance_id = ?");
+      } else if (connectorInstanceIds) {
+        if (connectorInstanceIds.length === 0) {
+          return [];
+        }
+        binds.push(...connectorInstanceIds);
+        conditions.push(`connector_instance_id IN (${connectorInstanceIds.map(() => "?").join(", ")})`);
+      }
+      const person = sqlitePersonConnectionFilter(scope);
+      conditions.push(person.sql);
+      return getDb()
+        .prepare(
+          withCanonicalSourceKindForPerson(
+            `SELECT ${evidenceColumnsSql("CAST(source_revision AS TEXT)")} FROM connector_summary_evidence WHERE ${conditions.join(" AND ")}`,
+            "?"
+          )
+        )
+        .all(...binds, ...person.binds, scope.personId);
+    },
+    markDirty({
+      connectorInstanceId,
+      sanitized,
+      sourceEventSeq,
+    }: {
+      connectorInstanceId?: string | null;
+      sanitized?: string | null;
+      sourceEventSeq?: unknown;
+    }) {
+      getDb()
+        .prepare(
+          `UPDATE connector_summary_evidence
+              SET dirty = 1,
+                  state = 'stale',
+                  last_error = ?,
+                  canonical_evidence_revision = canonical_evidence_revision + 1,
+                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
+                  source_event_seq = COALESCE(?, source_event_seq)
+            WHERE connector_instance_id = ?`
+        )
+        .run(sanitized, normalizeSourceEventSeq(sourceEventSeq), connectorInstanceId);
+    },
+  };
+}
+
+/**
+ * Install-wide maintenance reads and marks over every person's evidence rows.
+ * The scope is required once, here, and covers every method below.
+ */
+function createInstallWideSummaryStore(system: SystemScope) {
+  requireSystem(system);
   if (isPostgresStorageBackend()) {
     return {
       async countDirty(): Promise<number> {
@@ -323,21 +513,9 @@ function createConnectorSummaryStore() {
           where = `WHERE connector_instance_id = ANY($${params.length}::text[])`;
         }
         const result = await postgresQuery(
-          withCanonicalSourceKind(
-            `SELECT connector_instance_id, connector_id, display_name, status, source_kind,
-                  revoked_at, total_records, stream_count, last_record_updated_at,
-                  stream_records_json, retained_bytes_json, total_retained_bytes,
-                  record_checkpoint_json, manifest_fingerprint,
-                  record_snapshot_state, record_snapshot_reason_code,
-                  terminal_facts_state, terminal_facts_reason_code,
-                  manifest_declaration_state, manifest_declaration_reason_code,
-                  retained_bytes_state, retained_bytes_reason_code,
-                  stream_latest_facts_json, stream_facts_event_seq, stream_facts_fold_version,
-                  dirty, computed_at, source_event_seq, state, last_error,
-                  canonical_evidence_revision,
-                  source_revision::text AS source_revision,
-                  manifest_generation, schedule_checkpoint, run_lifecycle_event_seq,
-                  list_summary_projection_reason_code
+          withCanonicalSourceKindAcrossPeople(
+            system,
+            `SELECT ${evidenceColumnsSql("source_revision::text")}
              FROM connector_summary_evidence
              ${where}`
           ),
@@ -449,39 +627,6 @@ function createConnectorSummaryStore() {
           params
         );
       },
-      async markDirty({
-        connectorInstanceId,
-        sanitized,
-        sourceEventSeq,
-      }: {
-        connectorInstanceId?: string | null;
-        sanitized?: string | null;
-        sourceEventSeq?: unknown;
-      }) {
-        // Every write-hook call site (record ingest/delete, owner mutations,
-        // the connector-wide bulk delete) omits `sourceEventSeq` entirely —
-        // only a handful of callers pass it explicitly. `sourceEventSeq ===
-        // null ? null : Number(sourceEventSeq)` mishandled the common
-        // omitted (`undefined`) case: `Number(undefined)` is `NaN`, which
-        // Postgres's bigint column rejects outright ("invalid input syntax
-        // for type bigint: 'NaN'"), throwing before the UPDATE could run at
-        // all — silently swallowed by this function's caller-facing
-        // best-effort catch, so every omitted-sourceEventSeq dirty-mark call
-        // was a complete no-op against Postgres. Nullish (both `null` and
-        // `undefined`) must bind SQL `NULL`, not `NaN`.
-        const boundSourceEventSeq = normalizeSourceEventSeq(sourceEventSeq);
-        await postgresQuery(
-          `UPDATE connector_summary_evidence
-              SET dirty = 1,
-                  state = 'stale',
-                  last_error = $2,
-                  canonical_evidence_revision = canonical_evidence_revision + 1,
-                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
-                  source_event_seq = COALESCE($3, source_event_seq)
-            WHERE connector_instance_id = $1`,
-          [connectorInstanceId, sanitized, boundSourceEventSeq]
-        );
-      },
     };
   }
   return {
@@ -538,22 +683,9 @@ function createConnectorSummaryStore() {
       connectorInstanceIds?: readonly string[] | null | undefined;
     } = {}) {
       const db = getDb();
-      const columns = `connector_instance_id, connector_id, display_name, status, source_kind,
-                    revoked_at, total_records, stream_count, last_record_updated_at,
-                    stream_records_json, retained_bytes_json, total_retained_bytes,
-                    record_checkpoint_json, manifest_fingerprint,
-                    record_snapshot_state, record_snapshot_reason_code,
-                    terminal_facts_state, terminal_facts_reason_code,
-                    manifest_declaration_state, manifest_declaration_reason_code,
-                    retained_bytes_state, retained_bytes_reason_code,
-                    stream_latest_facts_json, stream_facts_event_seq, stream_facts_fold_version,
-                    dirty, computed_at, source_event_seq, state, last_error,
-                    canonical_evidence_revision,
-                    CAST(source_revision AS TEXT) AS source_revision,
-                    manifest_generation, schedule_checkpoint, run_lifecycle_event_seq,
-                    list_summary_projection_reason_code`;
+      const columns = evidenceColumnsSql("CAST(source_revision AS TEXT)");
       const selectEvidence = (where = "") =>
-        withCanonicalSourceKind(`SELECT ${columns} FROM connector_summary_evidence ${where}`);
+        withCanonicalSourceKindAcrossPeople(system, `SELECT ${columns} FROM connector_summary_evidence ${where}`);
       if (connectorInstanceId) {
         return db
           .prepare(selectEvidence("WHERE connector_instance_id = ?"))
@@ -671,28 +803,6 @@ function createConnectorSummaryStore() {
         )
         .run(sanitized, terminalFactsState, reasonCode, ...(connectorInstanceIds ?? []));
     },
-    markDirty({
-      connectorInstanceId,
-      sanitized,
-      sourceEventSeq,
-    }: {
-      connectorInstanceId?: string | null;
-      sanitized?: string | null;
-      sourceEventSeq?: unknown;
-    }) {
-      getDb()
-        .prepare(
-          `UPDATE connector_summary_evidence
-              SET dirty = 1,
-                  state = 'stale',
-                  last_error = ?,
-                  canonical_evidence_revision = canonical_evidence_revision + 1,
-                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
-                  source_event_seq = COALESCE(?, source_event_seq)
-            WHERE connector_instance_id = ?`
-        )
-        .run(sanitized, normalizeSourceEventSeq(sourceEventSeq), connectorInstanceId);
-    },
   };
 }
 
@@ -707,14 +817,37 @@ function createConnectorSummaryStore() {
  * scan — Sol P1.2). Returns DURABLE evidence only — callers synthesize
  * freshness/health/verdict on read.
  */
-export async function listConnectorSummaryEvidence({
-  connectorInstanceId,
-  connectorInstanceIds,
-}: {
-  connectorInstanceId?: string | null | undefined;
-  connectorInstanceIds?: readonly string[] | null | undefined;
-} = {}) {
+export async function listConnectorSummaryEvidence(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    connectorInstanceIds,
+  }: {
+    connectorInstanceId?: string | null | undefined;
+    connectorInstanceIds?: readonly string[] | null | undefined;
+  } = {}
+) {
   const store = createConnectorSummaryStore();
+  const rows = await store.listEvidence(scope, { connectorInstanceId, connectorInstanceIds });
+  return (rows as Row[]).map(shapeEvidenceRow);
+}
+
+/**
+ * The install-wide form of `listConnectorSummaryEvidence`: every person's
+ * evidence rows (or the named connections', whoever owns them). Maintenance
+ * and background callers use this one; a request never does.
+ */
+export async function listConnectorSummaryEvidenceAcrossPeople(
+  system: SystemScope,
+  {
+    connectorInstanceId,
+    connectorInstanceIds,
+  }: {
+    connectorInstanceId?: string | null | undefined;
+    connectorInstanceIds?: readonly string[] | null | undefined;
+  } = {}
+) {
+  const store = createInstallWideSummaryStore(system);
   const rows = await store.listEvidence({ connectorInstanceId, connectorInstanceIds });
   return (rows as Row[]).map(shapeEvidenceRow);
 }
@@ -724,11 +857,12 @@ export async function listConnectorSummaryEvidence({
  * exists yet. Scoped/detail callers use this so they never fall back to the
  * shallow full-list overview.
  */
-export async function getConnectorSummaryEvidence(connectorInstanceId: string | null | undefined) {
+export async function getConnectorSummaryEvidence(system: SystemScope, connectorInstanceId: string | null | undefined) {
+  requireSystem(system);
   if (!connectorInstanceId) {
     return null;
   }
-  const rows = await listConnectorSummaryEvidence({ connectorInstanceId });
+  const rows = await listConnectorSummaryEvidenceAcrossPeople(system, { connectorInstanceId });
   return rows[0] ?? null;
 }
 
@@ -742,7 +876,8 @@ export async function getConnectorSummaryEvidence(connectorInstanceId: string | 
  * revision bump was always the whole observable effect. The dead branch and
  * its now-unused reason-code argument were removed with the projection cache.
  */
-async function bumpAllCanonicalEvidenceRevisions(): Promise<void> {
+async function bumpAllCanonicalEvidenceRevisions(system: SystemScope): Promise<void> {
+  requireSystem(system);
   if (isPostgresStorageBackend()) {
     await postgresQuery(
       `UPDATE connector_summary_evidence
@@ -954,10 +1089,12 @@ export async function markConnectorSummaryEvidenceDirty({
  * unknown set of connections (the same fallback the retained-size projection
  * uses when it cannot scope the delta).
  */
-export async function markAllConnectorSummaryEvidenceDirty(reason: unknown) {
+export async function markAllConnectorSummaryEvidenceDirty(system: SystemScope, reason: unknown) {
+  // A scope that is not install-wide is a caller bug, not a write failure: refuse it here, outside the best-effort
+  // write below, so it is never swallowed.
+  const store = createInstallWideSummaryStore(requireSystemScope(system));
   const sanitized = reason ? sanitizeProjectionError(reason) : null;
   try {
-    const store = createConnectorSummaryStore();
     await store.markAllDirty({ sanitized });
   } catch {
     // Best-effort.
@@ -990,14 +1127,16 @@ export async function markAllConnectorSummaryEvidenceDirty(reason: unknown) {
  * doubly-unlucky case, unchanged from before this fix.
  */
 async function readExistingRowsForFailureOverlay(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null
 ): Promise<Map<string, Row>> {
+  requireSystem(system);
   const byId = new Map<string, Row>();
   if (connectorInstanceIds && connectorInstanceIds.length === 0) {
     return byId;
   }
   try {
-    const store = createConnectorSummaryStore();
+    const store = createInstallWideSummaryStore(system);
     const rows = (await store.listEvidence(connectorInstanceIds === null ? {} : { connectorInstanceIds })) as Row[];
     for (const row of rows) {
       byId.set(String(row.connector_instance_id), row);
@@ -1063,14 +1202,15 @@ function buildComponentFailedRows(
  * before this fix.
  */
 export async function markTerminalFactsFailedForAllRows(
+  system: SystemScope,
   reason: unknown,
   connectorInstanceIds: readonly string[] | null = null
 ): Promise<ReadonlyMap<string, Row>> {
   const sanitized = reason ? sanitizeProjectionError(reason) : null;
-  const existingById = await readExistingRowsForFailureOverlay(connectorInstanceIds);
+  const existingById = await readExistingRowsForFailureOverlay(system, connectorInstanceIds);
   const effectiveIds = connectorInstanceIds ?? [...existingById.keys()];
   try {
-    const store = createConnectorSummaryStore();
+    const store = createInstallWideSummaryStore(system);
     await store.markAllTerminalFactsFailed({ connectorInstanceIds, sanitized });
     return new Map();
   } catch {
@@ -1111,14 +1251,15 @@ export async function markTerminalFactsFailedForAllRows(
  * protects.
  */
 export async function markTerminalFactsContentionForRows(
+  system: SystemScope,
   connectorInstanceIds: readonly string[]
 ): Promise<ReadonlyMap<string, Row>> {
   if (connectorInstanceIds.length === 0) {
     return new Map();
   }
-  const existingById = await readExistingRowsForFailureOverlay(connectorInstanceIds);
+  const existingById = await readExistingRowsForFailureOverlay(system, connectorInstanceIds);
   try {
-    const store = createConnectorSummaryStore();
+    const store = createInstallWideSummaryStore(system);
     await store.markAllTerminalFactsFailed({
       connectorInstanceIds,
       reasonCode: REASON_CODES.TERMINAL_FOLD_CONTENTION,
@@ -1165,14 +1306,15 @@ export async function markTerminalFactsContentionForRows(
  * `null`) can be resolved.
  */
 export async function markAllConnectorSummaryEvidenceDiscoveryFailed(
+  system: SystemScope,
   reason: unknown,
   connectorInstanceIds: readonly string[] | null = null
 ): Promise<ReadonlyMap<string, Row>> {
   const sanitized = reason ? sanitizeProjectionError(reason) : null;
-  const existingById = await readExistingRowsForFailureOverlay(connectorInstanceIds);
+  const existingById = await readExistingRowsForFailureOverlay(system, connectorInstanceIds);
   const effectiveIds = connectorInstanceIds ?? [...existingById.keys()];
   try {
-    const store = createConnectorSummaryStore();
+    const store = createInstallWideSummaryStore(system);
     await store.markAllDiscoveryFailed({ connectorInstanceIds, sanitized });
     return new Map();
   } catch {
@@ -1398,7 +1540,8 @@ function terminalScopeIndexHintSqlite(scope: readonly string[] | null): string {
   return scope === null || scope.length === 0 ? "" : " INDEXED BY idx_spine_events_terminal_instance_seq";
 }
 
-function createStreamFactsFoldStore() {
+function createStreamFactsFoldStore(system: SystemScope) {
+  requireSystem(system);
   if (isPostgresStorageBackend()) {
     return {
       async readMaxTerminalEventSeq(scope: readonly string[] | null = null): Promise<number | null> {
@@ -1634,7 +1777,7 @@ function createStreamFactsFoldStore() {
  * stream_facts_fold_version IS <baseline>` predicate in test code. Never
  * used outside tests.
  */
-export async function __testOnlyUpdateStreamFactsCasWrite(args: {
+export async function __testOnlyUpdateStreamFactsCasWrite(system: SystemScope, args: {
   connectorInstanceId: string;
   factsJson: string | null;
   eventSeq: number;
@@ -1648,9 +1791,9 @@ export async function __testOnlyUpdateStreamFactsCasWrite(args: {
 }): Promise<boolean> {
   const baselineSourceKind =
     args.baselineSourceKind === undefined
-      ? (((await getConnectorSummaryEvidence(args.connectorInstanceId))?.source_kind as string | undefined) ?? null)
+      ? (((await getConnectorSummaryEvidence(system, args.connectorInstanceId))?.source_kind as string | undefined) ?? null)
       : args.baselineSourceKind;
-  return createStreamFactsFoldStore().updateStreamFacts({
+  return createStreamFactsFoldStore(system).updateStreamFacts({
     ...args,
     baselineFoldVersion: args.baselineFoldVersion ?? null,
     baselineSourceKind,
@@ -2661,6 +2804,7 @@ async function drainTerminalEventBatches({
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The complete-fold wrapper owns the instance-scoped budget and aggregate receipt contract.
 export async function foldConnectorSummaryStreamFacts(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null = null,
   options: { readonly deadline?: number; readonly maxDurationMs?: number; readonly maxEvents?: number } = {}
 ): Promise<FoldStreamFactsResult> {
@@ -2668,7 +2812,7 @@ export async function foldConnectorSummaryStreamFacts(
   // maintenance pass. A fleet-wide MAX(event_seq) lets one busy connection
   // make an unrelated connection claim that it folded history it never saw.
   if (connectorInstanceIds === null) {
-    const rows = (await createConnectorSummaryStore().listEvidence({})) as Row[];
+    const rows = (await createInstallWideSummaryStore(system).listEvidence({})) as Row[];
     const aggregate = {
       casRejectedInstanceIds: [] as string[],
       eventsRead: 0,
@@ -2692,7 +2836,7 @@ export async function foldConnectorSummaryStreamFacts(
         ...(remainingEvents === undefined ? {} : { maxEvents: remainingEvents }),
       };
       // biome-ignore lint/performance/noAwaitInLoops: Instance-scoped folds are intentionally sequential so one complete pass has a deterministic budget and receipt order.
-      const result = await foldConnectorSummaryStreamFacts([String(row.connector_instance_id)], foldOptions);
+      const result = await foldConnectorSummaryStreamFacts(system, [String(row.connector_instance_id)], foldOptions);
       aggregate.casRejectedInstanceIds.push(...result.casRejectedInstanceIds);
       aggregate.eventsRead += result.eventsRead;
       aggregate.folded += result.folded;
@@ -2737,7 +2881,7 @@ export async function foldConnectorSummaryStreamFacts(
       return result;
     }
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    result = await foldConnectorSummaryStreamFactsOnce(connectorInstanceIds, options);
+    result = await foldConnectorSummaryStreamFactsOnce(system, connectorInstanceIds, options);
     if (result.casRejectedInstanceIds.length === 0) {
       return result;
     }
@@ -2747,11 +2891,12 @@ export async function foldConnectorSummaryStreamFacts(
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 async function foldConnectorSummaryStreamFactsOnce(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null,
   options: { readonly deadline?: number; readonly maxDurationMs?: number; readonly maxEvents?: number }
 ): Promise<FoldStreamFactsResult> {
-  const store = createConnectorSummaryStore();
-  const foldStore = createStreamFactsFoldStore();
+  const store = createInstallWideSummaryStore(system);
+  const foldStore = createStreamFactsFoldStore(system);
   const rows = (await store.listEvidence(connectorInstanceIds === null ? {} : { connectorInstanceIds })) as Row[];
   if (rows.length === 0) {
     return {
@@ -3113,6 +3258,7 @@ async function writeParticipantStreamFacts(
  * about it could be durably written this pass.
  */
 async function foldStreamFactsBestEffort(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null = null,
   options: { readonly deadline?: number; readonly maxDurationMs?: number; readonly maxEvents?: number } = {}
 ): Promise<{
@@ -3126,7 +3272,7 @@ async function foldStreamFactsBestEffort(
   resumeAfterSeq: number | null;
 }> {
   try {
-    const result = await foldConnectorSummaryStreamFacts(connectorInstanceIds, options);
+    const result = await foldConnectorSummaryStreamFacts(system, connectorInstanceIds, options);
     if (result.casRejectedInstanceIds.length > 0) {
       // Terminal-gate revision (2026-07-29): the facts PAYLOAD
       // (`stream_latest_facts_json`/`stream_facts_event_seq`/
@@ -3140,7 +3286,7 @@ async function foldStreamFactsBestEffort(
       // calls this barrier inline. Without a durable mark, an independent
       // GET after this pass would read the stale `current` row as
       // trustworthy until the next fold happens to converge it.
-      const failedRows = await markTerminalFactsContentionForRows(result.casRejectedInstanceIds);
+      const failedRows = await markTerminalFactsContentionForRows(system, result.casRejectedInstanceIds);
       return {
         eventsRead: result.eventsRead,
         failedRows,
@@ -3170,7 +3316,7 @@ async function foldStreamFactsBestEffort(
     // Scoped to the same set the fold itself was scoped to — an unscoped
     // failure-mark here would degrade every OTHER connection's terminal
     // facts too, which is not what a scoped fold's own failure proves.
-    const failedRows = await markTerminalFactsFailedForAllRows(err, connectorInstanceIds);
+    const failedRows = await markTerminalFactsFailedForAllRows(system, err, connectorInstanceIds);
     return {
       eventsRead: 0,
       failedRows,
@@ -3278,6 +3424,7 @@ export function __testOnlySetNextFirstObservationPhase(phase: "missing" | "gener
  * after entry, but no later unit starts once the absolute deadline expires.
  */
 async function runBoundedObservationPhases(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null,
   deadline: number,
   options: { readonly maxCandidates?: number; readonly maxEvents?: number }
@@ -3291,7 +3438,7 @@ async function runBoundedObservationPhases(
       maintenanceIncomplete = true;
       return Promise.resolve(null);
     }
-    return foldStreamFactsBestEffort(connectorInstanceIds, {
+    return foldStreamFactsBestEffort(system, connectorInstanceIds, {
       deadline,
       maxEvents: options.maxEvents ?? BOUNDED_FOLD_MAX_EVENTS,
     });
@@ -3305,7 +3452,7 @@ async function runBoundedObservationPhases(
       return emptyReconcilePhaseResult();
     }
     const startedAt = Date.now();
-    const result = await reconcileConnectorSummaryEvidence(connectorInstanceIds, {
+    const result = await reconcileConnectorSummaryEvidence(system, connectorInstanceIds, {
       candidateReasons,
       deadline,
       ...(maxCandidates === undefined ? {} : { maxCandidates }),
@@ -3416,6 +3563,7 @@ async function runBoundedObservationPhases(
  * Spec: openspec/changes/reconcile-active-summary-evidence/design.md
  */
 async function observeConnectorSummaryEvidence(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null = null,
   options: {
     readonly deadline?: number;
@@ -3457,9 +3605,9 @@ async function observeConnectorSummaryEvidence(
   try {
     if (overallDeadline === null) {
       const repairStartedAt = Date.now();
-      result = await reconcileConnectorSummaryEvidence(connectorInstanceIds, options);
+      result = await reconcileConnectorSummaryEvidence(system, connectorInstanceIds, options);
       repairDurationMs = Date.now() - repairStartedAt;
-      foldOutcome = await foldStreamFactsBestEffort(connectorInstanceIds, {
+      foldOutcome = await foldStreamFactsBestEffort(system, connectorInstanceIds, {
         ...(typeof options.maxEvents === "number" ? { maxEvents: options.maxEvents } : {}),
       });
     } else {
@@ -3468,7 +3616,7 @@ async function observeConnectorSummaryEvidence(
         incomplete: maintenanceIncomplete,
         repairDurationMs,
         result,
-      } = await runBoundedObservationPhases(connectorInstanceIds, overallDeadline, options));
+      } = await runBoundedObservationPhases(system, connectorInstanceIds, overallDeadline, options));
     }
   } catch (err) {
     // A `PostgresStatementTimeoutError` reaching here (production,
@@ -3524,7 +3672,7 @@ async function observeConnectorSummaryEvidence(
         connectorInstanceIds ? ` for ${connectorInstanceIds.length} scoped id(s)` : " (complete census)"
       }, degrading affected rows to failed: ${sanitizeProjectionError(err)}`
     );
-    const failedRows = await markAllConnectorSummaryEvidenceDiscoveryFailed(err, connectorInstanceIds);
+    const failedRows = await markAllConnectorSummaryEvidenceDiscoveryFailed(system, err, connectorInstanceIds);
     return {
       attemptedIds: [],
       candidateReasonCounts: {},
@@ -3589,10 +3737,11 @@ async function observeConnectorSummaryEvidence(
  *
  * Spec: openspec/changes/reconcile-active-summary-evidence/design.md
  */
-export async function rebuildConnectorSummaryEvidence() {
-  await observeConnectorSummaryEvidence();
-  await bumpAllCanonicalEvidenceRevisions();
-  return listConnectorSummaryEvidence();
+export async function rebuildConnectorSummaryEvidence(system: SystemScope) {
+  requireSystem(system);
+  await observeConnectorSummaryEvidence(system);
+  await bumpAllCanonicalEvidenceRevisions(system);
+  return listConnectorSummaryEvidenceAcrossPeople(system);
 }
 
 // ---------------------------------------------------------------------------
@@ -3649,12 +3798,13 @@ export async function rebuildConnectorSummaryEvidence() {
  * Spec: openspec/changes/reconcile-active-summary-evidence/design.md
  */
 export async function reconcileDirtyConnectorSummaryEvidence(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null = null,
   options: { readonly maxCandidates?: number; readonly maxDurationMs?: number; readonly maxEvents?: number } = {}
 ) {
   const startedAt = Date.now();
   try {
-    const outcome = await observeConnectorSummaryEvidence(connectorInstanceIds, options);
+    const outcome = await observeConnectorSummaryEvidence(system, connectorInstanceIds, options);
     emitConnectorSummaryReconcileObservation({
       candidateReasonCounts: outcome.candidateReasonCounts,
       candidatesInspected: outcome.candidatesInspected,
@@ -3715,11 +3865,13 @@ export async function reconcileDirtyConnectorSummaryEvidence(
  * construction: the cursor walk remains the correctness backstop.
  */
 async function readPendingMaintenanceInstanceIdPage(
+  system: SystemScope,
   limit: number,
   includeIncomplete: boolean
 ): Promise<readonly string[]> {
+  requireSystem(system);
   try {
-    return await createConnectorSummaryStore().listPendingMaintenanceInstanceIds({ includeIncomplete, limit });
+    return await createInstallWideSummaryStore(system).listPendingMaintenanceInstanceIds({ includeIncomplete, limit });
   } catch {
     return [];
   }
@@ -3744,9 +3896,14 @@ async function readPendingMaintenanceInstanceIdPage(
  * round, `repaired: 0` sustained for a 110s+ window under contention from an
  * unrelated background job).
  */
-async function readDirtyInstanceIdPage(afterId: string | null, limit: number): Promise<readonly string[]> {
+async function readDirtyInstanceIdPage(
+  system: SystemScope,
+  afterId: string | null,
+  limit: number
+): Promise<readonly string[]> {
+  requireSystem(system);
   try {
-    return await createConnectorSummaryStore().listDirtyInstanceIds({ afterId, limit });
+    return await createInstallWideSummaryStore(system).listDirtyInstanceIds({ afterId, limit });
   } catch {
     return [];
   }
@@ -3764,9 +3921,10 @@ async function readDirtyInstanceIdPage(afterId: string | null, limit: number): P
  * caller that only sees the count) — the same fail-open posture design.md
  * requires of every telemetry read in this file.
  */
-async function readEligibleBacklogCount(): Promise<number> {
+async function readEligibleBacklogCount(system: SystemScope): Promise<number> {
+  requireSystem(system);
   try {
-    return await createConnectorSummaryStore().countDirty();
+    return await createInstallWideSummaryStore(system).countDirty();
   } catch {
     return 0;
   }
@@ -3785,18 +3943,21 @@ function isExpectedProjectionRace(error: unknown): boolean {
  * by N. The deadline is checked BETWEEN pages so a page already starting
  * always gets its full remaining-budget allotment.
  */
-async function runCursorWalk(args: {
-  readonly cursor: string | null;
-  readonly deadline: number;
-  readonly foldEventCap: { maxEvents?: number };
-  readonly maxPages: number;
-  readonly maintenanceLease?: ConnectorMaintenanceCursorLease;
-  readonly onPageConverged?: (
-    connectorInstanceIds: readonly string[],
-    maintenanceLease?: ConnectorMaintenanceCursorLease
-  ) => Promise<void>;
-  readonly pageSize: number;
-}): Promise<{
+async function runCursorWalk(
+  system: SystemScope,
+  args: {
+    readonly cursor: string | null;
+    readonly deadline: number;
+    readonly foldEventCap: { maxEvents?: number };
+    readonly maxPages: number;
+    readonly maintenanceLease?: ConnectorMaintenanceCursorLease;
+    readonly onPageConverged?: (
+      connectorInstanceIds: readonly string[],
+      maintenanceLease?: ConnectorMaintenanceCursorLease
+    ) => Promise<void>;
+    readonly pageSize: number;
+  }
+): Promise<{
   readonly anyFoldIncomplete: boolean;
   readonly coveredCompleteSet: boolean;
   readonly cursor: string | null;
@@ -3830,7 +3991,7 @@ async function runCursorWalk(args: {
       break;
     }
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    const pageIds = await readInstanceIdPage(cursor, pageSize);
+    const pageIds = await readInstanceIdPage(system, cursor, pageSize);
     testOnlySweepDiscoveryHook("walk_page_ids");
     if (pageIds.length === 0) {
       coveredCompleteSet = true;
@@ -3851,7 +4012,7 @@ async function runCursorWalk(args: {
     // these connections rather than advancing past them.
     const cursorBeforeCurrentPage = cursor;
     const pageStartedAt = Date.now();
-    const pageResult = await observeConnectorSummaryEvidence(pageIds, {
+    const pageResult = await observeConnectorSummaryEvidence(system, pageIds, {
       deadline,
       ...args.foldEventCap,
     });
@@ -3919,8 +4080,8 @@ async function runCursorWalk(args: {
  * is safe to complete-prune exactly like `reconcileConnectorSummaryEvidence(null)`
  * does, using the same complete live-instance read and prune primitive.
  */
-async function pruneCompleteSetOrphans(): Promise<number> {
-  return await pruneOrphanedEvidenceComplete();
+async function pruneCompleteSetOrphans(system: SystemScope): Promise<number> {
+  return await pruneOrphanedEvidenceComplete(system);
 }
 
 /**
@@ -4064,6 +4225,7 @@ function lastAttemptedDirtyId(pageIds: readonly string[], attemptedIds: readonly
 }
 
 async function runDirtyPriorityAcceleration(args: {
+  readonly system: SystemScope;
   readonly deadline: number;
   readonly includeIncomplete: boolean;
   readonly limit: number;
@@ -4091,11 +4253,11 @@ async function runDirtyPriorityAcceleration(args: {
   // dirty set is genuinely empty, fall through to the prioritized-maintenance
   // page so a bounded terminal replay that exhausted its event budget still
   // resumes immediately instead of waiting for the fleet cursor to wrap.
-  const rotatingDirtyIds = await readDirtyInstanceIdPage(nextDirtyAfterId, args.limit);
+  const rotatingDirtyIds = await readDirtyInstanceIdPage(args.system, nextDirtyAfterId, args.limit);
   const pendingIds =
     rotatingDirtyIds.length > 0
       ? rotatingDirtyIds
-      : await readPendingMaintenanceInstanceIdPage(args.limit, args.includeIncomplete);
+      : await readPendingMaintenanceInstanceIdPage(args.system, args.limit, args.includeIncomplete);
   testOnlySweepDiscoveryHook("acceleration_dirty_ids");
   if (pendingIds.length === 0) {
     nextDirtyAfterId = null;
@@ -4119,7 +4281,7 @@ async function runDirtyPriorityAcceleration(args: {
     return empty;
   }
   const startedAt = Date.now();
-  const result = await observeConnectorSummaryEvidence(pendingIds, {
+  const result = await observeConnectorSummaryEvidence(args.system, pendingIds, {
     deadline: args.deadline,
     ...args.foldEventCap,
   });
@@ -4341,7 +4503,7 @@ export interface BoundedSweepResult {
  * caller that does not opt in; callers that want the closed invariant must
  * alternate this value across calls (`connector-maintenance-sweep.ts` does).
  */
-export async function runBoundedSummaryEvidenceSweep(options: {
+export async function runBoundedSummaryEvidenceSweep(system: SystemScope, options: {
   readonly maxDurationMs: number;
   readonly maintenanceLease?: ConnectorMaintenanceCursorLease;
   readonly maxPages?: number;
@@ -4363,7 +4525,8 @@ export async function runBoundedSummaryEvidenceSweep(options: {
   // `BoundedSweepResult`). Best-effort: a failed count read must never fail
   // or delay the sweep itself, so this is never awaited under the round's
   // deadline gate the way a page read is.
-  const eligibleBacklog = await readEligibleBacklogCount();
+  requireSystem(system);
+  const eligibleBacklog = await readEligibleBacklogCount(system);
 
   let discovered = 0;
   let repaired = 0;
@@ -4455,7 +4618,7 @@ export async function runBoundedSummaryEvidenceSweep(options: {
     // starting point, but both tranches are still handed the SAME absolute
     // `deadline`: the second tranche gets "whatever remains," the first
     // tranche gets the round's complete, undivided allotment.
-    const walk = await runCursorWalk({
+    const walk = await runCursorWalk(system, {
       cursor: options.afterId ?? null,
       deadline,
       foldEventCap,
@@ -4475,6 +4638,7 @@ export async function runBoundedSummaryEvidenceSweep(options: {
     const acceleration =
       sweepNow() < deadline
         ? await runDirtyPriorityAcceleration({
+            system,
             deadline,
             foldEventCap,
             // Only the scheduler opts into alternating tranches. A direct
@@ -4513,7 +4677,7 @@ export async function runBoundedSummaryEvidenceSweep(options: {
 
   const prunedComplete = coveredCompleteSet && !anyFoldIncomplete;
   if (prunedComplete) {
-    repaired += await pruneCompleteSetOrphans();
+    repaired += await pruneCompleteSetOrphans(system);
   }
 
   const incomplete = !coveredCompleteSet || anyFoldIncomplete;

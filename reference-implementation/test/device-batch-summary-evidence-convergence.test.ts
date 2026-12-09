@@ -66,6 +66,8 @@ import { __setDeviceIngestPhaseFaultHookForTest } from "../server/routes/ref-dev
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
@@ -390,9 +392,9 @@ async function runAcceptedReplayOracle(driver: Driver) {
   const first = await driver.ingest(device, request);
   assert.equal(first.status, 201, "the original batch is accepted");
 
-  const warm = await reconcileConnectorSummaryEvidence(null);
+  const warm = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.ok(warm.repaired >= 1, "fixture premise: the connection converges after the original batch");
-  const evidenceAfterBatch = await getConnectorSummaryEvidence(connectorInstanceId);
+  const evidenceAfterBatch = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, connectorInstanceId);
   assert.ok(evidenceAfterBatch, "evidenceAfterBatch must not be null");
   assert.equal(evidenceAfterBatch.total_records, 2, "fixture premise: both records from the batch are counted");
   const checkpointAfterBatch = await checkpointFor(driver, connectorInstanceId);
@@ -406,7 +408,7 @@ async function runAcceptedReplayOracle(driver: Driver) {
   const replay = await driver.ingest(device, request);
   assert.equal(replay.status, 201, "an accepted replay of the identical batch is re-accepted, not rejected");
 
-  const result = await reconcileConnectorSummaryEvidence(null);
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.equal(result.repaired, 0, "the accepted replay triggers zero repair work — nothing changed");
   assert.equal(
     await checkpointFor(driver, connectorInstanceId),
@@ -414,7 +416,7 @@ async function runAcceptedReplayOracle(driver: Driver) {
     "the composite checkpoint is unchanged by the replay"
   );
 
-  const evidenceAfterReplay = await getConnectorSummaryEvidence(connectorInstanceId);
+  const evidenceAfterReplay = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, connectorInstanceId);
   assert.ok(evidenceAfterReplay, "evidenceAfterReplay must not be null");
   assert.equal(evidenceAfterReplay.total_records, 2, "the replay does not double-count the two-record batch");
 }
@@ -453,9 +455,9 @@ async function runPartialPrefixResumeOracle(driver: Driver) {
     __setDeviceIngestPhaseFaultHookForTest(null);
   }
 
-  const midway = await reconcileConnectorSummaryEvidence(null);
+  const midway = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.ok(midway.repaired >= 1, "fixture premise: the primitive observes the durably-committed prefix");
-  const midwayEvidence = await getConnectorSummaryEvidence(connectorInstanceId);
+  const midwayEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, connectorInstanceId);
   assert.ok(midwayEvidence, "midwayEvidence must not be null");
   assert.equal(midwayEvidence.total_records, 1, "only the durably-committed prefix record is visible mid-resume");
   const checkpointMidway = await checkpointFor(driver, connectorInstanceId);
@@ -468,7 +470,7 @@ async function runPartialPrefixResumeOracle(driver: Driver) {
   const resumedReplay = await driver.ingest(device, request);
   assert.equal(resumedReplay.status, 201, "a further replay after full acceptance is also accepted, not rejected");
 
-  const result = await reconcileConnectorSummaryEvidence(null);
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.equal(result.repaired, 1, "the resumed batch repairs exactly the one connection whose checkpoint moved");
   assert.notEqual(
     await checkpointFor(driver, connectorInstanceId),
@@ -476,7 +478,7 @@ async function runPartialPrefixResumeOracle(driver: Driver) {
     "the checkpoint DID move once, reflecting the newly-landed suffix"
   );
 
-  const finalEvidence = await getConnectorSummaryEvidence(connectorInstanceId);
+  const finalEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, connectorInstanceId);
   assert.ok(finalEvidence, "finalEvidence must not be null");
   assert.equal(
     finalEvidence.total_records,
@@ -485,7 +487,7 @@ async function runPartialPrefixResumeOracle(driver: Driver) {
   );
 
   // A second reconcile after full convergence is idempotent.
-  const secondPass = await reconcileConnectorSummaryEvidence(null);
+  const secondPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.equal(secondPass.repaired, 0, "a second pass after full convergence repairs nothing further");
 }
 
@@ -504,7 +506,7 @@ async function runManifestRaceOracle(driver: Driver) {
   // converge, establishing a baseline before the race.
   const seedRequest = batch(device, nextId("manifest-race-seed"), [deviceRecord("race-seed", "before race")]);
   assert.equal((await driver.ingest(device, seedRequest)).status, 201);
-  const seedResult = await reconcileConnectorSummaryEvidence(null);
+  const seedResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.ok(seedResult.repaired >= 1, "fixture premise: the connection converges under M1 before the race");
 
   // Build M2: same connector/stream, with different declared search fields
@@ -565,9 +567,9 @@ async function runManifestRaceOracle(driver: Driver) {
   // Whichever actually landed first at the storage layer, the summary
   // primitive must converge on the true post-race state: both records
   // visible, manifest_declaration current under M2, no lost update.
-  const result = await reconcileConnectorSummaryEvidence(null);
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.ok(result.discovered >= 1);
-  const finalEvidence = await getConnectorSummaryEvidence(connectorInstanceId);
+  const finalEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, connectorInstanceId);
   assert.ok(finalEvidence, "finalEvidence must not be null");
   assert.equal(
     finalEvidence.total_records,
@@ -612,10 +614,10 @@ async function runManifestRaceOracle(driver: Driver) {
   // rediscovering the row as `component_stale` until that separate fold
   // barrier actually runs — so settling the race requires both barriers,
   // exactly as `runConnectorMaintenanceSweep` composes them in production.
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
   // Now that both barriers have run, a further reconcile pass is idempotent.
-  const secondPass = await reconcileConnectorSummaryEvidence(null);
+  const secondPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   assert.equal(secondPass.repaired, 0, "a pass after both barriers settle repairs nothing further");
 }
 
@@ -663,7 +665,7 @@ async function runTerminalCollectionEvidenceOracle(driver: Driver) {
     authHeaders(deviceToken)
   );
   assert.equal(report.status, 201, JSON.stringify(report.body));
-  await reconcileDirtyConnectorSummaryEvidence([connectorInstanceId]);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
 
   const summaryRaw =
     driver.kind === "sqlite"
@@ -732,7 +734,7 @@ async function runTerminalCollectionEvidenceOracle(driver: Driver) {
   // accepted batches alone remain insufficient evidence.
   const failedBatch = batch(device, nextId("failed-terminal-evidence"), [deviceRecord("failed-msg", "second")], 2);
   assert.equal((await driver.ingest(device, failedBatch)).status, 201);
-  await reconcileConnectorSummaryEvidence(null);
+  await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const afterFailedAttemptRaw =
     driver.kind === "sqlite"
       ? getDb()
