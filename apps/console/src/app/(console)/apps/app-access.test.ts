@@ -314,6 +314,24 @@ test("connection names and the all-sources phrase come only from a complete inve
   assert.equal(groupGrantAccessByApp([registration()], Date.now(), [], names)[0]?.readsAllSources, false);
 });
 
+test("an archived entry is not one of the data sources an app must read to read them all", () => {
+  const names = new Map([["mail", "Gmail (work)"], ["removed-mail", "Gmail"]]);
+  const archivedSources = new Set(["removed-mail"]);
+  const [app] = groupGrantAccessByApp([registration()], Date.now(), [], names, { archivedSources });
+  assert.equal(app?.readsAllSources, true);
+  // Only archived entries: there is no connected data source to read them all of.
+  const [none] = groupGrantAccessByApp([registration()], Date.now(), [], new Map([["mail", "Gmail"]]), { archivedSources: new Set(["mail"]) });
+  assert.equal(none?.readsAllSources, false);
+});
+
+test("an app that reads an archived entry lists it, marked as saved from a removed data source", () => {
+  const names = new Map([["mail", "Gmail"]]);
+  const [reading] = groupGrantAccessByApp([registration()], Date.now(), [], names, { archivedSources: new Set(["mail"]) });
+  assert.deepEqual(reading?.sourceAccess.map((row) => [row.source.connection_id, row.archived]), [["mail", true]]);
+  const [live] = groupGrantAccessByApp([registration()], Date.now(), [], names);
+  assert.deepEqual(live?.sourceAccess.map((row) => [row.source.connection_id, row.archived]), [["mail", false]]);
+});
+
 test("the app counts distinct connections even when the names are identical", () => {
   const registrations = [registration()];
   const first = registrations[0]!;

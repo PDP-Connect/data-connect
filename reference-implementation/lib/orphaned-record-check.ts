@@ -5,14 +5,23 @@
  * Boot-time record-attribution consistency check.
  *
  * Standing principle P1: no data known to the system may be invisible in the
- * UI. Every read surface the owner has — the Sources list, Explore's
- * connection facets, Add Source — enumerates connections from
- * `connector_instances` and then reads records scoped by
- * `connector_instance_id`. A live (`NOT deleted`) record whose
- * `connector_instance_id` has NO `connector_instances` row is therefore
- * unreachable from every one of those surfaces: nothing enumerates it, so
- * nothing can scope a record read to it. It is not deleted, not archived, and
- * not shown — it is silently stranded.
+ * UI. A live (`NOT deleted`) record whose `connector_instance_id` has NO
+ * `connector_instances` row has no owner on record. What reads return it
+ * depends on the server:
+ *
+ * - On a server that has had people (two or more `people` rows), it belongs to
+ *   no one and every read returns it to no one, the administrator included: a
+ *   person's pages and counts read only the connections that person owns
+ *   (`sqlitePersonConnectionFilter` / `postgresPersonConnectionFilter` in
+ *   server/person-scope.ts), and an app's or assistant's grant reaches only
+ *   connections its person still owns (`resolveFanInBindings` in
+ *   server/connection-identity.ts). It is not deleted, not archived, and not
+ *   shown: it is stranded.
+ * - On a server that has only ever had one person, it is that person's: their
+ *   Explore pages and counts, and an app or assistant whose grant names its
+ *   connection id, still return it. Reads that go through the connection row
+ *   (the script token's record list, the records timeline) do not. The
+ *   before-invite check gives it an owner again before anyone else can join.
  *
  * This module does not repair that state; repair is a data decision the owner
  * must approve. It makes the state LOUD at boot, because the alternative the
