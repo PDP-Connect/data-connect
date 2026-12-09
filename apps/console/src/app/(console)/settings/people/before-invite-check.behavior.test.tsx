@@ -26,13 +26,15 @@ const passedCounts = { claimable: 0, counts: { sources: 2, apps: 1, tokens: 3 },
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 mock.module("./people-actions.ts", {
   exports: {
-    checkFirstInvite: async (signInName: string, displayName: string) => {
-      calls.push(`check ${signInName} / ${displayName}`);
+    checkFirstInvite: async (signInName: string, displayName: string, onlyIfUnnamed?: boolean) => {
+      calls.push(`check ${signInName} / ${displayName}${onlyIfUnnamed ? " / only if unnamed" : ""}`);
       if (checkRefusal) {
         return checkRefusal;
       }
       if (!server.passed) {
-        server.displayName = displayName.trim();
+        // `onlyIfUnnamed` keeps a name the admin already saved, as the route does
+        // (reference-implementation/test/people-first-invite-kept-name.test.ts).
+        if (!onlyIfUnnamed || server.displayName === "") server.displayName = displayName.trim();
         server.signInName = signInName.trim().toLowerCase();
       }
       // After a pass nothing is written: the answer carries the stored names, not the typed ones.
@@ -82,7 +84,7 @@ function reset(options: { claimOffered?: boolean; unowned?: Record<string, numbe
   checkRefusal = undefined;
 }
 
-async function openCheck() {
+async function openCheck(savedName = "Sam Rivera") {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings/people/before-invite" });
   Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   for (const name of ["Element", "HTMLElement", "HTMLInputElement", "HTMLFormElement", "Node", "Event", "FormData"] as const) {
@@ -96,7 +98,7 @@ async function openCheck() {
     root.render(
       <BeforeInviteCheck
         passwordSet
-        state={{ displayName: "Sam Rivera", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+        state={{ displayName: savedName, hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
       />
     )
   );
@@ -257,6 +259,27 @@ test("a page that is out of date after the pass is shown the stored name, not th
     assert.deepEqual(page.names(), ["Your name", "Sam B", "Your sign-in name", "sam"]);
     assert.equal(page.container.querySelectorAll("input").length, 0, "no textbox after a pass");
     assert.equal(page.link("Invite someone")?.getAttribute("href"), "/settings/people?invite=1");
+  } finally {
+    await close(page);
+  }
+});
+
+test("a page that opened with no name keeps one saved in another tab since, and shows it", async () => {
+  reset();
+  const page = await openCheck("");
+  try {
+    // Another tab saves the admin's name after this page opened with none.
+    server.displayName = "Ada Lovelace";
+    await page.type("Your name", "Ada");
+    await page.press("Check");
+    assert.deepEqual(calls, ["check sam / Ada / only if unnamed"]);
+    assert.equal(server.displayName, "Ada Lovelace", "the other tab's name stays");
+    assert.equal(page.field("Your name").value, "Ada Lovelace", "the page shows the saved name");
+    // The page now shows a name, so an edit made here is the person's choice and replaces it.
+    await page.type("Your name", "Ada L");
+    await page.press("Check again");
+    assert.deepEqual(calls.slice(1), ["check sam / Ada L"]);
+    assert.equal(server.displayName, "Ada L");
   } finally {
     await close(page);
   }
