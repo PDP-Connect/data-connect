@@ -4,7 +4,6 @@
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { resolveConnectorIcon, validatedConnectorIcon } from "./resolve-connector-icon.ts";
 import { resolveConnectorIconFromManifestPath } from "./resolve-connector-icon-path.ts";
-import { resolveConnectorIconFromSimpleIcons } from "./resolve-connector-icon-simple-icons.ts";
 import type { ConnectorManifest } from "./rs-client.ts";
 
 type DisplayMarkSource = NonNullable<ConnectorManifest["resolvedIconSource"]>;
@@ -17,11 +16,9 @@ export interface DisplayMarkLayers {
   readonly template?: ConnectorIconLike | null;
   /** The bundled mark for the connector identity (`sanitized-assets.json`). */
   readonly bundled?: ConnectorIconLike | null;
-  /** The offline simple-icons mark for `connector_key`. */
-  readonly generic?: ConnectorIconLike | null;
 }
 
-const DISPLAY_MARK_ORDER = ["manifest", "template", "bundled", "generic"] as const;
+const DISPLAY_MARK_ORDER = ["manifest", "template", "bundled"] as const;
 
 /**
  * The one precedence rule for a connector's display mark, first hit wins:
@@ -29,8 +26,7 @@ const DISPLAY_MARK_ORDER = ["manifest", "template", "bundled", "generic"] as con
  *   2. `template`: the server-projected template mark, used when the console
  *      has no manifest mark of its own (the server copy is not normalized);
  *   3. `bundled`: the shipped mark for the connector identity;
- *   4. `generic`: the offline simple-icons mark;
- *   5. nothing, which renders the deterministic monogram.
+ *   4. nothing, which renders the deterministic monogram.
  * Every surface reaches a mark through this function, so no two surfaces can
  * order the same layers differently.
  */
@@ -55,7 +51,7 @@ export function pickDisplayMark<L extends keyof DisplayMarkLayers>(
  * (`ConnectorManifest.icon`) as is, so none of them re-derives a backdrop.
  * Layers are ordered by `pickDisplayMark`; a manifest alone has no template.
  * Marks from the manifest take their backdrop from the mark itself, else from
- * `brand.background_color`. Bundled and simple-icons marks carry their own.
+ * `brand.background_color`. Bundled marks carry their own.
  */
 export async function resolveManifestDisplayMark(
   manifest: Pick<ConnectorManifest, "brand" | "connector_id" | "connector_key" | "icon">,
@@ -74,10 +70,6 @@ export async function resolveManifestDisplayMark(
   const bundled =
     resolveConnectorIcon(manifest.connector_id) ??
     (manifest.connector_key ? resolveConnectorIcon(manifest.connector_key) : null);
-  const generic =
-    !(owned || bundled) && manifest.connector_key
-      ? await resolveConnectorIconFromSimpleIcons(manifest.connector_key)
-      : null;
-  const { icon, layer } = pickDisplayMark({ bundled, generic, manifest: owned });
-  return { icon, source: layer === "generic" ? "simple-icons" : layer };
+  const { icon, layer } = pickDisplayMark({ bundled, manifest: owned });
+  return { icon, source: layer };
 }

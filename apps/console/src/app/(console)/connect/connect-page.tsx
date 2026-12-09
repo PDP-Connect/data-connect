@@ -26,7 +26,6 @@ import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
-import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import type { PasswordStatus } from "../settings/password-gate.ts";
@@ -53,7 +52,7 @@ function AddressUnread({ href }: { href: string }) {
 export function ConnectView({
   apps,
   appId,
-  heldKinds = [],
+  questions = [],
   latestRead,
   latestReadFailed = false,
   moreApprovals = 0,
@@ -69,7 +68,7 @@ export function ConnectView({
 }: {
   apps: AppAccess[];
   appId?: string;
-  heldKinds?: string[];
+  questions?: string[];
   latestRead?: LatestAppRead | undefined;
   latestReadFailed?: boolean;
   moreApprovals?: number;
@@ -195,6 +194,13 @@ export function ConnectView({
     { title: `Add DataConnect in ${inlineName}`, state: "done" },
     { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
+  const questionRows = questions.length ? (
+    <RowGroup label="Try asking">
+      {questions.map((question, index) => (
+        <QuestionRow key={JSON.stringify([question, index])} question={question} />
+      ))}
+    </RowGroup>
+  ) : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
     const otherSources = latestRead.sourceNames.length - names.length;
@@ -206,7 +212,7 @@ export function ConnectView({
     const title = `${readApp.name} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
-      return <TaskPage title={title} intro={countLine}>{connectedSteps}</TaskPage>;
+      return <TaskPage title={title} intro={countLine}>{connectedSteps}{questionRows}</TaskPage>;
     }
     const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
     const more = latestRead.count - Math.min(records.length, VISIBLE_READ_RECORDS);
@@ -217,6 +223,7 @@ export function ConnectView({
         submit={<Link className={primaryActionClass} href="/">Done</Link>}
       >
         {connectedSteps}
+        {questionRows}
         {records.length ? (
           <div>
             <RowGroup>
@@ -231,7 +238,6 @@ export function ConnectView({
     );
   }
   if (approvedApp || outcome?.state === "approved") {
-    const questions = questionsForKinds(heldKinds);
     // A fresh load after approval has no wait list, so the outcome's client selects the app.
     // An approved outcome that names no client lists no app, never one approved earlier.
     const outcomeApps = outcomeClientId
@@ -243,17 +249,11 @@ export function ConnectView({
       <TaskPage
         title={`${approvedName} can read your data now`}
         intro={readIsBound
-          ? questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."
+          ? "This page will show what it reads."
           : "Your data remains under your control."}
       >
         {connectedSteps}
-        {questions.length ? (
-          <RowGroup>
-            {questions.map((row) => (
-              <QuestionRow key={row.kind} question={row.question} />
-            ))}
-          </RowGroup>
-        ) : null}
+        {questionRows}
         {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
         <RowGroup>
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}

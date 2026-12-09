@@ -3,16 +3,16 @@
 "use client";
 import { Row } from "../components/row.tsx";
 import { Button } from "../components/button.tsx";
-import { useCopyAddress } from "./use-copy-address.ts";
+import { useCopyFeedback } from "../components/copy-field.tsx";
 export function QuestionRow({ question }: { question: string }) {
-  const { copied, error, copy } = useCopyAddress(question);
+  const { buttonLabel, failure, copy } = useCopyFeedback(question);
   return (
     <Row
       name={question}
-      second={error ? "Copy did not work. Select the question and copy it." : undefined}
+      second={failure ? <span role="status">{failure}</span> : undefined}
       action={
-        <Button tone="outlined" onClick={() => void copy()}>
-          {copied ? "Copied" : "Copy"}
+        <Button aria-label={`${buttonLabel}: ${question}`} tone="outlined" onClick={() => void copy()}>
+          {buttonLabel}
         </Button>
       }
     />

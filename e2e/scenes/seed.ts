@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
+import { sceneGrantReturnUri, setupFormDestination } from "./fixture-navigation.ts"
 import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
@@ -71,9 +72,9 @@ export async function signIn(context: BrowserContext, stack: Stack): Promise<voi
   await page.close()
 }
 
-async function call(request: APIRequestContext, method: string, url: string, data?: unknown) {
+async function call(request: APIRequestContext, method: string, url: string, data?: unknown, options: { maxRedirects?: number } = {}) {
   // The consent routes answer a page unless JSON is asked for; the others ignore it.
-  const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method })
+  const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method, ...options })
   const text = await response.text()
   let body: any = null
   try {
@@ -363,11 +364,10 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
         page.getByRole("button", { name: step.button }).click(),
       ])
       await page.waitForLoadState("networkidle").catch(() => null)
-      const onStatus = /\/connect\/status\/([^/?]+)/.exec(page.url())
-      const onRun = /\/syncs\/([^/?]+)/.exec(page.url())
-      if (!(onStatus || onRun)) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
-      let connectionId = onStatus ? decodeURIComponent(onStatus[1]!) : ""
-      let runId = onRun ? decodeURIComponent(onRun[1]!) : ""
+      const destination = setupFormDestination(page.url(), stack.baseUrl)
+      if (!destination) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
+      let connectionId = destination.kind === "connection" ? destination.id : ""
+      let runId = destination.kind === "run" ? destination.id : ""
       for (let attempt = 0; attempt < 100 && !(connectionId && runId); attempt++) {
         const row = (runId
           ? db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE run_id = ?").get(runId)
@@ -386,15 +386,17 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     }
   }
 
-  async function approve(requestUri: string) {
+  async function approve(requestUri: string, webReturn = false) {
     const origin = stack.baseUrl
+    // A web-return fixture is metadata only. A surprising redirect must fail the fixture, not be followed.
+    const options = webReturn ? { maxRedirects: 0 } : undefined
     const review = must(
-      await call(request, "POST", `${origin}/consent/review`, { request_uri: requestUri }),
+      await call(request, "POST", `${origin}/consent/review`, { request_uri: requestUri }, options),
       "The owner's review of the request",
       "Is the owner signed in?"
     )
     const approved = must(
-      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
+      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: requestUri }, options),
       "The owner's approval",
       "The review revision must match"
     )
@@ -417,6 +419,8 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     const sourceId = manifestFor(stack, step.source).source?.id
     if (!sourceId) throw new SceneError("scene", `The manifest for ${step.source} has no source id`, "Use a shipped manifest with a `source`")
     const origin = stack.baseUrl
+    const webReturn = step.returnTarget === "web"
+    const options = webReturn ? { maxRedirects: 0 } : undefined
     // A real app that asks again keeps its client registration; `sameClient` reuses the one this scene made for the name
     // and fails when there is not exactly one (client-registry.ts).
     let client: { client_id?: unknown }
@@ -424,7 +428,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       client = registeredClient(registeredByName, step.client)
     } else {
       client = must(
-        await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+        await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: [sceneGrantReturnUri(step.returnTarget)], token_endpoint_auth_method: "none" }, options),
         `Registering the app ${step.client}`,
         "The scripted client uses dynamic registration"
       )
@@ -437,11 +441,11 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       await call(request, "POST", `${origin}/oauth/par`, {
         authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
-      }),
+      }, options),
       `The app's request for ${step.source}`,
       "The source id is the manifest's `source.id`; the streams must exist in the manifest"
     )
-    const approved = await approve(String(pushed.request_uri))
+    const approved = await approve(String(pushed.request_uri), webReturn)
     grants[step.as] = String(approved.grant?.grant_id ?? "")
     clients[step.as] = String(client.client_id)
     if (!grants[step.as]) throw new SceneError("scene", "The approval returned no grant", "Check the consent response")

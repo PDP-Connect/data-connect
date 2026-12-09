@@ -93,9 +93,10 @@ export type SceneStep =
    * An app gets access to a source's streams through the server's real grant flow, with a scripted
    * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
    * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
-   * accounts of this service added earlier in the scene.
+   * accounts of this service added earlier in the scene. A new registration defaults to a local return;
+   * choose a web return to exercise an ordinary app. The fixture never visits the return address.
    */
-  | { readonly grant: { readonly allConnections?: true; readonly sameClient?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly sameClient?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string; readonly returnTarget?: "web" } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
