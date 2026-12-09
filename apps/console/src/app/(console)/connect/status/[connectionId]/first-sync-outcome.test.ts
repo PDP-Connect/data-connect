@@ -452,11 +452,11 @@ test("copying names the service and a paused bookmark names the account", () => 
   const paused = firstSyncOutcome({ ...account, setup_state: "paused" }, "Amazon", noCounts);
   assert.equal(running.title, "Syncing Amazon.");
   assert.equal(paused.title, "Work purchases is paused.");
-  assert.equal(paused.note, "Nothing syncs until you resume it. Your records stay.");
+  assert.equal(paused.note, "Nothing syncs until you resume it. Your records are kept.");
   assert.deepEqual(paused.primary, { action: "resume", label: "Resume sync" });
   const disconnected = firstSyncOutcome({ ...account, setup_state: "revoked" }, "Amazon", noCounts);
   assert.equal(disconnected.title, "Work purchases was disconnected.");
-  assert.equal(disconnected.note, "Nothing syncs until you set it up again. Your records stay.");
+  assert.equal(disconnected.note, "Nothing syncs until you set it up again. Your records are kept.");
 });
 
 test("an instance still in setup has no schedule to read, so its page can say what is happening instead of failing", () => {

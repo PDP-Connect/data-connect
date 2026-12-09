@@ -106,3 +106,31 @@ test("a person who did not start the sync is not told they did", async () => {
   assert.match(page.sentence, /^This sync was started by hand\. It finished\./);
   assert.doesNotMatch(page.body, /You started/);
 });
+
+test("a failed sync keeps the records it saved, as its own line beside the cause", async () => {
+  const saved = await render({ outcome: "failed", trigger: "scheduled", evidence: { reason: "session_expired", error: null, connector_error: null }, kinds: null, total: 14, missing: [], retryHref: "/data-sources/northwind", currentSource: undefined });
+  assert.match(saved.sentence, /It could not finish: .+\.$/);
+  assert.equal(saved.document.body.textContent?.match(/Copied 14 records\./g)?.length, 1, `the saved count is said once: ${saved.body}`);
+  assert.doesNotMatch(saved.sentence, /14/, "the count is its own fact, not part of the cause");
+  const none = await render({ outcome: "failed", trigger: "scheduled", evidence: { reason: "session_expired", error: null, connector_error: null }, kinds: null, total: 0, missing: [], retryHref: "/data-sources/northwind", currentSource: undefined });
+  assert.doesNotMatch(none.body, /Nothing to copy|Copied/, "a failed sync that saved none makes no claim about the source");
+});
+
+test("the source's present line adds what happens next without saying the cause again, and is not dropped for sharing it", async () => {
+  const { resolveSyncCause } = await import("../../lib/sync-cause.ts");
+  const cause = resolveSyncCause({ reason: "session_expired", error: null, connector_error: null } as never, "Northwind").sentence;
+  const tail = "DataConnect can sync it again in 20 minutes.";
+  const answer = { action: null, words: `${cause} ${tail}`, row: 16, tone: "plain", needsYou: false, problem: true, sentence: { slot: null, text: `${cause} ${tail}` } };
+  const newest = await render({ outcome: "failed", trigger: "scheduled", evidence: { reason: "session_expired", error: null, connector_error: null }, kinds: null, total: null, missing: [], retryHref: null, id: "run-7", currentSource: { lastRunId: "run-7", currentState: `Now: ${cause} ${tail}`, currentAnswer: answer } });
+  assert.equal(newest.body.split(cause).length - 1, 1, `the cause is said once: ${newest.body}`);
+  assert.match(newest.body, /DataConnect can sync it again in 20 minutes\./, "the new next-step information is not lost");
+  // An older run: the source's present line is another fact about the source and is shown whole.
+  const older = await render({ outcome: "failed", trigger: "scheduled", evidence: { reason: "session_expired", error: null, connector_error: null }, kinds: null, total: null, missing: [], retryHref: null, id: "run-3", currentSource: { lastRunId: "run-7", currentState: `Now: ${cause} ${tail}`, currentAnswer: answer } });
+  assert.match(older.body, new RegExp(`${cause.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${tail.replace(".", "\\.")}`), "an older run shows the source's present line whole");
+});
+
+test("a kind that carries its own recorded cause keeps it on a stopped sync", async () => {
+  const page = await render({ outcome: "stopped", trigger: "manual", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, kinds: KINDS, total: 3, missing: [{ name: "Photos", canRetry: true, reason: "Northwind asked for a new sign-in." }, { name: "Messages", canRetry: true, reason: null }], currentSource: undefined });
+  assert.match(page.body, /Photos\s*Northwind asked for a new sign-in\./, "the recorded cause is not replaced by the stop");
+  assert.match(page.body, /Messages\s*Not copied because the sync was stopped\./, "with no recorded cause the stop is the only known reason");
+});

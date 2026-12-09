@@ -103,14 +103,18 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
   }
 }
 
-/** Why one kind did not copy: the person stopping the sync explains it; otherwise the kind's own cause, or an honest "does not know". */
+/**
+ * Why one kind did not copy: the cause the run recorded for it, said as recorded. Only a kind with no recorded cause on
+ * a sync the person stopped is put down to the stop; any other kind with none says DataConnect does not know why.
+ */
 export function missingRowReason(outcome: OneSyncModel["outcome"], reason: string | null | undefined): string {
-  return outcome === "stopped" ? "Not copied because the sync was stopped." : (reason ?? "DataConnect doesn’t know why.");
+  return reason ?? (outcome === "stopped" ? "Not copied because the sync was stopped." : "DataConnect doesn’t know why.");
 }
 
 /** The same for records no kind is named for. */
 export function missingRecordsSentence(outcome: OneSyncModel["outcome"], reason: string | null | undefined): string {
-  return outcome === "stopped" ? "The rest was not copied because the sync was stopped." : `Some records were not copied. ${reason ?? "DataConnect doesn’t know why."}`;
+  if (reason) return `Some records were not copied. ${reason}`;
+  return outcome === "stopped" ? "The rest was not copied because the sync was stopped." : "Some records were not copied. DataConnect doesn’t know why.";
 }
 
 export function durationWords(started: string | null, completed: string | null): string | null {
@@ -140,11 +144,30 @@ export function storedSourceCountSentence(model: OneSyncModel): string | null {
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
 
-/** A run says what happened once, in its headline: a failure its cause, a cut-off run the cut-off sentence. The source's current line is shown only when it says something else. */
-export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], causeSentence: string, currentState: string): boolean {
-  if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(currentState)) return false;
-  const saidAbove = outcome === "failed" ? causeSentence : outcome === "interrupted" ? CUT_OFF_BY_CLOSE : null;
-  return !(saidAbove && currentState.includes(saidAbove));
+/**
+ * What the source says now, beyond what the sync's own sentence already says. `said` is the typed cause that sentence
+ * carries (a failed run's cause, a stop's head, the cut-off sentence), never a guess from the composed text. When this
+ * run is the source's newest, its present line opens with that same cause and goes on to say what happens next, so only
+ * the part after the cause is new. For an older run the present line is another fact; it is dropped only when it is the
+ * same sentence. Null when there is nothing to add.
+ */
+export function currentStateBeyond(
+  outcome: OneSyncModel["outcome"],
+  said: string | null,
+  currentState: string,
+  sameRun: boolean,
+): string | null {
+  const line = currentState.replace(/^Now: /, "").trim();
+  if (!line) return null;
+  if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(line)) return null;
+  const saidAbove = outcome === "failed" || outcome === "stopped" || outcome === "interrupted" ? said : null;
+  if (!saidAbove) return line;
+  if (line === saidAbove) return null;
+  if (sameRun && line.startsWith(saidAbove)) {
+    const rest = line.slice(saidAbove.length).trim();
+    return rest || null;
+  }
+  return line;
 }
 
 /** What a run copied, as a clause. A cut-off run's count is only what was reported before the cut, so it is a floor. */
@@ -156,4 +179,14 @@ export function runCountPhrase(outcome: OneSyncModel["outcome"], count: number):
 export function runCountSentence(outcome: OneSyncModel["outcome"], count: number): string | null {
   if (count === 0) return outcome === "interrupted" ? null : "Nothing to copy.";
   return `${runCountPhrase(outcome, count).replace(/^c/, "C")}.`;
+}
+
+/**
+ * The saved-record count as its own fact beside the sync's sentence. A failed sync keeps the count it saved before it
+ * stopped; with none saved it says nothing, since "nothing to copy" would be a claim about the source.
+ */
+export function runCountFact(outcome: OneSyncModel["outcome"], total: number | null): string | null {
+  if (total === null) return null;
+  if (outcome === "finished" || outcome === "stopped" || outcome === "interrupted") return runCountSentence(outcome, total);
+  return total > 0 ? runCountSentence(outcome, total) : null;
 }

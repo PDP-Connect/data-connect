@@ -18,7 +18,7 @@ import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
-import { currentStateAddsToFailure, durationWords, missingRecordsSentence, missingRowReason, oneSyncHeading, oneSyncSentence, recordKindName, runCountPhrase, runCountSentence, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
+import { currentStateBeyond, durationWords, missingRecordsSentence, missingRowReason, oneSyncHeading, oneSyncSentence, recordKindName, runCountFact, runCountPhrase, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
 export function OneSyncView({ model, offset, language, practice = false }: { model: OneSyncModel; offset: number; language: string; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed);
   const heading = oneSyncHeading(m, offset, language);
@@ -40,6 +40,10 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
   const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name });
   const sentence = unexpectedSignIn ? `${oneSyncSentence({ ...sentenceFacts, outcome: "needs_you", waiting: SIGN_IN_PAGE_UNEXPECTED_HEADING })}` : oneSyncSentence(sentenceFacts);
   const storedCount = storedSourceCountSentence(m);
+  // The cause the sentence above carries, as typed facts: what the current line need not say again.
+  const said = m.outcome === "failed" ? cause.sentence : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE : m.outcome === "stopped" && !cause.stoppedByYou && sentenceFacts.cause.stopHead && sentenceFacts.cause.stopHead !== STOPPED_SYNC ? sentenceFacts.cause.stopHead : null;
+  const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, m.currentSource?.lastRunId === m.id) : null;
+  const copiedFact = runCountFact(m.outcome, m.total);
   // What the source says now, in its own words and without the history prefix; shown only when it adds to the sentence above.
   const nowLine = m.currentSource?.currentState?.replace(/^Now: /, "") ?? null;
   const tone = m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
@@ -52,7 +56,7 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
       {unexpectedSignIn ? <p>{SIGN_IN_PAGE_BROWSER_UNAVAILABLE}</p> : null}
       {unexpectedSignIn && viewerIsRunOwner && m.updateSignInHref ? <p>Changed your {m.name} password? <Link href={m.updateSignInHref}>Update sign-in</Link></p> : null}
       {setAsideSentence && m.outcome === "finished" ? <p data-testid="set-aside-items">{setAsideSentence}</p> : null}
-      {!unexpectedSignIn && nowLine && m.outcome !== "needs_you" && currentStateAddsToFailure(m.outcome, cause.sentence, nowLine) ? <p>{nowLine}</p> : null}
+      {!unexpectedSignIn && nowBeyond && m.outcome !== "needs_you" ? <p>{nowBeyond}</p> : null}
       {!unexpectedSignIn && m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} retryOlderItems={m.currentSource.currentAnswer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
       {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
@@ -64,7 +68,7 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
     intro={heading.time}
     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >
-    {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it copied">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={runCountPhrase(m.outcome,kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) && runCountSentence(m.outcome,m.total) ? <p>{runCountSentence(m.outcome,m.total)}</p> : null}
+    {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it copied">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={runCountPhrase(m.outcome,kind.count)} />)}</RowGroup> : copiedFact ? <p>{copiedFact}</p> : null}
     {m.missing.some(row=>row.name === "records") ? <p>{missingRecordsSentence(m.outcome, m.missing.find(row=>row.name === "records")?.reason)}</p> : null}
     {m.missing.some(row=>row.name !== "records") ? <RowGroup label="Not copied">{m.missing.filter(row=>row.name!=="records").map(row => <Row key={row.name} name={row.name} second={missingRowReason(m.outcome, row.reason)} />)}</RowGroup> : null}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`Open ${m.name}`} /></RowGroup> : null}
