@@ -23,6 +23,7 @@ export type { PersonClock, PersonZone } from "@pdpp/display/date-words";
 export {
   DAY_COOKIE,
   DEFAULT_LANGUAGE,
+  isTimeZoneName,
   personDateSettings,
   personLanguage,
   personOffset,
@@ -33,7 +34,7 @@ export {
   zoneOfClock,
 } from "@pdpp/display/date-words";
 export { relativeDayWord } from "@pdpp/display/relative-time";
-export { personDateWithYear, personDayHeading, personTime } from "@pdpp/display/date-words";
+export { dayAtTime, personDateWithYear, personDayHeading, personTime } from "@pdpp/display/date-words";
 
 /** Use the offset at the instant being formatted, including seasonal changes. */
 export function personOffsetAt(at: string | number, clock: PersonClock): number {

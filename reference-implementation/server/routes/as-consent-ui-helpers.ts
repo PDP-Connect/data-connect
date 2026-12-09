@@ -23,6 +23,7 @@ import { archivesForConnectionBindings, labelsForConnectionBindings, type Accoun
 import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import {
   connectionAccountLabels,
+  unreadableReturnPlace,
   isApprovalOfferedKind,
   approvalAppName,
   approvalBreadth,
@@ -2177,6 +2178,12 @@ function displayList(values: string[] | null | undefined): string {
   return values && values.length > 0 ? values.join(", ") : "None";
 }
 
+/** Under Technical details only: the place a request named, as sent, when the page cannot say where it leads. */
+function unreadableReturnFacts(returnHost: string | null | undefined): Array<{ label: string; value: string }> {
+  const raw = unreadableReturnPlace(returnHost);
+  return raw ? [{ label: "Return host as sent", value: raw }] : [];
+}
+
 function buildReviewedClientFacts(client: ApprovalReviewClient): Array<{ label: string; value: string }> {
   return [
     { label: "Client ID", value: client.client_id },
@@ -2790,6 +2797,7 @@ function renderReviewedBatchConsentHtml(
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
         ...buildReviewedClientFacts(review.client),
+        ...unreadableReturnFacts(pending.returnHost),
         { label: "Subject ID", value: review.subject.id },
         { label: "Access mode", value: displayOptional(review.access_mode) },
         { label: "Grant expiry", value: displayOptional(review.expires_at) },
@@ -3158,6 +3166,7 @@ function renderReviewedSingleConsentHtml(
           "Reviewed client and subject",
           ui.renderKeyValueList([
             ...buildReviewedClientFacts(review.client),
+            ...unreadableReturnFacts(pending.returnHost),
             { label: "Subject ID", value: review.subject.id },
           ]),
           ui
@@ -3278,7 +3287,7 @@ export function renderPendingGrantConsentHtml(
 
   // CLIENT: the client's own claims about itself — its self-described app name
   // and the free-text purpose it stated. Rendered as claims, never as facts.
-  const clientFactsRaw: Array<{ label: string; value?: unknown; html?: string }> = [...clientDisplay.clientFacts];
+  const clientFactsRaw: Array<{ label: string; value?: unknown; html?: string }> = [...clientDisplay.clientFacts, ...unreadableReturnFacts(pending.returnHost)];
   const clientPurpose = selection.purpose_description || selection.purpose_code;
   if (clientPurpose) {
     clientFactsRaw.push({ label: "Stated purpose", value: clientPurpose });
@@ -3740,7 +3749,9 @@ export async function renderHostedMcpSourceSelection(
           const filterText = [row.connectorTypeLabel, row.connectionName ?? "", streamPreview]
             .filter(Boolean)
             .join(" ")
-            .toLowerCase();
+            .toLowerCase()
+            // A date's non-breaking space is typed as a plain space.
+            .replace(/\s+/g, " ");
           const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
           return `${serviceHead}
           <details class="hosted-ui-option-source" data-grouped="${grouped}" data-service="${ui.escapeHtml(row.connectorId)}" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
@@ -4205,7 +4216,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const noMatchWords = ${JSON.stringify(approvalSourceWords.noMatch)};
   filterInput?.addEventListener("input", () => {
     const query = filterInput.value.trim();
-    const needle = query.toLowerCase();
+    const needle = query.toLowerCase().replace(/\\s+/g, " ");
     let shown = 0;
     for (const source of sources) {
       const match = !needle || (source.dataset.filterText || "").includes(needle);

@@ -79,7 +79,6 @@ import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-stor
 import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { signInHelpDeviceCookie } from "./people-sign-in-help.ts";
-import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstanceSession, readOpenPersonRole as readOpenPersonRoleOf, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
@@ -1939,8 +1938,8 @@ export function createOwnerAuthPlaceholder({
         // Their own, so a person who has none (they joined through the provider) can be asked to choose one.
         sign_in_name: person?.signInName ?? null,
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
-        // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
-        credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await context.people.count()),
+        // True once the install has two or more people: each then signs in with their own password.
+        several_people: (await context.people.count()) > 1,
       });
     });
 

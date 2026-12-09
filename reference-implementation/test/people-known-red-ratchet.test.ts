@@ -139,7 +139,6 @@ const GREEN_GUARD_BASELINE = [
 	"console-app-config-requires-admin",
 	"console-autostart-requires-admin",
 	"console-connector-install-requires-admin",
-	"console-credential-reveal-requires-admin",
 	"console-reachability-requires-admin",
 	"provider-setup-and-invite-issue-person-sessions",
 	"provider-sign-in-refuses-every-bad-token-and-attempt",

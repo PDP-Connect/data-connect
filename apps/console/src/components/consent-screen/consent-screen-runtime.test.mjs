@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { connectionAccountLabels, approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 import { zoneDayOfMs } from "@pdpp/display/zone";
 import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 
@@ -159,6 +159,47 @@ test("an unverified request names the callback without a trust chip", () => {
   assert.doesNotMatch(view.container.textContent ?? "", /Verified domain/);
   assert.ok(view.getByText(unverifiedAppWarning));
   assertPlainCopy(view.container);
+});
+
+test("a return place that cannot be read says DataConnect can't tell, and the text as sent is not on the page", () => {
+  const unreadable = structuredClone(model);
+  unreadable.client.trust = "unverified";
+  unreadable.client.returnTo = "exa mple.com";
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: unreadable,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  assert.ok(view.getByText("DataConnect can't tell where you go after you approve."));
+  // The text as sent is only in the Technical details fold (the request as plain text), never in the page's words.
+  const words = view.container.cloneNode(true);
+  for (const pre of words.querySelectorAll("pre")) pre.remove();
+  assert.doesNotMatch(words.textContent ?? "", /exa mple|No address given/);
+  assert.match([...view.container.querySelectorAll("pre")].map((pre) => pre.textContent).join(""), /"returnTo": "exa mple\.com"/);
+  assert.equal(view.container.querySelector('a[href*="exa"]'), null, "never a link");
+  cleanup();
+});
+
+test("the header says where this DataConnect is in people's words, never a raw address", () => {
+  const header = (address) => {
+    const view = render(createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      dataConnectAddress: address,
+      model: buildConsentDemoModel("normal"),
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    }));
+    const text = view.container.querySelector("header")?.textContent ?? "";
+    cleanup();
+    return text;
+  };
+  assert.equal(header("http://127.0.0.1:18702"), "DataConnecton this computer");
+  assert.equal(header("http://[::1]:18702"), "DataConnecton this computer");
+  assert.equal(header("https://data.example.com"), "DataConnectdata.example.com");
+  assert.equal(header("https://data.example.com:8443"), "DataConnectdata.example.com:8443");
+  // An address that cannot be read is left out, never shown as given.
+  assert.equal(header("https://exa mple.com"), "DataConnect");
 });
 
 test("domain proof does not say the website is unverified", () => {
@@ -1220,6 +1261,38 @@ test("search distinguishes accounts with the same label in its live message", ()
 });
 
 
+test("typing a date-only account label with a plain space still finds the account", () => {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  const first = sample.sources[0];
+  const accounts = Array.from({ length: 9 }, (_, index) => ({
+    id: `account-${index}`,
+    service: first.connectorId || first.name,
+    serviceName: first.name,
+    addedAt: `2026-03-${String(index + 3).padStart(2, "0")}T12:00:00Z`,
+  }));
+  // The label the server really projects for an account with no name: "added Mar 3", spaced with a no-break space.
+  const projected = connectionAccountLabels(accounts);
+  assert.match(projected.get("account-0"), /^added Mar\u00a03$/u);
+  sample.sources = accounts.map((account, index) => ({
+    ...first,
+    id: account.id,
+    connectionId: account.id,
+    account: undefined,
+    accountLabel: projected.get(account.id),
+    streams: first.streams.map(stream => ({ ...stream, id: `${account.id}:${stream.name}` })),
+  }));
+  const view = render(createElement(ConsentScreen, {
+    model: sample, acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const search = view.getByRole("searchbox");
+  for (const typed of ["Mar 3", "added mar 3", "mar  3"]) {
+    fireEvent.change(search, { target: { value: typed } });
+    assert.equal(view.queryAllByRole("checkbox", { name: /added Mar\s3/u }).length > 0, true, `typing "${typed}" finds the account added on March 3`);
+    assert.equal(view.queryAllByRole("checkbox", { name: /added Mar\s4/u }).length, 0, `typing "${typed}" hides the account added on March 4`);
+  }
+});
+
 test("colliding account labels stay attached through filtering, reordering and selection", () => {
   const sample = structuredClone(buildConsentDemoModel("normal"));
   const first = sample.sources[0];
@@ -2111,7 +2184,7 @@ test("an approval review uses the same date style for the data limit and the acc
     }));
     await act(async () => {});
     const screen = view.container.textContent;
-    assert.match(screen, /From Mar 4, 2027 onward/);
+    assert.match(screen, /From Mar\u00a04,\u00a02027 onward/);
     assert.match(screen, /Until Mar 4, 2027, 12:00\./, "the requested end keeps its time");
     assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
@@ -2277,8 +2350,8 @@ test("removed data sources of one service are told apart by what they saved, and
   assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
   const view = renderChooser(chooserModel);
   for (const [name, line] of [
-    ["Spotify", SAVED("1,204 records", "Mar 3, 2025 to Jun 9, 2025")],
-    ["Spotify", SAVED("88 records", "Jun 9, 2025")],
+    ["Spotify", SAVED("1,204 records", "Mar\u00a03,\u00a02025 to Jun\u00a09,\u00a02025")],
+    ["Spotify", SAVED("88 records", "Jun\u00a09,\u00a02025")],
   ]) {
     assert.ok(view.getByRole("checkbox", { name: `${name}, ${line}` }), `the row reads ${name} with ${line}`);
   }
@@ -2291,7 +2364,7 @@ test("identical archived captions are two independent choices, and the second se
   assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
   const [first, second] = ["removed-a", "removed-b"].map((id) => chooserModel.sources.find((source) => source.connectionId === id));
   assert.ok(first && second);
-  const line = SAVED("7 records", "Jun 9, 2025");
+  const line = SAVED("7 records", "Jun\u00a09,\u00a02025");
   assert.deepEqual([first.name, first.accountLabel], [second.name, line]);
   assert.equal(second.accountLabel, line);
   assert.notEqual(first.id, second.id);

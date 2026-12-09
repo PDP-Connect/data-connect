@@ -34,8 +34,16 @@ function seedOrphan(
     run_id,
     actor_id,
     boot_epoch = null,
+    connector_instance_id = null,
     controller_id = null,
-  }: { event_id: string; run_id: string; actor_id: string; boot_epoch?: string | null; controller_id?: string | null }
+  }: {
+    event_id: string;
+    run_id: string;
+    actor_id: string;
+    boot_epoch?: string | null;
+    connector_instance_id?: string | null;
+    controller_id?: string | null;
+  }
 ) {
   const raw = new Database(dbPath);
   try {
@@ -55,11 +63,11 @@ function seedOrphan(
         `
       INSERT INTO spine_events
         (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id,
-         actor_type, actor_id, object_type, object_id, status, run_id, data_json, version)
-      VALUES (?, 'run.started', ?, ?, 'default', 'trc_seed', 'runtime', ?, 'run', ?, 'started', ?, ?, 'v1')
+         actor_type, actor_id, object_type, object_id, status, run_id, data_json, version, connector_instance_id)
+      VALUES (?, 'run.started', ?, ?, 'default', 'trc_seed', 'runtime', ?, 'run', ?, 'started', ?, ?, 'v1', ?)
       `
       )
-      .run(event_id, ts, ts, actor_id, run_id, run_id, JSON.stringify(data));
+      .run(event_id, ts, ts, actor_id, run_id, run_id, JSON.stringify(data), connector_instance_id);
   } finally {
     raw.close();
   }
@@ -229,6 +237,49 @@ test("multi-controller isolation: controller B does NOT abandon controller A orp
       assert.equal(count, 0);
     } finally {
       raw.close();
+    }
+  } finally {
+    clearCurrentBootEpoch();
+    closeDb();
+  }
+});
+
+test("an abandoned run is recorded on its own connection, and another connection's run with the same id is still abandoned", async () => {
+  const dbPath = tempDbPath();
+  initDb(dbPath);
+  try {
+    seedOrphan(dbPath, { actor_id: "c", connector_instance_id: "cin_a", event_id: "evt_conn_a", run_id: "run_shared" });
+    seedOrphan(dbPath, { actor_id: "c", connector_instance_id: "cin_b", event_id: "evt_conn_b", run_id: "run_shared" });
+    // Connection A's run already ended; connection B's run with the same id did not.
+    const raw = new Database(dbPath);
+    try {
+      raw
+        .prepare(
+          `INSERT INTO spine_events
+             (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id,
+              actor_type, actor_id, object_type, object_id, status, run_id, data_json, version, connector_instance_id)
+           VALUES ('evt_done_a', 'run.completed', ?, ?, 'default', 'trc_seed', 'runtime', 'c', 'run', 'run_shared',
+                   'completed', 'run_shared', '{}', 'v1', 'cin_a')`
+        )
+        .run("2026-05-10T12:00:01.000Z", "2026-05-10T12:00:01.000Z");
+    } finally {
+      raw.close();
+    }
+
+    const epoch = await emitControllerBootedAndStashEpoch({ bootEpoch: "boot-epoch-conn", controllerId: "host-test" });
+    const result = await reconcileOrphanedRunsAtBoot(epoch);
+    assert.equal(result.abandoned, 1);
+
+    const check = new Database(dbPath);
+    try {
+      const abandons = check
+        .prepare(
+          "SELECT connector_instance_id, json_extract(data_json, '$.caused_by_event_id') AS cause FROM spine_events WHERE event_type = 'run.abandoned'"
+        )
+        .all() as { cause: string; connector_instance_id: string | null }[];
+      assert.deepEqual(abandons, [{ cause: "evt_conn_b", connector_instance_id: "cin_b" }]);
+    } finally {
+      check.close();
     }
   } finally {
     clearCurrentBootEpoch();

@@ -2657,7 +2657,10 @@ async function refreshTopRows(): Promise<void> {
     });
     return;
   }
-  refreshRetainedSizeTopRowsSqlite(getDb(), nowIso());
+  // Replace the install-wide ranking as one publish, as the Postgres path does.
+  // Personal rankings come directly from owner-filtered sources, not this cache.
+  const db = getDb();
+  db.transaction(() => refreshRetainedSizeTopRowsSqlite(db, nowIso()))();
 }
 
 /** What the stream's own records, history, blob bindings and rejections add up to. */

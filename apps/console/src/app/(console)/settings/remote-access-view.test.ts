@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CLEANUP_UNCONFIRMED_SENTENCE as CLEANUP_UNCONFIRMED_SENTENCE_FOR_TESTS } from "./route-display.ts";
+import { remoteAccessRowNeedsAttention, remoteAccessWords } from "./remote-access-summary.ts";
 import { needsYou, onAt, snapshot, step, way } from "./remote-access-snapshots.fixture.ts";
+import { stayOnForDisplay, stayOnWords } from "./stay-on-status.ts";
 import {
   answerFor,
   pollDelay,
@@ -43,6 +45,41 @@ test("before the server's first startup check succeeds, Off is never shown as sa
   // A route the library says is off and exposes nothing is off, whatever an older answer said.
   const off = remoteAccessView(input({ state: stateOf(snapshot({ exposure: "none" }), { exposure: "none" }) }));
   assert.equal(off.screen === "off" && off.possiblyLive, false);
+});
+
+test("the page, Settings row and Home say what they are checking after a restart", () => {
+  const state = stateOf(null, { exposure: "unknown", stayOn: { state: "checking", routeId: null } });
+  const page = remoteAccessView(input({ state }));
+  assert.ok(page.screen === "off" && page.possiblyLive, "Turn off remains available during the check");
+  assert.equal(page.headline, "Checking what was left on…");
+  assert.equal(remoteAccessWords(state), page.headline);
+  assert.deepEqual(stayOnWords(stayOnForDisplay(state), dates), {
+    headline: page.headline, sentence: null, action: null, newAddress: null, oldAddress: null,
+  });
+  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state }), false);
+});
+
+test("an unknown result and an address coming back are not the startup check", () => {
+  const failure = stateOf(null, { exposure: "unknown", stayOn: { state: "cleanup-unconfirmed", routeId: null } });
+  const page = remoteAccessView(input({ state: failure }));
+  assert.ok(page.screen === "off" && page.possiblyLive && page.headline === "Unknown, possibly live");
+  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: failure }), true);
+  assert.equal(stayOnWords(stayOnForDisplay(failure), dates)?.headline, "Needs you");
+
+  const returning = stateOf(snapshot({ intent: "on", status: "starting" }), {
+    exposure: "unknown", stayOn: { state: "returning", since: null, routeId: null },
+  });
+  assert.equal(remoteAccessView(input({ state: returning })).screen, "starting");
+  assert.equal(remoteAccessWords(returning), "Turning on again…");
+  assert.equal(stayOnWords(stayOnForDisplay(returning), dates)?.headline, "Turning on again…");
+
+  const checked = stateOf(null, { exposure: "none", stayOn: returning.stayOn });
+  assert.notEqual(remoteAccessWords(checked), "Checking what was left on…");
+  // A failed check also leaves no route and an unknown exposure: only the server's own "checking" says checking.
+  const failed = stateOf(null, { exposure: "unknown", stayOn: returning.stayOn });
+  const failedPage = remoteAccessView(input({ state: failed }));
+  assert.ok(failedPage.screen === "off" && failedPage.headline === "Unknown, possibly live");
+  assert.notEqual(remoteAccessWords(failed), "Checking what was left on…");
 });
 
 test("an approval names who can read the traffic, with the way's own name; no other step does", () => {

@@ -5,6 +5,7 @@ import { countWords, formatCount } from "../text/plain-words.ts";
 import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
@@ -280,6 +281,35 @@ export function approvalRefused(app: string, byOwner = true): string {
   return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
 }
 
+/** The port a recorded host names, if any: "notes.example:80" → "80", "[2001:db8::1]:8443" → "8443". */
+const RECORDED_HOST_PORT = /^(?:\[[^\]]*\]|[^:/]*):(\d+)$/u;
+
+/**
+ * Where an address is, for people: on this computer when it names this device (`isThisDeviceHost`, the
+ * rule every gate uses), else its host name, with the port only when it is not the usual one. An address
+ * may be an origin ("https://example.com:8443") or a host as a URL parser records it ("example.com:8443",
+ * "[::1]"). An origin's scheme says which port is usual; a recorded host has already lost its usual port,
+ * so any port it still names is said: "notes.example:80" came from https and "notes.example:443" from http.
+ * Never a path or query: only the host and port are read. An address that does not parse is not shown: null.
+ */
+export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } | null {
+  const text = address.trim();
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text);
+  const url = URL.parse(hasScheme ? text : `http://${text}`);
+  if (!url || !url.hostname) return null;
+  if (isThisDeviceHost(url.hostname)) return { thisComputer: true };
+  // Parsed as http, a recorded host's own ":80" would be dropped, so its port is read from its text.
+  const port = hasScheme ? url.port : RECORDED_HOST_PORT.exec(text)?.[1] ?? "";
+  return { thisComputer: false, host: port ? `${url.hostname}:${Number(port)}` : url.hostname };
+}
+
+/** Where this DataConnect is, beside its name at the top of an approval page. */
+export function approvalServerPlace(address: string): string {
+  const place = approvalPlace(address);
+  if (!place) return "";
+  return place.thisComputer ? "on this computer" : place.host;
+}
+
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
 /** Beside the address an approved app sends the person back to, in technical details. */
@@ -288,6 +318,10 @@ export const approvalReturnsTo = "Returns to";
 export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
 /** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
 export const couldNotCheckWhy = "This request's app details could not be read, so who is asking was not checked.";
+/** The place a request names, as sent, when no sentence can say where it leads; null when a sentence can. */
+export function unreadableReturnPlace(returnHost: string | null | undefined): string | null {
+  return returnHost && returnHost !== "this computer" && !approvalPlace(returnHost) ? returnHost : null;
+}
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
 
@@ -300,12 +334,6 @@ export function saysItIs(name?: string | null): string {
 function identityWords(title: string, address = "", warning = "") {
   const sentence = title.endsWith(".") ? title : `${title}.`;
   return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
-}
-
-/** Whether a return host is this computer: the browser comes back to the machine the person is using. */
-function returnsHere(host: string | null | undefined): boolean {
-  return host === "this computer" || host === "localhost" || host === "localhost." ||
-    host === "::1" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(host ?? "");
 }
 
 /**
@@ -327,10 +355,11 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   if (!checked) {
     return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
   }
-  if (setUpOnServer) return identityWords(`${label} · set up on this server`);
-  const address = returnsHere(returnHost)
-    ? "After you approve, you come back to this computer."
-    : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
+  // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
+  const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
+  const address = !returnHost ? noAppAddressSentence : !place ? returnAddressUnreadable
+    : place.thisComputer ? "After you approve, you come back to this computer." : `After you approve, you go back to ${place.host}.`;
+  if (setUpOnServer) return identityWords(`${label} · set up on this server`, returnHost ? address : "");
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
@@ -361,27 +390,36 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
   return place ? [connectedAppAddress(place), connections].filter(Boolean).join(" · ") : noAppAddress;
 }
 
+function registeredAppReturn(host: string): string {
+  return `It is registered to return to ${host}.`;
+}
+
 /**
  * What a saved app's page says about it. A saved app has no request in flight, so it never says where a sign-in goes
  * now: only what DataConnect checked, and whether its registration names one place to return to.
  */
-export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
+export function appIdentityDescription({ verifiedHost, place, registeredReturnHost, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
   verifiedHost: string | null;
   place: string | null;
+  /** The single place named by the app's registered web callbacks, not its verified identity address. */
+  registeredReturnHost?: string | null;
   grouped: boolean;
   returnsToVerifiedOrigin: boolean;
   /** False when the name shown was made from the app's address, not given by the app. */
   nameGiven?: boolean;
 }): string {
-  if (verifiedHost) return `DataConnect checked this app’s details at ${verifiedHost}.`;
+  if (verifiedHost) {
+    const checked = `DataConnect checked this app’s details at ${verifiedHost}.`;
+    return registeredReturnHost ? `${checked} ${registeredAppReturn(registeredReturnHost)}` : checked;
+  }
   const remove = "If you don't recognize it, remove its access.";
   const named = nameGiven ? "This app gave its own name." : "This app gave no name.";
   if (place === "this computer") {
     const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
-    return `${named} It is registered to return to this computer. ${localRemove}`;
+    return `${named} ${registeredAppReturn("this computer")} ${localRemove}`;
   }
   if (!place) return `${named.replace(/\.$/u, "")} and no address. ${remove}`;
-  const address = `It is registered to return to ${place}.`;
+  const address = registeredAppReturn(place);
   return returnsToVerifiedOrigin ? address : `${named} ${address} ${remove}`;
 }
 

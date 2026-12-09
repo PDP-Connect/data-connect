@@ -119,7 +119,7 @@ test("arrow navigation and Tab focus keep the last palette row in the scrolling 
     const { default: userEvent } = await import("@testing-library/user-event");
     const user = userEvent.setup({ document: dom.window.document });
     await act(async () => input.focus());
-    for (const _row of rows) await act(async () => user.tab());
+    for (let index = 0; index < rows.length; index += 1) await act(async () => user.tab());
     assert.equal(calls.at(-1)?.element.dataset.testid, rows.at(-1)?.dataset.testid);
     assert.deepEqual(calls.at(-1)?.options, { block: "nearest" });
   } finally {

@@ -320,7 +320,7 @@ onBothStores("after recovery, all archived entries with saved records are offere
     assert.match(String(secondTwin.account), /^Saved from a data source that was removed\. 1 record, saved /u);
     const told = rows.find((row) => row.connectionId === different);
     assert.equal(told?.name, "Spotify", "named by its service; it had no account");
-    assert.match(String(told?.account), /^Saved from a data source that was removed\. 2 records, saved [A-Z][a-z]{2} \d{1,2}(, \d{4})?\.$/u, "its line says what it saved and when");
+    assert.match(String(told?.account), /^Saved from a data source that was removed\. 2 records, saved [A-Z][a-z]{2}\u00a0\d{1,2}(,\u00a0\d{4})?\.$/u, "its line says what it saved and when");
 
     // The final confirmation of the page without script names the chosen entry as the chooser did, with its line under
     // it, so two archived entries of one service never look the same on the last step.

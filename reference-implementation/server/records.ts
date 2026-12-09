@@ -4229,6 +4229,10 @@ function placementPasses(cursorPosition: Required<LogicalPosition> | null, order
   return passes;
 }
 
+// Person scope: the connection this read names is chosen by the route before the read runs.
+// `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
+// `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
+// placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
 function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,

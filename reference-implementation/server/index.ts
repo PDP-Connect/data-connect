@@ -64,6 +64,7 @@ import type {
 import { SourceWebhookError } from "../operations/ref-source-webhook-ingest/index.ts";
 import { deriveClientEventsFromRecordChange } from "../operations/rs-client-event-derive/index.ts";
 import { isHealthRelevant as isAttentionHealthRelevant } from "../runtime/attention.ts";
+import { attentionIdFor } from "../runtime/attention-writer.ts";
 import { checkBrowserExecutableAtBoot } from "../runtime/browser-executable.ts";
 import { createAllocatorReadinessCheck } from "../runtime/browser-surface/allocator-readiness.ts";
 import { createOptionalBrowserSurfaceLeaseManager } from "../runtime/browser-surface/remote-surface-optional.ts";
@@ -498,11 +499,6 @@ import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
 import { createServerRecoveryKitExporter, mountOwnerRecoveryKit, recoveryKitAdminRefusal } from "./routes/owner-recovery-kit.ts";
-import {
-  hasLocalOwnerCredentialRevealProof,
-  mountOwnerCredentialReveal,
-  ownerCredentialRevealPeopleAllowed,
-} from "./routes/owner-credential-reveal.ts";
 import {
   mountRefApprovals,
   mountRefCimdClientDocuments,
@@ -7769,13 +7765,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     }
     return trustedRsResource(trustedBase);
   };
-  const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
-  // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
-  // the password this process was started with, or null when owner auth is
-  // disabled. Never mints or mutates a credential.
-  const readOwnerPassword = (): string | null => rsOwnerAuthConfig.password || null;
-  const ownerCredentialRevealEnabled = ownerPasswordManagedByDesktop();
-  const ownerCredentialRevealProof = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF?.trim() || null;
   const trustedMetadataHosts =
     opts.trustedMetadataHosts ?? (opts.ignoreAmbientPublicUrls ? null : process.env.PDPP_TRUSTED_HOSTS);
   const rsIntrospectionCredentials = opts.rsIntrospectionCredentials ?? readIntrospectionCredentialsFromEnv();
@@ -9048,21 +9037,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     ownerPassword: recoveryPasswordCheck,
     requireAdmin: requireRecoveryKeyExport,
   } as unknown as Parameters<typeof mountOwnerRecoveryKit>[1]);
-
-  // Owner-authenticated HTTP route for revealing the owner's own login
-  // password, so it can be typed into a second device's login page. See
-  // routes/owner-credential-reveal.ts for the full rationale.
-  mountOwnerCredentialReveal(app, {
-    handleError,
-    // Offered only on a one-person install: with several people there is no
-    // single owner password to reveal, so it is refused for everyone, the owner included.
-    isEligibleForReveal: async (req: { headers?: Record<string, string | string[] | undefined> }) =>
-      ownerCredentialRevealEnabled &&
-      hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof) &&
-      ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
-    readOwnerPassword,
-    requireAdmin: requireInstallAdmin,
-  } as unknown as Parameters<typeof mountOwnerCredentialReveal>[1]);
 
   // GET /v1/owner/control is the bearer-authed owner-agent control entrypoint:
   // a non-secret capability document that names every owner-agent control
@@ -11813,16 +11787,16 @@ export function createReferenceSchedulerManager({
               ownerSubjectId,
               // Record the durable notification outcome on the structured
               // attention row the runtime writer just upserted. The attention
-              // id is the runtime writer's default `att_<runId>_<requestId>`
-              // — kept deterministic so the scheduler seam (which does not
-              // own the per-run writer instance) can address it. A non-default
-              // factory is only used by tests, which do not flow through this
-              // production push path.
+              // id is the runtime writer's default id for this connection, run
+              // and request (`attentionIdFor`) — kept deterministic so the
+              // scheduler seam (which does not own the per-run writer
+              // instance) can address it. An interaction that names no
+              // connection records no outcome: the row's id needs one.
               recordOutcome: instanceOwner ? async ({ state, reason }) => {
                 const requestId =
                   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
                   typeof interaction?.request_id === "string" ? (interaction.request_id as string) : null;
-                if (!requestId) {
+                if (!(requestId && typeof instanceId === "string" && instanceId)) {
                   return;
                 }
                 const attentionStore = getDefaultConnectorAttentionStore();
@@ -11830,7 +11804,7 @@ export function createReferenceSchedulerManager({
                   return;
                 }
                 await attentionStore.recordNotificationOutcomeById({
-                  attentionId: `att_${runId}_${requestId}`,
+                  attentionId: attentionIdFor(instanceId, runId, requestId),
                   now: new Date().toISOString(),
                   outcome: state,
                   reason: reason || null,

@@ -37,6 +37,8 @@ import type { SearchResultHit } from "../lib/rs-client.ts";
 export interface AttributedSearchHit {
   connectionDisplayName: string | null;
   connectionId: string | null;
+  /** True when the hit named no connection and `connectionId` was matched from its connector type alone. */
+  inferred: boolean;
 }
 
 /**
@@ -138,5 +140,6 @@ export function attributeSearchHit(
     connectionDisplayName: displayName,
     // The canonical id of the connection the hit names, or the id it carries when that connection is not visible.
     connectionId: resolved?.connection_id ?? hitConnectionId ?? null,
+    inferred: !hitConnectionId,
   };
 }

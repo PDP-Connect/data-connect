@@ -1838,15 +1838,15 @@ test("owner-auth: an app-managed password change rejects a common password and a
   }
 });
 
-test("owner-auth: /owner/password offers credential reveal to one person only", async () => {
+test("owner-auth: /owner/password says whether several people share the install", async () => {
   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
     assert.ok(cookie);
     const read = async () =>
       ((await (
         await fetch(`${asUrl}/owner/password`, { headers: { Accept: "application/json", Cookie: cookie } })
-      ).json()) as { credential_reveal_people_allowed?: unknown; is_admin?: unknown });
-    assert.equal((await read()).credential_reveal_people_allowed, true);
+      ).json()) as { several_people?: unknown; is_admin?: unknown });
+    assert.equal((await read()).several_people, false);
     assert.equal((await read()).is_admin, true);
     await createPeopleStore().createPerson({
       isAdmin: false,
@@ -1855,7 +1855,7 @@ test("owner-auth: /owner/password offers credential reveal to one person only", 
       subjectId: "owner_second_person",
       verifier: null,
     });
-    assert.equal((await read()).credential_reveal_people_allowed, false);
+    assert.equal((await read()).several_people, true);
   });
 });
 
@@ -1872,7 +1872,7 @@ test("owner-auth: env-managed password change is rejected and source remains env
       is_admin: true,
       sign_in_name: null,
       minimumLength: 15,
-      credential_reveal_people_allowed: true,
+      several_people: false,
     });
     const response = await fetch(`${asUrl}/owner/password/change`, {
       body: JSON.stringify({

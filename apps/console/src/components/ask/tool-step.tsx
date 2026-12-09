@@ -29,14 +29,18 @@ const realClock: StepClock = {
  * `settled` moves when a step begins or ends, so time already in a finished step's own duration is never counted again.
  */
 function useSinceSettled(settled: string, running: boolean, clock: StepClock) {
-	const [ms, setMs] = useState(0);
+	// The count belongs to the step state it was made for; any other state starts again at zero.
+	const [counted, setCounted] = useState<{ clock: StepClock; ms: number; running: boolean; settled: string } | null>(null);
+	const ms =
+		counted !== null && counted.settled === settled && counted.running === running && counted.clock === clock
+			? counted.ms
+			: 0;
 	useEffect(() => {
-		setMs(0);
 		if (!running) {
 			return;
 		}
 		const start = clock.now();
-		const id = clock.every(() => setMs(Math.max(0, clock.now() - start)));
+		const id = clock.every(() => setCounted({ clock, ms: Math.max(0, clock.now() - start), running, settled }));
 		return () => clock.clear(id);
 	}, [settled, running, clock]);
 	return ms;

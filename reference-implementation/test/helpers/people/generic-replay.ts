@@ -29,7 +29,6 @@ import {
 	createRequestManualUploadArtifactStore,
 	createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
-import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
@@ -537,9 +536,8 @@ const floorHour = (time: string) => {
 };
 
 /** A stored time text as the chart route writes it: an ISO instant with milliseconds. */
-function instantText(text: string): string {
-	const at = new Date(text);
-	return Number.isNaN(at.getTime()) ? text : at.toISOString();
+function canonicalTime(time: string): string {
+	return new Date(time).toISOString();
 }
 
 /**
@@ -577,8 +575,8 @@ async function hourlyBuckets(subject: string, request: string) {
 		buckets.push({ count: counts.get(at) ?? 0, end: new Date(at + 3_600_000).toISOString(), start: new Date(at).toISOString() });
 	return {
 		buckets,
-		// The route returns the extent as an ISO instant with milliseconds, whatever form the record's own time text has.
-		extent: { count: times.length, end: instantText(times.at(-1) as string), start: instantText(times[0] as string) },
+		// The server places a record at its canonical millisecond time, so the extent names it that way.
+		extent: { count: times.length, end: canonicalTime(times.at(-1) as string), start: canonicalTime(times[0] as string) },
 		granularity,
 		object: "explore_record_buckets",
 		time_zone: "UTC",
@@ -593,7 +591,7 @@ const CONNECTOR_NOT_COMPARED = ["data.streams.freshness"];
 export const EXACT_ANSWER: Record<string, ExactSpec> = {
 	"AS GET /owner/password": {
 		expected: async ({ person, world }) => ({
-			credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
+			several_people: (await createPeopleStore().count()) > 1,
 			is_admin: person.admin,
 			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
 			object: "owner_password",

@@ -1067,7 +1067,13 @@ test("derived chunk and its progress cursor roll back together", {
   await withPostgres("gap_chunk_atomic", async () => {
     const instance = "cin_gap_chunk";
     const sibling = "cin_gap_chunk_sibling";
-    await seedGmail({ instances: [instance, sibling], recordsPerStream: 3, registered: shippedGmail });
+    // The declared event time comes from date; the cursor still comes from received_at.
+    await seedGmail({
+      instances: [instance, sibling],
+      messageDateOffsetMs: -60_000,
+      recordsPerStream: 3,
+      registered: shippedGmail,
+    });
     const scope = { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" };
     await postgresQuery("DELETE FROM record_derived_repair_pending WHERE connector_id = $1", [CONNECTOR_ID]);
     await withPostgresTransaction((client) =>
@@ -1143,9 +1149,9 @@ test("derived chunk and its progress cursor roll back together", {
     for (const row of after) {
       if (row.connector_instance_id === instance && row.stream === "messages") {
         const data = row.record_json as Record<string, unknown>;
-        assert.equal(row.cursor_value, data.received_at);
-        assert.equal(row.primary_key_text, data.id);
-        assert.equal(row.semantic_time, data.received_at);
+        assert.equal(row.cursor_value, data.received_at, "cursor_value follows the cursor field");
+        assert.equal(row.primary_key_text, data.id, "primary_key_text follows the primary key");
+        assert.equal(row.semantic_time, data.date, "semantic_time follows the declared event-time field");
       } else {
         assert.deepEqual(
           row,

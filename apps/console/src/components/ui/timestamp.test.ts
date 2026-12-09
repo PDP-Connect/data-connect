@@ -55,19 +55,19 @@ test("both timestamp components render a written clock without adding a zone", (
     renderToStaticMarkup(createElement(Timestamp, options)),
   ]) {
     assert.match(html, /dateTime="2026-11-25T00:30:00"/u);
-    assert.match(html, /Nov 25.*12:30 AM/u);
+    assert.match(html, /Nov\u00a025.*12:30\u00a0AM/u);
     assert.doesNotMatch(html, /(?:UTC|GMT|PST|minutes ago)/u);
   }
 });
 
 const renderedVariants = [
-  { kind: "calendar day", value: "2026-11-25", dateTime: "2026-11-25", date: /^Nov 25$/u },
-  { kind: "wall time", value: "2026-11-25T00:30:00", dateTime: "2026-11-25T00:30:00", date: /Nov 25.*12:30 AM/u },
-  { kind: "SQL wall time", value: "2026-11-25 00:30:00", dateTime: "2026-11-25T00:30:00", date: /Nov 25.*12:30 AM/u },
+  { kind: "calendar day", value: "2026-11-25", dateTime: "2026-11-25", date: /^Nov\u00a025$/u },
+  { kind: "wall time", value: "2026-11-25T00:30:00", dateTime: "2026-11-25T00:30:00", date: /Nov\u00a025.*12:30\u00a0AM/u },
+  { kind: "SQL wall time", value: "2026-11-25 00:30:00", dateTime: "2026-11-25T00:30:00", date: /Nov\u00a025.*12:30\u00a0AM/u },
   { kind: "Z instant after midnight", value: "2026-11-25T00:30:00Z", dateTime: "2026-11-25T00:30:00.000Z" },
   { kind: "offset instant across the clock change", value: "2026-03-08T03:01:00-07:00", dateTime: "2026-03-08T10:01:00.000Z" },
   { kind: "future instant", value: "2026-11-25T00:35:00Z", dateTime: "2026-11-25T00:35:00.000Z" },
-  { kind: "padded", value: "  2026-11-25T00:30:00  ", dateTime: "2026-11-25T00:30:00", date: /Nov 25.*12:30 AM/u },
+  { kind: "padded", value: "  2026-11-25T00:30:00  ", dateTime: "2026-11-25T00:30:00", date: /Nov\u00a025.*12:30\u00a0AM/u },
   { kind: "bad day", value: "2026-02-30" },
   { kind: "bad hour", value: "2026-11-25T25:30:00Z" },
   { kind: "hour 24", value: "2026-11-25T24:00:00Z" },
@@ -102,18 +102,19 @@ test(`both mounted timestamp components render every time kind in ${Intl.DateTim
           const expected = new Intl.DateTimeFormat("en-US", {
             day: "numeric", hour: "numeric", minute: "2-digit", month: "short",
           }).format(Date.parse(variant.dateTime));
-          assert.equal(element?.textContent, expected, context);
+          // The writer joins the words of one date and one clock with no-break spaces; the words are the same.
+          assert.equal(element?.textContent?.replaceAll("\u00a0", " "), expected, context);
         }
       }
     }
     for (const Component of [IcTimestamp, Timestamp]) {
       await act(() => { root.render(createElement(Component, { mode: "relative", value: "2026-11-25T00:30:00" })); });
-      assert.match(host.textContent ?? "", /Nov 25.*12:30 AM/u);
+      assert.match(host.textContent ?? "", /Nov\u00a025.*12:30\u00a0AM/u);
       await act(() => { root.render(createElement(Component, { mode: "relative", value: "2026-11-25T00:30:00Z" })); });
       assert.equal(host.textContent, "2 minutes ago");
       await act(() => { root.render(createElement(Component, { mode: "relative", value: "2026-11-25T00:35:00Z" })); });
       const futureDay = Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(Date.parse("2026-11-25T00:35:00Z"));
-      assert.equal(host.textContent, futureDay);
+      assert.equal(host.textContent?.replaceAll("\u00a0", " "), futureDay);
     }
   } finally {
     await act(() => root.unmount());
@@ -135,9 +136,9 @@ for (const [name, Component] of [["brand", IcTimestamp], ["operator", Timestamp]
     const root = createRoot(host);
     try {
       await act(() => { root.render(createElement(Component, { mode: "absolute", value: "2026-11-30T03:04:05Z" })); });
-      assert.match(host.querySelector("time")?.title ?? "", /^Sun, Nov 29, 2026, 7:04:05 PM (?:PST|GMT-8)$/u);
+      assert.match(host.querySelector("time")?.title ?? "", /^Sun, Nov\u00a029,\u00a02026, 7:04:05\u00a0PM\u00a0(?:PST|GMT-8)$/u);
       await act(() => { root.render(createElement(Component, { mode: "absolute", value: "2026-11-30T03:04:05" })); });
-      assert.equal(host.querySelector("time")?.title, "Nov 30, 3:04 AM");
+      assert.equal(host.querySelector("time")?.title, "Nov\u00a030, 3:04\u00a0AM");
     } finally {
       await act(() => root.unmount());
       dom.window.close();

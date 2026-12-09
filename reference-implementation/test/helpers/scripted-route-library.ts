@@ -34,6 +34,7 @@ export function onAt(url: string, patch: Partial<RouteSnapshot> = {}): RouteSnap
     address: {
       canChange: true,
       check: { streaming: true, vantage: "public" },
+      expiresAt: null,
       reach: "internet",
       url,
       validUntil: new Date(now + 3_600_000).toISOString(),

@@ -103,6 +103,6 @@ test("the Notifications devices scene distinguishes identical labels", () => {
   const { document } = new JSDOM(html).window
   const rows = [...document.querySelectorAll("li")].map((row) => row.textContent)
   assert.equal(rows.length, 2)
-  assert.match(rows[0] ?? "", /DataConnect browser.*Added Dec 3 · last used today/u)
-  assert.match(rows[1] ?? "", /DataConnect browser.*Added Dec 2 · last used Dec 5/u)
+  assert.match(rows[0] ?? "", /DataConnect browser.*Added Dec\u00a03 · last used today/u)
+  assert.match(rows[1] ?? "", /DataConnect browser.*Added Dec\u00a02 · last used Dec\u00a05/u)
 })

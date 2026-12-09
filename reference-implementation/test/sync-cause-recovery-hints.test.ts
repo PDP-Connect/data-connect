@@ -99,8 +99,8 @@ test("a source that gave a reason is unrecognised; one that gave nothing is unkn
   // Fields other than code and message are not the source giving a reason.
   const none = failed({ reason: "x", cause: "y" });
   assert.equal(none.unrecognised, undefined);
-  assert.equal(none.sentence, unknownSyncStop("Jellyfin"));
-  assert.equal(failed(undefined).sentence, unknownSyncStop("Jellyfin"));
+  assert.equal(none.sentence, unknownSyncStop());
+  assert.equal(failed(undefined).sentence, unknownSyncStop());
 });
 
 test("the unrecognised stop promises no retry: the scheduler does not retry a reason the connector reported", () => {

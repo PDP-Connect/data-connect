@@ -30,10 +30,12 @@ function Link({ children, href, ...props }: React.ComponentProps<"a"> & { href: 
   return createElement("a", { ...props, href }, children);
 }
 
-function IcButton({ children, size: _size, variant: _variant, ...props }: React.ComponentProps<"button"> & {
+function IcButton({ children, ...props }: React.ComponentProps<"button"> & {
   size?: string;
   variant?: string;
 }) {
+  delete props.size;
+  delete props.variant;
   return createElement("button", { ...props, type: props.type ?? "button" }, children);
 }
 

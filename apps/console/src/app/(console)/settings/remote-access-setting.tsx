@@ -35,6 +35,7 @@ import {
 import { restartDataConnect } from "./failure-recovery.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "./password-gate.ts";
+import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
 import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
 import { requestReachability } from "./reachability-client.ts";
@@ -44,7 +45,6 @@ import {
   CHECK_AGAIN,
   CHOOSE_A_WAY,
   NO_WAYS,
-  POSSIBLY_LIVE,
   pollDelay,
   STILL_GETTING_READY,
   remoteAccessView,
@@ -55,7 +55,7 @@ import {
   type WayRow,
 } from "./remote-access-view.ts";
 import { StayOnNoticeView } from "./stay-on-notice.tsx";
-import { stayOnOf, TURN_ON_AGAIN } from "./stay-on-status.ts";
+import { stayOnForDisplay, stayOnOf, TURN_ON_AGAIN } from "./stay-on-status.ts";
 import { technicalCapabilityLabel, technicalPasswordState } from "./technical/technical-words.ts";
 
 /** Operating systems the host can run remote access on. The server reports its own as `host.platform`. */
@@ -84,11 +84,11 @@ function PlatformNotice({ platform }: { platform: string | null }) {
 }
 
 /** The status row of an Off page: one inline text flow, so on a narrow screen the words wrap under the dot. */
-function OffStatusRow({ possiblyLive }: { possiblyLive: boolean }) {
+function OffStatusRow({ headline, possiblyLive }: { headline: string; possiblyLive: boolean }) {
   return (
     <p className="rr-g-text-body font-medium" role="status">
       <span aria-hidden="true" className="mr-2 inline-block size-2.5 rounded-full bg-muted-foreground/50 align-middle" />
-      {possiblyLive ? `${POSSIBLY_LIVE} ` : "Off "}
+      {headline}{" "}
       {possiblyLive ? null : <span className="font-normal text-muted-foreground">· Only this computer can open DataConnect.</span>}
     </p>
   );
@@ -428,7 +428,7 @@ export function RemoteAccessSetting({
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const lanPaused = host.known && Boolean(host.value.lanPaused);
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
-  const stayOn = answer?.stayOn ?? null;
+  const stayOn = stayOnForDisplay(answer);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
@@ -512,7 +512,7 @@ export function RemoteAccessSetting({
         );
       case "off":
         return (
-          <section aria-label="Turn on remote access" className="grid gap-4">
+          <section aria-label={stayOn?.state === "checking" ? "Remote access" : "Turn on remote access"} className="grid gap-4">
             {lanPaused ? (
               <div className="rr-g-stack">
                 <SameWifiPausedNotice reason={lanPauseReason} />
@@ -523,7 +523,7 @@ export function RemoteAccessSetting({
                 </div>
               </div>
             ) : null}
-            <OffStatusRow possiblyLive={view.possiblyLive} />
+            <OffStatusRow headline={view.headline} possiblyLive={view.possiblyLive} />
             {view.possiblyLive ? turnOffButton : null}
             {view.notice ? (
               <p className="rr-g-text-body" role="status">
@@ -535,21 +535,19 @@ export function RemoteAccessSetting({
             ) : passwordMissing ? (
               canSetPasswordHere === true ? (
                 <div className="grid gap-2 border-y border-border/70 py-3">
-                  <h3 className="pdpp-label">Choose your own password for remote access</h3>
-                  <p className="rr-g-text-body max-w-prose">
-                    DataConnect made a password for you. To turn on remote access, choose your own password first.
-                  </p>
+                  <p className="rr-g-text-body max-w-prose">{PASSWORD_PROMPT}</p>
+                  <p className="rr-g-text-body max-w-prose">{PASSWORD_EFFECT}</p>
                   <div className="flex flex-wrap gap-3">
                     <Button disabled={waiting} onClick={() => void setPassword()} tone="filled" type="button">
-                      Choose a password
+                      {CHOOSE_PASSWORD}
                     </Button>
                   </div>
                 </div>
               ) : canSetPasswordHere === false ? (
-                <p className="rr-g-text-body">Set a password from the DataConnect app on the computer that runs it.</p>
+                <p className="rr-g-text-body">Choose a password in the DataConnect app on the computer that runs it.</p>
               ) : (
                 <p className="rr-g-text-body text-muted-foreground" role="status">
-                  Checking where you can set a password…
+                  Checking where you can choose a password…
                 </p>
               )
             ) : view.passwordMissing || !platformConfirmed ? null : (
@@ -630,7 +628,9 @@ export function RemoteAccessSetting({
                 {ERROR_MESSAGES.host_supervisor_unavailable}
               </p>
             ) : null}
-            {stayOn && view.screen !== "on" && view.screen !== "closing" ? <StayOnNoticeView showAction={false} status={stayOn} /> : null}
+            {stayOn && stayOn.state !== "checking" && view.screen !== "on" && view.screen !== "closing" ? (
+              <StayOnNoticeView showAction={false} status={stayOn} />
+            ) : null}
             {screen()}
           </>
         )}

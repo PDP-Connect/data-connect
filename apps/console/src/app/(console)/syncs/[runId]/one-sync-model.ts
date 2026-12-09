@@ -3,7 +3,7 @@
 import { countWords } from "@pdpp/display/plain-words";
 import { needsYouOf } from "@pdpp/display/standing-words";
 import { humanizeFieldLabel } from "@pdpp/display";
-import { sentenceDayLabel, personDay, personTime, type PersonZone } from "../../history/day-cut.ts";
+import { dayAtTime, sentenceDayLabel, personDay, personTime, type PersonZone } from "../../history/day-cut.ts";
 import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
@@ -41,7 +41,7 @@ export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" 
   });
   // The line stands alone under the title, so it starts with a capital like every other line there.
   const time = model.at && Number.isFinite(Date.parse(model.at))
-    ? sentenceCase(`${sentenceDayLabel(personDay(model.at, zone), zone, language, now)} at ${personTime(model.at, zone, language)}`)
+    ? sentenceCase(dayAtTime(sentenceDayLabel(personDay(model.at, zone), zone, language, now), personTime(model.at, zone, language)))
     : null;
   return { ...source, time };
 }

@@ -95,7 +95,7 @@ test("a person who signs in only through the provider is told so, with the sign-
   const { loadOwnerPasswordState } = await loadOwnerPasswordData()
   riSource = "provider"
   riSignInName = null
-  assert.deepEqual(await loadOwnerPasswordState(), { source: "provider", isAdmin: true, credentialRevealPeopleAllowed: false, signInName: null })
+  assert.deepEqual(await loadOwnerPasswordState(), { source: "provider", isAdmin: true, severalPeople: false, signInName: null })
   riSignInName = "maya"
   assert.equal((await loadOwnerPasswordState()).signInName, "maya")
   riSignInName = null

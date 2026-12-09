@@ -17,8 +17,8 @@
  *   1. Pure adapter over `runtime/attention.ts::createAttention` and
  *      `transition`. No connector-specific copy or classification lives
  *      here.
- *   2. Connector-agnostic: takes (connectorId, connectorInstanceId, runId,
- *      connectionId) and returns operations against the store. The
+ *   2. Connector-agnostic: takes (connectorId, connectorInstanceId, runId)
+ *      and returns operations against the store. The
  *      reference runtime is the only caller today, but the shape stays
  *      generic so adopting it from other controllers is mechanical.
  *   3. Secret-safe: secret-sensitive interactions (`credentials`, `otp`)
@@ -42,6 +42,7 @@
  * messages never enter the store from this path.
  */
 
+import { createHash } from "node:crypto";
 import {
   type AttentionLifecycle,
   type AttentionRecord,
@@ -85,7 +86,7 @@ interface AttentionStore {
   upsertAttention: (args: {
     record: AttentionRecord;
     connectorId: string;
-    connectorInstanceId: string | null;
+    connectorInstanceId: string;
   }) => Promise<unknown>;
 }
 
@@ -94,14 +95,40 @@ interface ConsoleLike {
 }
 
 export interface AttentionWriterOptions {
-  connectionId?: string;
   connectorId: string;
-  connectorInstanceId?: string | null;
+  connectorInstanceId: string;
   log?: ConsoleLike;
   makeAttentionId?: (requestId: string) => string;
   nowIso?: () => string;
   runId: string;
   store: AttentionStore;
+}
+
+/**
+ * The id the writer gives an attention row for one request of one run of one
+ * connection. Anything that addresses that row later (a push outcome, for
+ * example) must call this, not rebuild the id. The request id is trimmed
+ * here, so a request sent with stray whitespace maps to the same row for
+ * every caller.
+ */
+export function attentionIdFor(connectorInstanceId: string, runId: string, requestId: string): string {
+  return `att_${createHash("sha256").update(JSON.stringify([connectorInstanceId, runId, requestId.trim()])).digest("hex")}`;
+}
+
+export class AttentionConnectionRequiredError extends Error {
+  readonly code = "attention_connection_required";
+
+  constructor(operation: string) {
+    super(`${operation}: connectorInstanceId is required`);
+    this.name = "AttentionConnectionRequiredError";
+  }
+}
+
+export function requireAttentionConnectionId(value: unknown, operation: string): string {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new AttentionConnectionRequiredError(operation);
+  }
+  return value.trim();
 }
 
 interface OpenEntry {
@@ -269,31 +296,26 @@ function buildAssistanceAttentionRecord({
  *
  * @param {object} opts
  * @param {string} opts.connectorId
- * @param {string|null} [opts.connectorInstanceId]
+ * @param {string} opts.connectorInstanceId - The exact admitted connection, not the connector type.
  * @param {string} opts.runId
- * @param {string} [opts.connectionId] - Defaults to `connectorId`. Today
- *   the reference console renders one row per (connectorId,
- *   connectorInstanceId), so the attention `connection_id` field is the
- *   connector id; the schema accepts an override for future per-grant
- *   surfaces.
  * @param {object} opts.store - `getDefaultConnectorAttentionStore()`
  *   shape; injected for tests.
  * @param {object} [opts.log] - Console-like; `warn` is used on failure.
  * @param {() => string} [opts.nowIso] - Injected clock for tests.
  * @param {(prefix: string) => string} [opts.makeAttentionId] - Injected
- *   id factory for tests. Default: `att_<runId>_<requestId>`.
+ *   id factory for tests. Default: a stable digest of connection, run, and request.
  */
 export function createAttentionWriter(opts: AttentionWriterOptions) {
   const connectorId = String(opts.connectorId || "").trim();
   if (!connectorId) {
     throw new Error("attention-writer: connectorId is required");
   }
-  const connectorInstanceId = opts.connectorInstanceId || null;
+  const connectorInstanceId = requireAttentionConnectionId(opts.connectorInstanceId, "attention-writer");
   const runId = String(opts.runId || "").trim();
   if (!runId) {
     throw new Error("attention-writer: runId is required");
   }
-  const connectionId = String(opts.connectionId || connectorId).trim();
+  const connectionId = connectorInstanceId;
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const store = opts.store;
   if (!store || typeof store.upsertAttention !== "function" || typeof store.transitionAttention !== "function") {
@@ -304,7 +326,7 @@ export function createAttentionWriter(opts: AttentionWriterOptions) {
   const makeAttentionId =
     typeof opts.makeAttentionId === "function"
       ? opts.makeAttentionId
-      : (requestId: string) => `att_${runId}_${requestId}`;
+      : (requestId: string) => attentionIdFor(connectorInstanceId, runId, requestId);
 
   // Track outstanding attention rows by their primary key. Dedupe keys are
   // persisted for projection/dedupe semantics, but they are not unique in the
@@ -364,14 +386,12 @@ export function createAttentionWriter(opts: AttentionWriterOptions) {
    * the same shape upserts in place rather than fanning out.
    */
   function dedupeKeyForInteraction(msg: InteractionMessage): string {
-    const instance = connectorInstanceId || "default";
-    return `${connectorId}:${instance}:interaction:${msg.kind || "unknown"}:${msg.stream || "global"}`;
+    return `${connectorId}:${connectorInstanceId}:interaction:${msg.kind || "unknown"}:${msg.stream || "global"}`;
   }
 
   function dedupeKeyForAssistance(msg: AssistanceMessage): string {
-    const instance = connectorInstanceId || "default";
     const kind = msg.kind || msg.reason_code || "assistance";
-    return `${connectorId}:${instance}:assistance:${kind}:${msg.stream || "global"}`;
+    return `${connectorId}:${connectorInstanceId}:assistance:${kind}:${msg.stream || "global"}`;
   }
 
   return {

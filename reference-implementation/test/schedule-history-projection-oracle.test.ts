@@ -23,6 +23,7 @@ if (projectionSource.startsWith("row.status === succeeded || row.status === fail
 // real module's exports so the rest of the file gets full type-checking.
 const {
   applyHistoryRowToScheduleFacts,
+  bucketRecentRunsByConnector,
   deriveLatestScheduleFacts,
   ensureScheduleHistoryFacts,
   hydrateScheduleHistoryFromLastRunTimes,
@@ -214,4 +215,40 @@ test("hydrateScheduleHistoryFromLastRunTimes: sets latestFinishedAt only when ab
 
   assert.equal(entry.latestFinishedAt, "2026-01-01T00:40:00.000Z", "existing finish is not overwritten");
   assert.equal(entry.lastRunTimeMs, Date.parse("2026-01-01T00:30:00.000Z"), "lower and non-finite times are ignored");
+});
+
+test("unattributed schedule rows never become an owner connection's history", () => {
+  const { facts, ensure } = createFactsHarness();
+  const shared = "shared_fixture";
+  const finished = "2026-01-01T00:10:00.000Z";
+  const legacy = "2026-01-01T00:40:00.000Z";
+  const timeRows = [
+    {
+      connector_id: shared,
+      connector_instance_id: "connection-a",
+      last_run_time_ms: Date.parse(finished),
+      updated_at: finished,
+    },
+    { connector_id: shared, connector_instance_id: "", last_run_time_ms: Date.parse(legacy), updated_at: legacy },
+  ];
+  const history = [
+    row({ connectorId: shared, connectorInstanceId: "connection-a", runId: "a", completedAt: finished }),
+    row({ connectorId: shared, connectorInstanceId: "connection-b", runId: "b", status: "failed" }),
+    row({ connectorId: shared, connectorInstanceId: null, runId: "unattributed", status: "failed", completedAt: legacy }),
+  ];
+  hydrateScheduleHistoryFromLastRunTimes(timeRows, ensure);
+  bucketRecentRunsByConnector(history, ensure);
+  deriveLatestScheduleFacts(history, ensure);
+  assert.deepEqual([...facts.keys()], ["connection-a", "connection-b"]);
+  assert.deepEqual(
+    facts.get("connection-a")?.recentRuns.map(({ runId }) => runId),
+    ["a"]
+  );
+  assert.deepEqual(
+    facts.get("connection-b")?.recentRuns.map(({ runId }) => runId),
+    ["b"]
+  );
+  assert.equal(facts.get("connection-a")?.latestSuccessfulAt, finished);
+  assert.equal(facts.get("connection-b")?.latestSuccessfulAt, null);
+  assert.equal(facts.get("connection-b")?.lastRunTimeMs, null);
 });

@@ -156,11 +156,11 @@ test("removed rows show the scheduled date in the reader's zone and why Bring ba
     const blocked = row("Former service member");
     assert.ok(blocked);
     const method = [...blocked.querySelectorAll("p")].find((line) => line.textContent === "No way to sign in");
-    assert.equal(method?.nextElementSibling?.textContent, `Their data here is deleted on ${date}. Can’t be brought back: they would have no way to sign in.`);
+    assert.equal(method?.nextElementSibling?.textContent?.replaceAll("\u00a0", " "), `Their data here is deleted on ${date}. Can’t be brought back: they would have no way to sign in.`);
     assert.equal([...blocked.querySelectorAll("p")].filter((line) => line.textContent?.includes("Can’t be brought back")).length, 1);
     assert.equal(blocked.querySelector("button"), null);
     const ready = row("Password member");
-    assert.ok([...(ready?.querySelectorAll("p") ?? [])].some((line) => line.textContent === `Their data here is deleted on ${date}. Until then you can bring them back.`));
+    assert.ok([...(ready?.querySelectorAll("p") ?? [])].some((line) => line.textContent?.replaceAll("\u00a0", " ") === `Their data here is deleted on ${date}. Until then you can bring them back.`));
     assert.equal(ready?.querySelector("button")?.textContent, "Bring back");
     const expired = row("Expired removal");
     assert.ok(expired, "the unpurged person is still listed");
@@ -289,7 +289,7 @@ test("a person who joined through the service by the rule says so, and says when
       />
     )
   ).window;
-  const row = (name: string) => [...document.querySelectorAll("li")].find((item) => item.textContent?.includes(name))?.textContent ?? "";
+  const row = (name: string) => [...document.querySelectorAll("li")].find((item) => item.textContent?.includes(name))?.textContent?.replaceAll("\u00a0", " ") ?? "";
   assert.match(row("Maya Rivera"), /Joined through Hearth on Dec 8, 2026/u);
   assert.doesNotMatch(row("Maya Rivera"), /No longer in/u);
   assert.match(row("Alex Kim"), /Joined through Pocket on Dec 1, 2026/u);

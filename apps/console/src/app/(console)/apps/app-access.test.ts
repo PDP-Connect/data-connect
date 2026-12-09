@@ -104,6 +104,23 @@ test("each verified identity document is its own app, named by what that documen
   assert.ok(apps.filter((a) => a.verifiedHost === "tools.example").every((a) => a.name === "tools.example"));
 });
 
+test("a verified app keeps its registered return place separate from the place it was checked", () => {
+  const rows = [
+    registration("https://identity.example.test/one", { return_host: "return.example.test", return_host_from: "web_redirect" }),
+    registration("https://identity.example.test/two", { return_host: "ignored.example.test", return_host_from: "other_redirect" }),
+    registration("https://identity.example.test/three", { return_host: "identity.example.test", return_host_from: "client_id" }),
+    registration("https://identity.example.test/four", { return_host: "127.0.0.1", return_host_from: "web_redirect", returns_to_this_computer: true }),
+  ];
+  const apps = groupGrantAccessByApp(rows);
+  const shown = (row: Registration) => apps.find((app) => app.clientIds[0] === row.client_id);
+  assert.equal(shown(rows[0]!)?.verifiedHost, "identity.example.test");
+  assert.equal(shown(rows[0]!)?.place, "identity.example.test");
+  assert.equal(shown(rows[0]!)?.registeredReturnHost, "return.example.test");
+  assert.equal(shown(rows[1]!)?.registeredReturnHost, undefined);
+  assert.equal(shown(rows[2]!)?.registeredReturnHost, undefined);
+  assert.equal(shown(rows[3]!)?.registeredReturnHost, "this computer");
+});
+
 test("several grants of one verified document are one app that keeps every grant", () => {
   const id = "https://claude.ai/oauth/claude-code-client-metadata";
   const base = claudeDocument("claude-code-client-metadata", "Claude Code");
@@ -840,16 +857,16 @@ test("a client-id address or a custom-scheme redirect is where an app was named,
 test("an app's last read is worded in the viewer's own day and language", () => {
   const now = Date.parse("2026-12-08T20:00:00Z");
   const at = "2026-11-30T03:00:00Z";
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov 29");
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 0 }), "Nov 30");
-  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: "Asia/Tokyo" }), "1 Dec");
-  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: 0 }), "30 Nov");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a029");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 0 }), "Nov\u00a030");
+  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: "Asia/Tokyo" }), "1\u00a0Dec");
+  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: 0 }), "30\u00a0Nov");
   // A written clock keeps its own day whatever the viewer's zone; a day with no clock is that day.
-  assert.equal(formatAppLastRead("2026-11-30T03:00:00", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov 30, 3:00 AM");
-  assert.equal(formatAppLastRead("2026-11-30", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov 30");
+  assert.equal(formatAppLastRead("2026-11-30T03:00:00", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a030, 3:00\u00a0AM");
+  assert.equal(formatAppLastRead("2026-11-30", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a030");
   assert.equal(formatAppLastRead(null, now, { language: "en-US", zone: 0 }), "Has not read anything yet");
   assert.equal(formatAppLastRead("nonsense", now, { language: "en-US", zone: 0 }), "Time not available");
   // Zones that are not known are UTC, never the process's own.
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 99_999 }), "Nov 30");
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 90.5 }), "Nov 30");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 99_999 }), "Nov\u00a030");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 90.5 }), "Nov\u00a030");
 });

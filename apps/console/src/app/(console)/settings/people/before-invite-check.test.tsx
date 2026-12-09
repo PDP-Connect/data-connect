@@ -61,7 +61,7 @@ test("the sign-in name is its own small step with one act, Continue", async () =
 
 test("without a password the admin is asked for one before the check", async () => {
   const document = await render({ invitingAllowed: false, passwordSet: false, signInName: null });
-  assert.ok(document.body.textContent?.includes("Choose your own password before inviting someone."));
+  assert.ok(document.body.textContent?.includes("Choose a password before inviting someone."));
   assert.equal(document.querySelector("input[name='sign-in-name']"), null);
-  assert.equal(document.querySelector("button")?.textContent, "Set a password");
+  assert.equal(document.querySelector("button")?.textContent, "Choose a password");
 });

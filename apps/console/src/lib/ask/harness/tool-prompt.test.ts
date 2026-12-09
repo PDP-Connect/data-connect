@@ -198,7 +198,8 @@ test("the model gets the short list, but a call is still checked against the ful
     settings: () => ({ thinking: false, toolDescriptionMode: "short" }),
     transport: { fetch: fake.fetch, url: "/mcp" },
   });
-  for await (const _ of harness.ask("go")) {
+  const exchange = harness.ask("go");
+  while (!(await exchange.next()).done) {
     // drain
   }
   const shown = scripted.received[0]?.tools[0];
@@ -265,12 +266,14 @@ test("two turns, and two questions, start with identical prefix bytes; prefixKey
     },
   });
   assert.equal(harness.prefixKey(), "");
-  for await (const _ of harness.ask("first")) {
+  const first = harness.ask("first");
+  while (!(await first.next()).done) {
     // drain
   }
   const key = harness.prefixKey();
   assert.match(key, /^[0-9a-f]{16}$/);
-  for await (const _ of harness.ask("second")) {
+  const second = harness.ask("second");
+  while (!(await second.next()).done) {
     // drain
   }
   assert.equal(harness.prefixKey(), key, "the same across questions");

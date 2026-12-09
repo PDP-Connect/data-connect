@@ -36,17 +36,29 @@ export function fieldLabelWords(label: string | null | undefined, name: string):
 }
 
 /**
- * The first field, in displayed order, that the form still needs before it can be sent: one the manifest marks
- * `required`, left empty (spaces only count as empty, as the server reads it). Nothing is needed when the whole
- * capture is optional (`enforced` false) or when no field is individually required.
+ * What a sign-in or key form still needs before the server will take it, read the way the server reads it
+ * (`bundledSecretPayload` and `singleSecretPayload` in `static-secret-payload.ts`); spaces count as empty.
+ * - An optional capture (`enforced` false) accepts an entirely blank form. Once any box has a value, everything
+ *   below applies, exactly as for a required capture.
+ * - A box the manifest marks `required` and left empty is the first thing needed, in displayed order.
+ * - When no box is individually required but some are secret (a password or an API key, either one will do), at
+ *   least one secret box must be filled; the answer then names all of them, "Password or API key".
+ * `null` means the form can be sent.
  */
-export function firstEmptyRequiredField<F extends { label: string; name: string; required: boolean }>(
+export function firstEmptyRequiredField<F extends { label: string; name: string; required: boolean; secret?: boolean }>(
   fields: readonly F[],
   valueOf: (name: string) => string,
   enforced: boolean,
-): F | null {
-  if (!enforced) return null;
-  return fields.find((field) => field.required && valueOf(field.name).trim() === "") ?? null;
+): { label: string; name: string } | null {
+  const blank = (field: F) => valueOf(field.name).trim() === "";
+  if (!enforced && fields.every(blank)) return null;
+  const empty = fields.find((field) => field.required && blank(field));
+  if (empty) return empty;
+  const secrets = fields.filter((field) => field.secret);
+  if (secrets.length > 0 && !secrets.some((field) => field.required) && secrets.every(blank)) {
+    return { label: secrets.map((field) => fieldLabelWords(field.label, field.name)).join(" or "), name: secrets[0]!.name };
+  }
+  return null;
 }
 
 /** The one line beside a greyed submit that names the field it waits for. */

@@ -1118,10 +1118,10 @@ test("controller startup reconciles abandoned controller-managed runs after rest
     );
     await getDefaultConnectorAttentionStore().upsertAttention({
       connectorId,
-      connectorInstanceId: connectorId,
+      connectorInstanceId: SPOTIFY_INSTANCE_ID,
       record: createAttention({
         action_target: "remote_surface",
-        connection_id: connectorId,
+        connection_id: SPOTIFY_INSTANCE_ID,
         dedupe_key: `${connectorId}:${runId}:manual_action`,
         expires_at: "2026-04-24T09:30:00.000Z",
         id: "att_restart_orphan",

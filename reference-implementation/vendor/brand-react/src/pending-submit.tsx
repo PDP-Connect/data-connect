@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { type ButtonHTMLAttributes, useEffect, useRef, useState } from "react";
+import React, { type ButtonHTMLAttributes, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 const handled = new WeakSet<Event>();
@@ -13,7 +13,10 @@ const submitting = new WeakSet<HTMLFormElement>();
 export function PendingSubmit({ children, disabled, pendingLabel = "Working…", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { pendingLabel?: string }) {
   const { pending } = useFormStatus();
   const pendingNow = useRef(pending);
-  pendingNow.current = pending;
+  // Kept for the native submit listener below, which reads it between renders.
+  useLayoutEffect(() => {
+    pendingNow.current = pending;
+  }, [pending]);
   const button = useRef<HTMLButtonElement>(null);
   const [pressed, setPressed] = useState(false);
   const wasPending = useRef(false);

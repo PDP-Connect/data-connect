@@ -394,6 +394,7 @@ async function reconcilePostgres(epoch: BootEpoch): Promise<ReconcileResult> {
         AND NOT EXISTS (
           SELECT 1 FROM spine_events t
           WHERE t.run_id = s.run_id
+            AND (t.connector_instance_id = s.connector_instance_id OR t.connector_instance_id IS NULL OR s.connector_instance_id IS NULL)
             AND t.event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled', 'run.abandoned')
         )
         AND NOT EXISTS (
@@ -467,6 +468,7 @@ function reconcileSqlite(epoch: BootEpoch): Promise<ReconcileResult> {
       AND NOT EXISTS (
         SELECT 1 FROM spine_events t
         WHERE t.run_id = s.run_id
+          AND (t.connector_instance_id = s.connector_instance_id OR t.connector_instance_id IS NULL OR s.connector_instance_id IS NULL)
           AND t.event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled', 'run.abandoned')
       )
       AND NOT EXISTS (
@@ -529,10 +531,10 @@ async function emitRunAbandoned(
         event_id, event_type, occurred_at, recorded_at,
         scenario_id, trace_id, actor_type, actor_id,
         object_type, object_id, status, run_id,
-        data_json, version
+        data_json, version, connector_instance_id
       )
       VALUES ($1, 'run.abandoned', $2, $2, $3, $4, 'runtime', $5,
-              'run', $6, 'abandoned', $7, $8::jsonb, 'v1')
+              'run', $6, 'abandoned', $7, $8::jsonb, 'v1', $9)
       `,
       [
         eventId,
@@ -543,6 +545,7 @@ async function emitRunAbandoned(
         orphan.run_id ?? orphan.event_id,
         orphan.run_id,
         dataJson,
+        orphan.connector_instance_id,
       ]
     );
     await projectAbandonedRunHistoryPostgres(client, orphan, occurredAt, dataJson);
@@ -589,9 +592,9 @@ function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolea
         event_id, event_type, occurred_at, recorded_at,
         scenario_id, trace_id, actor_type, actor_id,
         object_type, object_id, status, run_id,
-        data_json, version
+        data_json, version, connector_instance_id
       )
-      VALUES (?, 'run.abandoned', ?, ?, ?, ?, 'runtime', ?, 'run', ?, 'abandoned', ?, ?, 'v1')
+      VALUES (?, 'run.abandoned', ?, ?, ?, ?, 'runtime', ?, 'run', ?, 'abandoned', ?, ?, 'v1', ?)
       `
     );
     stmt.run(
@@ -603,7 +606,8 @@ function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolea
       orphan.actor_id,
       orphan.run_id ?? orphan.event_id,
       orphan.run_id,
-      dataJson
+      dataJson,
+      orphan.connector_instance_id
     );
     projectAbandonedRunHistorySqlite(orphan, occurredAt, dataJson);
     return true;
@@ -795,16 +799,19 @@ function repairTerminalRunHistoryDriftSqlite(): number {
       FROM run_history h
       JOIN spine_events t
         ON t.run_id = h.run_id
+       AND t.connector_instance_id = h.connector_instance_id
        AND t.event_type IN (${TERMINAL_EVENT_TYPES_SQL})
       WHERE h.status = 'running'
         AND h.run_id IS NOT NULL
         AND h.connector_instance_id IS NOT NULL
-        AND t.occurred_at = (
-          SELECT MIN(t2.occurred_at) FROM spine_events t2
+        AND t.event_id = (
+          SELECT t2.event_id FROM spine_events t2
           WHERE t2.run_id = h.run_id
+            AND t2.connector_instance_id = h.connector_instance_id
             AND t2.event_type IN (${TERMINAL_EVENT_TYPES_SQL})
+          ORDER BY t2.occurred_at ASC, t2.event_id ASC
+          LIMIT 1
         )
-      GROUP BY h.run_id, h.connector_instance_id
       `
     )
     .all() as DriftedRunRow[];
@@ -837,7 +844,7 @@ function repairTerminalRunHistoryDriftSqlite(): number {
 
 async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<number> {
   // Set-based on Postgres: DISTINCT ON picks the earliest terminal event
-  // per run, and the same `status = 'running'` fence keeps it idempotent.
+  // per connection and run, and the same `status = 'running'` fence keeps it idempotent.
   const { rowCount } = await client.query(
     `
     UPDATE run_history h
@@ -852,15 +859,17 @@ async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<
         terminal_reason = t.data_json->>'reason',
         facts_json = t.data_json
     FROM (
-      SELECT DISTINCT ON (run_id) run_id, event_type, status, occurred_at, data_json
+      SELECT DISTINCT ON (run_id, connector_instance_id)
+             run_id, connector_instance_id, event_type, status, occurred_at, data_json
       FROM spine_events
       WHERE event_type IN (${TERMINAL_EVENT_TYPES_SQL})
         AND run_id IS NOT NULL
-      ORDER BY run_id, occurred_at ASC
+        AND connector_instance_id IS NOT NULL
+      ORDER BY run_id, connector_instance_id, occurred_at ASC, event_id ASC
     ) t
     WHERE h.run_id = t.run_id
+      AND h.connector_instance_id = t.connector_instance_id
       AND h.status = 'running'
-      AND h.connector_instance_id IS NOT NULL
     `
   );
   return rowCount ?? 0;

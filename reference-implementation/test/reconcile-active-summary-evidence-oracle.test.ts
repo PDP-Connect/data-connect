@@ -57,7 +57,7 @@ const INSTANCE_ID = "cin_summary_evidence_oracle";
 const STREAM = "messages";
 const EMPTY_STREAM = "empty_stream";
 const UNEXPECTED_STREAM = "legacy_stream";
-const MANIFEST: any = withFixtureSourceDeclaration(
+const MANIFEST: Record<string, unknown> & { streams: { name: string }[] } = withFixtureSourceDeclaration(
   {
     capabilities: {
       public_listing: { tier: "supported" },

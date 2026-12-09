@@ -47,18 +47,20 @@ export function RecordSheet({
 	onClose: () => void;
 	record: RecordRef;
 }) {
-	const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+	// A read belongs to the record and harness it was made for; any other pair is loading again.
+	const [read, setRead] = useState<{ harness: AskHarness; loaded: Loaded; record: RecordRef } | null>(null);
+	const loaded: Loaded =
+		read !== null && read.harness === harness && read.record === record ? read.loaded : { status: "loading" };
 	const panel = useRef<HTMLElement>(null);
 	const closeButton = useRef<HTMLButtonElement>(null);
 
 	useEffect(() => {
 		const controller = new AbortController();
-		setLoaded({ status: "loading" });
-		readRecord(harness, record, controller.signal).then((read: RecordRead) => {
-			if (controller.signal.aborted || read.status === "discarded") {
+		readRecord(harness, record, controller.signal).then((result: RecordRead) => {
+			if (controller.signal.aborted || result.status === "discarded") {
 				return;
 			}
-			setLoaded(read);
+			setRead({ harness, loaded: result, record });
 		});
 		return () => controller.abort();
 	}, [harness, record]);
