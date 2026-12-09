@@ -100,8 +100,8 @@ const components = (async () => {
         for (const { connector_id, digest } of targets) {
           const outcome = digest === UPDATE_DIGEST ? await updateOutcome(connector_id) : { ok: false as const, reason: "no_target" as const };
           rows.push(outcome.ok
-            ? { connector_id, status: "done" }
-            : { connector_id, status: "failed", reason: outcome.reason });
+            ? { connector_id, digest, status: "done" }
+            : { connector_id, digest, status: "failed", reason: outcome.reason });
         }
         serverBatch = { id: "batch", rows };
         return { ok: true, batch: serverBatch };
