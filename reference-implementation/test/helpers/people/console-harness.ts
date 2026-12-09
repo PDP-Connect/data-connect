@@ -47,7 +47,6 @@ const SHIM_SOURCES: Record<string, string> = {
   `,
 	"next/cache": `export function revalidatePath() {} export function revalidateTag() {}`,
 	react: `export function cache(fn) { return fn; }`,
-	"next/cache": "export function revalidatePath() {}",
 	"server-only": "",
 };
 
