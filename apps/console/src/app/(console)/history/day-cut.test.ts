@@ -4,11 +4,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { dayLabel, historyDayCount, historyHref, personDate, personDateSettings, personDateTime, personDay, personDayHeading, personLanguage, personOffset, personTime, sentenceDayLabel } from "./day-cut.ts";
 import * as history from "./day-cut.ts";
+import { personDayWindow } from "@pdpp/display/date-words";
 test("the person's cookie overrides the server; missing and invalid cookies use the server", () => {
   assert.equal(personOffset("120", -360), 120);
-  for (const value of [undefined,"","bad","841","2.5"]) { assert.equal(personOffset(value, -360),-360); }
+  for (const value of [undefined,"","bad","-721","841","2.5"]) { assert.equal(personOffset(value, -360),-360); }
+  assert.equal(personOffset("-720", -360), -720);
+  assert.equal(personOffset("840", -360), 840);
   assert.equal(personDay("2026-11-24T23:30:00Z",120),"2026-11-25");
   assert.equal(personDay("2026-11-24T23:30:00Z",-360),"2026-11-24");
+});
+test("history day keys and half-open query bounds follow clock changes and fixed offsets", () => {
+  for (const [at, zone, day, start, end] of [
+    ["2026-03-08T04:30:00Z", "America/New_York", "2026-03-07", "2026-03-07T05:00:00Z", "2026-03-08T05:00:00Z"],
+    ["2026-03-08T16:00:00Z", "America/New_York", "2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"],
+    ["2026-11-01T07:30:00Z", "America/Los_Angeles", "2026-11-01", "2026-11-01T07:00:00Z", "2026-11-02T08:00:00Z"],
+    ["2026-11-01T19:00:00Z", 330, "2026-11-02", "2026-11-01T18:30:00Z", "2026-11-02T18:30:00Z"],
+  ] as const) {
+    const window = personDayWindow(at, zone);
+    assert.equal(window?.day, day);
+    assert.deepEqual(window.bounds(), [Date.parse(start), Date.parse(end)]);
+  }
 });
 test("day paging validates URL input and filters reset the day count", () => {
   assert.equal(historyDayCount("14"),14); assert.equal(historyDayCount("bad"),7);
@@ -24,6 +39,11 @@ test("Activity history times use the historical zone offset and negotiated langu
   assert.equal(personHistoryTime(january, "America/New_York", "de-DE", july), "0:30");
   assert.equal(personHistoryTime(january, -240, "en-US", july), "1:30 AM");
   assert.equal(personHistoryTime(january, "America/New_York", "de-DE", Date.parse(january) + 120_000), "vor 2 Minuten");
+  assert.equal(personHistoryTime(" 2026-01-15 ", "America/New_York", "en-US", july), "");
+  assert.equal(personHistoryTime("2026-01-15T05:30:00", "America/New_York", "en-US", july), "5:30 AM");
+  assert.equal(personHistoryTime("2026-02-30T05:30:00Z", "America/New_York", "en-US", july), "Time not available");
+  assert.equal(history.clockLabel("2026-01-15T05:30:00Z", -300), "00:30");
+  assert.equal(history.clockLabel("2026-01-15T05:30:00", -300), "05:30");
 });
 
 
@@ -86,6 +106,10 @@ test("a date is the day it was for the person: the zone moves the day and the ti
   // A date with no time of day is a calendar day: no zone moves it, and it has no time to write.
   assert.equal(personDate("2026-09-05", "Pacific/Auckland", "en-GB", NOW), "5 Sept");
   assert.equal(personDateTime("2026-09-05", "Pacific/Auckland", "en-GB", NOW), "5 Sept");
+  assert.equal(personTime("2026-09-05", "Pacific/Auckland", "en-GB"), "");
+  assert.equal(personDay(" 2026-09-05 ", "Pacific/Auckland"), "2026-09-05");
+  assert.equal(personDay("2026-02-30", "Pacific/Auckland"), "");
+  assert.equal(dayLabel(" 2026-12-07 ", 0, "en-US", NOW), "Today");
 });
 
 test("one request writes every date from the same two inputs: Accept-Language, and the zone cookies the day cut reads", () => {

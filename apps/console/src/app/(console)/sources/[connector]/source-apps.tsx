@@ -11,7 +11,8 @@ import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appOriginLine } from "../../apps/app-access-words.ts";
+import { appOriginLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
 const SOURCE_APPS_PREVIEW = 3;
@@ -62,34 +63,37 @@ export async function SourceApps({ connectionId }: { connectionId: string }) {
   );
 }
 export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
-  const allowed = sourceAppRecency(apps, connectionId, lastReads);
-  const renderApp = ({ app, since }: (typeof allowed)[number]) => (
-    <Row
-      href={`/apps/${encodeURIComponent(app.hrefId)}`}
-      key={app.hrefId}
-      label="app"
-      name={app.name}
-      second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
-    />
-  );
+  const ranked = sourceAppRecency(apps, connectionId, lastReads);
+  const byId = new Map(ranked.map((row) => [row.app.hrefId, row]));
+  // Presentation preserves the order in which each group first appears, so any
+  // registration's read of this connection can move its app up the preview.
+  const allowed = presentAppRegistrations(ranked.map(({ app }) => app));
+  const renderApp = ({ hrefId, earlier }: (typeof allowed)[number]) => {
+    const primary = byId.get(hrefId);
+    if (!primary) return null;
+    const { app } = primary;
+    const since = [hrefId, ...earlier.map((row) => row.hrefId)].flatMap((id) => byId.get(id)?.since ?? []).sort()[0];
+    return (
+      <Row
+        href={`/apps/${encodeURIComponent(hrefId)}`}
+        key={hrefId}
+        label="app"
+        name={app.name}
+        second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
+      />
+    );
+  };
   return (
     <RowGroup label="Apps that can read this">
       {allowed.length ? (
         <>
           {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
-          {allowed.length > SOURCE_APPS_PREVIEW ? (
-            // The link goes to the account-wide Apps page, so the label promises that,
-            // and the second line carries this source's count.
-            <Row
-              href="/apps"
-              label="apps"
-              name="See all apps"
-              second={`${allowed.length.toLocaleString("en-US")} apps can read this`}
-            />
+          {allowed.length >= SOURCE_APPS_PREVIEW ? (
+            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${allowed.length.toLocaleString("en-US")} apps`} />
           ) : null}
         </>
       ) : (
-        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note="No app can read this yet." />
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
       )}
     </RowGroup>
   );

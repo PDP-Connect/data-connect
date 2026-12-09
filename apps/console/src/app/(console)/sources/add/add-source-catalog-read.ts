@@ -39,16 +39,17 @@ export interface AddSourceCatalogRead {
  */
 export async function readAddSourceCatalog({
   boundedCatalog = false,
+  preferKept = false,
   withAccounts = true,
   checkKeyStorage = false,
   connectorKey,
   retryToken,
-}: { boundedCatalog?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
+}: { boundedCatalog?: boolean; preferKept?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
   // `null` snapshot means a reference server that predates the install routes.
   const [manifests, templates, installSnapshot] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
-    getConnectorInstallSnapshot({ boundedCatalog, retryToken }),
+    getConnectorInstallSnapshot({ boundedCatalog, retryToken, preferKept }),
   ]);
   const connectorIcons = await buildConnectorIconMap(manifests, templates);
   const catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
