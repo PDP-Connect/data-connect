@@ -7,6 +7,7 @@ import { personDate } from "@pdpp/display/date-words";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { BoundedLoading, STILL_LOADING_DELAY_MS } from "../(console)/components/bounded-loading.tsx";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
 import { CopyField } from "../(console)/components/copy-field.tsx";
 import { Field } from "../(console)/components/field.tsx";
@@ -26,7 +27,7 @@ type PreviewScreen =
 
 type Screen =
   | PreviewScreen
-  | { kind: "loading" }
+  | { kind: "loading" | "previewing" }
   | { kind: "method"; invite: Invite }
   | { kind: "password"; invite: Invite }
   | { kind: "recovery"; code: string; signedIn: boolean };
@@ -84,7 +85,8 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   if (!token) {
     return { kind: "unavailable" };
   }
-  const response = await postOwner("/owner/invite/preview", { token }, signal);
+  const deadline = AbortSignal.timeout(STILL_LOADING_DELAY_MS);
+  const response = await postOwner("/owner/invite/preview", { token }, signal ? AbortSignal.any([signal, deadline]) : deadline);
   if (response.status !== 200) {
     const { error } = await response.json();
     if (error?.code === "already_signed_in") {
@@ -128,6 +130,7 @@ export function InviteFlow() {
       window.history.replaceState(window.history.state, "", pathname + search);
     }
     setToken(tokenFromAddress.current);
+    setScreen({ kind: "previewing" });
     const request = new AbortController();
     previewInvite(tokenFromAddress.current, request.signal).then(
       (next) => {
@@ -168,7 +171,7 @@ export function InviteFlow() {
   }
 
   async function retryPreview() {
-    setScreen({ kind: "loading" });
+    setScreen({ kind: "previewing" });
     try {
       setScreen(await previewInvite(token));
     } catch {
@@ -250,11 +253,14 @@ export function InviteFlow() {
 
   switch (screen.kind) {
     case "loading":
+    case "previewing": {
+      const progress = <p role="status">Checking your invitation…</p>;
       return (
         <TaskPage title="Invitation">
-          <p role="status">Checking your invitation…</p>
+          {screen.kind === "loading" ? <BoundedLoading>{progress}</BoundedLoading> : progress}
         </TaskPage>
       );
+    }
     case "unavailable":
       return (
         <TaskPage title="This invite can’t be used any more.">
