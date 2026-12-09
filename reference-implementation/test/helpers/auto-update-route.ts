@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { assertInstallDigestNotSkipped, SkippedReleaseError } from "../../server/connector-install/index.ts";
 import {
   AutoUpdateStateUnreadableError,
   type AutoUpdateStateStore,
@@ -59,6 +60,26 @@ export async function readAutoUpdateRoute(store: AutoUpdateStateStore): Promise<
 }
 
 /** Same inert state/HTTP projection matrix on the two real database backends. */
+/** A validated skip remains display evidence while an unreadable decision refuses every ordinary swap. */
+export async function assertUnreadableDecisionKeepsSkip(store: AutoUpdateStateStore, id: string): Promise<void> {
+  const digest = `sha256:${"b".repeat(64)}`;
+  const later = `sha256:${"c".repeat(64)}`;
+  const bad = "2026-02-30T09:00:00Z";
+  const skipped = { at: bad, digest, version: "1.3.0" };
+  assert.equal(await store.compareAndWrite(id, 0, { skipped: [skipped] }), true);
+  await assert.rejects(assertInstallDigestNotSkipped(store, id, digest), SkippedReleaseError);
+  await assertInstallDigestNotSkipped(store, id, later);
+  assert.equal(await store.compareAndWrite(id, 1, {
+    attempts: { [digest]: { awaitingOldSuccess: false, count: 1, since: bad } },
+    skipped: [skipped],
+  }), true);
+  assert.equal((await store.all())[id], undefined, "reconciliation never receives partial decision state");
+  const display = (await store.all("display"))[id];
+  assert.deepEqual(display, { skipped: [{ ...skipped, at: null }] });
+  await assert.rejects(assertInstallDigestNotSkipped(store, id, digest), AutoUpdateStateUnreadableError);
+  await assert.rejects(assertInstallDigestNotSkipped(store, id, later), AutoUpdateStateUnreadableError);
+}
+
 export async function assertStoredAutoUpdateTimes(store: AutoUpdateStateStore, prefix: string): Promise<void> {
   const good = "2026-12-05T09:00:00.000Z";
   const earlierOffset = "2026-12-05T09:30:00+02:00";

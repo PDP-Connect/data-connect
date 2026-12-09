@@ -137,8 +137,8 @@ export class AutoUpdateStateConflictError extends Error {
 
 export interface AutoUpdateStateStore {
   readonly manualBatch?: ManualUpdateBatchStore;
-  /** Every connector's state. Used by the owner's pages. */
-  all: () => Promise<Record<string, ConnectorAutoUpdateState>>;
+  /** Readable state; only the owner's display may include independently validated skips from an unreadable row. */
+  all: (view?: "display") => Promise<Record<string, ConnectorAutoUpdateState>>;
   /** Replaces one connector's state when its version is still `expectedVersion`. False when another writer got there first. `undefined` removes it. */
   compareAndWrite: (connectorId: string, expectedVersion: number, state: ConnectorAutoUpdateState | undefined) => Promise<boolean>;
   connector: (connectorId: string) => Promise<ConnectorAutoUpdateState>;
@@ -210,6 +210,9 @@ const previousRecord = fields({
   tier: versionString, version: versionString,
 });
 const candidateFields = { digest, fromDigest: optional(digest), version: versionString };
+const skippedDigest = fields({
+  digest, cause: optional(oneOf("stopped_sync", "two_tries")), ownerSubjectIds: optional(arrayOf(text)), version: versionString,
+});
 const connectorFields: Readonly<Record<string, Validator>> = {
   attempts: optional(eachValue(fields({ affectedSourceIds: optional(arrayOf(text)), awaitingOldSuccess: bool, count, olderFailed: optional(bool), restoredDigest: optional(digest), since: optional(text) }))),
   blocked: optional(fields({ reason: text })),
@@ -231,9 +234,7 @@ const connectorFields: Readonly<Record<string, Validator>> = {
   })),
   previous: optional(previousRecord),
   rollbacks: optional(eachValue(count)),
-  skipped: optional(arrayOf(fields({
-    digest, cause: optional(oneOf("stopped_sync", "two_tries")), ownerSubjectIds: optional(arrayOf(text)), version: versionString,
-  }))),
+  skipped: optional(arrayOf(skippedDigest)),
   updatedAt: () => true,
   updatedVersion: optional(versionString),
 };
@@ -258,7 +259,7 @@ function parseState(key: string, json: string): ConnectorAutoUpdateState {
   if (state.held) state.held = { ...state.held, at: displayTime(state.held.at) };
   if (state.failedAttempt) state.failedAttempt = { ...state.failedAttempt, at: displayTime(state.failedAttempt.at) };
   if (state.maybeCause) state.maybeCause = { ...state.maybeCause, at: displayTime(state.maybeCause.at) };
-  if (state.skipped) state.skipped = state.skipped.map((entry) => ({ ...entry, at: displayTime(entry.at) }));
+  if (state.skipped) state.skipped = normalizeSkippedDates(state.skipped);
   if (Object.hasOwn(value, "updatedAt")) state.updatedAt = displayTime(value.updatedAt);
   if (state.intent) {
     requireDecisionTime(key, state.intent.startedAt);
@@ -279,6 +280,19 @@ function parseState(key: string, json: string): ConnectorAutoUpdateState {
     if (attempt.since !== undefined) requireDecisionTime(key, attempt.since);
   }
   return state;
+}
+
+function normalizeSkippedDates(skipped: readonly SkippedDigest[]): SkippedDigest[] {
+  return skipped.map((entry) => ({ ...entry, at: displayTime(entry.at) }));
+}
+
+function readSkippedForDisplay(key: string, json: string): SkippedDigest[] {
+  try {
+    const skipped = parseObject(key, json).skipped;
+    return Array.isArray(skipped) ? normalizeSkippedDates(skipped.filter(skippedDigest) as SkippedDigest[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 function createStore(rows: RowBackend): AutoUpdateStateStore {
@@ -330,14 +344,18 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
       },
       compareAndWrite: (version, batch) => rows.put(MANUAL_BATCH_KEY, JSON.stringify(batch), version),
     },
-    async all() {
+    async all(view) {
       const out: Record<string, ConnectorAutoUpdateState> = {};
       for (const row of await rows.list()) {
         if (!row.key.startsWith(CONNECTOR_PREFIX)) continue;
+        const connectorId = row.key.slice(CONNECTOR_PREFIX.length);
         try {
-          out[row.key.slice(CONNECTOR_PREFIX.length)] = parseState(row.key, row.json);
+          out[connectorId] = parseState(row.key, row.json);
         } catch {
-          // An unreadable row is shown as no state; the updater itself fails closed on it.
+          // Operations never see a partial row. The UI may still suppress a known skipped release.
+          if (view !== "display") continue;
+          const skipped = readSkippedForDisplay(row.key, row.json);
+          if (skipped.length) out[connectorId] = { skipped };
         }
       }
       return out;

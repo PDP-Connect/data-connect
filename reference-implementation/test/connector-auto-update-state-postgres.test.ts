@@ -21,7 +21,7 @@ import {
 import { ownersOfSources, settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { writePostgresRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
-import { assertStoredAutoUpdateTimes, readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
+import { assertStoredAutoUpdateTimes, assertUnreadableDecisionKeepsSkip, readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
 import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -170,6 +170,7 @@ test("real PostgreSQL: automatic-update display and decision times read as stric
   try {
     await cleanState();
     await assertStoredAutoUpdateTimes(createDbAutoUpdateStateStore(), `${CONNECTOR}_decision_times`);
+    await assertUnreadableDecisionKeepsSkip(createDbAutoUpdateStateStore(), `${CONNECTOR}_unreadable_skip`);
   } finally {
     await cleanState();
     await closePostgresStorage();

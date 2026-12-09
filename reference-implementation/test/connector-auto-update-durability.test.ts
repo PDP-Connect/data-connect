@@ -28,7 +28,7 @@ import { installedConnectorManifestRegistration } from "../server/connector-inst
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { writeSqliteRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
-import { assertStoredAutoUpdateTimes, readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
+import { assertStoredAutoUpdateTimes, assertUnreadableDecisionKeepsSkip, readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
 import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
 
 type Manifest = Parameters<RegisterInstalledManifest>[0];
@@ -117,6 +117,7 @@ test("SQLite: automatic-update display and decision times read as strict instant
   initDb(join(dir, "pdpp.sqlite"));
   try {
     await assertStoredAutoUpdateTimes(createDbAutoUpdateStateStore(), "decision_times_sqlite");
+    await assertUnreadableDecisionKeepsSkip(createDbAutoUpdateStateStore(), "sqlite_unreadable_skip");
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
