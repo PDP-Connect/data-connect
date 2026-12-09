@@ -95,7 +95,7 @@ async function render(searchParams: Record<string, string> = {}) {
 }
 
 function assertNoWithheldField(text: string, where: string) {
-  for (const value of ["case_ref", "diagnosed_at", "diagnosis", "SECRET-case", "SECRET-diagnosis", "2019", "Mar 4"]) {
+  for (const value of ["case_ref", "diagnosed_at", "diagnosis", "SECRET-case", "SECRET-diagnosis", "2019", "Mar 4", "Mar\u00a04"]) {
     assert.ok(!text.includes(value), `${where} carries a withheld name or value ${value}`);
   }
 }
@@ -118,7 +118,7 @@ test("the record page shows no withheld value, and dates the record by when it w
   const html = await render();
   assertNoWithheldField(html, "the record page");
   assert.match(html, /<h1 class="rr-g-page__title">Checkup<\/h1>/);
-  assert.ok(html.includes("Dec 1"), "the header falls back to the saved time");
+  assert.ok(html.includes("Dec\u00a01"), "the header falls back to the saved time");
 });
 
 test("a record whose field permissions cannot be read is not shown", async () => {

@@ -53,3 +53,23 @@ export function countOfWords(
 export function joinList(items: readonly string[], language: string): string {
   return new Intl.ListFormat(language, { type: "conjunction" }).format(items.filter(item => item.trim() !== ""));
 }
+
+const nameCollator = new Intl.Collator("en", { numeric: true, sensitivity: "accent" });
+
+/**
+ * The one order for a list of names a person reads: "Library 2" before "Library 10", and "alpha" beside "Alpha".
+ * Names that differ only by case keep a fixed order (code units), so the result never depends on the input order.
+ * Use it for visible names only. Keys, ids and digests keep their own byte order.
+ */
+export function compareNames(left: string, right: string): number {
+  return nameCollator.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0);
+}
+
+/** Like `joinList`, but without the comma before the last conjunction ("A, B and C") where the language puts one. */
+export function joinListWithoutSerialComma(items: readonly string[], language: string): string {
+  const parts = new Intl.ListFormat(language, { type: "conjunction" }).formatToParts(
+    items.filter(item => item.trim() !== ""),
+  );
+  const lastSeparator = parts.findLastIndex(part => part.type === "literal");
+  return parts.map((part, index) => index === lastSeparator ? part.value.replace(/^,(?=\s)/u, "") : part.value).join("");
+}

@@ -1661,7 +1661,8 @@ export interface ProviderAppConfigField {
 }
 
 export interface ProviderAppConfigGroup {
-  fields: ProviderAppConfigField[];
+  /** The group's fields, under the name GET /_ref/provider-app-config sends them. */
+  logical_keys: ProviderAppConfigField[];
   identity_group: string;
   /** Human-facing label for the group, e.g. "Google account access". Render this, never `identity_group`. */
   provider_identity_label: string;

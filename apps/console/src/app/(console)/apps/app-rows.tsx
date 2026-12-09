@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-import { countWords, joinList } from "@pdpp/display/plain-words";
+import { compareNames, countWords, joinList } from "@pdpp/display/plain-words";
 import type { PersonZone } from "@pdpp/display/date-words";
 import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
@@ -16,7 +16,7 @@ import { appSourceCount } from "./unused-apps.ts";
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
 export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "name">>(apps: readonly T[]): T[] {
   return [...apps].sort(
-    (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name, "en", { numeric: true })
+    (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
   );
 }
 
