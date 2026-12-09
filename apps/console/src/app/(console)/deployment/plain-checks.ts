@@ -205,6 +205,8 @@ export function plainServerChecks(
     },
   ]
 }
+export const CHECKING_DATACONNECT = "Checking DataConnect…";
+
 export function checksHeadline(rows: PlainCheck[], language = DEFAULT_LANGUAGE): string {
   const blocked = rows.filter(row => row.status === "error").length
   const attention = rows.filter(row => row.status === "warn").length
@@ -212,7 +214,7 @@ export function checksHeadline(rows: PlainCheck[], language = DEFAULT_LANGUAGE):
     return `DataConnect can’t work until ${countWords(blocked, { one: "thing is", other: "things are" }, language)} fixed.`
   if (attention)
     return `${countWords(attention, { one: "check needs", other: "checks need" }, language)} attention.`
-  if (rows.some(row => row.status === "unknown")) return "Checking DataConnect…"
+  if (rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
   if (rows.some(row => row.status === "info"))
     return "Search by meaning is still getting ready."
   return "Everything is working."

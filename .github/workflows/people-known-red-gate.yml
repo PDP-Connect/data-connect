@@ -2,6 +2,7 @@ name: People known gaps
 
 on:
   pull_request:
+  merge_group: {}
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('people-known-red-gate-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('people-known-red-gate-run-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -26,5 +27,24 @@ jobs:
         run: node --test scripts/people-known-red-gate.test.mjs
       - name: Check People known gaps
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: node scripts/people-known-red-gate.mjs "$BASE_REF"
+          # A merge group names its base as refs/heads/<branch>.
+          BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
+        run: node scripts/people-known-red-gate.mjs "${BASE_REF#refs/heads/}"
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: People known gaps passed
+    needs:
+      - people-known-red-gate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
