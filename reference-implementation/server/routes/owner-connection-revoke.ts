@@ -64,6 +64,7 @@
 
 import type { BrowserProfilePurger, BrowserProfilePurgeResult } from "../browser-profile-purge.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
+import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import {
   auditActorKind,
   buildAuditTrace,
@@ -310,11 +311,16 @@ function buildRevokeHandler(
         // connector_instance_inactive (400), making a repeat revoke a clean
         // typed 4xx. allowDefaultAccount:false so an unmaterialized default
         // account is never created just to revoke it.
-        namespace = await ctx.resolveOwnerConnectorNamespace(req, null, {
-          allowDefaultAccount: false,
-          connectorInstanceId: addressed,
-          ownerSubjectId,
-        });
+        try {
+          namespace = await ctx.resolveOwnerConnectorNamespace(req, null, {
+            allowDefaultAccount: false,
+            connectorInstanceId: addressed,
+            ownerSubjectId,
+          });
+        } catch (resolveErr) {
+          // Another person's connection answers as an id nobody has.
+          throw foreignConnectionAsUnknown(resolveErr, addressed);
+        }
       } else {
         const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
         connectorKey = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
