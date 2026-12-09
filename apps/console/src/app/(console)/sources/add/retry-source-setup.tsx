@@ -5,7 +5,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
-import { Button, buttonClass } from "../../components/button.tsx";
+import { Button } from "../../components/button.tsx";
 import { gettingReadyCopy } from "./connect-copy.ts";
 
 /** Refresh the server-rendered setup plan after an unavailable read. */
@@ -41,14 +41,15 @@ export function RetrySourceSetup({
 	if (autoCheck && (remainingChecks > 0 || pending)) return null;
 	if (tone === "plain") {
 		return (
-			<button
-				className={`${buttonClass({ tone: "link" })} inline-flex min-h-11 items-center underline underline-offset-4`}
+			<Button
+				className="inline-flex min-h-11 items-center underline underline-offset-4"
+				tone="link"
 				disabled={pending}
 				onClick={retry}
 				type="button"
 			>
 				{pending ? "Checking…" : label}
-			</button>
+			</Button>
 		);
 	}
 	return (

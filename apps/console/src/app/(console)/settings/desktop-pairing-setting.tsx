@@ -9,7 +9,7 @@ import { StateMark } from "../components/state-mark.tsx"
 import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useState } from "react"
 import { createDesktopPairingAction } from "./desktop-pairing-actions.ts"
-import { countdownLabel, secondsRemaining } from "./desktop-pairing.ts"
+import { PAIRING_CODE_FAILED, countdownLabel, secondsRemaining } from "./desktop-pairing.ts"
 import { Button } from "../components/button.tsx";
 
 interface IssuedPairing {
@@ -116,7 +116,7 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
       setError(
         reason instanceof Error
           ? reason.message
-          : "Could not create a pairing code."
+          : PAIRING_CODE_FAILED
       )
     } finally {
       setBusy(false)

@@ -208,7 +208,7 @@ export interface ConnectorManifest {
     modality?: string | null;
   } | null;
   source?: { id?: string; display?: { name?: string | null } | null } | null;
-  streams?: Array<{ name: string; [k: string]: unknown }>;
+  streams?: Array<{ name: string; coverage_policy?: string; [k: string]: unknown }>;
 }
 
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;

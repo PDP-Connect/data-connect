@@ -103,7 +103,7 @@ test("a connector with no addressable connection renders disabled guidance, not 
 test("revoke copy retains records, stops future collection, and says it signs out the browser session", async () => {
   const src = await read(DANGER_ZONE_FILE);
   assert.match(src, /Stops syncing and signs DataConnect out of/);
-  assert.match(src, /Your records stay, and apps that can read them still can/);
+  assert.match(src, /recordsKept\(language\).*Apps that can read them still can/);
 });
 
 test("the danger zone submits the exact connection without referring to sibling sessions", async () => {

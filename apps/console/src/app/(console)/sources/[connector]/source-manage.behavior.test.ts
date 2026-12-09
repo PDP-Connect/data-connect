@@ -92,6 +92,7 @@ test("disconnect asks and posts the same fields", async () => {
 		await click(container, "Remove Northwind, work");
 		const form = container.querySelector("form");
 		assert.ok(form);
+		assert.match(form.textContent ?? "", /Your records are kept\. Apps that can read them still can\./);
 		const fields = new dom.window.FormData(form);
 		assert.equal(fields.get("connection_id"), "cin_test");
 		assert.equal(fields.get("confirm_revoke"), "yes");

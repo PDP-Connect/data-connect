@@ -3,8 +3,8 @@
 
 import { DEFAULT_LANGUAGE, personDate, personDay, type PersonZone } from "../history/day-cut.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import type { RefCollectionReportEntry, RefConnectorSummary } from "./ref-client.ts";
-import { joinHuman } from "./join-human.ts";
 import { sourceKindLine } from "./source-kind-line.ts";
 import { midSentenceKind, singularNoun, sourceRecordLabel } from "./source-record-label.ts";
 
@@ -18,7 +18,7 @@ const STALE_DAYS = 30;
 
 type Words = { readonly streams?: readonly StreamManifestEntry[]; readonly serviceName?: string };
 const DAY_MS = 86_400_000;
-const n = (count: number) => count.toLocaleString("en-US");
+const n = (count: number) => formatCount(count, DEFAULT_LANGUAGE);
 
 function missingItems(entry: RefCollectionReportEntry): { waiting: number; permanent: number } {
   return { waiting: entry.pending_detail_gaps ?? 0, permanent: entry.permanent_items ?? entry.set_aside_items ?? 0 };
@@ -84,12 +84,14 @@ export function allGapKinds(source: RefConnectorSummary): string[] {
 export function shareSentence({ stream, missing, total }: MainKinds["share"][number], words: Words): string {
   const label = sourceRecordLabel(stream, words.streams);
   const owner = /^your\s/i.test(label) ? "your" : "the";
-  return `${roughly(missing)} of ${owner} ${n(total)} ${countNoun(stream, 2, words)} ${missing === 1 ? "is" : "are"} not copied yet.`;
+  const oneItem = missing === 1;
+  return `${roughly(missing)} of ${owner} ${n(total)} ${countNoun(stream, 2, words)} ${oneItem ? "is" : "are"} not copied yet.`;
 }
 
 /** Why an item could not be copied, only for a reason code whose meaning the gap store documents; anything else says nothing. */
 function permanentReasonWords(reason: string | null, service: string, count: number): string | null {
-  const them = count === 1 ? "it" : "them";
+  const oneItem = count === 1;
+  const them = oneItem ? "it" : "them";
   switch (reason) {
     case "not_found":
     case "gone":
@@ -97,7 +99,7 @@ function permanentReasonWords(reason: string | null, service: string, count: num
     case "permanent_forbidden":
       return `${service} does not let DataConnect copy ${them}.`;
     case "too_large":
-      return `${count === 1 ? "It is" : "They are"} too large to copy.`;
+      return `${oneItem ? "It is" : "They are"} too large to copy.`;
     default:
       return null;
   }
@@ -139,6 +141,7 @@ export function gapDetailSentences(
   const recent = (at: string | null | undefined) => isTime(at) && now - Date.parse(at) <= STALE_DAYS * DAY_MS;
   for (const entry of entries) {
     const noun = (count: number) => countNoun(entry.stream, count, words);
+    const notCopiedCount = (count: number) => countWords(count, { one: `${noun(1)} was`, other: `${noun(2)} were` }, DEFAULT_LANGUAGE);
     const lines: Said[] = [];
     const lost = missingItems(entry).permanent;
     const waiting = entry.pending_detail_gaps ?? 0;
@@ -156,7 +159,7 @@ export function gapDetailSentences(
       const rows = entry.waiting_items ?? [];
       if (entry.waiting_items_complete !== true || rows.length !== waiting) {
         // Legacy or bounded rows cannot prove every distinct item is represented.
-        neutralLines.push({ at: "", line: { adds: false, text: `${n(waiting)} ${noun(waiting)} ${waiting === 1 ? "was" : "were"} not copied.` } });
+        neutralLines.push({ at: "", line: { adds: false, text: `${notCopiedCount(waiting)} not copied.` } });
       } else {
         const unknownEvidence: string[] = [];
         let unknownCount = 0;
@@ -181,13 +184,14 @@ export function gapDetailSentences(
           const when = !dated ? "" : personDay(sorted[0]!, words.zone) === personDay(sorted[sorted.length - 1]!, words.zone)
             ? ` on ${date(sorted[0]!)}`
             : ` between ${date(sorted[0]!)} and ${date(sorted[sorted.length - 1]!)}`;
-          neutralLines.push({ at: sorted[0] ?? "", line: { adds: when !== "", text: `${n(unknownCount)} ${noun(unknownCount)} ${unknownCount === 1 ? "was" : "were"} not copied${when}.` } });
+          neutralLines.push({ at: sorted[0] ?? "", line: { adds: when !== "", text: `${notCopiedCount(unknownCount)} not copied${when}.` } });
         }
         if (beingTried > 0) triedNow.push(beingTried);
         for (const [group, promise] of [[staleGroups.quiet, ""], [staleGroups.retried, " DataConnect still tries now and then."]] as const) {
           if (group.length === 0) continue;
           const since = [...group].sort()[0]!;
-          staleLines.push({ adds: true, text: `${n(group.length)} ${noun(group.length)} ${group.length === 1 ? "has" : "have"} not copied since ${date(since)}.${promise}` });
+          const count = countWords(group.length, { one: `${noun(1)} has`, other: `${noun(2)} have` }, DEFAULT_LANGUAGE);
+          staleLines.push({ adds: true, text: `${count} not copied since ${date(since)}.${promise}` });
         }
       }
     }
@@ -199,8 +203,9 @@ export function gapDetailSentences(
     if (triedNow.length > 0) tried.push({ count: triedNow[0]!, noun });
     stale.push(...staleLines.map(({ text }) => text));
   }
+  const oneItemBeingTried = tried.length === 1 && tried[0]?.count === 1;
   const beingTried = tried.length > 0
-    ? [`${joinHuman(tried.map(({ count, noun }) => `${n(count)} ${noun(count)}`))} ${tried.reduce((sum, { count }) => sum + count, 0) === 1 ? "is" : "are"} still being tried.`]
+    ? [`${joinList(tried.map(({ count, noun }) => `${n(count)} ${noun(count)}`), DEFAULT_LANGUAGE)} ${oneItemBeingTried ? "is" : "are"} still being tried.`]
     : [];
   return [...permanent, ...neutral.sort((a, b) => a.at.localeCompare(b.at)).map(({ text }) => text), ...beingTried, ...stale];
 }

@@ -12,7 +12,7 @@ export function AssistantRows({ sameComputer = false }: { sameComputer?: boolean
           href={`/connect-an-app?app=${app.id}`}
           name={app.name}
           second={sameComputer && app.runsOn === "this-computer" ? "Works with this address" : undefined}
-          mark={<ConnectorMark connectorId={app.icon} name={app.name} />}
+          mark={<ConnectorMark connectorId={app.id} icon={app.icon} name={app.name} />}
           prefetch={false}
         />
       ))}
