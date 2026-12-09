@@ -87,10 +87,11 @@ function escalateOutboxAxisSeverity(
 }
 
 // When sources disagree, surface the most-actionable cause first:
-// dead letters need a retry-then-rerun, a failed state read needs a rerun, and
-// stale-pending also needs a rerun. Higher rank wins.
+// Dead letters need recovery; a scan budget stop needs a policy change.
+// A failed state read and stale-pending need a rerun. Higher rank wins.
 const STALLED_CAUSE_RANK: Record<OutboxStalledCause, number> = {
-  dead_letter_backlog: 4,
+  dead_letter_backlog: 5,
+  scan_budget_exhausted: 4,
   stale_heartbeat: 1,
   stale_pending: 2,
   state_read_failed: 3,
@@ -125,6 +126,7 @@ function accumulateOutboxAxisRow(acc: OutboxAxisAccumulator, row: HeartbeatRow, 
       lastHeartbeatStatus: normalizeHeartbeatStatusForAxis(row.lastHeartbeatStatus),
       oldestRetryingAt: row.outboxDiagnostics?.oldest_retrying_at ?? null,
       recordsPending: row.recordsPending,
+      scanBudgetExhausted: isScanBudgetHeartbeatError(row.lastError),
     },
     {
       nowIso,
@@ -186,6 +188,10 @@ export function projectConnectorOutboxAxisFromHeartbeats(
     return { axis: "idle", cause: null, hasEvidence: true, unreliable: acc.anyUnreliable };
   }
   return { axis: "unknown", cause: null, hasEvidence: acc.sawTrustedIdle, unreliable: acc.anyUnreliable };
+}
+
+function isScanBudgetHeartbeatError(value: unknown): boolean {
+  return value !== null && typeof value === "object" && (value as { kind?: unknown }).kind === "scan_budget_exhausted";
 }
 
 function deadLetterErrorClassesFromHeartbeat(value: unknown): { count: number; error_class: string }[] | null {

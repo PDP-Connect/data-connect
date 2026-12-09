@@ -157,6 +157,7 @@ export const CONNECTION_CONDITION_REASONS = Object.freeze({
   LOCAL_EXPORTER_DEAD_LETTER_BACKLOG: "local_exporter_dead_letter_backlog",
   LOCAL_EXPORTER_IDLE: "local_exporter_idle",
   LOCAL_EXPORTER_NOT_APPLICABLE: "local_exporter_not_applicable",
+  LOCAL_EXPORTER_SCAN_BUDGET_EXHAUSTED: "local_exporter_scan_budget_exhausted",
   LOCAL_EXPORTER_STALE_HEARTBEAT: "local_exporter_stale_heartbeat",
   LOCAL_EXPORTER_STALE_PENDING: "local_exporter_stale_pending",
   LOCAL_EXPORTER_STALLED: "local_exporter_stalled",
@@ -170,6 +171,7 @@ export const CONNECTION_CONDITION_REASONS = Object.freeze({
   OUTBOX_DEAD_LETTER_BACKLOG: "outbox_dead_letter_backlog",
   OUTBOX_IDLE: "outbox_idle",
   OUTBOX_NOT_APPLICABLE: "outbox_not_applicable",
+  OUTBOX_SCAN_BUDGET_EXHAUSTED: "outbox_scan_budget_exhausted",
   OUTBOX_STALE_HEARTBEAT: "outbox_stale_heartbeat",
   OUTBOX_STALE_PENDING: "outbox_stale_pending",
   OUTBOX_STALLED: "outbox_stalled",
@@ -392,6 +394,8 @@ export type OutboxAxis = "active" | "idle" | "stalled" | "unknown";
  *                            dead letters, then re-run the collector to drain
  *                            them. Mirrors `last_error.kind =
  *                            "dead_letter_backlog"`.
+ *   - `scan_budget_exhausted`: the device reports a durable scan cutoff;
+ *                            unchanged runs will not scan the source again.
  *   - `transient_upload_failure`: the device reported dead-lettered rows whose
  *                            complete error summary is transient server/network
  *                            upload failures. The outbox is stalled, but the
@@ -406,6 +410,7 @@ export type OutboxAxis = "active" | "idle" | "stalled" | "unknown";
  */
 export type OutboxStalledCause =
   | "dead_letter_backlog"
+  | "scan_budget_exhausted"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -2974,6 +2979,16 @@ interface StalledCauseCopy {
 
 function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
   switch (cause) {
+    case "scan_budget_exhausted":
+      return {
+        action: "clear_backlog",
+        backlogMessage: "Collection reached the limit for one run. Uploads can finish while collection is still paused.",
+        backlogReason: CONDITION_REASON.OUTBOX_SCAN_BUDGET_EXHAUSTED,
+        exporterMessage: "Collection is paused on that computer until its collection limit is raised.",
+        exporterReason: CONDITION_REASON.LOCAL_EXPORTER_SCAN_BUDGET_EXHAUSTED,
+        remediationLabel: "Raise the collection limit on that computer",
+        severity: "error",
+      };
     case "state_read_failed":
       return {
         action: "clear_backlog",
@@ -4212,6 +4227,8 @@ export interface HeartbeatOutboxEvidence {
   readonly oldestRetryingAt?: string | null;
   /** Pending durable work depth the device last reported. */
   readonly recordsPending: number | null;
+  /** The collector named a durable per-run scan cutoff in its latest blocked heartbeat. */
+  readonly scanBudgetExhausted?: boolean;
 }
 
 /**
@@ -4293,7 +4310,8 @@ function heartbeatStatusAgesOut(evidence: HeartbeatOutboxEvidence): boolean {
  * heartbeat, the axis is `idle` rather than `stalled` — the notification
  * already delivered; there is nothing left to retry or drain, and no
  * owner action can resolve a row in a local SQLite file that will never
- * be picked up again. Any of those signals failing (large or unknown
+ * be picked up again. An explicit scan-budget stop is not debris, even
+ * with the same queue counts. Any of those signals failing (large or unknown
  * backlog count, real pending work, or a stale heartbeat) falls through
  * to the pre-existing `state_read_failed` classification, which stays the
  * conservative default.
@@ -4400,6 +4418,9 @@ function classifyBlockedHeartbeat(
       cause: deadLetterStalledCause(evidence.deadLetterCount ?? 0, evidence.deadLetterErrorClasses ?? null),
       unreliable: false,
     };
+  }
+  if (!age.heartbeatStale && evidence.scanBudgetExhausted) {
+    return { axis: "stalled", cause: "scan_budget_exhausted", unreliable: false };
   }
   if (qualifiesForBoundedDebrisCarveOut(evidence, age)) {
     return { axis: "idle", cause: null, unreliable: false };

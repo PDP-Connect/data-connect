@@ -1577,9 +1577,12 @@ export interface LocalCollectorCursorSummary {
 
 export function summarizeRunResultForCli(result: CollectorRunResult): LocalCollectorRunOutput {
   const summary = result.outboxSummary;
-  const lifecycleState = deriveLocalCollectorLifecycleState({ summary });
+  const lifecycleState = deriveLocalCollectorLifecycleState({
+    ...(result.scanBudgetLimit === undefined ? {} : { scanBudgetLimit: result.scanBudgetLimit }),
+    summary,
+  });
   const openWork = pendingOpenWork(summary);
-  const drained = openWork === 0;
+  const drained = openWork === 0 && result.scanBudgetLimit === undefined;
   return {
     ...result,
     drain_note: runDrainNote(result, summary, drained),
@@ -1605,6 +1608,12 @@ export function summarizeRunResultForCli(result: CollectorRunResult): LocalColle
  * 177k-record run that exits with `pending=1203` from reading as complete.
  */
 function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSummary, drained: boolean): string {
+  if (result.scanBudgetLimit !== undefined) {
+    return (
+      `Collection stopped at the enqueue budget of ${result.scanBudgetLimit} batches. ` +
+      "Raise the collection limit on this computer before running again; retrying unchanged will not collect more."
+    );
+  }
   if (result.skippedScanForBacklog) {
     return (
       `Scan was skipped: ${pendingOpenWork(summary)} open outbox row(s) from a prior run still need to drain first. ` +

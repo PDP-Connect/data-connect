@@ -2759,6 +2759,18 @@ test("run summary names the scan-budget cutoff so the backlog is not read as the
   assert.match(output.drain_note, /enqueue budget/);
 });
 
+test("run summary names owner action even after the cut-off's saved uploads have drained", () => {
+  const output = summarizeRunResultForCli({
+    ...drainOnlyRunResult({ succeeded: 3, total: 3 }),
+    scanBudgetLimit: 10_000,
+    skippedScanForBacklog: true,
+  });
+  assert.equal(output.drained, false);
+  assert.equal(output.lifecycle_state, "scan_budget_blocked");
+  assert.equal(output.residual_backlog.total_open, 0);
+  assert.ok(output.drain_note.includes("Raise the collection limit"));
+});
+
 test("run summary drained flag is true iff lifecycle_state is healthy_idle", () => {
   // Invariant: the boolean honesty flag and the lifecycle taxonomy must never
   // disagree. Exercise every non-stale open-work shape plus the idle case.

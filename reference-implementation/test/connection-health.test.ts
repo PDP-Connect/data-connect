@@ -51,6 +51,7 @@ import {
   rollupOutboxDiagnosticCounts,
 } from "../runtime/connection-health.ts";
 import { BLOCKED_PROMOTION_THRESHOLD } from "../runtime/connection-health-policy.ts";
+import { synthesizeRenderedVerdict } from "../runtime/rendered-verdict.ts";
 
 const STALE_MS = 30 * 60 * 1000;
 const NOW = "2026-05-19T12:00:00.000Z";
@@ -2215,6 +2216,27 @@ test("outbox axis: blocked status with a small open backlog, zero dead letters, 
   assert.equal(r.axis, "idle");
   assert.equal(r.cause, null);
   assert.equal(r.unreliable, false);
+});
+
+test("outbox axis: a delivered scan-budget gap stays stalled and names the owner action", () => {
+  const evidence = heartbeat({ backlogOpenCount: 1, lastHeartbeatStatus: "blocked", scanBudgetExhausted: true });
+  const options = { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS };
+  const projected = deriveOutboxAxisFromHeartbeat(evidence, options);
+  assert.deepEqual(projected, { axis: "stalled", cause: "scan_budget_exhausted", unreliable: false });
+  assert.equal(deriveOutboxAxisFromHeartbeat({ ...evidence, evidenceTrusted: false }, options).axis, "unknown");
+  assert.equal(deriveOutboxAxisFromHeartbeat({ ...evidence, lastHeartbeatAt: OLD }, options).cause, "stale_heartbeat");
+  assert.equal(deriveOutboxAxisFromHeartbeat({ ...evidence, lastHeartbeatStatus: "healthy" }, options).axis, "idle");
+
+  const snapshot = computeConnectionHealth(
+    input({ coverage: { axis: "complete" }, freshness: { axis: "fresh" }, outbox: projected, run: run() })
+  );
+  assert.equal(findCondition(snapshot, "BacklogClear")?.reason, CONNECTION_CONDITION_REASONS.OUTBOX_SCAN_BUDGET_EXHAUSTED);
+  const action = synthesizeRenderedVerdict(snapshot, [], null, true).required_actions.find(
+    (candidate) => candidate.remediation?.cause === "scan_budget_exhausted"
+  );
+  assert.equal(action?.audience, "owner");
+  assert.equal(action?.cta, "Raise the collection limit on that computer");
+  assert.deepEqual(action?.remediation?.commands, []);
 });
 
 test("outbox axis: blocked status with backlog at the tolerance boundary is still idle, one past it is state_read_failed", () => {

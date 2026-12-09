@@ -239,6 +239,23 @@ instead of a full collection — it stops the connector after `n` records,
 still durably queues what it collected, and never marks the pass as a
 complete/coverage-checkpointed run.
 
+### Collection paused at the per-run batch limit
+
+A collector can finish uploading its saved batches without finishing the
+source scan. The collector intentionally does not advance its checkpoint
+unless the scan completes and the uploads have been acknowledged. Without
+a safe position to resume, another run at the same limit would upload the
+same prefix and stop again.
+
+This is reported as `scan_budget_blocked` in run JSON and as an owner action
+in connection health. On the computer that holds the source, raise the
+collection limit before retrying. With a collector that supports
+`--max-enqueued-batches-per-run`, use that option for one full run at a
+higher, finite limit. Otherwise ask the operator to update the collector.
+Do not keep scheduling larger retries.
+Do not delete the outbox to get past the warning: that does not prove the
+undelivered part of the source was collected.
+
 **Low-level alternative.** Supply the enrollment response values directly
 through environment variables — unchanged, still fully supported:
 

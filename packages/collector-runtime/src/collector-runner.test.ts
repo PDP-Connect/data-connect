@@ -4623,32 +4623,36 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       `,
     });
 
-    const result = await runCollectorConnector({
-      baseUrl: harness.url,
-      batchSize,
-      connector: {
-        args: [fixture],
-        command: "node",
-        connector_id: "fixture-first-backfill-budget",
-        protocol_capabilities: [],
-        runtime_requirements: { bindings: {} },
-        streams: ["messages"],
-      },
-      deviceId: "device-1",
-      deviceToken: "device-token",
-      executionRoot: TEST_EXECUTION_ROOT,
-      outboxPolicy: { maxEnqueuedBatchesPerRun },
-      queuePath,
-      runId: "run-first-backfill-budget",
-      sourceInstanceId: "src-first-backfill-budget",
-    });
+    const run = (limit: number, runId: string) =>
+      runCollectorConnector({
+        baseUrl: harness.url,
+        batchSize,
+        connector: {
+          args: [fixture],
+          command: "node",
+          connector_id: "fixture-first-backfill-budget",
+          protocol_capabilities: [],
+          runtime_requirements: { bindings: {} },
+          streams: ["messages"],
+        },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        outboxPolicy: { maxEnqueuedBatchesPerRun: limit },
+        queuePath,
+        runId,
+        sourceInstanceId: "src-first-backfill-budget",
+      });
 
+    const result = await run(maxEnqueuedBatchesPerRun, "run-first-backfill-budget");
     assert.equal(result.scanBudgetExceeded, true);
+    assert.equal(result.scanBudgetLimit, maxEnqueuedBatchesPerRun);
     assert.equal(result.done, null);
     assert.equal(result.enqueuedBatches, maxEnqueuedBatchesPerRun);
     assert.equal(result.recordsQueued, batchSize * maxEnqueuedBatchesPerRun);
     assert.equal(result.flushedState, null);
-    assert.equal(harness.heartbeats.at(-1)?.status, "retrying");
+    assert.equal(harness.heartbeats.at(-1)?.status, "blocked");
+    assert.deepEqual(harness.heartbeats.at(-1)?.last_error, { kind: "scan_budget_exhausted" });
 
     const totalIngested = harness.ingestedBatches.reduce((sum, batch) => sum + (batch.records?.length ?? 0), 0);
     assert.equal(totalIngested, batchSize * maxEnqueuedBatchesPerRun);
@@ -4658,60 +4662,69 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
     try {
       const gaps = verify.list({ sourceInstanceId: "src-first-backfill-budget" }).filter((item) => item.kind === "gap");
       assert.equal(gaps.length, 1);
-      assert.equal(gaps[0]?.status, "succeeded");
+      const [gap] = gaps;
+      assert.ok(gap);
+      assert.equal(gap.status, "succeeded");
+      assert.equal((gap.payload as { scanBatchLimit?: unknown }).scanBatchLimit, maxEnqueuedBatchesPerRun);
       assert.equal((gaps[0]?.payload as { reason?: unknown } | undefined)?.reason, "policy_budget");
       assert.match(
         String((gaps[0]?.payload as { details?: unknown } | undefined)?.details ?? ""),
         /^enqueued 2 batches >= /u
       );
+      // Simulate an installed collector's already-acknowledged legacy row.
+      // The next process must surface it without needing a new gap upload.
+      assert.equal(verify.deleteSucceeded(gap.id), true);
+      verify.enqueue({
+        id: "legacy-policy-budget-gap",
+        kind: "gap",
+        payload: buildCollectorGapPayload(
+          {
+            connectorId: "fixture-first-backfill-budget",
+            details: "enqueued 2 batches >= run batch limit 2",
+            reason: "policy_budget",
+            retryable: true,
+            sourceInstanceId: "src-first-backfill-budget",
+          },
+          "2026-05-19T12:00:00.000Z"
+        ),
+        sourceInstanceId: "src-first-backfill-budget",
+      });
+      const [claim] = verify.claimReady({
+        holder: "seed",
+        leaseMs: 60_000,
+        sourceInstanceId: "src-first-backfill-budget",
+      });
+      assert.ok(claim);
+      verify.acknowledge({ holder: "seed", id: claim.id, leaseEpoch: claim.lease_epoch });
     } finally {
       verify.close();
     }
 
-    const skippedRetry = await runCollectorConnector({
-      baseUrl: harness.url,
-      batchSize,
-      connector: {
-        args: [fixture],
-        command: "node",
-        connector_id: "fixture-first-backfill-budget",
-        protocol_capabilities: [],
-        runtime_requirements: { bindings: {} },
-        streams: ["messages"],
-      },
-      deviceId: "device-1",
-      deviceToken: "device-token",
-      executionRoot: TEST_EXECUTION_ROOT,
-      outboxPolicy: { maxEnqueuedBatchesPerRun },
-      queuePath,
-      runId: "run-first-backfill-budget-same-policy",
-      sourceInstanceId: "src-first-backfill-budget",
-    });
+    const skippedRetry = await run(maxEnqueuedBatchesPerRun, "run-first-backfill-budget-same-policy");
     assert.equal(skippedRetry.skippedScanForBacklog, true, "same-policy scan-budget retries must not replay work");
     assert.equal(skippedRetry.enqueuedBatches, 0);
+    assert.equal(skippedRetry.scanBudgetLimit, maxEnqueuedBatchesPerRun);
+    assert.equal(skippedRetry.flushedState, null);
     assert.equal(harness.ingestedBatches.length, maxEnqueuedBatchesPerRun);
+    assert.equal(harness.gapAcks.length, 1, "the inspected legacy gap was already delivered");
+    assert.equal(harness.heartbeats.at(-1)?.records_pending, 0);
+    assert.equal(harness.heartbeats.at(-1)?.status, "blocked");
+    assert.deepEqual(harness.heartbeats.at(-1)?.last_error, { kind: "scan_budget_exhausted" });
 
-    const largerBudgetRetry = await runCollectorConnector({
-      baseUrl: harness.url,
-      batchSize,
-      connector: {
-        args: [fixture],
-        command: "node",
-        connector_id: "fixture-first-backfill-budget",
-        protocol_capabilities: [],
-        runtime_requirements: { bindings: {} },
-        streams: ["messages"],
-      },
-      deviceId: "device-1",
-      deviceToken: "device-token",
-      executionRoot: TEST_EXECUTION_ROOT,
-      outboxPolicy: { maxEnqueuedBatchesPerRun: 16 },
-      queuePath,
-      runId: "run-first-backfill-budget-larger-policy",
-      sourceInstanceId: "src-first-backfill-budget",
-    });
+    const stillTooSmall = await run(3, "run-first-backfill-budget-raised-but-insufficient");
+    assert.equal(stillTooSmall.scanBudgetLimit, 3);
+    assert.equal(stillTooSmall.flushedState, null);
+    const batchesAfterIncrease = harness.ingestedBatches.length;
+    const unchangedAgain = await run(3, "run-first-backfill-budget-no-repeat");
+    assert.equal(unchangedAgain.skippedScanForBacklog, true);
+    assert.equal(unchangedAgain.scanBudgetLimit, 3);
+    assert.equal(harness.ingestedBatches.length, batchesAfterIncrease);
+
+    const largerBudgetRetry = await run(16, "run-first-backfill-budget-larger-policy");
     assert.equal(largerBudgetRetry.skippedScanForBacklog, false);
     assert.equal(largerBudgetRetry.scanBudgetExceeded, false);
+    assert.equal(largerBudgetRetry.scanBudgetLimit, undefined);
+    assert.equal(harness.heartbeats.at(-1)?.last_error, undefined);
     assert.deepEqual(largerBudgetRetry.flushedState, {
       messages: "must-not-commit",
     });

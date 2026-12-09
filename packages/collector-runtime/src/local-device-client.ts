@@ -118,7 +118,7 @@ export interface HeartbeatOutboxDiagnostics {
  */
 export interface HeartbeatLastError {
   /** Discriminates the stall shape so the dashboard can pick remediation. */
-  kind: "state_read_failed" | "dead_letter_backlog" | "terminal_run_commit_unacknowledged";
+  kind: "state_read_failed" | "dead_letter_backlog" | "terminal_run_commit_unacknowledged" | "scan_budget_exhausted";
   /** Top redacted dead-letter error classes (present for backlog stalls). */
   top_dead_letter_classes?: { count: number; error_class: string }[];
 }
