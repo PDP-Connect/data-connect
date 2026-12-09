@@ -10,6 +10,7 @@ import { buildAsApp, evaluateOwnerStreamCoverageAuthority } from "../server/inde
 import { composeFleetHealthVerdict } from "../server/fleet-health.ts";
 import { createOwnerAuthPlaceholder } from "../server/owner-auth.ts";
 import { createOwnerSessionController } from "../server/owner-session.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
@@ -19,6 +20,7 @@ import type { MountRefConnectorsContext } from "../server/routes/ref-connectors.
 import { mountRefFleetHealth } from "../server/routes/ref-connectors.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createApp } from "../server/transport.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
@@ -124,9 +126,9 @@ test("fleet-health route uses the real transport, contract registry, and owner-s
   mountRefFleetHealth(
     app,
     fleetHealthTestContext({
-      getFleetHealthVerdict: (ownerSubjectId: string) => {
+      getFleetHealthVerdict: (scope: PersonScope) => {
         // The route asks for the caller's own verdict: the person the read authority names.
-        assert.equal(ownerSubjectId, "owner_local");
+        assert.equal(scope.personId, "owner_local");
         return HEALTHY_VERDICT;
       },
       handleError: (_res: unknown, error: unknown) => {
@@ -281,16 +283,16 @@ test("fleet-summary projection reuses its owner-visible inventory without a seco
     invalidateConnectorSummariesCache();
     const duplicateTraversal = await listConnectorSummaries(null, {
       includeRunSummaries: "singleton-active",
-      ownerSubjectId: CUSTOM_OWNER_SUBJECT_ID,
+      scope: scopeOf(CUSTOM_OWNER_SUBJECT_ID),
     });
     const reusedInventory = await listConnectorSummaries(null, {
       includeRunSummaries: "singleton-active",
-      ownerSubjectId: CUSTOM_OWNER_SUBJECT_ID,
+      scope: scopeOf(CUSTOM_OWNER_SUBJECT_ID),
       visibleConnections: inventory,
     });
     const emptySnapshot = await listConnectorSummaries(null, {
       includeRunSummaries: "singleton-active",
-      ownerSubjectId: CUSTOM_OWNER_SUBJECT_ID,
+      scope: scopeOf(CUSTOM_OWNER_SUBJECT_ID),
       visibleConnections: [],
     });
 
