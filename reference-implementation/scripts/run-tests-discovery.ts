@@ -42,6 +42,9 @@ export const COLOCATED_TEST_DIRS = [
 export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = [
   "test/people-provider-sign-in.test.ts",
   "test/people-provider-contract.test.ts",
+  // Sign-in service joins and a member's first password through the service, against the loopback service (helpers/people/provider-world.ts).
+  "test/people-first-invite-already-unlocked-service.test.ts",
+  "test/people-provider-password-owner-cache.test.ts",
   // Per-route person-isolation proofs that run against the loopback sign-in service (helpers/people/provider-world.ts).
   "test/people-provider-policy-isolation-a.test.ts",
   "test/people-provider-policy-isolation-b.test.ts",

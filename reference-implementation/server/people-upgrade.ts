@@ -711,7 +711,8 @@ async function adoptRemovedSources(tx: FenceTransaction, adminSubject: string): 
  * days), and a data source row lost since then leaves records only the one-person reading rule shows. That rule ends
  * when a second person exists, so this runs first, while the records are still provably the one person's. With two
  * or more people rows it writes nothing: never assign an owner once ownership is uncertain. Running it again changes
- * nothing. Called by redeemPeopleInvite for every way to join.
+ * nothing. Called (settleBeforeFirstMemberOf in stores/people-store.ts) before every way to join: password
+ * invitation, invitation through the service, rule join.
  */
 export async function settleBeforeFirstMember(people: PeopleStore): Promise<number> {
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
