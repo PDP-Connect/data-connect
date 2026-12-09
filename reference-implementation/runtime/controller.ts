@@ -4327,9 +4327,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
   /**
    * Whether an ordinary manual start of each connection would be admitted now, as `runNow` would decide it:
    * the same facts, in the same order, through `decideManualStart`. The facts are read for all the connections
-   * at once, so a page of many costs a constant number of reads: the pending source-pressure gaps (the
-   * cooldown itself is computed only for a connection that has one), the stored active runs, and which
-   * connectors have an implementation to run. Nothing is written: a stale active-run entry is not reclaimed.
+   * at once: the pending source-pressure gaps, the stored active runs, and which connectors have an
+   * implementation to run are each one read for the page. Three costs grow with the page: a connection in a
+   * provider cooldown computes that cooldown with its own schedule and last-run reads, a stored active run
+   * is checked for a terminal state per candidate, and verifying an active install hashes files (at most
+   * `MANUAL_START_VERIFY_LIMIT` connectors; the rest answer `null`). Nothing is written: a stale active-run
+   * entry is not reclaimed.
    * A connection whose facts cannot be read has no answer (`null`), never "admitted" and never "refused".
    */
   async function manualStartAdmissions(
