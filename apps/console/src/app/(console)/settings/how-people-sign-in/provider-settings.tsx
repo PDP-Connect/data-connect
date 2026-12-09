@@ -327,7 +327,11 @@ function RegistrationWarning({ activeLabel, people }: { activeLabel: string; peo
               </li>
             ))}
           </ul>
-          <p>Before you change these settings, each of these people needs to add a password or be removed.</p>
+          <p>
+            {dependentNames.length === 1
+              ? `Before you change these settings, ${dependentNames[0]} needs to add a password or you need to remove ${dependentNames[0]}.`
+              : "Before you change these settings, each of these people needs to add a password or you need to remove them."}
+          </p>
           <AddPasswordHint />
         </>
       ) : (
