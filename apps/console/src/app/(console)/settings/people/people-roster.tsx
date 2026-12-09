@@ -200,9 +200,8 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
               </div>
               <div className={styles.signInDetails}>
                 <p className={styles.method}>{person.signInMethod}</p>
-                <p className={styles.space}>
-                  {person.storageBytes === null ? "Calculating" : formatStorageBytes(person.storageBytes)}
-                </p>
+                {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a "measuring" word. The empty cell keeps the grid. */}
+                <p className={styles.space}>{person.storageBytes === null ? null : formatStorageBytes(person.storageBytes)}</p>
               </div>
               <div className={styles.actions}>
                 <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />

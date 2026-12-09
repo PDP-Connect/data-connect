@@ -168,12 +168,6 @@ export function readingParentOf(
   return null;
 }
 
-/** A kind's list name as one thing, for a link back to it: "Your conversations" becomes "conversation". */
-export function singularKind(label: string): string {
-  const plain = label.replace(/^your\s+/i, "").trim().toLowerCase();
-  return /s$/.test(plain) && !/ss$/.test(plain) ? plain.slice(0, -1) : plain;
-}
-
 // Only these code units are ever written as \uXXXX escapes by the safe-escape encoding.
 const SAFE_ESCAPE = /\\u([0-9A-F]{4})/g;
 function isEscapedUnit(unit: number): boolean {
