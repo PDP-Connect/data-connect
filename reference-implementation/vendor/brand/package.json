@@ -9,6 +9,7 @@
   "exports": {
     "./fonts": "./lib/fonts.ts",
     "./styles.css": "./styles/index.css",
+    "./breakpoints.json": "./styles/tokens/breakpoints.json",
     "./launch-colors": "./lib/launch-colors.ts",
     "./tw-merge": "./lib/tw-merge.ts"
   },
