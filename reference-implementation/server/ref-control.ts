@@ -12,8 +12,10 @@
 // reference implementation exposes for its own dashboard. Clients must
 // not depend on the response shape.
 
+import { isRecoveredFragmentBinding } from "./recovered-fragment.ts";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
-import { labelsForConnectionBindings } from "./account-labels.ts";
+import { archivesForConnectionBindings, labelsForConnectionBindings } from "./account-labels.ts";
+import type { ArchivedEntryFacts } from "@pdpp/display";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
@@ -257,6 +259,7 @@ import {
   getDefaultSchedulerStore,
   type ProductRunHistoryRecord,
 } from "./stores/scheduler-store.ts";
+import { zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
 
@@ -998,6 +1001,8 @@ export interface ConnectorSummary {
   readonly connection_added_at?: string | null;
   readonly connection_account_identity?: string | null;
   readonly connection_account_label?: string;
+  /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
+  readonly archive?: ArchivedEntryFacts;
   readonly connector_display_name: string;
   readonly connector_id: string;
   /**
@@ -1167,8 +1172,10 @@ export interface ConnectorSummary {
    * active/promoted connection — is `"active"`.
    *
    * `"archived"` means PRESERVED BUT NOT COLLECTING: the records are real
-   * and readable, and no collection will ever resume for this row. It is
-   * NOT a hidden state. The Sources list renders these under their own
+   * and readable, and no collection will ever resume for this row: the
+   * connection store refuses every status write that would make it collect
+   * (`server/recovered-fragment.ts` decides what a fragment is, for both). It
+   * is NOT a hidden state. The Sources list renders these under their own
    * "Archived" group (`sources-view-model.ts`), because a record that
    * exists and is shown nowhere violates the standing principle that no
    * data known to the system may be invisible in the UI.
@@ -1252,6 +1259,8 @@ export interface ConnectorSummary {
  * interchangeably — both carry the same five identity fields plus `streams`.
  */
 export interface ConnectorIdentityInventorySummary {
+  /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
+  readonly archive?: ArchivedEntryFacts;
   readonly connection_account_label: string;
   readonly connection_id: string;
   readonly connector_display_name: string;
@@ -1260,6 +1269,8 @@ export interface ConnectorIdentityInventorySummary {
   readonly display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   readonly membership_state: "complete" | "pending";
+  /** See {@link ConnectorSummary.source_visibility}: an archived entry is named apart from connected accounts. */
+  readonly source_visibility: "active" | "archived" | "setup_failed";
   readonly streams: string[];
 }
 
@@ -1281,6 +1292,8 @@ export interface ConnectorRetainedCountSummary {
   readonly connector_instance_id: string;
   readonly display_name: string;
   readonly revoked_at: string | null;
+  /** See {@link ConnectorSummary.source_visibility}: an archived entry is no connected account. */
+  readonly source_visibility: "active" | "archived" | "setup_failed";
   readonly status: string;
   readonly total_records: number;
   readonly total_records_state: "known" | "known_zero" | "unobserved" | "stale" | "unknown";
@@ -1369,7 +1382,12 @@ interface PendingOwnerDeviceRow {
 }
 
 interface ConsentRequestEnvelope {
-  client?: { client_id?: string; set_up_on_server?: true };
+  client?: {
+    client_display?: { name?: string | null } | null;
+    client_id?: string;
+    registration_mode?: string;
+    set_up_on_server?: true;
+  };
   entries?: unknown[];
   request_kind?: string;
   selection?: {
@@ -1430,6 +1448,8 @@ interface OwnerDeviceApproval {
 
 type Approval = ConsentApproval | OwnerDeviceApproval;
 type PendingConsentApproval = ConsentApproval & {
+  /** The client the server validated and stored with this request; see `requestBoundClientFacts`. */
+  readonly requestClient: RequestClientFacts | null;
   readonly setUpOnServer?: true;
   readonly requestReturnHost: string | null;
 };
@@ -2754,18 +2774,13 @@ export async function listOwnerVisibleConnectorInstancePage(
 }
 
 /**
- * Sources-page-only sibling of {@link listOwnerVisibleConnectorInstancePage}:
- * excludes a pure recovered historical fragment (a `historical_archive`
- * `source_binding` stamped `recovery_reason: "connection_metadata_missing"`
- * with no UAT-transfer marker) BEFORE `LIMIT`, so `hasMore`/the next cursor
- * are computed only over rows the Sources list will actually render — never
- * a post-LIMIT filter that would silently shrink a page or misreport
- * `hasMore`. A `historical_archive` row carrying a UAT-transfer marker (e.g.
- * a UAT-imported Google Maps/WhatsApp source) is NOT excluded. Every other
- * caller (Explore's connection-facet listing, Add Source, manual upload)
- * keeps using {@link listOwnerVisibleConnectorInstancePage} unchanged, so a
- * hidden fragment's connection facet and already-ingested records stay
- * reachable everywhere except this one list.
+ * The Sources page's identity page. It lists every connection the owner can
+ * see, recovered fragments included: `deriveSourceVisibility` classifies a
+ * fragment `"archived"` (server/recovered-fragment.ts decides what one is) and
+ * the Sources list shows it in its own group, never hidden. Account
+ * unification and spent setup shells are folded by the store
+ * (`listSourcesVisibleIdentityPage`), before `LIMIT`, so `hasMore` and the
+ * next cursor cover exactly the rows the page renders.
  */
 export async function listSourcesVisibleConnectorInstancePage(
   ownerSubjectId: string,
@@ -7700,25 +7715,6 @@ function recordedAutoEnrollSkipReason(instance: ConnectorInstanceRow): string | 
   return typeof reason === "string" && reason.trim().length > 0 ? reason : null;
 }
 
-// A `historical_archive` binding recovered purely from record evidence (no
-// surviving connector_instances row) stamps this exact `recovery_reason`.
-// Kept as a named constant, not inlined, so the one production string this
-// predicate matches against is grep-able and can't silently drift from the
-// value the recovery path writes.
-const PURE_FRAGMENT_RECOVERY_REASON = "connection_metadata_missing";
-
-// Any of these on `source_binding` marks the row as a UAT-transferred/manual
-// import that happens to also carry a `historical_archive` binding — it must
-// stay visible on Sources even though its binding kind matches a pure
-// recovered fragment. Deliberately provider-neutral: this checks for the
-// PRESENCE of a transfer marker, never a specific connector/provider id.
-function hasUatTransferMarker(binding: Record<string, unknown>): boolean {
-  if (typeof binding.latest_uat_source_instance_id === "string" && binding.latest_uat_source_instance_id) {
-    return true;
-  }
-  return binding.recovery_reason === "uat_record_transfer";
-}
-
 /**
  * Provider-neutral Sources-list visibility predicate. Marks as `"archived"`
  * ONLY a pure recovered historical fragment:
@@ -7921,16 +7917,8 @@ function deriveSourceVisibility(instance: ConnectorInstanceRow): "active" | "arc
   ) {
     return "setup_failed";
   }
-  if (record.kind !== "historical_archive") {
-    return "active";
-  }
-  if (record.recovery_reason !== PURE_FRAGMENT_RECOVERY_REASON) {
-    return "active";
-  }
-  if (hasUatTransferMarker(record)) {
-    return "active";
-  }
-  return "archived";
+  // One predicate decides what a recovered fragment is, here and in the store's status writers.
+  return isRecoveredFragmentBinding(record) ? "archived" : "active";
 }
 
 function connectionIsBrowserSessionBound(instance: ConnectorInstanceRow): boolean {
@@ -8165,8 +8153,9 @@ function connectorImplementationForSummary(
 
 /**
  * The connections' `manual_start` answers: the controller's own, read for every eligible connection at once (see
- * `Controller.manualStartAdmissions`). A device that pushes its own data and a connection that is not active are not
- * asked: the controller does not start them. A controller without the seam, or a read that fails, gives no answer
+ * `Controller.manualStartAdmissions`). A device that pushes its own data and a connection that is neither active nor a
+ * draft are not asked: the controller does not start them. A draft is asked, because its first sync (and each retry of
+ * it) is admitted through the setup capability by the same checks as an active connection's manual start. A controller without the seam, or a read that fails, gives no answer
  * (`null`): never "admitted" and never "refused".
  */
 async function readManualStartAdmissions(
@@ -8178,7 +8167,7 @@ async function readManualStartAdmissions(
     return new Map();
   }
   const items = instances
-    .filter((instance) => instance.status === "active" && !isLocalDeviceConnection(instance))
+    .filter((instance) => (instance.status === "active" || instance.status === "draft") && !isLocalDeviceConnection(instance))
     .map((instance) => {
       const manifest = manifestsByConnectorId.get(instance.connectorId);
       return manifest
@@ -9172,6 +9161,24 @@ function summaryAccountLabels(
   return labels;
 }
 
+/** The `archive` field: present only on an archived entry. */
+function archiveField(archive: ArchivedEntryFacts | undefined): { archive?: ArchivedEntryFacts } {
+  return archive ? { archive } : {};
+}
+
+/** Each archived entry's surviving facts among the person's `bindings`, told apart within its own service. */
+async function summaryArchives(
+  bindings: readonly ConnectorInstanceRow[],
+  serviceNames: ReadonlyMap<string, string>,
+  labels: ReadonlyMap<string, string>
+): Promise<Map<string, ArchivedEntryFacts>> {
+  const byService = new Map<string, ConnectorInstanceRow[]>();
+  for (const binding of bindings) byService.set(binding.connectorId, [...(byService.get(binding.connectorId) ?? []), binding]);
+  const archives = await Promise.all([...byService].map(([connectorId, accounts]) =>
+    archivesForConnectionBindings(serviceNames.get(connectorId) ?? connectorId, accounts, labels)));
+  return new Map(archives.flatMap((archive) => [...archive]));
+}
+
 async function projectConnectorIdentityInventoryPage(
   rows: readonly ConnectorInstanceRow[],
   scope: PersonScope,
@@ -9190,6 +9197,7 @@ async function projectConnectorIdentityInventoryPage(
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
   const serviceNames = new Map(serviceIds.map(id => [id, dataSourceServiceName(manifestsByConnectorId.get(id), id)]));
   const accountLabels = summaryAccountLabels(bindings, serviceNames);
+  const archives = await summaryArchives(bindings, serviceNames, accountLabels);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
     if (!manifest) {
@@ -9209,6 +9217,7 @@ async function projectConnectorIdentityInventoryPage(
     return [
       {
         connection_id: instance.connectorInstanceId,
+        ...archiveField(archives.get(instance.connectorInstanceId)),
         connection_account_label: accountLabels.get(instance.connectorInstanceId) ?? "",
         connector_display_name: connectorDisplayName,
         connector_id: instance.connectorId,
@@ -9220,6 +9229,7 @@ async function projectConnectorIdentityInventoryPage(
           storedDisplayName: instance.displayName,
         }),
         membership_state: evidence ? "complete" : "pending",
+        source_visibility: deriveSourceVisibility(instance),
         streams,
       },
     ];
@@ -9458,6 +9468,7 @@ async function projectConnectorRetainedCountSummaryPage(
           storedDisplayName: instance.displayName,
         }),
         revoked_at: instance.revokedAt ?? null,
+        source_visibility: deriveSourceVisibility(instance),
         status: instance.status,
         total_records: totalRecords,
         total_records_state: totalRecordsState,
@@ -9727,11 +9738,17 @@ export async function listConnectorSourcesSummaryPage(
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
   const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, [...serviceNames.keys()]);
   const labels = summaryAccountLabels(bindings, serviceNames);
+  const archives = await summaryArchives(bindings, serviceNames, labels);
   const last = identityPage.rows.at(-1);
   return {
     data: data.map(row => {
       const accountLabel = labels.get(row.connection_id);
-      return accountLabel === undefined ? row : { ...row, connection_account_label: accountLabel };
+      const archive = archives.get(row.connection_id);
+      return {
+        ...row,
+        ...(accountLabel === undefined ? {} : { connection_account_label: accountLabel }),
+        ...(archive ? { archive } : {}),
+      };
     }),
     has_more: identityPage.hasMore,
     inventory: identityPage.rows,
@@ -10170,7 +10187,7 @@ function pendingGapToRecoveryRow(gap: PendingDetailGapSummary, connectorId: stri
     ...(typeof gap.retryable === "boolean" ? { retryable: gap.retryable } : {}),
     status: typeof gap.status === "string" ? gap.status : null,
     stream: typeof gap.stream === "string" ? gap.stream : null,
-    updated_at: typeof gap.updated_at === "string" ? gap.updated_at : null,
+    updated_at: zoneStoredUtcTimestamp(typeof gap.updated_at === "string" ? gap.updated_at : null),
   };
 }
 
@@ -10329,6 +10346,7 @@ async function buildConsentApproval(row: PendingConsentRow): Promise<PendingCons
     client: null,
     client_id: request.client?.client_id || null,
     ...(request.client?.set_up_on_server === true ? { setUpOnServer: true as const } : {}),
+    requestClient: requestClientFacts(request.client),
     requestReturnHost: requestReturnHost ?? null,
     created_at: row.created_at,
     damaged: stored === null,
@@ -10394,6 +10412,39 @@ export function projectRefApprovalClient(registered: RegisteredClientFacts): Ref
   };
 }
 
+/** What the server validated about the app when it stored this exact request. */
+interface RequestClientFacts {
+  readonly client_id: string;
+  readonly name: string | null;
+  readonly registration_mode: string;
+}
+
+/** The stored request's own client, or null when the request predates storing a registration mode. */
+function requestClientFacts(client: ConsentRequestEnvelope["client"]): RequestClientFacts | null {
+  if (!client?.client_id || typeof client.registration_mode !== "string" || client.registration_mode === "") return null;
+  return { client_id: client.client_id, name: client.client_display?.name?.trim() || null, registration_mode: client.registration_mode };
+}
+
+/**
+ * The one answer to "who is asking" for a request: the client the server stored with it, which is what the hosted
+ * review reads. The registered-client row is only a fallback for a request that stored none. A client the server
+ * resolved from its own metadata document has no registered row, and it must not read as unknown here.
+ * `created_at` still comes from the registered row when there is one.
+ */
+export function requestBoundClientFacts(
+  stored: RequestClientFacts | null,
+  registered: RegisteredClientFacts | null
+): RegisteredClientFacts | null {
+  if (!stored) return registered;
+  const sameClient = registered !== null && registered.client_id === stored.client_id;
+  return {
+    client_id: stored.client_id,
+    created_at: sameClient ? registered.created_at : null,
+    metadata: { client_name: stored.name ?? (sameClient ? registered.metadata.client_name ?? null : null) },
+    registration_mode: stored.registration_mode,
+  };
+}
+
 /** How long the approvals list waits for one app's identity before showing it nameless. */
 const CLIENT_IDENTITY_LOOKUP_DEADLINE_MS = 2000;
 
@@ -10422,12 +10473,11 @@ export async function listPendingApprovals(
 ): Promise<Approval[]> {
   const approvals = await readPendingApprovals(scope, allowUnbound);
   const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
-  const clients = new Map<string, RefApprovalClient | null>(
+  const registeredByClient = new Map<string, RegisteredClientFacts | null>(
     await Promise.all(
-      clientIds.map(async (clientId): Promise<[string, RefApprovalClient | null]> => {
+      clientIds.map(async (clientId): Promise<[string, RegisteredClientFacts | null]> => {
         try {
-          const registered = await withLookupDeadline(lookup(clientId), deadlineMs);
-          return [clientId, registered ? projectRefApprovalClient(registered) : null];
+          return [clientId, await withLookupDeadline(lookup(clientId), deadlineMs)];
         } catch {
           // Fixed text: nothing from the error or the client is written to the log.
           console.warn("[approvals] an app's identity could not be read; listing it without a name");
@@ -10437,10 +10487,12 @@ export async function listPendingApprovals(
     )
   );
   return approvals.map((approval) => {
-    const client = clients.get(approval.client_id ?? "") ?? null;
-    if (approval.kind !== "consent") return { ...approval, client };
-    const { requestReturnHost, setUpOnServer, ...row } = approval;
-    if (!client) return { ...row, client };
+    const registered = registeredByClient.get(approval.client_id ?? "") ?? null;
+    if (approval.kind !== "consent") return { ...approval, client: registered ? projectRefApprovalClient(registered) : null };
+    const { requestClient, requestReturnHost, setUpOnServer, ...row } = approval;
+    const facts = requestBoundClientFacts(requestClient, registered);
+    if (!facts) return { ...row, client: null };
+    const client = projectRefApprovalClient(facts);
     return {
       ...row,
       client: {
@@ -10535,7 +10587,8 @@ export async function getConsentRequestOutcome(approvalId: string, scope: Person
   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
   const clientId = request?.client?.client_id;
   const registered = clientId ? await getRegisteredClient(clientId) : null;
-  const client = registered ? projectRefApprovalClient(registered) : null;
+  const facts = requestBoundClientFacts(requestClientFacts(request?.client), registered);
+  const client = facts ? projectRefApprovalClient(facts) : null;
   let state: "waiting" | "approved" | "refused" | "expired";
   if (row.status === "approved") state = "approved";
   else if (row.status === "denied") state = "refused";

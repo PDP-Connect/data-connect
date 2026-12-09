@@ -291,9 +291,8 @@ test("production managed adapter: a retry after the scheduler is stopped never r
 
   const firstAttemptSettled = deferred<void>();
   const runNowCalls: number[] = [];
-  // biome-ignore lint/style/useConst: assigned after the controller stub that closes over it
-  let scheduler!: ReturnType<typeof createScheduler>;
-  scheduler = buildManagedScheduler(
+  // The controller stub closes over the scheduler before the first attempt runs.
+  const scheduler: ReturnType<typeof createScheduler> = buildManagedScheduler(
     managedControllerStub(
       (call) => runNowCalls.push(call),
       async () => {

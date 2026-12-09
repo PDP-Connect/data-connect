@@ -16,8 +16,10 @@ import {
   listPersonRetainedBytes,
   listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeTop,
+  listRetainedSizeTop,
   markRetainedSizeConnectionDirty,
   rebuildRetainedSize,
+  reconcileDirtyRetainedSize,
   reconcilePersonalRetainedSize,
 } from "../server/retained-size-read-model.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -27,6 +29,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/people-retained-size";
 const NOW = "2026-05-20T12:00:00.000Z";
+const TOP_RANK_WRITE_FAILURE = /retained_ranking_fixture|fixture ranking write failure/u;
 const rosterScope = systemScope("test the signed-in administrator’s full People roster");
 type Dialect = "sqlite" | "postgres";
 const manifest = { connector_id: CONNECTOR_ID, streams: [], version: "1.0.0" };
@@ -510,6 +513,57 @@ async function lostPublishSignalsRetry(dialect: Dialect) {
   assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_l"), await streamTotal(dialect, "cin_l"));
 }
 
+async function failedTopRefreshKeepsPublishedRanking(dialect: Dialect) {
+  await insertConnector(dialect);
+  const a = "cin_top_a";
+  const b = "cin_top_b";
+  await seedConnection(dialect, a, "person_a");
+  await seedConnection(dialect, b, "person_b");
+  const save = (id: string, value: string) =>
+    ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: id }, {
+      stream: "items",
+      key: "row",
+      data: { id: "row", value },
+      emitted_at: NOW,
+    });
+  assert.equal((await save(a, "small")).accepted, true);
+  assert.equal((await save(b, "larger fixture".repeat(4))).accepted, true);
+  await rebuildRetainedSize();
+  const filter = { scope: "connection", measure: "total_retained_bytes", limit: 2 } as const;
+  const personalB = personScopeFromCheckedSubject("person_b", "owner_session");
+  const previous = await listRetainedSizeTop(filter);
+  const previousForB = await listPersonalRetainedSizeTop(personalB, filter);
+  assert.deepEqual(previous.map((row) => row.connector_instance_id), [b, a]);
+  assert.deepEqual(previousForB.map((row) => row.connector_instance_id), [b]);
+
+  // The failure comes after the materializer attempts to replace the old rows.
+  // This injected failure exists only in the disposable databases.
+  if (dialect === "postgres") {
+    await postgresQuery(
+      `ALTER TABLE retained_size_top_rows ADD CONSTRAINT retained_ranking_fixture
+       CHECK (connector_instance_id <> 'cin_top_a') NOT VALID`
+    );
+  } else {
+    getDb().exec(`CREATE TEMP TRIGGER retained_ranking_fixture BEFORE INSERT ON retained_size_top_rows
+      WHEN NEW.connector_instance_id = 'cin_top_a' BEGIN SELECT RAISE(ABORT, 'fixture ranking write failure'); END`);
+  }
+
+  try {
+    const personalA = personScopeFromCheckedSubject("person_a", "owner_session");
+    await reconcilePersonalRetainedSize(personalA);
+    assert.deepEqual(await listPersonalRetainedSizeTop(personalB, filter), previousForB);
+    await assert.rejects(() => reconcileDirtyRetainedSize(rosterScope), TOP_RANK_WRITE_FAILURE);
+    assert.deepEqual(await listRetainedSizeTop(filter), previous, "failed replacement preserves both published ranks");
+    assert.deepEqual(await listPersonalRetainedSizeTop(personalB, filter), previousForB);
+  } finally {
+    if (dialect === "postgres") {
+      await postgresQuery("ALTER TABLE retained_size_top_rows DROP CONSTRAINT retained_ranking_fixture");
+    } else {
+      getDb().exec("DROP TRIGGER retained_ranking_fixture");
+    }
+  }
+}
+
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {
   initDb(":memory:");
   try {
@@ -540,6 +594,7 @@ test("People storage distinguishes first delta, dirty or missing rows, zero and 
 
 for (const [name, body] of [
   ["a normal reconcile publishes a full measurement", normalPath],
+  ["a failed top-ranking refresh preserves both previously published ranks", failedTopRefreshKeepsPublishedRanking],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
   ["a pass that began before a rebuild cannot publish into the rows the rebuild wrote", rebuildFence],

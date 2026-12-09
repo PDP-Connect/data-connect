@@ -5,7 +5,19 @@ import { join } from "node:path"
 import { expect, type Locator, type Page } from "@playwright/test"
 import { MARKER } from "./harness-safety.mjs"
 
-export async function ownedReachabilityPlan() {
+/** What `scripts/reachability/reference-fixture.mjs` wrote for the browser: its mode, the way it lists and its controls. */
+export type ReachabilityPlan = {
+  mode: "unknown" | "setup"
+  wayName: string
+  changedFact: { label: string; value: string }
+  controlOrigin: string
+  controlToken: string
+}
+
+export async function ownedReachabilityPlan(): Promise<{
+  data: string
+  plan: ReachabilityPlan
+}> {
   const data = process.env.E2E_DATA_DIR,
     nonce = process.env.E2E_HARNESS_NONCE
   if (!data || !nonce)
@@ -19,6 +31,23 @@ export async function ownedReachabilityPlan() {
   }
 }
 
+/** A change only the fixture can make: the provider's own answer, or an update that changes what the way states. */
+export async function control(
+  plan: ReachabilityPlan,
+  path: "/relay-status" | "/change-facts",
+  body: Record<string, unknown> = {}
+) {
+  const response = await fetch(`${plan.controlOrigin}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${plan.controlToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  })
+  expect(response.status).toBe(204)
+}
+
 export async function signIn(page: Page) {
   await page.goto("/owner/login?return_to=%2Fsettings")
   await page
@@ -28,119 +57,52 @@ export async function signIn(page: Page) {
   await page.waitForURL("**/settings")
 }
 
+/** Signs in and opens Settings > Remote access. */
+export async function openRemoteAccess(page: Page) {
+  await signIn(page)
+  await page.goto("/settings/remote-access")
+  return remoteAccess(page)
+}
+
 export function remoteAccess(page: Page): Locator {
   return page.getByRole("region", { name: "Remote access", exact: true })
 }
 
-/** The card with the facts the owner approves and the one button that approves them. */
-export function turnOnCard(surface: Locator): Locator {
-  return surface.getByRole("region", { name: "Turn on", exact: true })
+/**
+ * Turn on (or Turn on again, after a start that ended) for the way the fixture lists. The fixture lists the one way twice (a session and an attached
+ * route), both under the same name; the first is the one it recommends.
+ */
+export function turnOnWay(surface: Locator, plan: ReachabilityPlan): Locator {
+  const name = plan.wayName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return surface
+    .getByRole("button", { name: new RegExp(`^Turn on( again)? ${name}$`) })
+    .first()
 }
 
-export function turnOnButton(surface: Locator): Locator {
-  return turnOnCard(surface).getByRole("button", {
-    name: "Turn on remote access",
+/** The step the page asks the owner for now: its words, what it will do, and its buttons. */
+export function stepCard(surface: Locator): Locator {
+  return surface.getByRole("region", {
+    name: "Remote access step",
     exact: true,
   })
 }
 
-/** The card for a route that is on. */
+/** The route is on: its heading, and the address the page shows. */
 export function onCard(surface: Locator): Locator {
   return surface.getByRole("region", { name: "On", exact: true })
 }
 
-/**
- * Remote access shown as off: the status line when nothing was ever started, or
- * the Off heading on a route entry the host confirmed closed.
- */
+/** Remote access shown as off: the status line, and the ways to turn it on again. */
 export function offState(surface: Locator): Locator {
-  return surface
-    .getByText("Off · Only this computer can open DataConnect.", {
-      exact: true,
-    })
-    .or(
-      surface
-        .getByRole("region", { name: "Your address", exact: true })
-        .getByRole("heading", { name: "Off", exact: true })
-    )
-}
-
-export async function openDetails(card: Locator) {
-  const details = card.locator("details").first()
-  if ((await details.getAttribute("open")) === null)
-    // The summary is the toggle; its wording names the service and may change.
-    await details.locator("summary").click()
-  return details
-}
-
-/** The list of ways the page offers. It is on screen before any way is picked. */
-export function waysList(surface: Locator): Locator {
-  return surface.getByRole("group", { name: "Choose a way", exact: true })
+  return surface.getByText(
+    /^Off\s*·\s*Only this computer can open DataConnect\.$/
+  )
 }
 
 /**
- * Gives every input the picked way asks for. A step that is not an address shows an Allow card, one at a
- * time. An address the person runs has one form whose one button, "Check and turn on", also turns it on,
- * so for that kind this only fills the field and the caller finishes with that button.
+ * What the owner reads must not be an internal code (`verification_failed`, `step_changed`): the page
+ * turns every code into its own sentence.
  */
-export async function giveInputs(
-  surface: Locator,
-  plan: { inputs: { label: string; secret: boolean; kind: string }[] },
-  canary: string
-) {
-  for (const input of plan.inputs) {
-    if (input.kind === "https-origin") {
-      await surface
-        .getByRole("region", { name: "Your own address", exact: true })
-        .getByLabel("Your HTTPS address", { exact: true })
-        .fill("https://fixture.invalid")
-      continue
-    }
-    const card = surface.getByRole("region", {
-      name: "Allow this step",
-      exact: true,
-    })
-    await card
-      .getByLabel(new RegExp(input.label))
-      .fill(
-        input.secret
-          ? canary
-          : input.kind === "domain"
-            ? "fixture.invalid"
-            : "fixture.invalid:8443"
-      )
-    await card.getByRole("button", { name: "Allow", exact: true }).click()
-  }
-}
-
-/** Picks the way the plan names: one of the three offered up front, else one under More ways. */
-export async function chooseWay(surface: Locator, providerId: string) {
-  const way = surface.locator(`input[name="way"][value="${providerId}"]`)
-  await expect(waysList(surface)).toBeVisible()
-  if ((await way.count()) === 0) {
-    await waysList(surface).locator("summary", { hasText: "More ways" }).click()
-  }
-  await way.check()
-}
-
-/**
- * Signs in (unless told not to), opens Settings and walks the way the plan names
- * to its Turn on card. Nothing is turned on, except for an address the person runs.
- */
-export async function prepareReachability(
-  page: Page,
-  canary: string,
-  login = true
-) {
-  const { plan } = await ownedReachabilityPlan()
-  if (login) await signIn(page)
-  await page.goto("/settings")
-  const surface = remoteAccess(page)
-  await expect(waysList(surface)).toBeVisible()
-  await chooseWay(surface, plan.providerId)
-  await giveInputs(surface, plan, canary)
-  // An address the person runs turns on in the same press as its check, so there is no Turn on card to wait for.
-  if (!plan.inputs.some((input: { kind: string }) => input.kind === "https-origin"))
-    await expect(turnOnButton(surface)).toBeEnabled()
-  return surface
+export async function expectNoRawCodes(surface: Locator) {
+  expect(await surface.innerText()).not.toMatch(/\b[a-z]+(?:_[a-z]+)+\b/)
 }

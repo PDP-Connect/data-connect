@@ -34,6 +34,7 @@ import {
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
 import { getOne, referenceQueries } from "../lib/db.ts";
+import { RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../lib/run-refusals.ts";
 import { createTraceContext, emitSpineEvent, getInstanceRunTerminalStatusForMaintenance, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
 import {
   approveOwnerDeviceAuthorization,
@@ -621,6 +622,12 @@ export interface ControllerOptions {
   approvedProxyConnectorIds?: readonly string[];
   asPublicUrl?: string;
   isConnectorRestorePending?: (connectorId: string) => boolean;
+  /**
+   * Whether an update or rollback of this connector was begun and not finished (a stop left its record behind). Asked
+   * under the lifecycle lock, right before the spawn: the code on disk is not yet judged as an update, so no run starts
+   * on it until the install service has settled the record.
+   */
+  hasPendingConnectorSwap?: (connectorId: string) => Promise<boolean>;
   peekVerifiedConnectorCatalog?: () => ConnectorCatalogView | null;
   /** Binds a host-provided browser lease to the run before the host is asked to allocate it. */
   beforeBrowserSurfaceLeaseEnsure?: (args: {
@@ -1563,6 +1570,33 @@ async function inspectConnectionInstall(store: ConnectorInstallStore, connectorI
     : exact;
 }
 
+/**
+ * The connector release this server would run for `connectorId`: the owner's selected developer-local source,
+ * else the active install whose bytes verify. Its manifest is the release's own copy, not the registered one.
+ * `none` when there is neither; a source or install that fails verification throws. Run admission and provider
+ * sign-in both read a connector's release here, so a sign-in uses the same release a run executes.
+ */
+export async function inspectConnectorRelease(
+  connectorId: string,
+  localStore: LocalConnectorSourceStore = localConnectorSourceStore,
+  installStore: ConnectorInstallStore = activeConnectorInstallStore
+): Promise<{ readonly manifest: ConnectorManifest; readonly path: string; readonly status: "active" } | { readonly status: "none" }> {
+  const local = await inspectActiveLocalConnectorSource(localStore, connectorId);
+  if (local.status === "invalid") {
+    throw new Error("Active developer-local connector source is invalid for " + connectorId + ": " + local.reason);
+  }
+  if (local.status === "active") {
+    return { manifest: local.record.manifest as ConnectorManifest, path: local.path, status: "active" };
+  }
+  const active = await inspectConnectionInstall(installStore, connectorId);
+  if (active.status === "invalid") {
+    throw new Error(`Active connector install is invalid for ${connectorId}: ${active.reason}`);
+  }
+  return active.status === "active"
+    ? { manifest: active.record.manifest as ConnectorManifest, path: active.path, status: "active" }
+    : { status: "none" };
+}
+
 export async function resolveActiveInstallFirstConnectorPath(
   connectorId: string,
   manifest?: ConnectorManifest,
@@ -1570,20 +1604,8 @@ export async function resolveActiveInstallFirstConnectorPath(
   localStore: LocalConnectorSourceStore = localConnectorSourceStore,
   installStore: ConnectorInstallStore = activeConnectorInstallStore
 ): Promise<string | null> {
-  const local = await inspectActiveLocalConnectorSource(localStore, connectorId);
-  if (local.status === "invalid") {
-    throw new Error("Active developer-local connector source is invalid for " + connectorId + ": " + local.reason);
-  }
-  if (local.status === "active") {
-    return local.path;
-  }
-  const active = await inspectConnectionInstall(installStore, connectorId);
-  if (active.status === "invalid") {
-    throw new Error(`Active connector install is invalid for ${connectorId}: ${active.reason}`);
-  }
-  return active.status === "active"
-    ? active.path
-    : resolveDefaultConnectorPath(connectorId, manifest);
+  const release = await inspectConnectorRelease(connectorId, localStore, installStore);
+  return release.status === "active" ? release.path : resolveDefaultConnectorPath(connectorId, manifest);
 }
 
 // Reset cached manifest/path discovery. Tests rewrite manifest files on
@@ -2640,6 +2662,24 @@ async function listActiveConnectorInstanceIds(ownerSubjectId: string, connectorI
 /**
  * Create a new controller instance.
  */
+/** Installation changed after admission; keep the existing outward error and distinguish it in run history. */
+export class ConnectorImplementationChangedBeforeLaunchError extends ControllerError {
+  constructor(connectorId: string) {
+    super(`Connector implementation changed before launch for ${connectorId}`, "connector_install_invalid");
+  }
+}
+
+/**
+ * The stored terminal reason of a launch that threw. A refusal because the installed code was in flux gets its own
+ * reason, so the run history can tell it from a failed launch and the update verifier does not count it as evidence.
+ */
+export function launchFailureReason(err: unknown): string {
+  if (err instanceof ConnectorImplementationChangedBeforeLaunchError) return RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH;
+  return err instanceof ControllerError && err.code === RUN_REFUSED_BEFORE_LAUNCH_CODE
+    ? RUN_REFUSED_BEFORE_LAUNCH
+    : LAUNCH_FAILED_RUN_REASON;
+}
+
 export function createController(opts: ControllerOptions = {}): Controller {
   // Last continuation launch per connection id. Scoped to THIS controller, not
   // the module: a module-global map is shared by every controller in the
@@ -4590,9 +4630,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
           async () => {
             const current = await resolveRunImplementation(connectorId, options);
             if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
+              throw new ConnectorImplementationChangedBeforeLaunchError(connectorId);
+            }
+            // An interrupted update is settled at start, after the listeners are up. A run queued before that must not
+            // start on bytes nothing has verified as the update yet. It is refused like any change of the installed
+            // code (not counted as evidence for or against a version), and the next run goes through.
+            if (await opts.hasPendingConnectorSwap?.(lifecycleId)) {
               throw new ControllerError(
-                `Connector implementation changed before launch for ${connectorId}`,
-                "connector_install_invalid"
+                `Connector implementation changed before launch for ${connectorId}: an interrupted update is being finished`,
+                RUN_REFUSED_BEFORE_LAUNCH_CODE
               );
             }
             // Last read before the synchronous spawn: a cancel that landed during
@@ -5218,7 +5264,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             }
             const configReason = err instanceof RunConfigBlockedError ? err.reason : null;
             const configFailure = describeRunConfigFailure(configReason);
-            const reason = configReason ?? LAUNCH_FAILED_RUN_REASON;
+            const reason = configReason ?? launchFailureReason(err);
             await emitSpineEvent({
               actor_id: connectorId,
               actor_type: "runtime",

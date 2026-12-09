@@ -1,0 +1,12 @@
+name: Set up pnpm
+description: Provide the pnpm version pinned by the packageManager field in package.json, through Corepack (bundled with Node.js 24). Run after actions/setup-node.
+runs:
+  using: composite
+  steps:
+    - name: Enable Corepack and fetch the pinned pnpm
+      shell: bash
+      run: |
+        corepack enable
+        # The first call downloads the version package.json pins, so a later step
+        # never pays for it or fails halfway through an install.
+        pnpm --version

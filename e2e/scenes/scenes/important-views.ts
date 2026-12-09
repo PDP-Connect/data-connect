@@ -2,13 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineScene, done, record } from "../scene-types.ts"
+import { verifiedSceneClient } from "../verified-client.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
+import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
+import { sourceRecordLabel } from "../../../apps/console/src/app/(console)/lib/source-record-label.ts"
+import steamManifest from "../../../reference-implementation/test/fixtures/shipped-manifests/connectors/steam/manifest.json" with { type: "json" }
+import { APP_ACCESS_REMOVAL_FAILED } from "../../../apps/console/src/app/(console)/apps/app-action-words.ts"
+import { PEOPLE_SIGN_IN_INTRO, PEOPLE_SIGN_IN_TITLE } from "../../../apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings-words.ts"
+import {
+  REMOVE_ERASE_LABEL,
+  REMOVE_ERASE_SUBMIT_LABEL,
+  REMOVE_KEEP_CHOICE,
+  removeSourceConsequence,
+  removeSourceLabel,
+} from "../../../apps/console/src/app/(console)/sources/[connector]/source-detail-copy.ts"
+import { REMOVE_KEEP_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
+const notCopiedHeading = "Not copied this time"
+const steamFriends = sourceRecordLabel("friends", steamManifest.streams)
 const removePath = "/data-sources/{conn:a}"
+const removeSource = "Steam"
 const openRemove = {
   role: "button",
-  name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
+  name: `${removeSourceLabel(removeSource)} ${removeSourceConsequence(removeSource)}`,
 } as const
 const longAccountNames = [
   "MeadowbrookHouseholdSharedArchiveForReadingAndGames",
@@ -47,7 +64,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this." },
+      { path: "/sync-history/{run:a}", expect: "You stopped this sync." },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
@@ -58,7 +75,14 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/sync-history/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{
+      path: "/sync-history/{run:a}",
+      expect: notCopiedHeading,
+      also: [
+        { in: notCopiedHeading, text: steamFriends },
+        { in: notCopiedHeading, text: gapSentence("rate_limited", steamManifest.display_name) },
+      ],
+    }],
   }),
   defineScene({
     id: "source-sign-in-expired",
@@ -76,7 +100,18 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "An app wants to read Steam" }],
+  }),
+  defineScene({
+    id: "approval-review-verified-domain",
+    title: "Review the exact Steam data an app with a verified domain requested",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "reviewed", client: verifiedSceneClient.client_name, source: "steam", streams: ["owned_games"], review: true, verifiedDomain: true } },
+    ],
+    pages: [
+      { path: "/consent?request_uri={request:reviewed}", name: "server-review", expect: "verified at field-journal.example", absent: ["unverified", "set up on this server"] },
+    ],
   }),
   defineScene({
     id: "approval-server-single-request",
@@ -119,9 +154,16 @@ export const importantViewScenes = [
   }),
   defineScene({
     id: "explore-still-loading",
-    title: "Explore is still waiting for the server after eight seconds",
+    title: "Explore offers to reload after the initial read stalls",
     steps: [],
-    pages: [{ path: "/explore", captureFault: "loading-after-eight-seconds", expect: "Loading records." }],
+    pages: [{
+      path: "/explore",
+      beforeRecovery: "Loading records.",
+      captureFault: "loading-after-deadline",
+      delayRead: "^/_ref/connector-manifests(?:[?]|$)",
+      expect: "This page didn’t finish loading.",
+      also: ["Reload"],
+    }],
   }),
   defineScene({
     id: "explore-reads-failed",
@@ -148,22 +190,22 @@ export const importantViewScenes = [
   defineScene({
     id: "source-remove-confirm",
     title: "Remove a data source, with each of the two choices selected in turn",
-    steps: [steam("a", steamRun(2), "Steam"), { clock: "+2d" }],
+    steps: [steam("a", steamRun(2), removeSource), { clock: "+2d" }],
     pages: [
-      { path: removePath, name: "keep-records", actions: [openRemove], expect: "Keep its saved records" },
+      { path: removePath, name: "keep-records", actions: [openRemove], expect: REMOVE_KEEP_CHOICE },
       {
         path: removePath,
         name: "delete-records",
-        actions: [openRemove, { role: "radio", name: "Also delete its saved records" }],
-        expect: "Delete the records and remove",
+        actions: [openRemove, { role: "radio", name: REMOVE_ERASE_LABEL }],
+        expect: REMOVE_ERASE_SUBMIT_LABEL,
       },
       {
         path: removePath,
         name: "keep-records-read-failed",
         actions: [openRemove],
         failReadBeforePress: "^/_ref/connectors[?].*sources_visibility=1",
-        press: "Remove and keep records",
-        expect: "Access could not be removed. Try again.",
+        press: REMOVE_KEEP_LABEL,
+        expect: APP_ACCESS_REMOVAL_FAILED,
       },
     ],
   }),
@@ -207,8 +249,8 @@ export const importantViewScenes = [
     steps: [],
     pages: [{
       path: "/settings/how-people-sign-in",
-      heading: "How people sign in",
-      expect: "Use a sign-in service your home already uses.",
+      heading: PEOPLE_SIGN_IN_TITLE,
+      expect: PEOPLE_SIGN_IN_INTRO,
     }],
   }),
   defineScene({
@@ -218,7 +260,7 @@ export const importantViewScenes = [
     pages: [{
       path: "/settings/people",
       heading: "People",
-      expect: "Just you so far.",
+      expect: "Invite someone to keep their own data here.",
     }],
   }),
 ] as const

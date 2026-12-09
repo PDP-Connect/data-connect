@@ -38,7 +38,7 @@ export function isSignInPageUnexpected(code: unknown, message: unknown): boolean
     /waiting for locator\(\s*input\[name=["']memberId["']\]/i.test(message);
 }
 
-export interface SyncCause { /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export interface SyncCause { /** The viewer, who owns the run, stopped it: pages say "You stopped it", never a neutral "was stopped". */ stoppedByYou?: true; /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -216,7 +216,7 @@ const STOPS = {
   /** The data source says it needs a newer connector (recovery_hint retry_on_connector_upgrade). */
   needsConnectorUpdate: { head: () => "This data source needs an update before it can sync again.", list: () => "Needs an update.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
   /** The data source says trying again will not help (recovery_hint not_retriable). Nothing to retry and nothing for the person to do. */
-  notRetriable: { head: (name) => `${name} said this sync can't succeed by trying again.`, list: () => "Trying again won't help.", kept: false, retry: false, button: false, failure: true },
+  notRetriable: { head: (name) => `${name} said this sync can't succeed by trying again.`, detail: () => "Nothing for you to do.", list: () => "Trying again won't help.", kept: false, retry: false, button: false, failure: true },
   /** The data source says DataConnect retries it (recovery_hint retry_by_runtime). The retry is promised only while one is armed; the person is offered no sync of their own, since the source said the runtime retries. */
   retryByRuntime: { head: (name) => `${name} asked DataConnect to try again later.`, list: () => "Asked to try again later.", kept: false, retry: true, retryWhenArmed: true, button: false, failure: true },
   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
@@ -286,7 +286,7 @@ export function startedByHandWords(viewerIsRunOwner: boolean | undefined): strin
 }
 
 function stopCause(stop: WordedStop, name: string): SyncCause {
-  return { stop, sentence: stopSentence(stop, name, { copied: null, retryByItself: false }), action: null, known: true, needsPerson: false };
+  return { stop, sentence: stopSentence(stop, name, { copied: null, retryByItself: false }), action: null, known: true, needsPerson: false, ...(stop === STOPS.stoppedByYou ? { stoppedByYou: true as const } : {}) };
 }
 
 /** Only a run the schedule started (or its own retry) comes back by itself. A manual run, any other trigger and a run with no recorded trigger promise nothing. */
@@ -455,7 +455,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
     if (/\bconnector_exit_without_done\b/.test(text)) return { sentence: "The sync stopped before it reported a result.", action: null, known: true, needsPerson: false };
     if (/\bstream_collection_failed\b/.test(text)) return { sentence: `DataConnect could not copy some records from ${name}.`, action: "Try again", known: true, needsPerson: false };
     if (!typedRecovery && /\bvenmo_login_incomplete_after_submit\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
-    if (/\blaunch_failed\b/.test(text)) return { sentence: "DataConnect could not start this sync.", action: null, known: true, needsPerson: false };
+    if (/\b(?:launch_failed|implementation_changed_before_launch)\b/.test(text)) return { sentence: "DataConnect could not start this sync.", action: null, known: true, needsPerson: false };
     if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
     if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
     if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };

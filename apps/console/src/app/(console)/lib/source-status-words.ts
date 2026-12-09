@@ -23,6 +23,15 @@ import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not
 import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { connectorReinstallWords, isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
+import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
+
+/**
+ * Why an archived source is on the list. Archived is only ever a recovered fragment: a data source that was removed
+ * while its records were kept (server/recovered-fragment.ts). It never syncs and offers no action.
+ */
+import { ARCHIVED_SOURCE_SENTENCE } from "@pdpp/display";
+/** The one sentence for an archived entry; it lives in @pdpp/display so the server's approval chooser says it too. */
+export const ARCHIVED_SENTENCE = ARCHIVED_SOURCE_SENTENCE;
 
 export type SourceStatusRow =
   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
@@ -113,7 +122,7 @@ export interface SourceStatusOptions {
    * a source whose newest stop needs one: see `stopNeedsUpdate`). Absent means the page did not read it, and the row says nothing about updates.
    */
   updateReady?: boolean;
-  /** The person reading may update connectors. integration has no role split yet, so absent means yes (the owner is the only signed-in person); feat/people passes admin here. */
+  /** The person reading may update connectors for everyone on the install (`personMayChangeInstall`). Absent means no: a page that does not say gets no Update. */
   viewerCanUpdateConnectors?: boolean;
   signInRepairAvailable?: boolean;
   /** The manifest's credential kind: a saved username and password is signed in with again; any other saved secret is a key. */
@@ -123,7 +132,7 @@ export interface SourceStatusOptions {
 }
 
 export function connectedAccountCountWords(count: number): string {
-  return `${formatCount(count, DEFAULT_LANGUAGE)} connected`;
+  return `${countWords(count, { one: "account", other: "accounts" }, DEFAULT_LANGUAGE)} connected`;
 }
 
 /** The label of the step that leads to the sync where a security code is entered. */
@@ -134,10 +143,16 @@ export const DEVICE_STEPS_LABEL = "What to do";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** No time clause without a usable timestamp. */
-function formatWhen(value: string | null, { now, language = DEFAULT_LANGUAGE, zone, offset }: SourceStatusOptions): string | null {
-  const time = relativeTime(value, { language, now: now.getTime(), zone: zone ?? offset ?? 0 });
-  return time === TIME_NOT_AVAILABLE ? null : time;
+/** The person every time here is worded for: their language and zone, else the default language and the offset (the server's own when none was reported). */
+function personOf(options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): { language: string; zone: PersonZone } {
+  return { language: options.language ?? DEFAULT_LANGUAGE, zone: options.zone ?? options.offset ?? -options.now.getTimezoneOffset() };
+}
+
+/** One form for "when" on every page: the relative phrase from the one helper ("10 days ago"; a date from 7 days). No time clause without a usable timestamp. */
+function formatWhen(value: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): string | null {
+  if (!value) return null;
+  const phrase = relativeTime(value, { now: options.now.getTime(), ...personOf(options) });
+  return phrase === TIME_NOT_AVAILABLE ? null : phrase;
 }
 
 function action(kind: SourceStatusActionKind, label: string, filled: boolean): SourceStatusAction {
@@ -158,7 +173,7 @@ export function manualStartRefused(source: Pick<RefConnectorSummary, "manual_sta
 
 /**
  * The server gave no answer (`manual_start: null`): a connection it did not ask (a device that pushes its own data, a
- * paused or inactive one), an install whose check was left for later because a page holds more than one page checks,
+ * paused or inactive one), an install whose check was left for later because one page checks only so many installs,
  * or a read that failed. That is a state of its own, neither "admitted" nor "refused": nothing says a start would work,
  * so nothing offers one. An answer field that is absent (sample data, an older server) is not this: nothing asked.
  */
@@ -175,8 +190,8 @@ export function manualStartWithheld(source: Pick<RefConnectorSummary, "manual_st
 }
 
 /** The words for a start that is not on offer: the server's own refusal (its reason and its time), or that it cannot say yet. Null when a start is on offer. */
-export function manualStartWithheldWords(source: RefConnectorSummary, now: Date, name?: string): string | null {
-  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now, name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
+export function manualStartWithheldWords(source: RefConnectorSummary, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">, name?: string): string | null {
+  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, options.now, personOf(options), name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
   return manualStartUnknown(source) && canActOnSource(source) ? firstSyncWords.startUnknown : null;
 }
 
@@ -270,11 +285,15 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
 }
 
 /** The one sentence for a copy DataConnect cannot yet check. The list row says "Synced {when}" only. */
+/** The cause of a failure is unknown. */
+export const UNKNOWN_CAUSE = "DataConnect doesn’t know why.";
 export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
-function refreshRow(source: RefConnectorSummary, name: string, when: string | null, now: Date): MatchedStatus {
-  const syncedClause = when ? `Last synced ${when}.` : "";
+function refreshRow(source: RefConnectorSummary, name: string, when: string | null, options: SourceStatusOptions): MatchedStatus {
+  const now = options.now;
+  const lastSynced = when ? `${LAST_SYNCED_LABEL} ${when}` : null;
+  const syncedClause = lastSynced ? `${lastSynced}.` : "";
   if (!isScheduled(source.schedule ?? null)) {
     const text = `${when ? `${syncedClause} ` : ""}DataConnect checks ${name} only when you ask.`;
     return { row: 17, words: text, tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
@@ -282,12 +301,12 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
   // Only a next check the server named, and that its scheduler will run, is promised.
   const nextDue = source.schedule?.ineligibility_reason ? null : Date.parse(source.schedule?.next_due_at ?? "");
   if (nextDue !== null && nextDue > now.getTime()) {
-    const next = `Next sync ${formatRelative(new Date(nextDue), now.getTime())}`;
+    const next = `Next sync ${formatRelative(source.schedule?.next_due_at, now.getTime(), personOf(options))}`;
     return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
   }
   const cadence = formatSourceRowSchedule(source.schedule ?? null);
   const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
-  return { row: 17, words: when ? `Last synced ${when}` : "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
+  return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
 }
 
 export const REINSTALL_SOURCE = "Reinstall";
@@ -296,18 +315,26 @@ export { connectorReinstallWords };
 
 /** A running sync that met a busy save path waits and carries on by itself: it says so and offers nothing to press. */
 export const WAITING_FOR_SAVE = "Waiting for DataConnect to finish saving. This sync carries on by itself.";
+export const SYNCING_NOW = "Syncing now.";
 
-function syncingStatus(startedAt: string | null, options: SourceStatusOptions, waitingForSave = false): MatchedStatus {
-  if (waitingForSave) {
-    return { row: 11, words: WAITING_FOR_SAVE, tone: "accent", action: null, sentence: { text: WAITING_FOR_SAVE, slot: null }, problem: false };
-  }
+/**
+ * The sentence for a running sync, on every page that shows it. The page hands in its own instant, language and zone,
+ * so the source page and the sync page write "Started 3 minutes ago" from the same inputs in the same words.
+ */
+export function syncingSentence(startedAt: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">, waitingForSave = false): string {
+  if (waitingForSave) return WAITING_FOR_SAVE;
   const started = formatWhen(startedAt, options);
+  return `${SYNCING_NOW}${started ? ` Started ${started}.` : ""}`;
+}
+
+/** A running sync needs nothing from the person, so it is drawn in the neutral tone, not the accent one. */
+function syncingStatus(startedAt: string | null, options: SourceStatusOptions, waitingForSave = false): MatchedStatus {
   return {
     row: 11,
-    words: "Syncing now",
-    tone: "accent",
+    words: waitingForSave ? WAITING_FOR_SAVE : "Syncing now",
+    tone: "plain",
     action: null,
-    sentence: { text: `Syncing now.${started ? ` Started ${started}.` : ""}`, slot: null },
+    sentence: { text: syncingSentence(startedAt, options, waitingForSave), slot: null },
     problem: false,
   };
 }
@@ -336,7 +363,7 @@ function lifecycleRow(
   const {signInRepairAvailable} = options;
   const name = serviceNameOf(source, options);
   const when = formatWhen(lastSuccessfulSync(source), options);
-  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: `Archived. It no longer syncs. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`, slot: null }, problem: false };
+  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: ARCHIVED_SENTENCE, slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
     const text = sourceNeverConnected(source) ? `${name} was never connected.` : "Setup was never completed.";
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
@@ -412,7 +439,7 @@ function lifecycleRow(
           ? action("resume", "Resume", false)
           : action("repair_credential", "Resume", false)
         : action("resume", "Resume", false);
-    return { row: 10, words: "Paused", tone: "faint", action: pausedAction , sentence: { text: pausedSentence(source, options, when), slot: null }, problem: false };
+    return { row: 10, words: when ? `Paused · last synced ${when}` : "Paused", tone: "faint", action: pausedAction , sentence: { text: pausedSentence(source, options, when), slot: null }, problem: false };
   }
   if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
     const olderItems = olderItemsStatus(source, options, name);
@@ -506,7 +533,7 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   if (code === "records_stuck") return { row: 15, words: withWhen("Some records are stuck"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some records are stuck")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
   if (code === "missing_data" || code === "cannot_collect") return { row: 16, words: withWhen("Trouble syncing"), tone: "plain", action: null , sentence: { text: withWhen("Trouble syncing"), slot: null }, problem: true };
   if (code === "import_complete") return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
-  if (code === "needs_refresh") return refreshRow(source, name, when, options.now);
+  if (code === "needs_refresh") return refreshRow(source, name, when, options);
   if (code === "not_measured") {
     if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     return { row: 23, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
@@ -595,8 +622,8 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
  * The last sync stopped and the cause has its own worded entry (see `WordedStop`). What the person can expect depends
  * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
  */
-/** Said when an update is ready and the person reading may not apply it. */
-export const ASK_TO_UPDATE = "Ask the person who runs this server to update it.";
+/** Said when an update is ready and the person reading may not apply it (the design lead's ruling 13). */
+export const ASK_TO_UPDATE = "Ask an admin to update it.";
 /** Said when the stop needs an update and none is ready: the row neither promises a retry nor asks anything of the person. */
 export const NO_UPDATE_READY = "No update is ready yet. Nothing for you to do.";
 export const UPDATE_LABEL = "Update";
@@ -607,7 +634,7 @@ export const UPDATE_LABEL = "Update";
  */
 function needsUpdateAnswer(source: RefConnectorSummary, stop: WordedStop, name: string, options: SourceStatusOptions): MatchedStatus {
   const head = stop.head(name, false);
-  const canUpdate = options.viewerCanUpdateConnectors !== false;
+  const canUpdate = options.viewerCanUpdateConnectors === true;
   if (options.updateReady === true && canUpdate && canUpdateConnectorFromHere(source)) {
     return { row: 16, words: head, tone: "attention", action: action("update_connector", UPDATE_LABEL, true), needsOwner: true, genericStart: true, sentence: { text: head, slot: null }, problem: true };
   }
@@ -643,7 +670,10 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   const final = stop.bounded === true && (source.saving_chain_spent === true || savingStopStep(source.saving_resume_tries ?? 0)?.final === true);
   const retryByItself = stopRetriesByItself(source.schedule, run.trigger_kind, stop, now, final);
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
-  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
+  const stopped = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
+  // With no retry coming and the sync button taken away by the server's refusal, the row ends on what the server said.
+  const refusal = retryByItself ? null : manualStartWithheldWords(source, options, name);
+  const sentence = refusal ? `${stopped} ${refusal}` : stopped;
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
   const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
@@ -676,6 +706,12 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
   }
   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false });
   return stop ? wordedStopAnswer(source, run, stop, name, options) : null;
+}
+
+/** The server's refusal as a trailing sentence, or nothing: for a row that ends on a stop with no sync to offer. */
+function refusalTail(source: RefConnectorSummary, options: SourceStatusOptions): string {
+  const refusal = manualStartWithheldWords(source, options, serviceNameOf(source, options));
+  return refusal ? ` ${refusal}` : "";
 }
 
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
@@ -716,7 +752,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
       ? `${name} has not synced since ${formatLocalTime(lastSynced, { language: options.language ?? DEFAULT_LANGUAGE, now: options.now.getTime(), zone: options.zone ?? options.offset ?? 0 })}. The last 3 checks did not finish.`
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
-        : `${cause.sentence}${armed ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
+        : `${cause.sentence}${armed ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : refusalTail(source, options)}`;
     return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
   }
   if (!(failed && any || cause.needsPerson || cause.unavailable)) {
@@ -729,7 +765,9 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+  // A stop that is fixed by a sync and has none to offer, because the server refused one, says what the server said.
+  const shown = cause.needsPerson || savedKey ? sentence : `${sentence}${refusalTail(source, options)}`;
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: shown, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: shown, slot: null }, problem: true };
 }
 
 export type SourceGapClass = "needs_person" | "automatic_retry" | "not_retried" | "informational";
@@ -953,7 +991,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (resolver === "system_degraded" && code === "needs_refresh") {
     // Nothing stopped: the last copy is old.
-    return refreshRow(source, name, when, options.now);
+    return refreshRow(source, name, when, options);
   }
   if (resolver === "system_degraded") {
     // The run may name a cause even when the server did not.
@@ -981,7 +1019,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return unexplained ? saysSyncStopped({ ...degraded }, "unexplained") : { ...degraded };
   }
   if (resolver === "refresh_due") {
-    return refreshRow(source, name, when, options.now);
+    return refreshRow(source, name, when, options);
   }
   if (gap) {
     return gap;
@@ -1074,7 +1112,7 @@ export function sourceStatusWords(source: RefConnectorSummary, options: SourceSt
 }
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
   const backoff = source.schedule?.scheduler_backoff;
-  const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";
+  const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(backoff.next_run_at, options.now.getTime(), personOf(options))}` : "";
   if (cause) return `${cause} ${tryAgainOnItsOwn(coming)}`;
   return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? slowDownSentence(name, coming) : `The last sync did not finish. ${tryAgainOnItsOwn(coming)}`;
 }
@@ -1121,8 +1159,14 @@ export const firstSyncWords = {
   empty: (name: string | null) => name ? `DataConnect checked ${name} and found no records. If you expected some, check that this is the account you meant.` : "DataConnect checked and found no records. If you expected some, check that this is the account you meant.",
   unverifiedZero: "The sync finished with no records. DataConnect can’t tell whether there was nothing to copy or something went wrong. Trying again syncs once more.",
   unverifiedNoCount: "The sync finished without saying how many records arrived, so DataConnect can’t tell whether anything did. Trying again syncs once more.",
-  noneConfirmed: (name: string | null) => name ? `No ${name} records were confirmed.` : "No records were confirmed.",
-  unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result just now.` : "We couldn’t show the result just now.",
+  noneConfirmed: (name: string | null) => name ? `DataConnect couldn’t confirm that any ${name} records were saved.` : "DataConnect couldn’t confirm that any records were saved.",
+  rejectedKey: (name: string | null) => name ? `${name} didn't accept the key.` : "The service didn't accept the key.",
+  rejectedSignIn: (name: string | null) => name ? `${name} didn't accept the sign-in.` : "The service didn't accept the sign-in.",
+  checkKey: "Check that all of the key was copied and that it has not expired.",
+  checkSignIn: "Check the username and password.",
+  pausedNote: `Nothing syncs until you resume it. ${recordsKept(DEFAULT_LANGUAGE)}`,
+  disconnectedNote: `Nothing syncs until you set it up again. ${recordsKept(DEFAULT_LANGUAGE)}`,
+  unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result right now.` : "We couldn’t show the result right now.",
   unavailableNote: "Your data source may still have synced.",
   browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",
   copyFailed: (name: string | null) => name ? `Couldn’t sync ${name}.` : "Couldn’t sync.",

@@ -24,6 +24,7 @@
           "scope": {
             "kind": "setup",
             "registryId": "registry-one",
+            "operationalScope": "fixture-library-operational-one",
             "scopeId": "scope-one",
             "providerId": "fixture-orchid",
             "configurationRevision": "revision-one",
@@ -37,7 +38,6 @@
             "action": {
               "id": "orchid.configure",
               "kind": "provide-value",
-              "label": "Configure residence",
               "digest": "action-one",
               "disclosure": {
                 "revision": "disclosure-one",

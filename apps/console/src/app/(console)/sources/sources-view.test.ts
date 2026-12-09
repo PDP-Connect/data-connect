@@ -58,7 +58,7 @@ test("each rendered source status carries the shared words, status row, and conn
       assert.match(markup, new RegExp(`data-source-id="${summary.connection_id}"`));
       // The time may sit in its own item, so compare the words as text, whole and in order; the dot between them is drawn by the style.
       assert.ok(
-        renderedCopy(markup).replace(/\s+/g, " ").includes(status.words.replace(" · ", " ")),
+        renderedCopy(markup).replace(/\s+/g, " ").includes(status.words.replace(" · ", " ").replace(/\s+/g, " ")),
         `status words missing for row ${status.row}`
       );
       if (status.words.includes(" · ")) {
@@ -254,6 +254,26 @@ test("an archived and revoked data source appears only in the Archived group", (
   assert.doesNotMatch(html, /Disconnected · /);
 });
 
+// Design ruling 12-09, point 3: an archived entry comes after every data source, never among them.
+test("the archived group is the last thing on the list", () => {
+  const { instances } = seededViews("mixed");
+  const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
+  assert.ok(base);
+  const html = renderSourcesView([
+    { ...base, id: "live" },
+    { ...base, archived: true, id: "archived" },
+    { ...base, id: "disconnected", revoked: true },
+    { ...base, id: "unfinished", setupUnfinished: true },
+  ]);
+  const at = (label: string) => {
+    const index = html.indexOf(label);
+    assert.ok(index >= 0, `${label} is shown`);
+    return index;
+  };
+  assert.ok(at("Archived · 1") > at(">Disconnected<"), "Archived comes after Disconnected");
+  assert.ok(at("Archived · 1") > at("Setup unfinished · 1"), "Archived comes after Setup unfinished");
+});
+
 // DIRECTION.md, “Data sources /sources” decision 6 (brief): the note counts the rows the filter acts on.
 test("the paging filter note counts only the rows the filter searches", () => {
   const { instances } = seededViews("mixed");
@@ -378,23 +398,38 @@ test("unfinished setup is not shown in data sources", () => {
   assert.doesNotMatch(html, /Setup unfinished|No records were collected\./);
 });
 
-test("only disconnected data sources: say so and show them, never an empty page above a closed group", () => {
+test("only disconnected data sources: they are the list, with no sentence saying nothing is connected", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
-  assert.ok(base);
-  const one = renderSourcesView([{ ...base, id: "gone", revoked: true }]);
-  assert.match(one, /No data sources are connected\./);
-  assert.match(one, /Your records are kept\./);
-  // Round 8 (F37): "disconnected" once in the summary and once in the row, not in a line and a note as well.
-  assert.ok((one.match(/disconnected/gi) ?? []).length <= 2, "summary and row only");
+  const gone = instances.find((instance) => instance.statusWords.row === 3);
+  assert.ok(base && gone);
+  const one = renderSourcesView([{ ...gone, id: "gone" }]);
+  // Row 23: the sentence is for an empty list; a list with a Disconnected group is not empty.
+  assert.doesNotMatch(one, /No data sources are connected\./);
   assert.doesNotMatch(one, /No data sources on this page/);
+  assert.match(one, /Your records are kept\./);
   // message-order-3: disconnected rows are visible in a plain group.
   assert.match(one, /<h2[^>]*>Disconnected<\/h2>/);
   assert.doesNotMatch(one, /<details/);
-  const two = renderSourcesView([{ ...base, id: "gone", revoked: true }, { ...base, id: "gone-2", revoked: true }]);
-  assert.match(two, /No data sources are connected\./);
+  // The group says "Disconnected"; its row does not say it again, and it offers the way back.
+  const row = new JSDOM(one).window.document.querySelector('[data-source-row="gone"]');
+  assert.ok(row, "the disconnected row is drawn");
+  assert.doesNotMatch(row.textContent ?? "", /Disconnected/);
+  assert.ok([...row.querySelectorAll("a")].some((link) => link.textContent === "Set up again"), "the row offers Set up again");
+  const two = renderSourcesView([{ ...gone, id: "gone" }, { ...gone, id: "gone-2" }]);
+  assert.doesNotMatch(two, /No data sources are connected\./);
   // A connected source keeps the group closed.
-  assert.doesNotMatch(renderSourcesView([base, { ...base, id: "gone", revoked: true }]), /<details[^>]*\bopen\b/);
+  assert.doesNotMatch(renderSourcesView([base, { ...gone, id: "gone" }]), /<details[^>]*\bopen\b/);
+});
+
+test("a paused row says Paused with its last sync and offers Resume on the row", () => {
+  const paused = seededViews("mixed").instances.find((instance) => instance.statusWords.row === 10 && instance.statusWords.action?.kind === "resume");
+  assert.ok(paused, "the sample list has a paused source with a resume");
+  const row = new JSDOM(renderSourcesView([paused])).window.document.querySelector(`[data-source-row="${paused.id}"]`);
+  assert.ok(row);
+  assert.match(row.textContent ?? "", /Paused/);
+  assert.match(paused.statusWords.words, /^Paused( · last synced .+)?$/);
+  assert.ok([...row.querySelectorAll("button")].some((button) => button.textContent === "Resume"), "Resume is a button on the row, not only in the menu");
 });
 
 test("a source waiting for a security code leads to the sync where the code is entered", () => {
@@ -502,7 +537,7 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
   const quiet = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
-  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00 PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
+  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00\u00a0PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
   const quietButton = tryAgainButton(renderSourcesView([quiet], false, true));
   assert.match(quietButton, /data-tone="outlined"/);
   assert.doesNotMatch(quietButton, /disabled/);
@@ -531,7 +566,8 @@ function stoppedInstance(connector_error: unknown, { armed, updateReady, manual_
     ? { ...(summary.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() }
     : null;
   const stopped = { ...summary, schedule, manual_start, last_run: { ...summary.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error } } as never;
-  const [instance] = toSourcesView([stopped], { now: NOW, updateReadyFor: updateReady === undefined ? undefined : () => updateReady });
+  // The owner reads the list: they may update.
+  const [instance] = toSourcesView([stopped], { now: NOW, updateReadyFor: updateReady === undefined ? undefined : () => updateReady, viewerCanUpdateConnectors: true });
   assert.ok(instance);
   return instance;
 }

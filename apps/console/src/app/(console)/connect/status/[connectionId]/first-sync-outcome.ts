@@ -6,11 +6,13 @@
  * right next button. Pure, so every state can be tested without a server.
  */
 
+import { DEFAULT_LANGUAGE, type PersonZone } from "../../../history/day-cut.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import type { ConnectionSetupStatus, RefManualStartAdmission, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
 import { manualStartRefusalSentence } from "../../../lib/connection-evidence.ts";
+import { manualStartNeedsInstall } from "../../../lib/connector-implementation.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
@@ -70,6 +72,9 @@ export interface FirstSyncFacts {
   readonly schedule: FirstSyncSchedule | null | undefined;
   /** When the facts were read: a retry is promised only while a next run is ahead of it. Unknown promises none. */
   readonly now?: Date;
+  /** The person's language and zone, for the time a refusal names. Left out: the default language and the server's offset. */
+  readonly language?: string;
+  readonly zone?: PersonZone;
   /**
    * The server's answer to "would a manual start be admitted now?" (`manual_start` on the connection's summary): the
    * only fact that hides the retry. `undefined`: it was not read, or the read failed; that is unknown and hides nothing.
@@ -173,15 +178,29 @@ function manualStartWithheldOn(facts: Pick<FirstSyncFacts, "manualStart">): bool
 }
 
 /** What the page says about the start it does not offer: the server's own current refusal with its time, or that it cannot say yet. Null when a start is on offer. */
-function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now">, name: string | null): string | null {
+function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
   if (facts.manualStart === null) return words.startUnknown;
-  return manualStartRefusalSentence(facts.manualStart, facts.now ?? new Date(), name);
+  const now = facts.now ?? new Date();
+  return manualStartRefusalSentence(facts.manualStart, now, { language: facts.language ?? DEFAULT_LANGUAGE, zone: facts.zone ?? -now.getTimezoneOffset() }, name);
 }
 
 /** A note with the current word on a start that is not offered, after what the outcome says. */
-function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now">, name: string | null): string | null {
+function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
   const next = withheldWords(facts, name);
   return next ? [note, next].filter(Boolean).join(" ") : note;
+}
+
+/**
+ * A repair (sign in again, enter the key again) stays the one button. When the connector must also be installed again,
+ * say so after the note: the repair does not start a sync, and nothing syncs until the install is fixed.
+ */
+function withInstallStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+  return manualStartNeedsInstall(facts.manualStart) ? withNextStep(note, facts, name) : note;
+}
+
+/** Whether the page must ask the server if a manual start would be accepted: an active or a draft source that is not copying now. */
+export function mayOfferRetry(status: Pick<ConnectionSetupStatus, "status" | "running">): boolean {
+  return (status.status === "active" || status.status === "draft") && !status.running;
 }
 
 /** A failed copy uses the existing connection run action when its setup method can run again. */
@@ -278,10 +297,23 @@ function describeCause(
   const sentence = cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
   if (cause.credentialRejected && status.setup_kind === "static_secret") {
     return status.credential.credential_kind === "username_password"
-      ? `${sentence} Check the username and password.`
-      : `${sentence.replace(KEY_REJECTION_END, "that key.")} Check that all of the key was copied and that it has not expired.`;
+      ? `${sentence} ${words.checkSignIn}`
+      : `${sentence.replace(KEY_REJECTION_END, "that key.")} ${words.checkKey}`;
   }
   return sentence;
+}
+
+/**
+ * A key or sign-in the data source did not accept: the heading says that, and the note is only what the person checks.
+ * Said once: the heading is the cause, so the note does not repeat it.
+ */
+function credentialRejection(status: ConnectionSetupStatus, name: string | null): { title: string; check: string | null } {
+  if (status.setup_kind !== "static_secret") {
+    return { title: words.rejectedSignIn(name), check: null };
+  }
+  return status.credential.credential_kind === "username_password"
+    ? { title: words.rejectedSignIn(name), check: words.checkSignIn }
+    : { title: words.rejectedKey(name), check: words.checkKey };
 }
 
 function partialResult(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts) {
@@ -381,12 +413,19 @@ function failurePresentation(
   } else {
     note = cause.known ? describeCause(status, retryWorded(cause, name, facts)) : words.unknownStop;
   }
+  // The key or sign-in was refused: that is the cause, so the heading says it instead of "Nothing was copied".
+  const rejection = cause.credentialRejected && status.setup_kind !== "manual_upload" && !copiedRecords ? credentialRejection(status, name) : null;
+  if (rejection) {
+    note = rejection.check ?? "";
+  }
   // DataConnect closing mid-copy is a recorded cause, so the "doesn't know why" sentence does not apply.
   const cutOffByClose = !cause.known && reason === CUT_OFF_REASON && note === words.unknownStop;
   // "Nothing was copied" is true only when no batch reached storage; otherwise the outcome stays unproven.
   let title = words.copyFailed(name);
   if (copiedRecords) {
     title = words.partial(name);
+  } else if (rejection) {
+    title = rejection.title;
   } else if (!facts.copyingStarted && facts.timelineComplete === true) {
     title = words.nothingCopied(name);
   }
@@ -406,7 +445,7 @@ function failurePresentation(
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : repair ? note : withNextStep(note, facts, name) };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : ((repair ? withInstallStep(note, facts, name) : withNextStep(note, facts, name)) || null) };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
@@ -492,6 +531,7 @@ function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | nu
     return {
       kind: "revoked",
       title: words.disconnected(account),
+      note: words.disconnectedNote,
       primary: { href: setupHref({ ...status, status: "revoked" }), label: words.setUpAgain },
       secondary,
     };
@@ -499,6 +539,7 @@ function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | nu
   return {
     kind: "paused",
     title: words.paused(account),
+    note: words.pausedNote,
     primary: { action: "resume", label: words.resume },
     secondary,
   };

@@ -26,10 +26,10 @@
  * not used as a fallback classifier.
  */
 
-import { formatCount } from "@pdpp/display/plain-words";
+import { compareNames, formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus } from "@pdpp/display/run-status";
-import { formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
+import { countsAsConnectedSource, formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { runStatusWithGaps } from "../lib/run-gaps.ts";
@@ -774,7 +774,7 @@ function compareProjection(a: SyncProjection, b: SyncProjection): number {
   return (
     groupPriority(a) - groupPriority(b) ||
     b.lastAtMs - a.lastAtMs ||
-    a.group.name.localeCompare(b.group.name) ||
+    compareNames(a.group.name, b.group.name) ||
     a.group.connectionId.localeCompare(b.group.connectionId)
   );
 }
@@ -963,6 +963,9 @@ export function buildSyncsViewModel(input: {
   const pendingSetupWork: SourceWorkItem[] = [];
 
   for (const connector of input.connectors) {
+    // An archived entry keeps records from a removed data source. It never syncs, so it has no group here and no
+    // stream on schedule.
+    if (!countsAsConnectedSource(connector)) continue;
     // A draft connection has no run/schedule/coverage evidence — it cannot
     // form a SyncProjection (which reads run history to build rhythm/stream
     // rows). Route it to its own pending-setup card instead of the group/

@@ -11,7 +11,7 @@ import { PendingApprovalRow } from "./pending-approval-row.tsx";
 
 (globalThis as { React?: typeof React }).React = React;
 
-const DENY_LABEL_RE = /Don(?:&#x27;|')t allow/;
+const DENY_LABEL_RE = /Don’t allow/;
 const NO_APPROVAL_RE = />Approve<|issue grant/;
 const REVIEW_LABEL_RE = />Review</;
 
@@ -19,7 +19,7 @@ function noAction(): void {
   // Rendering proof only.
 }
 
-test("pending approval queue renders Review and a confirmed Don't allow action, never approval", () => {
+test("pending approval queue renders Review and a confirmed Don’t allow action, never approval", () => {
   const approval: PendingApproval = {
     approval_id: "apr_queue_only",
     batch: false,
@@ -40,7 +40,8 @@ test("pending approval queue renders Review and a confirmed Don't allow action, 
   assert.doesNotMatch(html, /<details|Saved tracks/);
   const source = readFileSync(new URL("./pending-approval-row.tsx", import.meta.url), "utf8");
   for (const field of ['name="kind" type="hidden" value={approval.kind}', 'name="approval_id" type="hidden" value={approval.approval_id}', 'name="deny_confirmation" type="hidden" value="yes"']) assert.ok(source.includes(field));
-  assert.match(source, /Don't allow \{appName\}\? It will not get access to your data/);
+  assert.match(source, /denyDialogWords\(appName, unchecked\)/);
+  assert.match(source, /\{deny\.text\}/);
   assert.match(source, /onClick=\{\(\) => setConfirming\(false\)\}/);
   assert.doesNotMatch(html, NO_APPROVAL_RE);
   const visible = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
@@ -75,7 +76,7 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
     ["Notebook", { ...publicClient, return_host: "this computer" }, ["Says it is Notebook.", "After you approve, you come back to this computer."]],
     ["Notebook", { ...publicClient, set_up_on_server: true, verified_domain: "server.example" }, ["Notebook · set up on this server"]],
     ["An app that gave no name", { ...publicClient, display_name: null, return_host: null }, ["An app that gave no name.", "No address given."]],
-    ["An app that gave no name", null, ["Could not check who is asking."]],
+    ["An app that gave no name", null, ["An app that gave no name.", "DataConnect can&#x27;t tell where you go after you approve."]],
   ] as const) {
     const approval: PendingApproval = {
       approval_id: "apr_words",

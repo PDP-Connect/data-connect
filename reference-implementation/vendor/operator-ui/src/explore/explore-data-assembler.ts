@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { attachmentFields, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
+import { storedTimeSortKey } from "@pdpp/display/date-words";
+import { attachmentFields, type DeclaredAttachment, isArchivedSource, ownRecordContentFields } from "@pdpp/display";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
@@ -67,10 +68,11 @@ import {
   searchTimestampMetadataKey,
 } from "../lib/search-record-timestamps.ts";
 import { chartIsVisible } from "./over-time-chart.ts";
-import { buildPeekReadUrl } from "./peek-read-url.ts";
+import { buildPeekReadUrl, RECORD_ADDRESS_UNAVAILABLE } from "./peek-read-url.ts";
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
 import { isRealCalendarDay } from "./zone-day.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
 // call (listExploreTimeline) capped at FEED_TOTAL_CAP for a cheap first paint;
@@ -259,9 +261,14 @@ function summaryByConnectionId(
  * (or vice versa) makes `filteredSummaries` empty and silently drops every
  * record for a connection that genuinely exists.
  */
+/** The one read that returns a connection's exact facts by its id (a 0-or-1 list). */
+type ExactConnectionReader = {
+  listConnectorSummaries: (options: { connectionRouteId: string; profile: "identity_inventory" }) => Promise<{ data: readonly RefConnectorIdentitySummary[] }>;
+};
+
 async function resolveExactSelectedSummaries(
   selectedConnectionIds: readonly string[],
-  dataSource: DashboardDataSource
+  dataSource: ExactConnectionReader
 ): Promise<RefConnectorIdentitySummary[]> {
   if (selectedConnectionIds.length === 0) {
     return [];
@@ -867,29 +874,29 @@ function timelineRecordToEntry(
   // The server's semantic_time is authoritative. When an older server omits it,
   // the local manifest-derived timestamp determines whether the fallback is
   // semantic or merely the ingestion timestamp.
-  const localDisplay = pickSearchDisplayTimestamp({
+  const localDisplay = rec.placement === undefined ? pickSearchDisplayTimestamp({
     data,
     emittedAt: rec.emitted_at,
     metadata: lookupSearchTimestampMetadata(timestampMetadata, rec.connector_id, rec.stream),
-  });
+  }) : null;
   const serverSemanticTime =
     typeof rec.semantic_time === "string" && rec.semantic_time.length > 0 ? rec.semantic_time : null;
-  const displayValue = serverSemanticTime ?? localDisplay.value;
-  const eventAt = recordEventTime(displayValue, data, droles);
+  const displayValue = rec.placement === undefined
+    ? serverSemanticTime ?? localDisplay?.value ?? rec.emitted_at
+    : rec.placement?.at ?? "";
+  const eventAt = rec.placement === undefined ? recordEventTime(displayValue, data, droles) : displayValue;
   // Resolve connection identity from the known summaries (best-effort).
-  // F3 fix: prefer matching by connector_instance_id (connection INSTANCE) so a
-  // record whose connector_id (type) is "amazon" resolves to the specific Amazon
-  // connection — not just any connection of the same type. Fall back to
-  // connector_id match only when connector_instance_id is absent/unrecognized
-  // (e.g. older RS builds that do not emit the field).
-  const summary =
-    filteredSummaries.find(
-      (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
-    ) ??
-    // Fallback: match by connector type (correct only when there is exactly
-    // one connection of that type visible to this owner).
-    filteredSummaries.find((s) => s.connector_id === rec.connector_id) ??
-    null;
+  // F3 fix: match by connector_instance_id (connection INSTANCE) so a record whose connector_id (type) is "amazon"
+  // resolves to the specific Amazon connection, not just any connection of the same type. A record that names its
+  // connection keeps that id even when the connection is not among these summaries (the rail shows one page of
+  // them; the timeline is not limited to it): its facts are looked up by that id, never borrowed from another
+  // connection of the same service. Only a record with no connection id at all (older RS builds) falls back to the
+  // connector type.
+  const summary = rec.connector_instance_id
+    ? filteredSummaries.find(
+        (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
+      ) ?? null
+    : filteredSummaries.find((s) => s.connector_id === rec.connector_id) ?? null;
   // connectionId must be the INSTANCE id for per-connection API reads and URLs.
   const connectionId = summary?.connection_id ?? rec.connector_instance_id;
   const connectionDisplayName = summary
@@ -898,23 +905,23 @@ function timelineRecordToEntry(
   const connectionKnown = filteredSummaries.some(
     (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
   );
-  const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   const { preview, hasChildLine } = timelinePreviewWithChildLine(
     buildRecordPreview(kind, data, dtypes, droles, attachments.get(metaKey), undefined, fieldSchemas.get(metaKey)) ?? undefined,
     rec.child_line,
   );
   return {
-    accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
-    sourceName,
     connectionKnown,
     presentFields: Object.entries(data).filter(([, value]) => hasValue(value)).map(([name]) => name),
     connectionDisplayName,
     connectionId,
     connectorId: rec.connector_id,
     displayAt: displayValue,
-    displayIsSemantic: serverSemanticTime !== null || localDisplay.isSemantic,
+    displayIsSemantic: rec.placement === undefined
+      ? serverSemanticTime !== null || localDisplay?.isSemantic === true
+      : rec.placement?.kind === "event",
     eventAt: eventAt === displayValue ? undefined : eventAt,
+    ...(rec.placement !== undefined && { placement: rec.placement }),
     emittedAt: rec.emitted_at,
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
@@ -1471,7 +1478,7 @@ function toTimeRangeEntry({
     // field resolved to a valid timestamp on this record (the `ms === null`
     // guard above).
     displayIsSemantic: true,
-    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime.trim(), data, declaredFieldRoles) : undefined,
+    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime, data, declaredFieldRoles) : undefined,
     emittedAt,
     // No `summary`: this body-backed row renders from declared-role `preview` slots.
     kind,
@@ -1861,7 +1868,7 @@ async function loadTimeRangeFeed(
     return true;
   });
   warnings.push(...summarizeFanInFailures(failures));
-  entries.sort((a, b) => (Date.parse(b.displayAt) || 0) - (Date.parse(a.displayAt) || 0));
+  entries.sort((a, b) => (storedTimeSortKey(b.eventAt ?? b.displayAt) ?? -Infinity) - (storedTimeSortKey(a.eventAt ?? a.displayAt) ?? -Infinity));
   const truncated = entries.length > TIME_RANGE_TOTAL_CAP;
   // A window the page could not read to its end is a part of the window. It is said so, and an empty list from such
   // a read never passes as "no records".
@@ -3057,16 +3064,68 @@ async function nameEntriesFromFirstChild(
   return result;
 }
 
-/** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
+/**
+ * The one place a feed entry's source and account are named, from its exact connection (matched by its own id, never
+ * by service). Every lens builds its entries its own way (the timeline, a date range, keyword and hybrid search); this
+ * runs after all of them, so no lens names a connection by itself.
+ *
+ * A connected source keeps the service as its source and its account beside it. A source that was removed, with its
+ * records kept, has one standalone name ("Steam (removed)", "Steam · scene-account (removed)") as its source and no
+ * account, so a line that joins the two shows that name once, whole.
+ */
+function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries: readonly TimelineSource[]): ExplorerFeedEntry[] {
+  const byId = new Map<string, TimelineSource>();
+  for (const summary of summaries) {
+    byId.set(summary.connection_id, summary);
+    if (summary.connector_instance_id) byId.set(summary.connector_instance_id, summary);
+  }
+  return entries.map((entry) => {
+    if (!entry.connectionId) return entry;
+    const summary = byId.get(entry.connectionId);
+    if (!summary) {
+      // The connection's facts could not be read: name the service only. Never decide from the service whether it
+      // was removed, and never borrow another connection's account.
+      return { ...entry, accountLabel: "", connectionDisplayName: entry.sourceName ?? formatConnectionDisplayName(null, null, entry.connectorId) };
+    }
+    const name = connectorSummaryDisplayName(summary);
+    if (isArchivedSource({ source_visibility: summary.source_visibility ?? null })) {
+      return { ...entry, accountLabel: "", connectionDisplayName: name, sourceName: name };
+    }
+    const service = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id);
+    return { ...entry, accountLabel: connectorAccountLabel(summary, service, name), sourceName: entry.sourceName ?? service };
+  });
+}
+
+/**
+ * `summaries` plus the exact summary of every other connection `entries` name, read by id (one read per id). A
+ * connection whose read fails stays unknown, and its rows name the service only (see `withConnectionIdentity`).
+ */
+async function withShownConnectionFacts<S extends TimelineSource>(
+  summaries: readonly S[],
+  entries: readonly ExplorerFeedEntry[],
+  dataSource: ExactConnectionReader,
+): Promise<(S | RefConnectorIdentitySummary)[]> {
+  const known = new Set(summaries.flatMap((summary) => [summary.connection_id, summary.connector_instance_id]));
+  const missing = [...new Set(entries.flatMap((entry) => (entry.connectionId && !known.has(entry.connectionId) ? [entry.connectionId] : [])))];
+  const read = await Promise.all(missing.map((id) => resolveExactSelectedSummaries([id], dataSource).catch(() => [])));
+  return [...summaries, ...read.flat()];
+}
+
+/**
+ * Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. `sources` may be
+ * part of the inventory (Home reads a bounded number of pages): a shown record whose connection is not among them is
+ * named from that connection's exact facts, read by id, never from another connection of the same service.
+ */
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
-  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & Partial<Pick<DashboardDataSource, "queryRecords">>,
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & ExactConnectionReader & Partial<Pick<DashboardDataSource, "queryRecords">>,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
-  return nameEntriesFromFirstChild(entries, meta, dataSource);
+  const identities = await withShownConnectionFacts(sources, entries, dataSource);
+  return nameEntriesFromFirstChild(withConnectionIdentity(entries, identities), meta, dataSource);
 }
 
 function resolvePeekConnection(
@@ -3076,11 +3135,11 @@ function resolvePeekConnection(
   // Prefer the concrete `connection_id` carried in the peek param.
   if (parsed.connectionId) {
     const direct = byConnectionId.get(parsed.connectionId);
-    if (direct) {
+    if (direct?.connector_id === parsed.connectorId) {
       return direct;
     }
     for (const summary of byConnectionId.values()) {
-      if (summary.connector_instance_id === parsed.connectionId) {
+      if (summary.connector_id === parsed.connectorId && summary.connector_instance_id === parsed.connectionId) {
         return summary;
       }
     }
@@ -3107,19 +3166,31 @@ export async function buildPeek(
   if (!parsed) {
     return null;
   }
-  const connection = resolvePeekConnection(parsed, byConnectionId);
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-  const connectorInstanceId = connection?.connector_instance_id ?? connection?.connection_id ?? null;
-
-  const readUrl = buildPeekReadUrl({
-    connectorId: parsed.connectorId,
-    connectorInstanceId,
-    recordId: parsed.recordId,
-    rsBaseUrl,
-    stream: parsed.stream,
-  });
+  let connection = resolvePeekConnection(parsed, byConnectionId);
+  let readUrl = "";
 
   try {
+    // The facet rail is only one page. Resolve an off-page row by its own id,
+    // not by connector type; the summary route can return a canonical sibling.
+    if (parsed.connectionId && !connection) {
+      const exactPage = await dataSource.listConnectorSummaries({
+        connectionRouteId: parsed.connectionId,
+        profile: "identity_inventory",
+      }).catch(() => null);
+      connection = exactPage ? resolvePeekConnection(parsed, summaryByConnectionId(exactPage.data)) : null;
+      if (!connection) {
+        throw new Error(RECORD_ADDRESS_UNAVAILABLE);
+      }
+    }
+    // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
+    const connectorInstanceId = connection?.connector_instance_id ?? connection?.connection_id ?? null;
+    readUrl = buildPeekReadUrl({
+      connectorId: parsed.connectorId,
+      connectorInstanceId,
+      recordId: parsed.recordId,
+      rsBaseUrl,
+      stream: parsed.stream,
+    });
     const record = await dataSource.getRecord(parsed.connectorId, parsed.stream, parsed.recordId, {
       connectorInstanceId,
     });
@@ -3150,7 +3221,7 @@ export async function buildPeek(
         bodyJson: null,
         connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
         // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-        connectionId: connection?.connection_id ?? null,
+        connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
         connectorId: parsed.connectorId,
         emittedAt: record.emitted_at,
         // Logged, not shown: the inspector shows its could-not-load words with "try again" for any peek error.
@@ -3177,7 +3248,7 @@ export async function buildPeek(
       bodyJson: JSON.stringify(data, null, 2),
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-      connectionId: connection?.connection_id ?? null,
+      connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
       connectorId: parsed.connectorId,
       emittedAt: record.emitted_at,
       error: null,
@@ -3192,7 +3263,7 @@ export async function buildPeek(
       bodyJson: null,
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
-      connectionId: connection?.connection_id ?? null,
+      connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
       connectorId: parsed.connectorId,
       emittedAt: "",
       error: err instanceof Error ? err.message : String(err),
@@ -3532,7 +3603,7 @@ async function loadExploreConnectionsFacet(
   }
 
   return {
-    connections: labelledPage.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    connections: labelledPage.map(toConnectionFacet).sort((a, b) => compareNames(a.displayName, b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,
@@ -3641,6 +3712,9 @@ export async function assembleExplorerData(
     buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
   ]);
   const { feed: feedResult, lens } = feedDispatch;
+  // The rail's summaries are one page; the feed and Upcoming are not limited to it. Read the exact facts of every
+  // other connection this page shows, once per id, so each row is named from its own connection.
+  const identities = await withShownConnectionFacts(summaries, [...feedResult.entries, ...(feedResult.upcoming ?? [])], dataSource);
   // Search snapshots carry excerpts, not bodies. Read only this bounded page's
   // attributed records so their names use the same declared roles as the feed.
   if (feedResult.fromSearch) {
@@ -3648,7 +3722,7 @@ export async function assembleExplorerData(
       await Promise.all(feedResult.entries.slice(start, start + 8).map(async (entry) => {
         if (!entry.connectionId) return;
         try {
-          const connection = summaries.find(summary => summary.connection_id === entry.connectionId);
+          const connection = identities.find(summary => summary.connection_id === entry.connectionId || summary.connector_instance_id === entry.connectionId);
           const record = await dataSource.getRecord(entry.connectorId, entry.stream, entry.recordId, { connectorInstanceId: connection?.connector_instance_id ?? entry.connectionId });
           const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
           const data = recordData(record.data);
@@ -3752,7 +3826,11 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: await nameEntriesFromFirstChild(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource),
+    feed: await nameEntriesFromFirstChild(
+      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities),
+      manifestMetadata,
+      dataSource,
+    ),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,
@@ -3780,7 +3858,7 @@ export async function assembleExplorerData(
     // Server's separate Upcoming (future-dated) projection + true count. Empty for
     // non-recent lenses. The canvas renders the collapsed "Upcoming" section from
     // this; it does NOT re-derive the past/future boundary.
-    upcoming: feedResult.upcoming ?? [],
+    upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities),
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
     upcomingTotal: feedResult.upcomingTotal ?? 0,

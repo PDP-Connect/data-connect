@@ -13,6 +13,7 @@ mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }), usePathname: () => "/settings", useSearchParams: () => new URLSearchParams() } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) } });
 mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: live } });
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: live } });
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: { loadOwnerPasswordSet: live, loadOwnerPasswordSource: live } });
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
@@ -36,7 +37,7 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
     await act(async () => root.render(page));
     await act(async () => {});
     const text = container.textContent ?? '';
-    assert.deepEqual([...container.querySelectorAll('details')].filter((node) => node.querySelector('summary')?.textContent !== 'Use a different way'), []);
+    assert.deepEqual([...container.querySelectorAll('details')].filter(() => true), []);
     assert.equal(container.querySelectorAll('main').length, 1);
     assert.doesNotMatch(container.querySelector('main > div')?.className ?? '', /min-w-\[/);
     if (demo === 'browser-desktop') assert.doesNotMatch(text, /Recovery code|Start at login/);

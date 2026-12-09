@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Pool } from "pg";
+import { assertTestDatabaseMarker } from "../../server/postgres-test-database-guard.ts";
 
 function adminUrl(connectionString) {
   const url = new URL(connectionString);
@@ -27,6 +28,7 @@ function quotedIdentifier(identifier) {
  * cluster. The repository's Postgres test image is pg16, which supports it.
  */
 export async function withTemporaryPostgresDatabase({ connectionString, databaseName, closeConnections }, callback) {
+  await assertTestDatabaseMarker(connectionString);
   const admin = new Pool({ connectionString: adminUrl(connectionString) });
   const database = quotedIdentifier(databaseName);
   let created = false;

@@ -26,7 +26,7 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Reaches:** Settings shows Desktop startup controls, including “Launch at login”, “Start minimized”, and “Keep running when the window is closed”.
 
-**Stops at:** The page says “Reading the current desktop settings…”; it does not launch Tauri, create a tray, close a window, or test autostart.
+**Stops at:** The page says “Checking…” while it reads; it does not launch Tauri, create a tray, close a window, or test autostart.
 
 **Run one journey:**
 

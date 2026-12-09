@@ -61,7 +61,7 @@ const setupCapable: ConnectorCatalogEntry = {
 
 test("package state distinguishes an included connector from an unavailable listing without offering Install", () => {
   const lifecycle = { catalog: null, installed: null };
-  const bundled = connectorInstallRowModel({ ...setupCapable, registrationStatus: "registered" }, lifecycle);
+  const bundled = connectorInstallRowModel({ ...setupCapable, definition: { connectorId: setupCapable.connectorKey, origin: "shipped" }, registrationStatus: "registered" }, lifecycle);
   const absent = connectorInstallRowModel({ ...setupCapable, registrationStatus: "not_registered" }, lifecycle);
   assert.deepEqual([bundled.activationState, bundled.activationLabel, bundled.action], ["not_listed", "Included", null]);
   assert.deepEqual([absent.activationState, absent.activationLabel, absent.action], ["not_listed", "Not available in this app", null]);

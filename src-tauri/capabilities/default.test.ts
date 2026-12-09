@@ -299,9 +299,11 @@ describe("capability scoping of app commands", () => {
     const directory = resolve(process.cwd(), "src-tauri/capabilities")
     const actual: Record<string, unknown> = {}
     for (const name of Object.keys(ALLOWED_CAPABILITIES).sort()) {
-      const { $schema: _schema, description: _description, ...rest } = JSON.parse(
+      const rest = JSON.parse(
         readFileSync(resolve(directory, name), "utf-8")
       ) as Record<string, unknown>
+      delete rest.$schema
+      delete rest.description
       actual[name] = rest
     }
     expect(actual).toEqual(ALLOWED_CAPABILITIES)

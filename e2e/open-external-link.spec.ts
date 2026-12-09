@@ -42,7 +42,7 @@
  * request to any bridge endpoint occurs (there is no such endpoint left to
  * call).
  *
- * Run npm run test:e2e to start a disposable console. See e2e/README.md.
+ * Run pnpm run test:e2e to start a disposable console. See e2e/README.md.
  */
 import { expect, test } from "@playwright/test"
 

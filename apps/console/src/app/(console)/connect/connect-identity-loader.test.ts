@@ -82,11 +82,12 @@ test("an unverified request still names where the browser returns", async () => 
   assert.match(html, /After you approve, you go back to elsewhere\.example\./);
 });
 
-test("a request whose client could not be read says so and names no app or address", async () => {
+test("a request whose client could not be read says what the app says it is and claims no address", async () => {
   registrations = [registration({ client_name: "Notes", client_name_source: "registration" })];
   pending = [request(null)];
   reviewName = "Notes";
   const { html } = await connectHtml();
-  assert.match(html, /Could not check who is asking\./);
-  assert.doesNotMatch(html, /Says it is|verified at|No address given|go back to/);
+  assert.match(html, /Says it is Notes\./);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.doesNotMatch(html, /Could not check who is asking|verified at|No address given|go back to/);
 });

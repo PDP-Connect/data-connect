@@ -85,8 +85,20 @@ test("builds a role-backed event preview with a UTC time label", () => {
 
   assert.deepEqual(
     { body: preview?.body, eventTime: preview?.eventTime, kind: preview?.kind, title: preview?.title },
-    { body: "Room 1", eventTime: "6:00 PM", kind: "event", title: "Launch" }
+    { body: "Room 1", eventTime: "6:00\u00a0PM", kind: "event", title: "Launch" }
   );
+});
+
+test("keeps the written clock and day of a declared event", () => {
+  const startsAt = "2026-11-25T00:30:00";
+  const preview = buildRecordPreview(
+    "event",
+    { starts_at: startsAt, title: "Launch" },
+    null,
+    { starts_at: "event-time", title: "primary-title" }
+  );
+  assert.equal(preview?.eventAt, startsAt);
+  assert.equal(preview?.eventTime, "12:30\u00a0AM");
 });
 
 test("an event-kind record with a declared-but-EMPTY primary-title renders a placeholder, not the id", () => {
@@ -102,7 +114,7 @@ test("an event-kind record with a declared-but-EMPTY primary-title renders a pla
 
   assert.equal(preview?.kind, "event");
   assert.equal(preview?.title, "(no content)");
-  assert.equal(preview?.eventTime, "5:00 PM");
+  assert.equal(preview?.eventTime, "5:00\u00a0PM");
 });
 
 test("builds a role-backed titled preview", () => {

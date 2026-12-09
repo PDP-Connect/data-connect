@@ -291,9 +291,10 @@ test("the consent challenge model carries the client, purpose, retention, and ev
     assert.equal(model.purpose.code, "https://pdpp.dev/purpose/agent_context");
     assert.equal(typeof model.retention, "string");
     assert.ok(model.retention.length > 0, "retention must be a rendered sentence, not empty");
+    // A dynamically registered client's name is its own claim, so the sentence says "This app" and never repeats it.
     assert.ok(
-      model.retention.includes(model.client.name),
-      `retention must name the client: ${model.retention}`
+      model.retention.includes("This app") && !model.retention.includes(model.client.name),
+      `retention must say "This app" for an unverified client: ${model.retention}`
     );
     assert.ok(model.sources.length >= 2, `both registered sources are eligible: ${model.sources.length}`);
 

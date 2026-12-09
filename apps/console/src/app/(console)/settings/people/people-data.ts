@@ -4,12 +4,11 @@
 import "server-only";
 
 import { notFound } from "next/navigation";
-import type { projectRoute } from "pdpp-reference-implementation/reachability-projection";
 import { addressReach } from "../../connect/remote-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { forwardReachability } from "../reachability-forward.ts";
-import { hasCurrentRouteProof } from "../route-display.ts";
+import { provenAddress } from "../remote-access-view.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { firstInviteState, PEOPLE_PATH, peopleRoster } from "./people-model.ts";
 
@@ -77,6 +76,22 @@ export async function loadPeople() {
   };
 }
 
+/** The first-invite check as the admin's own page reads it, after the page's admin guard. A member's session gets a 404 and sees "not found". */
+export async function loadFirstInvite(path: string) {
+  const response = await requestPeople("/owner/people/first-invite");
+  if (response.status === 401) {
+    await redirectToOwnerLogin(path);
+  }
+  if (response.status === 404) {
+    notFound();
+  }
+  if (!response.ok) {
+    return null;
+  }
+  const state = firstInviteState.safeParse(await response.json().catch(() => null));
+  return state.success ? state.data : null;
+}
+
 // On a desktop, the listener can be loopback-only even after a separate
 // public route has been verified. Use the same address proof as Remote access.
 export async function peopleInviteTarget() {
@@ -101,17 +116,9 @@ export async function peopleInviteTarget() {
   }
   const { result } = await forwardReachability("/state");
   if (result.ok) {
-    const routes = (result.data as { routes?: ReturnType<typeof projectRoute>[] } | undefined)?.routes;
-    const route = routes?.find(
-      (candidate) =>
-        candidate.origin &&
-        candidate.presentation?.label === "Verified" &&
-        hasCurrentRouteProof(candidate) &&
-        candidate.verification.vantage === "public" &&
-        addressReach(candidate.origin).kind === "public"
-    );
-    if (route?.origin) {
-      return { kind: "desktop" as const, origin: route.origin, outside: true };
+    const address = provenAddress(result.data);
+    if (address && address.reach === "internet" && address.check.vantage === "public" && addressReach(address.url).kind === "public") {
+      return { kind: "desktop" as const, origin: new URL(address.url).origin, outside: true };
     }
   }
   return { kind: "unavailable" as const };

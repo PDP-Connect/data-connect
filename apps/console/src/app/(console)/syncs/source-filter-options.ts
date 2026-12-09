@@ -1,4 +1,4 @@
-import { formatCount } from "@pdpp/display/plain-words";
+import { compareNames, formatCount } from "@pdpp/display/plain-words";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -72,7 +72,7 @@ export async function loadSourceFilterOptions<T extends SourceFilterItem>(
   }
   const options = [...byConnectorId.entries()]
     .map(([value, label]) => ({ label, value }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => compareNames(a.label, b.label));
 
   return {
     note,

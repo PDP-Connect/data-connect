@@ -1,22 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-import { countWords, joinList } from "@pdpp/display/plain-words";
-import { relativeTime } from "@pdpp/display/relative-time";
-import { type PersonClock, zoneOfClock } from "../history/day-cut.ts";
+import { compareNames, countWords, joinList } from "@pdpp/display/plain-words";
+import type { PersonZone } from "@pdpp/display/date-words";
+import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
-import type { AppAccess } from "./app-access.ts";
+import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 import { appNameSharedLine, localAppName } from "@pdpp/display";
-import { appAccessEndingSoon, appIdentityLine } from "./app-access-words.ts";
+import { appAccessNextEnd, appIdentityLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
 export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "name">>(apps: readonly T[]): T[] {
   return [...apps].sort(
-    (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name, "en", { numeric: true })
+    (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
   );
 }
 
@@ -35,12 +35,8 @@ function readsPhrase(app: AppAccess, language: string): string {
 }
 
 /** When an app last read, in the words a row shows: a time, or "Never read". */
-export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
-  return lastReadPhrase(app.lastRead, { language: "en-US", now, zone: 0 });
-}
-
-function lastReadPhrase(at: string | null, options: Parameters<typeof relativeTime>[1]): string {
-  return at ? `Read ${relativeTime(at, options)}` : "Never read";
+export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number, person: { language: string; zone: PersonZone }): string {
+  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now, person)}` : "Never read";
 }
 
 /** Add the name-conflict warning to an app row. */
@@ -56,10 +52,10 @@ export function appSecondLine(
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined }
+  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined; zone: PersonZone }
 ): ListRowData {
-  const { clock, demo, language = "en-US", now, stopped = false, presentation } = options;
-  const relativeOptions = { language, now, zone: clock ? zoneOfClock(clock) : 0 };
+  const { clock, demo, language = "en-US", now, stopped = false, presentation, zone } = options;
+  const person = { language, zone };
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
   const local = !app.verifiedHost && app.place === "this computer";
   if (local && app.state === "reading" && !stopped) {
@@ -73,12 +69,12 @@ export function appRowData(
   const sources = grouped?.sources;
   const detail = [
     appIdentityLine(app),
-    lastReadPhrase((grouped ?? app).lastRead, relativeOptions),
+    appLastReadPhrase(grouped ?? app, now, person),
     sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
-    grouped ? "" : appAccessEndingSoon(app, clock, now, language),
+    grouped ? "" : appAccessNextEnd(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
-    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${relativeTime(app.stoppedAt, relativeOptions)}` : ""}`
+    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`
     : appSecondLine(app, detail);
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }

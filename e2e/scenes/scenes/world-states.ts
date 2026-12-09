@@ -32,7 +32,7 @@ export const worldStateScenes = [
     id: "packages-batch-partial",
     journey: "data-source-updates",
     dials: { catalogue: "one-install-fails" },
-    pages: [{ expect: "Updated Steam.", name: "packages", path: "/settings/data-source-updates", press: "Update all" }],
+    pages: [{ also: ["Couldn't update Oura."], expect: "1 updated. 1 couldn't update.", name: "packages", path: "/settings/data-source-updates", press: "Update all" }],
     steps: twoUpdates("0.1.30-offline"),
     title: "Steam updated and Oura can retry",
   }),
@@ -105,8 +105,8 @@ export const worldStateScenes = [
   defineScene({
     id: "sign-in-apps-google",
     pages: [
-      // F2: the server render still fails when a group exists. The page now shows the Server checks error.
-      { captureFault: "error", expect: "Server checks couldn't load.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
+      // F2 (fixed): a listed group draws its form; it used to throw and show the Server checks error.
+      { expect: "These details let data sources start a sign-in with their provider.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
       // F4: saved shared sign-in details do not unblock the provider's setup.
       { expect: "Google Calendar", name: "add-google", path: "/data-sources/add/google-calendar" },
     ],

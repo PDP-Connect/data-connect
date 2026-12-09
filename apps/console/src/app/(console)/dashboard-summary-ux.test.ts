@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -21,8 +21,7 @@ const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*retu
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
-const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
-const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
+const ERROR_WORDS = /function ReadFailure[\s\S]*<TryAgainLink[\s\S]*\{message\}/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
 
 test("Home uses the existing reads, limits, and soft-failure boundary", async () => {
@@ -60,22 +59,37 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.doesNotMatch(overview, SYNC_CONTROL);
   assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
   // Home source actions lead to the source; the shared list handles button emphasis.
-  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
+  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? need.reviewLabel \?\? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
   // Lead decision (deputy-fixes-1 E2): the packages list is linked from /apps, not Home.
   assert.doesNotMatch(overview, /Packages/);
 });
 
+// SkipSetup needs a mounted app router; the first-run facts are outside it.
+mock.module("./components/views/skip-setup.tsx", { namedExports: { SkipSetup: () => null } });
+// Drawn, not read from the source (DIRECTION.md first-run facts, first-answer brief B).
 test("first run uses bundled marks and copy that does not guess the installation host", async () => {
-  const overview = await readFile(SETUP_FILE, "utf8");
-
-  // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
-  assert.ok(overview.includes(" ADD_SOURCE_INTRO}"));
-  const copy = await readFile(`${HERE}components/views/home-copy.ts`, "utf8");
-  assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose."));
-  // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
-  assert.match(overview, FIRST_RUN_LOGOS);
-  // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.
-  assert.match(overview, /Add a data source[\s\S]*href=\{data\.addSourceHref\}/);
+  const React = await import("react");
+  (globalThis as { React?: unknown }).React = React;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { JSDOM } = await import("jsdom");
+  const { HomeSetup } = await import("./components/views/home-setup.tsx");
+  const { buildDemoInputs } = await import("./components/views/standing-demo-data.ts");
+  const { buildHomeViewModel } = await import("./components/views/standing-view-model.ts");
+  const hrefs = {
+    addSource: "/sources/add", connect: "/connect", deployment: "/deployment", deploymentTokens: "/deployment/tokens",
+    grant: (id: string) => `/apps/${id}`, approval: (id: string) => `/apps/approvals/${id}`, grants: "/apps",
+    source: (id: string) => `/sources/${id}`, sources: "/sources",
+  };
+  const inputs = buildDemoInputs("calm", hrefs);
+  inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+  const data = buildHomeViewModel({ ...inputs, language: "en-US" });
+  const { document } = new JSDOM(renderToStaticMarkup(React.createElement(HomeSetup, { data }))).window;
+  const text = document.body.textContent ?? "";
+  // The setup sentence uses the safe computer-you-choose wording.
+  assert.match(text, /DataConnect keeps a copy of your own data on a computer you choose\./);
+  // The logo row shows exactly the services this install's catalog offers.
+  const marks = [...document.querySelectorAll(".rr-g-buttons > *")];
+  assert.equal(marks.length, data.offeredSources.length);
 });
 
 test("the page keeps the seeded demos and route-level loading skeleton", async () => {

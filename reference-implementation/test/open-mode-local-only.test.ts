@@ -20,14 +20,21 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { request } from "node:http";
 import test from "node:test";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
-import { startServer } from "../server/index.ts";
+import { serverMayBeReachableFromOutside, startServer } from "../server/index.ts";
+import { LOCAL_REQUESTS_ONLY, NOT_ANSWERING_WHILE_REACHABLE } from "../server/owner-auth.ts";
+import { OPERATIONS_FOLDER, type StartedReachability, unhostedRouteMayRemain } from "../server/reachability/host.ts";
+import { RemoteAccessRoute } from "../server/reachability/remote-access-route.ts";
+import { HOME_RECORD, REACHABILITY_HOME_ENV } from "../server/reachability/socket-home.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { onAt, scriptedRouteLibrary, snapshotOf } from "./helpers/scripted-route-library.ts";
 
 type Headers = Record<string, string>;
 type Answer = { body: string; status: number };
@@ -226,7 +233,7 @@ async function mintOwnerToken(port: number, headers: Headers): Promise<{ steps: 
   return { steps, token: token ?? null };
 }
 
-test("with no owner password, a request from this device is the owner", async () => {
+test("with no owner password and nothing published, a request from this device is the owner", async () => {
   await withServer({}, async ({ asPort }) => {
     for (const { headers, name } of THIS_DEVICE) {
       const timeline = await send(asPort, "GET", "/_ref/records/timeline?limit=1", headers(asPort));
@@ -244,7 +251,9 @@ test("with no owner password, a request that does not come from this device gets
         for (const path of ["/_ref/records/timeline?limit=1", "/_ref/explore/records?limit=1", "/_ref/connections", "/_ref/deployment"]) {
           const answer = await send(asPort, "GET", path, headers(asPort));
           assert.equal(answer.status, 403, `${path}: ${answer.body.slice(0, 200)}`);
-          assert.equal((JSON.parse(answer.body) as { error?: { code?: string } }).error?.code, "local_requests_only", path);
+          const error = (JSON.parse(answer.body) as { error?: { code?: string; message?: string } }).error;
+          assert.equal(error?.code, "local_requests_only", path);
+          assert.equal(error?.message, LOCAL_REQUESTS_ONLY.message, `${path}: the refusal for a request from another device`);
         }
         const { steps, token } = await mintOwnerToken(asPort, headers(asPort));
         assert.equal(token, null, "no owner token is issued");
@@ -256,6 +265,270 @@ test("with no owner password, a request that does not come from this device gets
         );
         assert.ok(!steps.some((step) => step.body.includes("access_token")), "no step carries a token");
       });
+    }
+  });
+});
+
+/** A remote access route over a stand-in library whose status the test sets; nothing opens or closes. */
+function remoteAccessOver(settle: () => Promise<import("@tnunamak/gozar").RouteSnapshot>): RemoteAccessRoute {
+  const { library } = scriptedRouteLibrary({ settle });
+  return new RemoteAccessRoute(library, {
+    gate: {
+      currentTarget: async () => {
+        throw new Error("no route opens in this test");
+      },
+      prepare: async () => {
+        throw new Error("no route opens in this test");
+      },
+    },
+    owner: "fixture-owner",
+    wayFile: join(tmpdir(), "open-mode-no-way", "way.json"),
+  });
+}
+
+/**
+ * A server that holds one published route, as remote access does once an address is on. The route's
+ * relay sits on this device: it connects from 127.0.0.1, replaces the client address with 127.0.0.1 and passes on
+ * whatever Host its caller sent.
+ */
+async function serviceHoldingPublishedRoute(): Promise<{ published: URL; service: RemoteAccessRoute }> {
+  const published = new URL("https://screen.example.invalid");
+  // An earlier run left the route up; the library's record says so before anything else runs.
+  const service = remoteAccessOver(async () => ({ ...onAt(published.href), intent: "off", status: "off", address: null }));
+  await service.boot();
+  return { published, service };
+}
+
+/** What an earlier release left when it journaled a route start: one entry in its journal folder. */
+function journalRouteStart(dataDir: string): void {
+  mkdirSync(join(dataDir, OPERATIONS_FOLDER), { recursive: true });
+  writeFileSync(join(dataDir, OPERATIONS_FOLDER, "start.json"), "{}\n");
+}
+
+function relayed(host: string): Headers {
+  return { Host: host, "X-Forwarded-For": "127.0.0.1" };
+}
+
+test("with no owner password and a route still published, the relay's requests are refused whatever Host they carry", async (t) => {
+  // An address is turned on only with a password; a server restarted without one can still hold the route it
+  // published before. Nothing then proves a request came from this device.
+  const { published, service } = await serviceHoldingPublishedRoute();
+  assert.equal(service.mayCarryOutsideRequests(), true);
+  await withServer(
+    { reachability: { passwordSet: async () => false, service } },
+    async ({ asPort }) => {
+      const cases = [
+        { headers: relayed(`127.0.0.1:${asPort}`), name: "a forged 127.0.0.1 Host" },
+        { headers: relayed(`localhost:${asPort}`), name: "a forged localhost Host" },
+        { headers: relayed(published.host), name: "the published address" },
+        { headers: relayed(`192.168.1.20:${asPort}`), name: "a LAN address" },
+        { headers: { Host: `localhost:${asPort}` }, name: "a plain request with no forwarded headers" },
+      ];
+      for (const { headers, name } of cases) {
+        await t.test(name, async () => {
+          const records = await send(asPort, "GET", "/_ref/records/timeline?limit=1", { Accept: "application/json", ...headers });
+          assert.equal(records.status, 403, records.body.slice(0, 200));
+          const error = (JSON.parse(records.body) as { error?: { code?: string; message?: string } }).error;
+          assert.equal(error?.code, "local_requests_only");
+          assert.equal(error?.message, NOT_ANSWERING_WHILE_REACHABLE.message, "the refusal says the server may be reachable from outside");
+          for (const path of ["/owner/people", "/owner/people/first-invite"]) {
+            const answer = await send(asPort, "GET", path, { Accept: "application/json", ...headers });
+            assert.ok([401, 403].includes(answer.status), `${path}: ${answer.status} ${answer.body.slice(0, 200)}`);
+          }
+          const { token } = await mintOwnerToken(asPort, headers);
+          assert.equal(token, null, "no owner token is issued");
+        });
+      }
+    }
+  );
+});
+
+test("with no owner password, a server that cannot tell what it published refuses the relay's requests as maybe reachable", async (t) => {
+  // The library has not finished settling what an earlier run left.
+  const timedOut = remoteAccessOver(() => new Promise(() => {}));
+  void timedOut.boot();
+  const unavailable = remoteAccessOver(async () => {
+    throw Object.assign(new Error("library unavailable"), { code: "provider_unavailable" });
+  });
+  await assert.rejects(unavailable.boot());
+  const unreadableJournal = remoteAccessOver(async () => snapshotOf({ exposure: "unknown" }));
+  await unreadableJournal.boot();
+  const cases = [
+    { name: "a library listing that timed out", reachability: { service: timedOut } },
+    { name: "a library that could not be listed", reachability: { service: unavailable } },
+    { name: "a journal that could not be read", reachability: { service: unreadableJournal } },
+    {
+      name: "a remote access host that reported itself unavailable",
+      reachability: { service: null, unavailable: Object.assign(new Error("home unusable"), { code: "host_home_unusable" }) },
+    },
+  ];
+  for (const { name, reachability } of cases) {
+    await t.test(name, async () => {
+      if (reachability.service) assert.equal(reachability.service.mayCarryOutsideRequests(), true);
+      await withServer({ reachability }, async ({ asPort }) => {
+        for (const host of [`127.0.0.1:${asPort}`, `localhost:${asPort}`]) {
+          const answer = await send(asPort, "GET", "/_ref/records/timeline?limit=1", { Accept: "application/json", ...relayed(host) });
+          assert.equal(answer.status, 403, `${host}: ${answer.body.slice(0, 200)}`);
+          assert.equal(
+            (JSON.parse(answer.body) as { error?: { message?: string } }).error?.message,
+            NOT_ANSWERING_WHILE_REACHABLE.message
+          );
+        }
+      });
+    });
+  }
+});
+
+test("unknown is never nothing published: an unsettled or failed remote access host counts as maybe reachable", () => {
+  const known = {
+    hostFailed: false,
+    hostUnavailable: false,
+    postureOn: false,
+    serviceMayCarry: false,
+    settled: true,
+    unhostedRouteMayRemain: false,
+  };
+  assert.equal(serverMayBeReachableFromOutside(known), false, "a settled host that holds nothing");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, settled: false }), true, "before the host has settled");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, hostFailed: true }), true, "a host that failed to start");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, hostUnavailable: true }), true, "a host that reported itself unavailable");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, serviceMayCarry: true }), true, "a service that may carry requests");
+  assert.equal(serverMayBeReachableFromOutside({ ...known, postureOn: true }), true, "the saved remote-access posture on");
+  assert.equal(
+    serverMayBeReachableFromOutside({ ...known, unhostedRouteMayRemain: true }),
+    true,
+    "no host selected for data on which remote access was set up before"
+  );
+});
+
+/** Runs `run` with a fresh data folder and the given environment, restoring both after. */
+async function withDataFolder(env: Record<string, string>, run: (dataDir: string) => Promise<void>): Promise<void> {
+  const dataDir = mkdtempSync(join(tmpdir(), "open-mode-unhosted-"));
+  const applied: Record<string, string> = { ...env, PDPP_DATA_DIR: dataDir };
+  const previous = Object.fromEntries(Object.keys(applied).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, applied);
+  try {
+    await run(dataDir);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+}
+
+test("with no host selected, only data on which remote access was never set up rules out an earlier route", async (t) => {
+  await t.test("no host was ever set up and the journal is empty", () =>
+    withDataFolder({}, async (dataDir) => {
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), false);
+    })
+  );
+  for (const name of ["reachability", "reachability-home"]) {
+    await t.test(`a host folder (${name}) is left`, () =>
+      withDataFolder({}, async (dataDir) => {
+        mkdirSync(join(dataDir, name));
+        assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+      })
+    );
+  }
+  await t.test("the record of where the desktop keeps its remote access files is left", () =>
+    withDataFolder({}, async (dataDir) => {
+      writeFileSync(join(dataDir, HOME_RECORD), "{}");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("the journal names an operation", () =>
+    withDataFolder({}, async (dataDir) => {
+      journalRouteStart(dataDir);
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("the journal folder holds a file that is not a readable record", () =>
+    withDataFolder({}, async (dataDir) => {
+      mkdirSync(join(dataDir, OPERATIONS_FOLDER));
+      writeFileSync(join(dataDir, OPERATIONS_FOLDER, "00000000-0000-4000-8000-000000000000.json"), "not json");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("the journal folder cannot be read", () =>
+    withDataFolder({}, async (dataDir) => {
+      writeFileSync(join(dataDir, OPERATIONS_FOLDER), "not a folder");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("a desktop launch that was not selected is judged by the same data", () =>
+    withDataFolder({}, async (dataDir) => {
+      const env = { PDPP_MANAGED_DESKTOP_HOST: "1" };
+      assert.equal(unhostedRouteMayRemain({ dataDir, env }), false, "fresh data");
+      writeFileSync(join(dataDir, HOME_RECORD), "{}");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env }), true, "data with a desktop home record");
+    })
+  );
+  await t.test("the owner chose a remote access home", () =>
+    withDataFolder({}, async (dataDir) => {
+      const env = { [REACHABILITY_HOME_ENV]: join(dataDir, "elsewhere") };
+      assert.equal(unhostedRouteMayRemain({ dataDir, env }), true);
+    })
+  );
+});
+
+test("with no owner password and no host selected, the server refuses this device unless remote access was never set up", async (t) => {
+  const timeline = (asPort: number, host: string) =>
+    send(asPort, "GET", "/_ref/records/timeline?limit=1", { Accept: "application/json", ...relayed(host) });
+  await t.test("no host was ever set up and nothing is journaled: this device is the owner", () =>
+    withDataFolder({}, () =>
+      withServer({}, async ({ asPort }) => {
+        const answer = await timeline(asPort, `127.0.0.1:${asPort}`);
+        assert.equal(answer.status, 200, answer.body.slice(0, 200));
+      })
+    )
+  );
+  const refused = async (asPort: number) => {
+    for (const host of [`127.0.0.1:${asPort}`, `localhost:${asPort}`]) {
+      const answer = await timeline(asPort, host);
+      assert.equal(answer.status, 403, `${host}: ${answer.body.slice(0, 200)}`);
+      assert.equal(
+        (JSON.parse(answer.body) as { error?: { message?: string } }).error?.message,
+        NOT_ANSWERING_WHILE_REACHABLE.message
+      );
+    }
+  };
+  await t.test("an earlier run journaled a route start", () =>
+    withDataFolder({}, async (dataDir) => {
+      journalRouteStart(dataDir);
+      await withServer({}, ({ asPort }) => refused(asPort));
+    })
+  );
+  await t.test("a desktop launch whose supervisor evidence does not match, on data with an earlier route start", () =>
+    withDataFolder({ PDPP_MANAGED_DESKTOP_HOST: "1" }, async (dataDir) => {
+      journalRouteStart(dataDir);
+      await withServer({}, ({ asPort }) => refused(asPort));
+    })
+  );
+  await t.test("a desktop launch whose supervisor evidence does not match, on data where remote access was never set up", () =>
+    withDataFolder({ PDPP_MANAGED_DESKTOP_HOST: "1" }, () =>
+      withServer({}, async ({ asPort }) => {
+        const answer = await timeline(asPort, `127.0.0.1:${asPort}`);
+        assert.equal(answer.status, 200, answer.body.slice(0, 200));
+      })
+    )
+  );
+  await t.test("a caller injects a context with no service and no reason, and an earlier run journaled a route start", () =>
+    withDataFolder({}, async (dataDir) => {
+      journalRouteStart(dataDir);
+      // The type refuses this shape (a context with no service must say why); a caller outside the checker may not.
+      const reachability = { service: null } as unknown as StartedReachability;
+      await withServer({ reachability }, ({ asPort }) => refused(asPort));
+    })
+  );
+});
+
+test("with no owner password and nothing published, the same relay-shaped request from this device is the owner", async () => {
+  await withServer({}, async ({ asPort }) => {
+    for (const host of [`127.0.0.1:${asPort}`, `localhost:${asPort}`]) {
+      const answer = await send(asPort, "GET", "/_ref/records/timeline?limit=1", relayed(host));
+      assert.equal(answer.status, 200, `${host}: ${answer.body.slice(0, 200)}`);
     }
   });
 });

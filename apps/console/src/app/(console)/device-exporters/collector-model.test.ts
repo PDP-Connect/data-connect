@@ -16,7 +16,8 @@ test("empty collectors practice has no rows", () =>
 
 test("collector timestamps use standard relative words and an absolute date after a week", () => {
   const now = Date.parse("2026-12-08T12:00:00Z")
-  assert.equal(collectorTime(null, now), "Time not available")
-  assert.equal(collectorTime("2026-12-07T12:00:00Z", now), "yesterday")
-  assert.equal(collectorTime("2026-12-01T12:00:00Z", now), "Dec 1")
+  const person = { language: "en-US", zone: 0 } as const
+  assert.equal(collectorTime(null, person, now), "Time not available")
+  assert.equal(collectorTime("2026-12-07T12:00:00Z", person, now), "yesterday")
+  assert.equal(collectorTime("2026-12-01T12:00:00Z", person, now), "Dec\u00a01")
 })

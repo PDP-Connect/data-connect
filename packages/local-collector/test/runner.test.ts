@@ -151,6 +151,17 @@ test("bundled connectors registry contains every local connector with a pinned C
   assert.equal(BUNDLED_CONNECTORS["google-messages"], undefined);
 });
 
+test("the full-run scan limit flag carries a positive integer for a full run", () => {
+  const flag = "--max-enqueued-batches-per-run";
+  assert.equal(parseArgs(["run"]).maxEnqueuedBatchesPerRun, undefined);
+  assert.equal(parseArgs(["run", flag, "10001"]).maxEnqueuedBatchesPerRun, 10_001);
+  for (const value of ["0", "-1", "1.5", "not-a-number", "9007199254740992"]) {
+    assert.throws(() => parseArgs(["run", flag, value]), /--max-enqueued-batches-per-run must be a positive integer/);
+  }
+  assert.throws(() => parseArgs(["run", flag]), /missing option value: --max-enqueued-batches-per-run/);
+  assert.throws(() => parseArgs(["run", flag, "10001", "--sample", "1"]), /--max-enqueued-batches-per-run requires a full run/);
+});
+
 test("an unpinned connector is refused by name, not as an unknown id", () => {
   const options = parseArgs([
     "run",
@@ -3795,7 +3806,7 @@ test("an unrecovered failure gap delivered by an independent drain leaves the la
 test("a following successful pass without coverage evidence leaves a delivered failure gap unrecovered and the lane not reported-collected", async () => {
   const path = await tempOutboxPath();
   const outbox = new LocalDeviceOutbox({ path });
-  let gapId = "";
+  let gapId: string;
   try {
     acknowledgeTerminalCoverage(outbox, {
       id: "terminal-run-a",

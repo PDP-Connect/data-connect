@@ -48,7 +48,7 @@ function plain(element: React.ReactElement) {
     text || "",
     /\b(?:grant|client|scope|OAuth|bearer|token|registration|package|trace|challenge|digest|consent|revoke|revoked|issued|active|events|state|peek|manifest|connector|operator|instance|dashboard|credential|seal|browser-backed|MCP)\b/i
   );
-  assert.doesNotMatch(text || "", /Status not available|Not shown|An app(?! that gave no name)/);
+  assert.doesNotMatch(text || "", /Status not available|Not shown|An app(?! that gave no name| wants to read)/);
   return text || "";
 }
 for (const state of APP_PRACTICE_STATES) {
@@ -272,7 +272,7 @@ test("an app's page lists its approvals inside it and folds the older ones", () 
     sourceAccess: [row("a", "2026-12-04T10:00:00Z"), row("b", "2026-12-04T10:05:00Z"), row("c", "2026-11-20T09:00:00Z"), row("d", "2026-10-02T09:00:00Z")],
   };
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /Allowed Dec 4(, 2026)?, 2 data sources/);
-  assert.doesNotMatch(html, /Allowed Nov 20|Allowed Oct 2/);
+  assert.match(html, /Allowed Dec\u00a04(,\u00a02026)?, 2 data sources/);
+  assert.doesNotMatch(html, /Allowed Nov\u00a020|Allowed Oct\u00a02/);
   assert.match(html, /2 earlier approvals/);
 });

@@ -68,6 +68,62 @@ export function testDatabaseGuardActive(env: NodeJS.ProcessEnv = process.env): b
   return Boolean(env.PDPP_TEST_POSTGRES_URL) || env.PDPP_REQUIRE_TEST_DATABASE === "1";
 }
 
+/**
+ * What this process has said it is, as far as the owner's database goes.
+ *
+ * Only two things may open an unmarked database: the production server, and a
+ * repair or maintenance command the owner runs on purpose. Each says so once,
+ * by name, in its own entry point (`server/index.ts` for the server, the
+ * command's `runCli` for an operation). Everything else -- a test, a scratch
+ * script, a repro that imports the storage layer -- declares nothing, so it is
+ * refused unless the database carries the test marker.
+ *
+ * Before this existed the check ran only when `PDPP_TEST_POSTGRES_URL` or
+ * `PDPP_REQUIRE_TEST_DATABASE` was set. A scratch script that set neither and
+ * called `initPostgresStorage` against the owner's URL was never checked.
+ */
+export type StorageProcessRole =
+  | { readonly kind: "production-server" }
+  | { readonly kind: "owner-operation"; readonly name: string };
+
+let declaredStorageProcessRole: StorageProcessRole | null = null;
+
+/** Called once, from the production server's own entry point. Never from a library export. */
+export function declareProductionServerProcess(): void {
+  declaredStorageProcessRole = { kind: "production-server" };
+}
+
+/** Called from the `runCli` of a command the owner runs against their own database. */
+export function declareOwnerOperation(name: string): void {
+  if (name.trim() === "") {
+    throw new Error("declareOwnerOperation needs the operation's name");
+  }
+  // A process that is already the production server stays that; the name is for the refusal text.
+  if (declaredStorageProcessRole?.kind === "production-server") {
+    return;
+  }
+  declaredStorageProcessRole = { kind: "owner-operation", name };
+}
+
+export function declaredStorageRole(): StorageProcessRole | null {
+  return declaredStorageProcessRole;
+}
+
+/** Test seam: the declaration is per process, so a test that sets it must clear it. */
+export function clearDeclaredStorageRoleForTest(): void {
+  declaredStorageProcessRole = null;
+}
+
+/**
+ * True when a connection to `databaseUrl` must first prove the test marker.
+ * A test lane always must. A process that declared nothing must too: the
+ * unknown caller is the refused caller, the same fail-closed rule the marker
+ * itself follows.
+ */
+export function testDatabaseAdmissionRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  return testDatabaseGuardActive(env) || declaredStorageProcessRole === null;
+}
+
 /** Reject connection options that can redirect a test away from its private listener. */
 function postgresTestTransportRejection(parsed: URL): string | null {
   if (parsed.protocol !== "postgresql:") {
@@ -176,7 +232,7 @@ function childAttachmentDigest(attachment: string): string {
 async function assertProvisionedTestDatabase(client: Client, target: string): Promise<void> {
   if (!(await relationExists(client, SENTINEL_RELATION))) {
     throw new ProductionDatabaseRefusedError(
-      `REFUSING to run tests against ${target}: it carries no "${SENTINEL_RELATION}" table, so it is NOT a provisioned test database and may be PRODUCTION. Tests must run against a database provisioned by provisionTestDatabase() (the RI test runner does this per file). This is fail-closed by design: an unmarked database is always refused.`
+      `REFUSING to run tests against ${target}: it carries no "${SENTINEL_RELATION}" table, so it is NOT a provisioned test database and may be PRODUCTION. Tests and scratch scripts must run against a database provisioned by provisionTestDatabase() (the RI test runner does this per file). Only the production server (server/index.ts run as the entry point) and a command that calls declareOwnerOperation() may open an unmarked database. This is fail-closed by design: an unmarked database is always refused.`
     );
   }
   const marker = await client.query<{ marker: string }>(`SELECT marker FROM ${SENTINEL_RELATION} WHERE marker = $1`, [
@@ -272,6 +328,21 @@ export async function assertTestDatabase(databaseUrl: string): Promise<void> {
     await assertProvisionedTestDatabase(client, target);
     await assertNoOwnerDataAtAdmission(client, target);
   });
+}
+
+/**
+ * The one call every owner command makes before it opens a connection of its
+ * own: it declares the command by name and, inside a test lane, checks the
+ * marker, so a test that runs the command against its own scratch database is
+ * held to the same rule as every other test connection. Outside a test lane the
+ * declaration is the whole check; the command's own dry-run and apply gates
+ * are what protect the owner's data there.
+ */
+export async function admitOwnerOperationDatabase(name: string, databaseUrl: string): Promise<void> {
+  declareOwnerOperation(name);
+  if (testDatabaseGuardActive()) {
+    await assertTestDatabaseMarker(databaseUrl);
+  }
 }
 
 /**

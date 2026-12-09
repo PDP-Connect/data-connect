@@ -8,15 +8,15 @@ import { ownerPasswordOwnerSet } from "../owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../remote-access-config.ts";
 import { createRemoteAccessConfigStore } from "../remote-access-store.ts";
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
-import type { OwnerReachabilityContext } from "../routes/owner-reachability.ts";
 import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
-import { createReachabilityService } from "./factory.ts";
+import { createRemoteAccessRoute } from "./factory.ts";
+import { CHOSEN_WAY_FILE, type StartedReachability } from "./host.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
-import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
+import { parseDesktopLanPauseReason } from "./lan-pause.ts";
+import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
-import type { RecoveryRetry } from "./service.ts";
 
 function known<T>(value: T) {
   return { known: true as const, value };
@@ -63,19 +63,6 @@ async function observedConsole(dataDir: string, proofKey: string): Promise<Lease
 }
 
 /**
- * Reject a Gozar home whose sockets cannot bind (see `socket-home.ts`) before any provider is
- * contacted. Left alone, the bind fails with EINVAL after review, which the SDK hides as an unexpected
- * fault and which leaves an uncertain route. `change` names the setting that moves the folder.
- */
-export function requireUsableSocketHome(home: string, change: string = REACHABILITY_HOME_ENV): void {
-  const fit = socketHomeFit(home);
-  if (fit.fits) return;
-  const error = new ReachabilityError("host_path_too_long");
-  Object.assign(error, { socketPath: { folder: fit.folder, bytes: fit.bytes, limit: fit.limit, change } });
-  throw error;
-}
-
-/**
  * What remote access reports when the home cannot be settled: the sentence for the owner, under its own
  * code. An error `settleDesktopGozarHome` raised on purpose already holds that sentence; any other failure
  * is wrapped in one.
@@ -102,17 +89,13 @@ export function desktopRoutePolicy(input: {
   passwordReady: () => Promise<boolean>;
   posture: () => Promise<string>;
   observe: () => Promise<{ port: number } | null>;
-  socketHomeUsable: () => void;
 }): { prepare: () => Promise<void>; currentTarget: () => Promise<string> } {
   const requireGates = async () => {
     if (!await input.passwordReady()) throw new ReachabilityError("owner_password_required");
     if (await input.posture() !== "off") throw new ReachabilityError("host_policy_denied");
   };
   return {
-    prepare: async () => {
-      input.socketHomeUsable();
-      await requireGates();
-    },
+    prepare: requireGates,
     currentTarget: async () => {
       await requireGates();
       const listener = await input.observe();
@@ -127,9 +110,7 @@ export async function startDesktopReachability(input: {
   bindHost: string;
   owner: string;
   passwordConfigured: boolean;
-  /** Test seam; when omitted the service keeps its production recovery policy. */
-  recoveryRetry?: Partial<RecoveryRetry>;
-}): Promise<Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> | undefined> {
+}): Promise<StartedReachability | undefined> {
   const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || input.bindHost !== "127.0.0.1" || !proofKey) return;
   const dataDir = await realpath(input.dataDir);
@@ -145,21 +126,22 @@ export async function startDesktopReachability(input: {
       service: null,
       unavailable: homeRefusal(error),
       passwordSet: passwordReady,
-      usage() { throw new ReachabilityError("host_runtime_unavailable"); },
     };
   }
   const { home, conflict } = settled;
   // An earlier folder that a move could not remove is not in use: say so once per start, with what blocked it.
   if (settled.leftover) console.error(`[reachability] the earlier remote access folder ${settled.leftover.path} could not be removed (${settled.leftover.why})`);
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
-  const config = createRemoteAccessConfigStore(dataDir);
+  const lanPaused = parseDesktopLanPauseReason(process.env.PDPP_DESKTOP_LAN_PAUSED);
+  const config = createRemoteAccessConfigStore(dataDir, undefined, lanPaused ? { lanPaused } : {});
   const read: HostSettingsBridge["read"] = async () => {
     const [saved, listener, password] = await Promise.all([config.load(), observe(), passwordReady()]);
     return {
       revision: createHash("sha256").update(JSON.stringify([
-        saved.posture, saved.console_port ?? null, listener?.pid ?? null, listener?.port ?? null,
+        saved.posture, saved.lan_paused ?? null, saved.console_port ?? null, listener?.pid ?? null, listener?.port ?? null,
       ])).digest("hex"),
       mode: saved.posture === "off" ? "off" : saved.posture === "my_devices_only" ? "lan" : "route",
+      ...(saved.lan_paused ? { lanPaused: saved.lan_paused } : {}),
       password: known(password),
       confinement: listener ? known(true) : unknown,
       port: listener ? known(listener.port) : unknown,
@@ -185,46 +167,35 @@ export async function startDesktopReachability(input: {
     "privilege.elevate": known(false),
     "runtime.attached": known(true),
     "runtime.durable": known(false),
+    // A session lasts while DataConnect runs; the library renews it.
+    "runtime.session": known(true),
     "secrets.backend": known(isCredentialEncryptionConfigured()),
   };
   await fixStatePaths(home, dataDir).catch(() => undefined);
-  const service = await createReachabilityService({
+  const service = await createRemoteAccessRoute({
+    forwardHome: home,
     identity: { instanceId: createHash("sha256").update(dataDir).digest("hex"), bootId: randomUUID() },
     hostCapabilities,
     secretBackend: createHostSecretBackend(createSealedSecretBackend(join(home, "custody"))),
   }, {
-    hostSettings,
-    query: {
-      schemaVersion: 1, home, owner: input.owner,
-      requirements: { reach: "this-device", transport: "any", payloadAccess: "allow-provider", address: "any", setup: "allow", protocols: [] },
-      target: "",
-    },
-    ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
-    ...desktopRoutePolicy({
+    gate: desktopRoutePolicy({
       passwordReady,
       posture: async () => (await config.load()).posture,
       observe,
-      socketHomeUsable: () => requireUsableSocketHome(home),
     }),
-    acknowledgeDisconnect: async (acknowledged) => {
-      if (!acknowledged) throw new ReachabilityError("remote_disconnect_acknowledgment_required");
-    },
+    owner: input.owner,
+    wayFile: join(dataDir, "reachability", CHOSEN_WAY_FILE),
   });
-  // startDesktopReachability returns early unless input.bindHost is
-  // "127.0.0.1" (the gate above), so the loopback confinement the server
-  // host observes at host.ts:154 holds here too.
-  service.observeHostConfinement({ known: true, value: true });
   return {
+    hostCapabilities,
+    hostSettings,
+    hostSettingsDisconnect: true,
     service,
     statePaths: {
       inspect: async () => ({ ...await inspectStatePaths(home, dataDir), ...(conflict ? { conflict } : {}) }),
       fix: () => fixStatePaths(home, dataDir),
     },
     passwordSet: passwordReady,
-    usage(kind) {
-      if (kind === "attached") return { kind };
-      if (kind === "session") return { kind, lifetimeMs: 3_600_000 };
-      throw new ReachabilityError("host_runtime_unavailable");
-    },
+    readPausedLanReason: async () => (await config.load()).lan_paused,
   };
 }

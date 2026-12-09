@@ -5,7 +5,7 @@ import test from "node:test";
 import { groupAppHistory } from "../history/history-apps.ts";
 import { appSourceCount } from "./unused-apps.ts";
 import type { AppAccess as Registration } from "../lib/ref-client.ts";
-import { type AppAccess, appActiveConnections, canonicalHost, appApprovals, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME, verifiedAppOrigin } from "./app-access.ts";
+import { type AppAccess, appActiveConnections, formatAppLastRead, canonicalHost, appApprovals, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME, verifiedAppOrigin } from "./app-access.ts";
 
 function registration(id = "one", patch: Partial<Registration> = {}): Registration {
   return {
@@ -350,6 +350,24 @@ test("connection names and the all-sources phrase come only from a complete inve
   assert.equal(app?.readsAllSources, true);
   names.set("personal-mail", "Gmail (personal)");
   assert.equal(groupGrantAccessByApp([registration()], Date.now(), [], names)[0]?.readsAllSources, false);
+});
+
+test("an archived entry is not one of the data sources an app must read to read them all", () => {
+  const names = new Map([["mail", "Gmail (work)"], ["removed-mail", "Gmail"]]);
+  const archivedSources = new Set(["removed-mail"]);
+  const [app] = groupGrantAccessByApp([registration()], Date.now(), [], names, { archivedSources });
+  assert.equal(app?.readsAllSources, true);
+  // Only archived entries: there is no connected data source to read them all of.
+  const [none] = groupGrantAccessByApp([registration()], Date.now(), [], new Map([["mail", "Gmail"]]), { archivedSources: new Set(["mail"]) });
+  assert.equal(none?.readsAllSources, false);
+});
+
+test("an app that reads an archived entry lists it, marked as saved from a removed data source", () => {
+  const names = new Map([["mail", "Gmail"]]);
+  const [reading] = groupGrantAccessByApp([registration()], Date.now(), [], names, { archivedSources: new Set(["mail"]) });
+  assert.deepEqual(reading?.sourceAccess.map((row) => [row.source.connection_id, row.archived]), [["mail", true]]);
+  const [live] = groupGrantAccessByApp([registration()], Date.now(), [], names);
+  assert.deepEqual(live?.sourceAccess.map((row) => [row.source.connection_id, row.archived]), [["mail", false]]);
 });
 
 test("the app counts distinct connections even when the names are identical", () => {
@@ -816,4 +834,22 @@ test("a client-id address or a custom-scheme redirect is where an app was named,
   assert.equal(find(mixed, "cli_web")?.returnsToVerifiedOrigin, true);
   assert.deepEqual(find(mixed, "cli_native")?.clientIds, ["cli_native"]);
   assert.equal(find(mixed, "cli_native")?.sharesName, true);
+});
+
+// Risk: an app's last read was worded in UTC and en-US whatever zone and language the page was asked in.
+test("an app's last read is worded in the viewer's own day and language", () => {
+  const now = Date.parse("2026-12-08T20:00:00Z");
+  const at = "2026-11-30T03:00:00Z";
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a029");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 0 }), "Nov\u00a030");
+  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: "Asia/Tokyo" }), "1\u00a0Dec");
+  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: 0 }), "30\u00a0Nov");
+  // A written clock keeps its own day whatever the viewer's zone; a day with no clock is that day.
+  assert.equal(formatAppLastRead("2026-11-30T03:00:00", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a030, 3:00\u00a0AM");
+  assert.equal(formatAppLastRead("2026-11-30", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a030");
+  assert.equal(formatAppLastRead(null, now, { language: "en-US", zone: 0 }), "Has not read anything yet");
+  assert.equal(formatAppLastRead("nonsense", now, { language: "en-US", zone: 0 }), "Time not available");
+  // Zones that are not known are UTC, never the process's own.
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 99_999 }), "Nov\u00a030");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 90.5 }), "Nov\u00a030");
 });

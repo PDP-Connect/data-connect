@@ -4712,6 +4712,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // retryable answer spends it, and its backoff grows from its own count, not from the busy waits before it.
     let busyAnswers = 0;
     let otherFailures = 0;
+    let requests = 0;
     for (;;) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's status and wait out its backoff before the next.
       response = await fetchWithNetworkRetry(
@@ -4728,6 +4729,30 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         stream,
         "ingest_retry"
       );
+      requests += 1;
+      if (!response.ok) {
+        // A rejected HTTP attempt is diagnostic only; keep the retry and
+        // terminal behavior unchanged if event storage is also unavailable.
+        await emitRunSpineEvent({
+          actor_id: connectorId,
+          actor_type: "runtime",
+          data: {
+            attempt: requests,
+            batch_size: batchSize,
+            http_status: response.status,
+            source: runSource,
+          },
+          event_type: "run.batch_rejected",
+          object_id: runId,
+          object_type: "run",
+          request_id: response.headers.get("Request-Id"),
+          run_id: runId,
+          scenario_id: traceContext.scenario_id,
+          status: "in_progress",
+          stream_id: stream,
+          trace_id: traceContext.trace_id,
+        }).catch(() => null);
+      }
       if (response.ok || !isRetryableIngestStatus(response.status)) {
         await recordIngestWait(stream, waitingSince, null);
         return response;
@@ -5509,7 +5534,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.type === "DONE") {
         const doneError = validateDoneError(msg.status, msg.error as Parameters<typeof validateDoneError>[1]);
         if (doneError && !(doneError instanceof Error)) {
-          const { recovery_hint: _droppedRecoveryHint, ...connectorError } = doneError;
+          const connectorError = { ...doneError };
+          delete connectorError.recovery_hint;
           violation.connector_error = connectorError;
         }
       }

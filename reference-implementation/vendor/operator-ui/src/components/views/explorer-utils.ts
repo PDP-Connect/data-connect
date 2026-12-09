@@ -10,7 +10,8 @@
  */
 
 import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
-import type { RecordKind, RecordPreview } from "@pdpp/display";
+import type { RecordKind, RecordPlacement, RecordPreview } from "@pdpp/display";
+import { personDayHeading } from "@pdpp/display/date-words";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
 
@@ -28,6 +29,8 @@ export interface ExplorerConnectionFacet {
   connectorId: string;
   /** Display name; falls back to `connector_display_name` then `connector_id`. */
   displayName: string;
+  /** The manifest's own words for a kind, by stream name; a stream with none is absent. */
+  streamLabels?: Readonly<Record<string, string>> | undefined;
   /** Streams visible on this connection, used to build the stream facet line. */
   streams: string[];
 }
@@ -74,6 +77,7 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  placement?: RecordPlacement | null;
   /** The displayed event time when it is more precise than the timeline’s sort key. */
   eventAt?: string | undefined;
   emittedAt: string;
@@ -584,15 +588,6 @@ export interface ExplorerFeedDayGroup {
   label: string;
 }
 
-// Server-deterministic day label. Locale-pinned so SSR and client agree.
-const DAY_LABEL_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  weekday: "short",
-  year: "numeric",
-});
-
 function dayKeyFromDisplayAt(displayAt: string): string {
   if (typeof displayAt !== "string" || displayAt.length < 10) {
     return "";
@@ -612,7 +607,8 @@ function labelForDayKey(day: string): string {
   if (Number.isNaN(ms)) {
     return "Undated";
   }
-  return DAY_LABEL_FMT.format(new Date(ms));
+  // Server-deterministic day label. Locale-pinned so SSR and client agree; no current year is passed, so the year always shows.
+  return personDayHeading(day, "en-US", "");
 }
 
 export function groupFeedByDay(entries: ExplorerFeedEntry[]): ExplorerFeedDayGroup[] {
@@ -768,6 +764,20 @@ export function isFieldGranted(capability: { granted?: unknown } | null | undefi
 export function hasFieldCapabilities(metadata: { field_capabilities?: unknown } | null | undefined): boolean {
   const raw = metadata?.field_capabilities;
   return Boolean(raw) && typeof raw === "object" && !Array.isArray(raw);
+}
+
+/**
+ * The field policy a stream's metadata carries, in the form `omitWithheldFields` takes: `null` when the metadata
+ * (or its `field_capabilities`) is missing, so a record read with it is never shown raw.
+ */
+export function fieldPolicyOf(metadata: { field_capabilities?: unknown } | null | undefined): ExplorerFieldCapability[] | null {
+  if (!hasFieldCapabilities(metadata)) {
+    return null;
+  }
+  return Object.entries(metadata?.field_capabilities as Record<string, { granted?: unknown } | null>).map(([name, capability]) => ({
+    granted: isFieldGranted(capability),
+    name,
+  }));
 }
 
 /**

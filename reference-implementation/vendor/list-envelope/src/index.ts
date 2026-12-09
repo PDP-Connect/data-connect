@@ -100,3 +100,27 @@ export function validateListEnvelope<T>(response: ListEnvelopeLike): ListEnvelop
     nextCursor: cursorIsUsableString ? (rawCursor as string) : undefined,
   };
 }
+
+/** A records page has a null/absent terminal cursor, not merely an unusable value. */
+export function validateRecordsListPage<T>(
+  response: unknown,
+  requestedCursor?: string | null,
+  seen?: ReadonlySet<string>
+): ListEnvelopeValidation<T> {
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    return { kind: "invalid", reason: "expected a list envelope" };
+  }
+  const envelope = response as ListEnvelopeLike;
+  const page = validateListEnvelope<T>(envelope);
+  if (page.kind === "invalid") {
+    return page;
+  }
+  if (!page.hasMore && envelope.next_cursor !== null && envelope.next_cursor !== undefined) {
+    return { kind: "invalid", reason: "a terminal records page cannot carry a cursor" };
+  }
+  const cursor = page.nextCursor;
+  if (cursor !== undefined && (cursor === requestedCursor || seen?.has(cursor))) {
+    return { kind: "invalid", reason: "the records continuation was already requested" };
+  }
+  return page;
+}

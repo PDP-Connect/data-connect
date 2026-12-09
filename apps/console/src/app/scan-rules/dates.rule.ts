@@ -45,7 +45,7 @@ function insideSentence(parent: ts.Node): boolean {
 
 const DATE_HOME_WRITERS = new Set([
   "personDate", "personDateTime", "personDateWithYear", "personDay", "personDayHeading", "personTime",
-  "relativeTime", "clockLabel", "dayLabel", "historyTime", "personHistoryTime", "sentenceDayLabel", "startedAgo",
+  "relativeTime", "formatRelative", "clockLabel", "dayAtTime", "dayLabel", "personHistoryTime", "sentenceDayLabel",
 ]);
 
 function dateHomeModule(declaration: ts.ImportSpecifier | ts.NamespaceImport): boolean {
@@ -93,6 +93,7 @@ function dateHomeWriter(expression: ts.Expression, checker: ts.TypeChecker, visi
 
 const DATE_VALUE_METHODS = new Set(["getTime", "toISOString", "toJSON", "valueOf", "slice", "replace"]);
 
+// Follows direct date reads and local variable initializers. It cannot see a parse inside a called helper.
 function readsDateBeforeWriting(expression: ts.Expression, checker: ts.TypeChecker, visited = new Set<ts.Node>()): boolean {
   const value = unwrap(expression);
   if (ts.isNewExpression(value) && ts.isIdentifier(value.expression) && value.expression.text === "Date") {

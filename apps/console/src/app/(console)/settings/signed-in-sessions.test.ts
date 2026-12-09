@@ -41,3 +41,31 @@ test('five sign-ins initially, Show all reveals thirteen, confirmation gates eve
     assert.equal(calls[2], sessions[0]?.id);
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
+// Risk: Last seen was worded in the browser's own language while "signed in" on the same row used the page's language and zone,
+// so one row could say "Nov 30" and "30 Nov". Oracle: the text of one row, read in a different language than the browser's.
+test("Last seen and signed in on one row are worded in the page's language and the viewer's zone", async (t) => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-08T20:00:00Z") });
+  const dom = new JSDOM('<div id="root"></div>');
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const { SignedInSessions } = await import("./signed-in-sessions.tsx");
+  const { PersonDateProvider } = await import("../history/person-date-context.tsx");
+  const container = dom.window.document.querySelector("#root"); assert.ok(container);
+  const root = createRoot(container);
+  const seconds = (iso: string) => Date.parse(iso) / 1000;
+  const sessions = [{ id: "s1", label: "Chrome on Linux", createdAt: seconds("2026-11-29T03:00:00Z"), lastSeenAt: seconds("2026-11-30T03:00:00Z"), ipAddress: null, current: true }];
+  try {
+    for (const [language, expected] of [["en-US", "Last seen Nov\u00a029 · signed in Nov\u00a028"], ["en-GB", "Last seen 29\u00a0Nov · signed in 28\u00a0Nov"]] as const) {
+      await act(async () => root.render(createElement(PersonDateProvider, { settings: { language, zone: 0 }, children: createElement(SignedInSessions, { sessions }) })));
+      assert.match(container.textContent ?? "", new RegExp(expected), language);
+    }
+    // Recent: still a distance in the viewer's day.
+    const recent = [{ ...sessions[0]!, lastSeenAt: seconds("2026-12-08T18:00:00Z") }];
+    await act(async () => root.render(createElement(PersonDateProvider, { settings: { language: "en-US", zone: 0 }, children: createElement(SignedInSessions, { sessions: recent }) })));
+    assert.match(container.textContent ?? "", /Last seen 2 hours ago · signed in Nov\u00a028/);
+  } finally {
+    await act(async () => root.unmount()); dom.window.close();
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+});

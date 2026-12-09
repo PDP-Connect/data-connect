@@ -20,6 +20,7 @@
  */
 
 import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
+import { approvalLabels } from "@pdpp/display";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { NEEDS_YOU, needsYouOf, recordsKept } from "@pdpp/display/standing-words";
 import type { Metadata } from "next";
@@ -141,7 +142,7 @@ function GrammarSpecimens() {
       <Spec name="TaskPage" use="Something the person does once (add a source, a setup step, approve a request). The facts to decide are on the page, never folded; one filled button, last; full width only on a phone.">
         <TaskPage
           intro="One sentence about the task."
-          submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">Don't allow</Button></>}
+          submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">{approvalLabels.deny}</Button></>}
           title="Task page"
           trail={navTrail("/apps")}
         >

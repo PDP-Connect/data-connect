@@ -237,9 +237,9 @@ test("groupFeedByDay labels missing dates as Undated", () => {
 
 test("groupFeedByDay renders a stable, locale-pinned day label", () => {
   const groups = groupFeedByDay([fakeEntry("2026-05-28T14:30:00Z", "r1")]);
-  // en-US, UTC: "Thu, May 28, 2026". Locale and timeZone are pinned so SSR
+  // en-US, UTC: "Thursday, May 28, 2026". Locale and timeZone are pinned so SSR
   // and client agree.
-  assert.equal(groups[0]?.label, "Thu, May 28, 2026");
+  assert.equal(groups[0]?.label, "Thursday, May\u00a028,\u00a02026");
 });
 
 const NOW_MS = Date.parse("2026-05-28T12:00:00Z");

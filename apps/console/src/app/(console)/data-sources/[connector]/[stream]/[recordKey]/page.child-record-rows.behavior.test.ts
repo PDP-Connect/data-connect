@@ -49,6 +49,7 @@ const metadata = {
   cursor_field: "posted",
   expand_capabilities: [],
   field_capabilities: {
+    account_id: { granted: true, type: "text" },
     counterparty: { role: "actor", type: "text" }, display: { role: "primary-title", type: "text" },
     minor: { role: "amount", type: "currency" }, posted: { role: "event-time", schema: { format: "date" }, type: "text" },
   },
@@ -87,5 +88,5 @@ test("the account shows a child row linked to its exact transaction, with name, 
   assert.ok(row, "transaction should have its own row and address");
   assert.match(row, /Sample Books/);
   assert.match(row, /class="rr-g-record-figure">34\.95</);
-  assert.match(row, /Sep 14/);
+  assert.match(row, /Sep\u00a014/);
 });

@@ -11,7 +11,10 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
-import { appendPostgresBrowsePredicate, browseTextRequested } from "./browse-content.ts";
+import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
+import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
+import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
+import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
 import {
   buildLimitClampedWarning,
@@ -66,7 +69,7 @@ import {
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
 } from "./record-filters.ts";
-import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
+import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
   firstCopiedAtNow,
   getChangeHistoryLimit,
@@ -113,6 +116,8 @@ async function postgresQuery(
 interface ManifestStream {
   consent_time_field?: string;
   cursor_field?: string;
+  /** Set when the stream was reduced to facts, which drop the schema the declared event field is read from. */
+  event_time_field?: string;
   name?: string;
   primary_key?: string | string[];
   schema?: { required?: string[]; properties?: Record<string, FieldSchema> };
@@ -173,6 +178,7 @@ interface PgRow {
   emitted_at: string;
   field_text?: string | null;
   field_type?: string;
+  has_event_time?: boolean;
   is_identical?: boolean;
   last_updated?: string | null;
   latest?: Date | string | null;
@@ -661,8 +667,8 @@ function cursorValue(data: JsonObject | null, manifestStream: ManifestStream | n
 }
 
 // SEMANTIC time (when the thing happened) to stamp on a record at ingest, for
-// the Explore merged-timeline sort. Resolves the manifest consent_time_field
-// (preferred) then cursor_field from `data`, coerced epoch-aware, yielding
+// the Explore merged-timeline sort. Resolves the declared event-time field, or
+// when none is declared the manifest consent_time_field then cursor_field, from `data`, coerced epoch-aware, yielding
 // SEMANTIC_TIME_UNKNOWN (empty string) when no semantic field is declared or the
 // value is missing/unparseable/a sentinel. An unknown date is stored as ABSENT
 // rather than backfilled with ingest time; readers COALESCE to emitted_at for
@@ -672,10 +678,11 @@ function semanticTimeValue(data: unknown, manifestStream: ManifestStream | null)
   if (!data || typeof data !== "object") {
     return SEMANTIC_TIME_UNKNOWN;
   }
-  return (
-    firstSemanticTimeValue(data as JsonObject, [manifestStream?.consent_time_field, manifestStream?.cursor_field]) ??
-    SEMANTIC_TIME_UNKNOWN
-  );
+  return semanticTimeForStorage(data, {
+    consentTimeField: manifestStream?.consent_time_field,
+    cursorField: manifestStream?.cursor_field,
+    eventTimeField: manifestStream?.event_time_field ?? declaredRecordEventTimeField(manifestStream),
+  });
 }
 
 const manifestStreamCache = new Map<string, ManifestStream | null>();
@@ -683,11 +690,13 @@ const manifestStreamCache = new Map<string, ManifestStream | null>();
 function manifestStreamFromFacts(facts: {
   consentTimeField?: string | null;
   cursorField?: string | null;
+  eventTimeField?: string | null;
   primaryKey?: string | string[] | null;
 }): ManifestStream {
   return {
     ...(facts.consentTimeField ? { consent_time_field: facts.consentTimeField } : {}),
     ...(facts.cursorField ? { cursor_field: facts.cursorField } : {}),
+    ...(facts.eventTimeField ? { event_time_field: facts.eventTimeField } : {}),
     ...(facts.primaryKey ? { primary_key: facts.primaryKey } : {}),
   };
 }
@@ -803,6 +812,7 @@ export function recordDerivedColumnsStream(manifestStream: unknown): ManifestStr
   return manifestStreamFromFacts({
     consentTimeField: nonEmptyJsonField(candidate.consent_time_field),
     cursorField: nonEmptyJsonField(candidate.cursor_field),
+    eventTimeField: declaredRecordEventTimeField(candidate),
     primaryKey: primaryKeyFieldsFor(candidate),
   });
 }
@@ -926,6 +936,7 @@ export async function postgresBackfillRecordSortPositionsForManifest(
     .map((manifestStream) => ({
       consentTimeField: nonEmptyJsonField(manifestStream?.consent_time_field),
       cursorField: nonEmptyJsonField(manifestStream?.cursor_field),
+      eventTimeField: declaredRecordEventTimeField(manifestStream),
       primaryKey: primaryKeyFieldsFor(manifestStream),
       stream: typeof manifestStream?.name === "string" ? manifestStream.name : null,
     }))
@@ -1022,6 +1033,7 @@ interface DevicePreparePlanEntry {
 interface DeviceAttemptStreamFacts {
   consentTimeField?: string | null;
   cursorField?: string | null;
+  eventTimeField?: string | null;
   primaryKey?: string | string[];
 }
 
@@ -1065,7 +1077,7 @@ export function postgresPrepareDeviceFinalRecords(
         ) as JsonObject;
         const facts = attemptContext?.streams?.[input.stream] ?? null;
         const manifestStream = facts ? manifestStreamFromFacts(facts) : null;
-        const semanticTime = semanticTimeValue(data, manifestStream);
+        const semanticTime = facts ? semanticTimeForStorage(data, facts) : SEMANTIC_TIME_UNKNOWN;
         const cursor = cursorValue(data, manifestStream);
         const primary = primaryKeyText(data, recordKey, manifestStream);
         await client.query(
@@ -1269,7 +1281,7 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
-function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
+export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
     const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
     whereParts.push(`${grantTimeExpr} IS NOT NULL`);
@@ -1391,7 +1403,7 @@ function postgresJsonKeyLiteral(field: string): string {
   return `'${field.replace(/'/g, "''")}'`;
 }
 
-function postgresGrantTimeExpr(field: string): string {
+export function postgresGrantTimeExpr(field: string): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
   return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${value}::timestamptz END)`;
@@ -2123,9 +2135,9 @@ export async function postgresIngestRecord(
   }
   const storedCursorValue = op === "delete" ? null : cursorValue(data ?? null, manifestStream);
   const storedPrimaryKeyText = op === "delete" ? recordKey : primaryKeyText(data ?? null, recordKey, manifestStream);
-  // SEMANTIC time for the Explore merged-timeline sort (upserts only; a delete
-  // keeps the row's existing semantic_time). Falls back to emitted_at.
-  const storedSemanticTime = op === "delete" ? null : semanticTimeValue(data ?? null, manifestStream);
+  const storedSemanticTime = op === "delete" ? null : attemptStreamFacts
+    ? semanticTimeForStorage(data, attemptStreamFacts)
+    : semanticTimeValue(data ?? null, manifestStream);
 
   crashPoint("ingest:before-write-transaction");
   const outcome = await withPostgresTransaction<DurableIngestOutcome>(
@@ -2546,6 +2558,7 @@ async function queryPostgresRecordPage({
   manifest,
   manifestStream,
   order,
+  placementMode,
   primarySql,
   requestParams,
   requestWarnings,
@@ -2569,6 +2582,7 @@ async function queryPostgresRecordPage({
   manifest: ConnectorManifest | null;
   manifestStream: ManifestStream | null;
   order: "asc" | "desc";
+  placementMode?: PlacementMode;
   primarySql: string;
   requestParams: QueryRequestParams;
   requestWarnings: unknown[];
@@ -2578,6 +2592,13 @@ async function queryPostgresRecordPage({
   if (after === undefined && requestParams.cursor) {
     cursorPosition = decodeCursor(requestParams.cursor);
     if (cursorPosition?.k !== "pg:records" || cursorPosition.order !== order) {
+      const err: PgQueryError = new Error("Malformed cursor");
+      err.code = "invalid_cursor";
+      throw err;
+    }
+    if (placementMode) {
+      requireCursorPlacement(cursorPosition, placementMode);
+    } else if (cursorPosition.placementMode !== undefined) {
       const err: PgQueryError = new Error("Malformed cursor");
       err.code = "invalid_cursor";
       throw err;
@@ -2613,7 +2634,39 @@ async function queryPostgresRecordPage({
   }
   const dir = order === "asc" ? "ASC" : "DESC";
   const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
+  async function readPlacement(client: PgClient, position: OrderPosition | null, rowLimit: number) {
+    const rows: PgRow[] = [];
+    const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
+    for (const dated of [true, false]) {
+      if (dated && position && position.cursor_value === null) continue;
+      if (!dated && placementMode === "emitted") continue;
+      const params: unknown[] = [...(browseParams ?? countParams)];
+      let seek = "";
+      if (dated && position?.cursor_value != null) {
+        params.push(position.cursor_value, position.primary_key_text);
+        seek = `AND (${cursorSql}, record_key) ${cmp} ($${params.length - 1}, $${params.length})`;
+      } else if (!dated && position?.cursor_value === null) {
+        seek = `AND record_key ${cmp} $${params.push(position.primary_key_text)}`;
+      }
+      const result = await client.query(
+        `SELECT record_key, record_json, emitted_at,
+                ${clientFilter ? "record_json::text AS record_json_text," : ""}
+                ${cursorSql} AS cursor_value, record_key AS primary_key_text,
+                semantic_time <> '' AS has_event_time
+         FROM records
+         ${where} AND ${cursorSql} IS ${dated ? "NOT " : ""}NULL ${seek}
+         ORDER BY ${dated ? `${cursorSql} ${dir}, ` : ""}record_key ${dir}
+         LIMIT $${params.push(rowLimit - rows.length)}`,
+        params
+      );
+      rows.push(...result.rows);
+      if (rows.length === rowLimit) break;
+    }
+    return { rows };
+  }
+
   function readOrdered(client: PgClient, position: OrderPosition | null, rowLimit: number) {
+    if (placementMode) return readPlacement(client, position, rowLimit);
     const params: unknown[] = [...(browseParams ?? countParams)];
     const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "") + (position ? seekAfter(position, params) : "");
     params.push(rowLimit);
@@ -2685,7 +2738,12 @@ async function queryPostgresRecordPage({
   const pageRows = rows.slice(0, limit);
   const responseRows = pageRows.map((row) => ({
     record_key: row.record_key,
-    responseRecord: responseRecord({ fields, identity, row, stream }),
+    responseRecord: {
+      ...responseRecord({ fields, identity, row, stream }),
+      ...(placementMode && { placement: recordPlacement(
+        row.cursor_value ?? null, row.has_event_time === true, placementMode === "emitted" ? "saved" : "added",
+      ) }),
+    },
   }));
   await hydratePostgresExpandedRelations({ connectorInstanceId, expansions, manifest, parentRows: responseRows });
   const response: RecordListResponse = {
@@ -2702,6 +2760,7 @@ async function queryPostgresRecordPage({
       cursor_value: last.cursor_value ?? null,
       k: "pg:records",
       order,
+      ...(placementMode && { placementMode }),
       primary_key_text: last.primary_key_text,
     });
   }
@@ -2872,6 +2931,9 @@ async function queryPostgresRecordList(
   const countParams = [...params];
   const browseWhere: string[] = [];
   if (browseTextRequested(requestParams)) appendPostgresBrowsePredicate(browseWhere, params, manifestStream, manifest?.streams ?? []);
+  const placementMode = browsePlacementRequested(requestParams) && after === undefined
+    ? await postgresPlacementMode()
+    : undefined;
 
   return await queryPostgresRecordPage({
     ...(after === undefined ? {} : { after }),
@@ -2880,7 +2942,7 @@ async function queryPostgresRecordList(
     countParams,
     countWhere,
     ...(browseWhere.length > 0 && { browseWhere: browseWhere.join(" AND "), browseParams: params }),
-    cursorSql,
+    cursorSql: placementMode ? placementSqlFor(placementMode) : cursorSql,
     effective,
     expansions,
     fields,
@@ -2889,6 +2951,7 @@ async function queryPostgresRecordList(
     manifest,
     manifestStream,
     order,
+    ...(placementMode && { placementMode }),
     primarySql,
     requestParams,
     requestWarnings,

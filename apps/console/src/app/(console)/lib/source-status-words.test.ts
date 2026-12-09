@@ -215,7 +215,7 @@ test("first-sync retry actions use one label for both unverified first-sync rows
   assert.equal(rowFive?.label, "Try again");
   assert.equal(rowSix?.label, "Try again");
 });
-test("row 6 words an unverified empty first sync", () => assertRow(6, "No Example source records were confirmed.", "attention", { kind: "retry_first_sync", label: "Try again", filled: true }));
+test("row 6 words an unverified empty first sync", () => assertRow(6, "DataConnect couldn’t confirm that any Example source records were saved.", "attention", { kind: "retry_first_sync", label: "Try again", filled: true }));
 test("row 7 words a verified empty first sync", () => assertRow(7, "DataConnect checked Example source and found no records. If you expected some, check that this is the account you meant", "plain", { kind: "review_result", label: "Review result", filled: false }));
 test("row 8 words a required owner action", () => assertRow(8, "Needs you to sign in again", "attention", { kind: "server_cta", label: "Review this source", filled: true }));
 test("a lifecycle-paused source stays out of needs-you when an owner action is stored", () => {
@@ -224,7 +224,7 @@ test("a lifecycle-paused source stays out of needs-you when an owner action is s
     owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
     rendered_verdict: verdict("Can't collect", [requiredAction({ kind: "reauth", surface: { kind: "browser_session" } })]),
   }), { now: NOW });
-  assert.deepEqual(result, { row: 10, words: "Paused", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
+  assert.deepEqual(result, { row: 10, words: "Paused · last synced 2 hours ago", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
 });
 test("an automatic schedule paused by its owner uses the server action, not lifecycle resume", () => {
   const schedule = fixture(12).schedule;
@@ -255,7 +255,11 @@ test("an automatic schedule paused by its owner uses the server action, not life
   assert.equal(sourceStateSentence(noSuccess, { now: NOW, name: "Example source" }).text, "Automatic sync is off.");
 });
 test("row 9 words setup in progress", () => assertRow(9, "Setup in progress", "attention", { kind: "continue_setup", label: "Continue setup", filled: true }));
-test("row 10 words a paused source", () => assertRow(10, "Paused", "faint", { kind: "resume", label: "Resume", filled: false }));
+test("row 10 words a paused source with the time it last synced", () => assertRow(10, "Paused · last synced 2 hours ago", "faint", { kind: "resume", label: "Resume", filled: false }));
+test("a paused source that never synced says Paused alone", () => {
+  const never = source({ ...fixture(10), connection_health: health({ last_success_at: null }), last_successful_run: null });
+  assert.equal(sourceStatusWords(never, { now: NOW }).words, "Paused");
+});
 test("a paused archive sentence mentions sign-in only when repair is available", () => {
   // Round 2 sources brief P2: claim that sign-in is kept only when one exists.
   const archive = source({ ...fixture(10), source_binding_kind: "historical_archive" });
@@ -272,7 +276,7 @@ test("a paused archive sentence mentions sign-in only when repair is available",
     /^Paused\. Your records are kept\. The saved key stays available\./,
   );
 });
-test("row 11 words an active sync", () => assertRow(11, "Syncing now", "accent"));
+test("row 11 words an active sync", () => assertRow(11, "Syncing now", "plain"));
 test("a queued retry outranks an earlier maintainer verdict", () => {
   const lastRun = fixture(11).last_run;
   assert.ok(lastRun);
@@ -452,7 +456,7 @@ test("relative time and old dates have the required human forms and omit missing
 test("source page sentences use the same row and named slots for page-owned facts", () => {
   const sentence = (candidate: RefConnectorSummary) => sourceStateSentence(candidate, { now: NOW, name: "Example source" });
   assert.deepEqual(sentence(fixture(3)), { text: "Disconnected. Your records are kept.", slot: null });
-  assert.deepEqual(sentence(fixture(5)), { text: "No Example source records were confirmed.", slot: "what_you_can_do" });
+  assert.deepEqual(sentence(fixture(5)), { text: "DataConnect couldn’t confirm that any Example source records were saved.", slot: "what_you_can_do" });
   assert.deepEqual(sentence(fixture(8)), { text: "Example source needs you to sign in again.", slot: null });
   assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", slot: null });
   assert.deepEqual(sentence(fixture(14)), { text: "Some optional data is missing. Last synced 2 hours ago.", slot: null });
@@ -692,11 +696,11 @@ test("an idle source that only syncs when asked is not broken", () => {
     last_run: { event_count: 0, failure_reason: null, finished_at: "2026-11-14T12:00:00Z", first_at: "2026-11-14T12:00:00Z", last_at: "2026-11-14T12:00:00Z", run_id: "run-test", started_at: "2026-11-14T12:00:00Z", status: "succeeded" } as never,
   });
   const manual = sourceStatusWords({ ...idle, schedule: null }, { now: NOW });
-  assert.equal(manual.words, "Last synced Nov 14. DataConnect checks Steam only when you ask.");
+  assert.equal(manual.words, "Last synced Nov\u00a014. DataConnect checks Steam only when you ask.");
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Sync now", filled: false });
   assert.equal(sourceStateSentence({ ...idle, schedule: null }, { now: NOW, name: "Steam" }).text, manual.words);
   const scheduled = sourceStatusWords({ ...idle, schedule: automaticSchedule }, { now: NOW });
-  assert.equal(scheduled.words, "Last synced Nov 14");
+  assert.equal(scheduled.words, "Last synced Nov\u00a014");
   assert.deepEqual(scheduled.action, { kind: "sync_now", label: "Sync now", filled: false });
 });
 
@@ -1169,7 +1173,7 @@ test("third scheduled failure after a sync yesterday names the day as well as th
   value.connection_health = { ...value.connection_health, last_success_at: yesterday };
   const answer = sourceAnswer(value, { now: NOW });
   assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
-  assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M\./);
+  assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2}\u00a0\d{1,2}, \d{1,2}:\d{2}\u00a0[AP]M\./);
   assert.equal(answer.action?.filled, true);
 });
 
@@ -1401,7 +1405,7 @@ test("not_retriable and retry_by_runtime offer no step, even when the message te
 
 // An unfamiliar code with a recognised hint: the hint has its own words, so the row never says DataConnect does not recognise the reason.
 test("not_retriable says retrying will not help and offers no step, whatever the schedule", () => {
-  const words = "Example source said this sync can't succeed by trying again.";
+  const words = "Example source said this sync can't succeed by trying again. Nothing for you to do.";
   for (const code of ["some_unlisted_code", "gone_for_good"]) for (const schedule of [undefined, ARMED]) for (const trigger_kind of ["manual", "scheduled"]) {
     const label = `${code} ${schedule ? "armed" : "no schedule"} ${trigger_kind}`;
     const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code, retryable: false, recovery_hint: { action: "not_retriable" } } }, "Example source");
@@ -1566,7 +1570,7 @@ const UPDATE_STOPS = [
 
 test("a stop only an update fixes, with an update ready: the sentence and one Update button, under Needs you", () => {
   for (const [hint, head] of UPDATE_STOPS) {
-    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: true });
     assert.equal(answer.sentence.text, head, hint);
     assert.deepEqual(answer.action, { kind: "update_connector", label: "Update", filled: true }, hint);
     assert.equal(answer.needsYou, true, hint);
@@ -1599,17 +1603,30 @@ test("someone who may not update sees the ask line and no Update button, and the
   for (const [hint, head] of UPDATE_STOPS) {
     const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: false });
     assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
-    assert.equal(answer.sentence.text.endsWith("Ask the person who runs this server to update it."), true);
+    assert.equal(answer.sentence.text.endsWith("Ask an admin to update it."), true, "the design lead's ruling 13");
     assert.equal(answer.action, null, hint);
     assert.equal(answer.needsYou, false, hint);
   }
 });
 
+// Risk: a page that leaves out who is reading offered Update to a member, whose press the server refuses (Dot, #1479).
+test("a page that does not say whether the reader may update offers no Update: the permission is never assumed", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true });
+    assert.equal(answer.action, null, hint);
+    assert.equal(answer.needsYou, false, hint);
+    assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
+  }
+});
+
 test("the Data sources list puts the row under Needs you only when an update is ready and the viewer may apply it", () => {
   const stopped = stoppedWithHint("update_selector");
-  const row = (updateReadyFor?: (id: string) => boolean | undefined) => toSourcesView([stopped], { now: NOW, updateReadyFor })[0]!.statusWords;
+  const row = (updateReadyFor?: (id: string) => boolean | undefined, viewerCanUpdateConnectors = true) => toSourcesView([stopped], { now: NOW, updateReadyFor, viewerCanUpdateConnectors })[0]!.statusWords;
   assert.equal(row(() => true).needsYou, true);
   assert.equal(row(() => true).action?.label, "Update");
+  assert.equal(row(() => true, false).needsYou, false, "a member is not asked to do what only an admin can");
+  assert.equal(row(() => true, false).action, null, "a member gets no Update");
+  assert.match(row(() => true, false).words, /Ask an admin to update it\.$/);
   assert.equal(row(() => false).needsYou, false);
   assert.equal(row().needsYou, false);
   assert.equal(stopNeedsUpdate(stopped), true);
@@ -1778,8 +1795,8 @@ test("Gmail with 3 attachments lost and 2 items waiting says only when it last s
   assert.equal(answer.action, null);
   assert.deepEqual(detailWords(value), [
     "3 attachments could not be copied.",
-    "1 text of your email was not copied on 5 Sept.",
-    "1 message was not copied on 17 Nov.",
+    "1 text of your email was not copied on 5\u00a0Sept.",
+    "1 message was not copied on 17\u00a0Nov.",
   ]);
 });
 
@@ -1793,7 +1810,7 @@ test("a tried item still failing after more than 30 days says since when, and is
   assert.deepEqual(detailWords(gmailCase(true)), [
     "3 attachments could not be copied.",
     "1 message is still being tried.",
-    "1 text of your email has not copied since 5 Sept. DataConnect still tries now and then.",
+    "1 text of your email has not copied since 5\u00a0Sept. DataConnect still tries now and then.",
   ]);
 });
 
@@ -1801,33 +1818,33 @@ test("the 30-day line is crossed only after 30 days, and 'still tries' needs a t
   const stale = (first: string, last: string | null, tried: boolean | null = true) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait(first, tried, last)] })], GMAIL_COUNTS);
   // NOW is 2026-11-24T12:00Z: 30 days back is 2026-10-25T12:00Z.
   assert.deepEqual(detailWords(stale("2026-10-25T12:00:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message is still being tried."], "exactly 30 days is not more than 30");
-  assert.deepEqual(detailWords(stale("2026-10-25T11:59:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message has not copied since 25 Oct. DataConnect still tries now and then."]);
-  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z")), ["1 message has not copied since 1 Sept."], "no try in 30 days: no promise");
-  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", null)), ["1 message was not copied on 1 Sept."], "a try with no time is unknown evidence: the neutral sentence, no promise");
+  assert.deepEqual(detailWords(stale("2026-10-25T11:59:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message has not copied since 25\u00a0Oct. DataConnect still tries now and then."]);
+  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z")), ["1 message has not copied since 1\u00a0Sept."], "no try in 30 days: no promise");
+  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", null)), ["1 message was not copied on 1\u00a0Sept."], "a try with no time is unknown evidence: the neutral sentence, no promise");
 });
 
 test("a row with no try evidence is not called never tried or tried", () => {
   const unknown = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17 Nov."]);
+  assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17\u00a0Nov."]);
 });
 
 test("never-tried items are one sentence per kind: one day, several days, or no dates when the rows read do not cover the count", () => {
   const kind = (rows: ReturnType<typeof wait>[], pending = rows.length, extra: Entry = {}) =>
     finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items_complete: true, waiting_items: rows, ...extra })], { ...GMAIL_COUNTS, messages: 500_000 });
-  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false)])), ["1 message was not copied on 17 Nov."]);
-  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false), wait("2026-11-17T20:00:00.000Z", false)])), ["2 messages were not copied on 17 Nov."]);
+  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false)])), ["1 message was not copied on 17\u00a0Nov."]);
+  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false), wait("2026-11-17T20:00:00.000Z", false)])), ["2 messages were not copied on 17\u00a0Nov."]);
   const week = Array.from({ length: 7 }, (_, index) => wait(`2026-11-${String(10 + index).padStart(2, "0")}T12:00:00.000Z`, false));
-  assert.deepEqual(detailWords(kind(week)), ["7 messages were not copied between 10 Nov and 16 Nov."], "no list of days, only the range");
+  assert.deepEqual(detailWords(kind(week)), ["7 messages were not copied between 10\u00a0Nov and 16\u00a0Nov."], "no list of days, only the range");
   assert.deepEqual(detailWords(kind(week, 51)), ["51 messages were not copied."], "the rows read cannot see the whole range, so no dates are given");
   assert.deepEqual(detailWords(kind(week, 51, { pending_detail_gaps_is_floor: true })), [], "a count that is only a floor is not said");
 });
 
 test("waiting days are the owner's days, not UTC days", () => {
   const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items_complete: true, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31 Oct."]);
-  assert.deepEqual(gapDetailSentences(early, { now: NOW, language: "en-US", serviceName: "Gmail", streams: shippedStreams("gmail"), zone: 0 }), ["2 messages were not copied on Oct 31."]);
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30 Oct and 31 Oct."], "07:15Z is the evening before at UTC-8");
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["2 messages were not copied between 30 Oct and 31 Oct."], "a named zone cuts the same days");
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31\u00a0Oct."]);
+  assert.deepEqual(gapDetailSentences(early, { now: NOW, language: "en-US", serviceName: "Gmail", streams: shippedStreams("gmail"), zone: 0 }), ["2 messages were not copied on Oct\u00a031."]);
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30\u00a0Oct and 31\u00a0Oct."], "07:15Z is the evening before at UTC-8");
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["2 messages were not copied between 30\u00a0Oct and 31\u00a0Oct."], "a named zone cuts the same days");
 });
 
 test("Up to date is never said while anything is still waiting", () => {
@@ -1908,9 +1925,9 @@ test("no gap fact makes no Details sentence", () => {
 
 test("Details dates use the source page's date helper, with the year only when it is not this year", () => {
   const old = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2025-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(old), ["1 message was not copied on 5 Sept 2025."]);
+  assert.deepEqual(detailWords(old), ["1 message was not copied on 5\u00a0Sept\u00a02025."]);
   const sept = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sept."]);
+  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5\u00a0Sept."]);
 });
 
 test("a count noun is the display helper's singular, without Your and lower-cased", () => {
@@ -1929,10 +1946,10 @@ test("waiting items are grouped by what is known of each before any word is chos
   // One of two old items was tried lately: only that one carries "still tries"; the other says since when, without the promise.
   assert.deepEqual(
     detailWords(entry([wait("2026-09-01T00:00:00.000Z", true, "2026-11-20T00:00:00.000Z"), wait("2026-09-02T00:00:00.000Z", true, "2026-10-01T00:00:00.000Z")])),
-    ["1 message has not copied since 2 Sept.", "1 message has not copied since 1 Sept. DataConnect still tries now and then."]
+    ["1 message has not copied since 2\u00a0Sept.", "1 message has not copied since 1\u00a0Sept. DataConnect still tries now and then."]
   );
   // A try with no time, and a row with no evidence at all, are unknown: the neutral sentence, never "still being tried".
-  assert.deepEqual(detailWords(entry([wait("2026-11-17T09:12:00.000Z", true, null), wait("2026-11-17T10:00:00.000Z", null)])), ["2 messages were not copied on 17 Nov."]);
+  assert.deepEqual(detailWords(entry([wait("2026-11-17T09:12:00.000Z", true, null), wait("2026-11-17T10:00:00.000Z", null)])), ["2 messages were not copied on 17\u00a0Nov."]);
   // An unreadable first-failure time is no day: no date is invented.
   assert.deepEqual(detailWords(entry([wait("not a time", null), wait("2026-11-17T10:00:00.000Z", false)])), ["2 messages were not copied."]);
   assert.ok(!detailWords(entry([wait("2026-11-10T00:00:00.000Z", true, null)])).some(sentence => /still being tried/.test(sentence)));
@@ -1943,12 +1960,12 @@ test("a kind said once on the main line is not repeated in Details, and is worde
   const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
   const main = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
   assert.match(main.words, /^1 of your 31 attachments is not copied yet\./);
-  assert.deepEqual(detailWords(value), ["1 attachment was not copied on 17 Nov."], "the date is new; the count is not said again as a count alone");
+  assert.deepEqual(detailWords(value), ["1 attachment was not copied on 17\u00a0Nov."], "the date is new; the count is not said again as a count alone");
   const undated = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("not a time", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
   assert.match(sourceAnswer(undated, { now: NOW, streams: shippedStreams("gmail") }).words, /^1 of your 31 attachments is not copied yet\./);
   assert.deepEqual(detailWords(undated), [], "no reason, no date, no split: nothing new, so nothing repeated");
   // Another status won the main line, so it never said the count: Details carries it, with its date.
-  assert.deepEqual(detailAt(value, "Gmail", "gmail", 0, NOW, new Set()), ["1 attachment was not copied on 17 Nov."]);
+  assert.deepEqual(detailAt(value, "Gmail", "gmail", 0, NOW, new Set()), ["1 attachment was not copied on 17\u00a0Nov."]);
   // Said on the main line, one item lost for a reason: the reason is new, so Details keeps it.
   const lost = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { permanent_items: 1, permanent_reasons: [{ reason: "not_found", count: 1 }] })], { ...GMAIL_COUNTS, attachments: 30 });
   assert.deepEqual(detailWords(lost), ["1 attachment could not be copied. Gmail no longer has it."]);
@@ -2043,4 +2060,73 @@ test("an unexplained failure promises the next check only while the shared rule 
   } as RefConnectorSummary["schedule"];
   assert.match(sourceAnswer(unknownFailure(1, true), { now: NOW }).sentence.text, /will try again at the next check\./, "armed: promised");
   assert.doesNotMatch(sourceAnswer({ ...unknownFailure(1, true), schedule: blocked }, { now: NOW }).sentence.text, /try again at the next check/, "blocked: not promised");
+});
+
+test("a stopped sync that has lost its sync button to the server's refusal ends on what the server said, and never on the stop alone", () => {
+  const until = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+  const refusals: Array<[string, RefConnectorSummary["manual_start"], RegExp]> = [
+    ["a cooldown with a time", { admitted: false, reason: "provider_pressure_cooldown", until }, /DataConnect can sync it again in 20 minutes\.$/],
+    ["a cooldown with no time", { admitted: false, reason: "provider_pressure_cooldown", until: null }, /DataConnect can’t start a sync yet\.$/],
+    ["a run already going", { admitted: false, reason: "run_already_active", until: null }, /A sync is already running\.$/],
+  ];
+  const stops: Array<[string, unknown]> = [
+    ["a service that was not available", { code: "upstream_unavailable", message: "503", origin: null, retryable: true }],
+    ["a reason nobody has words for", null],
+  ];
+  for (const [stop, error] of stops) {
+    for (const [label, manual_start, tail] of refusals) {
+      const answer = sourceAnswer({ ...failedAfterSource(error), manual_start }, { now: NOW });
+      assert.equal(answer.action, null, `${stop}, ${label}: no sync button while refused`);
+      assert.match(answer.sentence.text, tail, `${stop}, ${label}`);
+      assert.equal(answer.words, answer.sentence.text, `${stop}, ${label}: the row and the page say the same`);
+    }
+    // Admitted or unknown: the button is the next step, and the refusal has nothing to add.
+    for (const manual_start of [undefined, { admitted: true as const }]) {
+      const answer = sourceAnswer({ ...failedAfterSource(error), manual_start }, { now: NOW });
+      assert.ok(answer.action, `${stop}: a button follows`);
+      assert.doesNotMatch(answer.sentence.text, /can sync it again|can’t start a sync yet|already running/);
+    }
+  }
+  // A retry that is coming is the next step: the promise is said, and the refusal is not added beside it.
+  const armed = sourceAnswer({ ...unknownFailure(1, true), manual_start: { admitted: false, reason: "provider_pressure_cooldown", until } }, { now: NOW });
+  assert.match(armed.sentence.text, /will try again at the next check\./);
+  assert.doesNotMatch(armed.sentence.text, /can sync it again/);
+  // Reasons the page has no plain words for add nothing.
+  const other = sourceAnswer({ ...failedAfterSource({ code: "upstream_unavailable", message: "503", origin: null, retryable: true }), manual_start: { admitted: false, reason: "connector_not_installed", until: null } }, { now: NOW });
+  assert.doesNotMatch(other.sentence.text, /can sync it again|already running|can’t start/);
+});
+
+// Risk: a coming time ("Next sync in 4 hours", "will try again in 20 minutes") was worded in en-US whatever language the page was asked in.
+test("coming times are worded in the page's language, and a past one in the viewer's own day", () => {
+  const scheduleOf = fixture(12).schedule;
+  assert.ok(scheduleOf);
+  const schedulerBackoff = scheduleOf.scheduler_backoff;
+  assert.ok(schedulerBackoff);
+  const inFourHours = new Date(NOW.getTime() + 4 * 60 * 60 * 1000).toISOString();
+  const inTwentyMinutes = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const refreshing = source({ ...fixture(17), schedule: { ...scheduleOf, ineligibility_reason: null, scheduler_backoff: null, next_due_at: inFourHours } });
+  assert.match(sourceStateSentence(refreshing, { now: NOW, name: "Example source" }).text, /Next sync in 4 hours/);
+  assert.match(sourceStateSentence(refreshing, { now: NOW, name: "Example source", language: "de-DE" }).text, /Next sync in 4 Stunden/);
+  const retrying = source({ ...fixture(12), schedule: { ...scheduleOf, scheduler_backoff: { ...schedulerBackoff, next_run_at: inTwentyMinutes } } });
+  assert.equal(sourceStateSentence(retrying, { now: NOW, name: "Example source", language: "de-DE" }).text, "The last sync did not finish. DataConnect will try again on its own in 20 Minuten.");
+  // A last sync more than a week old reads as the viewer's own day: 03:00Z on Nov 30 is still Nov 29 in Los Angeles.
+  const oldSync = source({ ...fixture(17), connection_health: health({ last_success_at: "2026-11-30T03:00:00.000Z" }) });
+  const later = new Date("2026-12-08T20:00:00Z");
+  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: "America/Los_Angeles" }).words, /Nov\u00a029/);
+  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: 0 }).words, /Nov\u00a030/);
+});
+
+// Risk: an omitted permission read as "allowed", so a page that forgot to pass it offered Update to anyone (Dot, #1458).
+test("a stop only an update fixes offers Update only when the page says the person may update", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const admin = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: true });
+    assert.equal(admin.action?.label, "Update", hint);
+    assert.equal(admin.needsYou, true, hint);
+    for (const viewerCanUpdateConnectors of [false, undefined]) {
+      const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, ...(viewerCanUpdateConnectors === undefined ? {} : { viewerCanUpdateConnectors }) });
+      assert.equal(answer.action, null, `${hint}: ${String(viewerCanUpdateConnectors)}`);
+      assert.equal(answer.needsYou, false, hint);
+      assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
+    }
+  }
 });

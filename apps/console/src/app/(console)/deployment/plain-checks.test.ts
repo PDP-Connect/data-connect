@@ -69,7 +69,7 @@ test("the headline is a status line, so no heading is left with only another hea
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
   // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
-  assert.match(source, /<p className="rr-g-verdict" role="status">\{checksHeadline\(rows, language\)\}<\/p>/);
+  assert.match(source, /<p className="rr-g-verdict" role="status">\{headline\}<\/p>/);
 });
 
 test("the headline does not say everything works while configured search is still getting ready", () => {
@@ -237,4 +237,16 @@ test("a search status that could not be read says so and is never ok", () => {
   const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Storage")!
   assert.match(row.sentence, /could not check the search index/)
   assert.equal(row.status, "warn")
+})
+
+test("Home excludes the browser probe even when a server check follows it", () => {
+  const model = buildServerPractice("fine")!
+  const rows = plainServerChecks(model.inputs, model.address, { state: "loading" })
+  const probe = rows.find(row => row.name === "Apps staying connected")!
+  const otherRows = rows.filter(row => row !== probe)
+  const reordered = [probe, ...otherRows]
+  assert.equal(checksHeadline(reordered), "Checking DataConnect…")
+  assert.equal(checksHeadline(reordered, undefined, { includeBrowserProbe: false }), "Everything is working.")
+  const failingServer = [...reordered, { name: "Storage", sentence: "Storage is blocked.", status: "error" as const }]
+  assert.match(checksHeadline(failingServer, undefined, { includeBrowserProbe: false }), /can’t work/)
 })

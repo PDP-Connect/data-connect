@@ -9,7 +9,7 @@
 
 import { execSync, spawnSync } from 'child_process';
 import { existsSync, mkdirSync, rmSync, readdirSync, statSync, lstatSync, readlinkSync, cpSync, writeFileSync, readFileSync } from 'fs';
-import { join, dirname, posix, resolve, relative, sep, win32 } from 'path';
+import { join, dirname, resolve, relative, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { platform, arch } from 'os';
 import { createRequire } from 'module';
@@ -102,7 +102,7 @@ function toImportPath(fromFile, toFile) {
 // A fixed `DIST/node_modules` lookup was right only while one copy of each
 // package existed. It stopped being right when personal-server-ts-mcp pinned
 // `personal-server-ts-core` at exactly 0.2.0 while personal-server-ts-server
-// requires 1.16.1: npm nests the 0.2.0 copy under ts-mcp, and the two versions
+// requires 1.16.1: the hoisted install nests the 0.2.0 copy under ts-mcp, and the two versions
 // do not export the same subpaths. `./gateway` exists in 0.2.0 and was removed
 // in 1.x, so ts-mcp's own `import ... from "@opendatalabs/personal-server-ts-core/gateway"`
 // was being answered from the top-level 1.16.1 package.json, which has no such
@@ -158,7 +158,7 @@ function resolveWorkspaceSpecifier(specifier, fromFile, packageJsonCache) {
 }
 
 // Every copy of a package under a `node_modules` tree, top level and nested.
-// npm nests a second copy whenever two dependents pin incompatible ranges, and
+// A hoisted install nests a second copy whenever two dependents pin incompatible ranges, and
 // a step that treats the top-level copy as the only one silently leaves the
 // nested one as it found it.
 function findPackageCopies(nodeModulesRoot, packageName) {
@@ -510,49 +510,72 @@ export function assertImportsStayInsideDist(jsFiles, distRoot = DIST) {
   );
 }
 
-export function listProductionDependencyPaths({
-  root = ROOT,
-  platformName = PLATFORM,
-  nodePath = process.execPath,
-  npmCliPath = process.env.npm_execpath,
-  spawn = spawnSync,
-} = {}) {
-  const pathApi = platformName === 'win32' ? win32 : posix;
-  const command = npmCliPath
-    ? nodePath
-    : platformName === 'win32'
-      ? 'npm.cmd'
-      : 'npm';
-  const args = [
-    ...(npmCliPath ? [npmCliPath] : []),
-    'ls',
-    '--omit=dev',
-    '--all',
-    '--parseable',
-  ];
-  const productionTree = spawn(command, args, {
-    cwd: root,
-    encoding: 'utf8',
-    shell: !npmCliPath && platformName === 'win32',
-  });
-  if (productionTree.error) {
-    throw new Error(
-      `Failed to list production dependencies: ${productionTree.error.message}`
-    );
-  }
-  if (productionTree.status !== 0) {
-    throw new Error(
-      `Failed to list production dependencies: ${productionTree.stderr || productionTree.stdout || `exit ${productionTree.status}`}`
-    );
-  }
+// The directories under `<root>/node_modules` that production code can reach:
+// every dependency, optional dependency and installed peer of the package, and
+// of each of those in turn, found the way Node finds them -- the nearest
+// node_modules going up from the requiring package. This reads the installed
+// tree itself rather than asking a package manager to describe it. `npm ls`
+// and `pnpm ls --parseable` both answer from the manifests, and pnpm's hoisted
+// layout reports every hoisted development dependency as "unsaved" among the
+// production ones, which would ship the whole build toolchain in the app.
+export function listProductionDependencyPaths({ root = ROOT } = {}) {
+  const found = new Set();
+  const missing = [];
 
-  const nodeModulesRoot = pathApi.join(root, 'node_modules');
-  return productionTree.stdout
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-    .filter(line => line !== root)
-    .filter(line => line.startsWith(nodeModulesRoot));
+  const resolveFrom = (packageDir, name) => {
+    for (let dir = packageDir; ; dir = dirname(dir)) {
+      const candidate = join(dir, 'node_modules', name);
+      if (existsSync(join(candidate, 'package.json'))) return candidate;
+      if (dir === root || dirname(dir) === dir) return undefined;
+    }
+  };
+
+  const visit = packageDir => {
+    const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
+    const optional = new Set(Object.keys(manifest.optionalDependencies ?? {}));
+    const optionalPeers = Object.entries(manifest.peerDependenciesMeta ?? {})
+      .filter(([, meta]) => meta?.optional)
+      .map(([name]) => name);
+    // An ordinary dependency is required whatever else the manifest says of the
+    // name; only a peer dependency can be marked optional as a peer.
+    const required = new Set([
+      ...Object.keys(manifest.dependencies ?? {}).filter(name => !optional.has(name)),
+      ...Object.keys(manifest.peerDependencies ?? {}).filter(name => !optionalPeers.includes(name)),
+    ]);
+    const names = new Set([
+      ...required,
+      ...optional,
+      ...Object.keys(manifest.peerDependencies ?? {}),
+    ]);
+    for (const name of names) {
+      const dependencyDir = resolveFrom(packageDir, name);
+      if (!dependencyDir) {
+        // An optional dependency for another platform, or an optional peer, is
+        // legitimately not installed. A required one that cannot be found
+        // inside the package root means the install is incomplete, and the app
+        // built from it would be too.
+        if (required.has(name)) {
+          missing.push(`${name} (needed by ${relative(root, packageDir) || manifest.name || '.'})`);
+        }
+        continue;
+      }
+      if (found.has(dependencyDir)) continue;
+      found.add(dependencyDir);
+      visit(dependencyDir);
+    }
+  };
+
+  visit(root);
+  if (missing.length > 0) {
+    throw new Error(
+      [
+        `${missing.length} required dependenc${missing.length === 1 ? 'y is' : 'ies are'} not installed under ${root}/node_modules.`,
+        'The install is incomplete; run `pnpm install --frozen-lockfile` in this package.',
+        ...missing.map(entry => `  ${entry}`),
+      ].join('\n')
+    );
+  }
+  return [...found];
 }
 
 async function build() {
@@ -677,7 +700,7 @@ async function build() {
   const outputPath = join(DIST, outputName);
 
   log(`Building binary for target: ${target}`);
-  exec(`npx pkg "${bundlePath}" -t ${target} -o "${outputPath}" --no-bytecode --public-packages '*' --public --options no-warnings`);
+  exec(`pnpm exec pkg "${bundlePath}" -t ${target} -o "${outputPath}" --no-bytecode --public-packages '*' --public --options no-warnings`);
 
   // Clean up intermediate bundle
   rmSync(bundlePath, { force: true });
@@ -717,11 +740,11 @@ async function build() {
   rewriteCopiedPackageImports();
 
   // Re-download the better-sqlite3 prebuilt binary for the pkg target Node version.
-  // The local npm install compiles for the host Node.js, which may differ from the
+  // The local install compiles for the host Node.js, which may differ from the
   // Node.js version embedded in the pkg binary (e.g. local Node 20 vs pkg Node 22).
   //
-  // Every copy is redownloaded, not just the one at the top of `dist`. npm
-  // nests a second better-sqlite3 whenever a dependency pins a different major
+  // Every copy is redownloaded, not just the one at the top of `dist`. The
+  // hoisted install nests a second better-sqlite3 whenever a dependency pins a different major
   // -- personal-server-ts-server 1.16.1 pins 12.11.1 while this package
   // declares 13.x -- and the nested copy is the one its own code loads. Fixing
   // only the top-level copy left that nested addon compiled against the host
@@ -729,6 +752,9 @@ async function build() {
   // `NODE_MODULE_VERSION 137 ... requires 127`. The build still succeeded,
   // because nothing in the build loads the addon.
   const pkgNodeMajor = target.match(/node(\d+)/)?.[1];
+  // Run from each copy's own directory, so name the script rather than rely on a
+  // PATH lookup that starts inside dist.
+  const prebuildInstallBin = join(ROOT, 'node_modules', 'prebuild-install', 'bin.js');
   if (pkgNodeMajor) {
     for (const bsqlDist of findPackageCopies(join(DIST, 'node_modules'), 'better-sqlite3')) {
       const where = relative(DIST, bsqlDist);
@@ -740,7 +766,7 @@ async function build() {
       // downloadable linux-x64 prebuild for any ABI.
       //
       // The 12.11.1 copy nested under personal-server-ts-server is the older
-      // shape, compiled against the host Node by `npm install`, and does need
+      // shape, compiled against the host Node by the install, and does need
       // redownloading for the pkg target's ABI.
       if (existsSync(join(bsqlDist, 'prebuilds'))) {
         log(`better-sqlite3 in ${where} ships Node-API prebuilds; no per-ABI download needed.`);
@@ -749,7 +775,7 @@ async function build() {
 
       log(`Downloading better-sqlite3 prebuilt for Node ${pkgNodeMajor} in ${where}...`);
       try {
-        exec(`npx prebuild-install -r node -t ${pkgNodeMajor}.0.0 --platform ${PLATFORM} --arch ${ARCH}`, { cwd: bsqlDist });
+        exec(`node "${prebuildInstallBin}" -r node -t ${pkgNodeMajor}.0.0 --platform ${PLATFORM} --arch ${ARCH}`, { cwd: bsqlDist });
       } catch (e) {
         log(`WARNING: prebuild-install failed, falling back to local build: ${e.message}`);
       }

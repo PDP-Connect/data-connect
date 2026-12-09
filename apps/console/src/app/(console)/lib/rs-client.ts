@@ -9,6 +9,8 @@
  * Server-only: do not import from client components.
  */
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import type { RecordPlacement } from "@pdpp/display";
+import { RECORD_ADDRESS_UNAVAILABLE } from "@pdpp/operator-ui/explore/peek-read-url";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
@@ -65,6 +67,7 @@ export interface StreamRecord {
   id: string;
   instance_id?: string;
   object: "record";
+  placement?: RecordPlacement | null;
   expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
@@ -170,7 +173,7 @@ export interface ConnectorManifest {
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
   icon?: ConnectorIconLike | null;
   /** Server-side enrichment provenance; never read from or written to a manifest. */
-  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
+  resolvedIconSource?: "manifest" | "bundled";
   /**
    * Shipped manifests declare their brand glyph here as a relative path
    * under the connector-manifests directory (e.g. "icons/amazon.svg"), not
@@ -217,7 +220,7 @@ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 async function authedFetch(
   path: string,
   params?: Record<string, string | string[] | number | undefined | null>,
-  options: { browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
+  options: { browsePlacement?: boolean; browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
 ) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
@@ -237,7 +240,11 @@ async function authedFetch(
   try {
     res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}`, ...(options.browseText && { "x-dc-browse-text": "1" }) },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(options.browseText && { "x-dc-browse-text": "1" }),
+        ...(options.browsePlacement && { "x-dc-browse-placement": "1" }),
+      },
       ...(options.redirect ? { redirect: options.redirect } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     });
@@ -293,6 +300,7 @@ export async function queryRecords(
   connectorId: string,
   stream: string,
   opts: {
+    browsePlacement?: boolean;
     browseText?: boolean;
     connectionId?: string | null;
     connectorInstanceId?: string | null;
@@ -328,7 +336,7 @@ export async function queryRecords(
     sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  }, { browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
+  }, { browsePlacement: opts.browsePlacement === true, browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path
@@ -496,7 +504,7 @@ export async function listExploreRecordBuckets(opts: {
 /** The owner listing gave no handle for a live connection, so its records cannot be addressed right now. */
 export class OwnerRecordHandleUnavailableError extends Error {
   constructor() {
-    super("The record address is currently unavailable.");
+    super(RECORD_ADDRESS_UNAVAILABLE);
   }
 }
 
@@ -1234,13 +1242,9 @@ async function resolveTotalRecords(
   streamName: string,
   opts: ConnectionReadOptions = {}
 ): Promise<number> {
-  try {
-    const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
-    return typeof meta.record_count === "number" ? meta.record_count : 0;
-  } catch (error) {
-    // soft: health still works, just unknown total
-    throw error;
-  }
+  const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
+  // soft: health still works, just unknown total
+  return typeof meta.record_count === "number" ? meta.record_count : 0;
 }
 
 async function paginateSampleRecords(

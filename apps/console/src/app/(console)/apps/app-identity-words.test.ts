@@ -49,12 +49,12 @@ test("a return place that cannot be read is said in the design lead's words, nev
   assert.equal(pendingClientIdentity("Notes", client({ return_host: null })).address, "No address given.", "no place at all stays its own sentence");
 });
 
-test("a request whose own details could not be read says so and claims nothing", () => {
+test("a request whose own details could not be read says what the app says it is and claims no address", () => {
   const identity = pendingClientIdentity("Notes", null, true);
-  assert.equal(identity.title, "Could not check who is asking.");
-  assert.equal(identity.address, "");
+  assert.equal(identity.title, "Says it is Notes.");
+  assert.equal(identity.address, "DataConnect can't tell where you go after you approve.");
   assert.match(identity.warning, /Approve only if you started this yourself/);
-  assert.doesNotMatch(identity.title, /Says it is/);
+  assert.equal(pendingClientIdentity(null, null, true).title, "An app that gave no name.");
   // A request that names no app at all is an app that gave no name; nothing failed to be read.
   const none = pendingClientIdentity(null, null);
   assert.equal(none.title, "An app that gave no name.");

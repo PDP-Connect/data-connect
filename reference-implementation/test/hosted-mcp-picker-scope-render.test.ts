@@ -22,6 +22,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isApprovalOfferedKind } from "@pdpp/display";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -105,7 +106,7 @@ function makeCaps(): ConsentPickerCapabilities {
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => [{ connectorInstanceId: "cin_1" }],
     listRegisteredConnectorIds: async () => [CONNECTOR_ID],
-    listStreamsWithRecords: async () => MANIFEST.streams.map((s) => s.name),
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: () => ({ connection_id: "cin_1", display_name: "Personal" }),
   } as unknown as ConsentPickerCapabilities;
 }
@@ -130,6 +131,11 @@ test("consent preserves shipped stream display labels, scope details, and field 
     const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
     for (const declaration of manifest.streams) {
       const stream = model.sources[0]?.streams.find((candidate) => candidate.name === declaration.name);
+      // A bookkeeping list no approval page offers is left out of both pages' choices.
+      if (!isApprovalOfferedKind(declaration.name)) {
+        assert.equal(stream, undefined, `${entry.file}: ${declaration.name} is not offered`);
+        continue;
+      }
       assert.ok(stream, `${entry.file}: ${declaration.name}`);
       if (declaration.display?.label) {
         displayedStreams += 1;

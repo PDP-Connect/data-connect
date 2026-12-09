@@ -107,7 +107,7 @@ export default async function BrowserSessionConnectPage({
         capture={capture ? { checkboxName: capture.checkboxName, fields, required: capture.required } : null}
         error={pageParams.error}
         repairConnectionId={pageParams.connectionId}
-        service={{ accounts: context.accounts, connectorKey: connectorId, icon: context.icon, name: context.displayName, tier: context.tier }}
+        service={{ accounts: context.accounts, connectorKey: connectorId, definition: context.definition, icon: context.icon, name: context.displayName, tier: context.tier }}
       />
     </RecordroomShellWithPalette>
   );

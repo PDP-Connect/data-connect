@@ -6,7 +6,7 @@
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
-import { checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
+import { CHECKING_DATACONNECT, checksHeadline, observedServerAddress, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
 import { Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -20,6 +20,7 @@ import {
   type ServerInputs,
   storageBackendRow,
 } from "../components/deployment-readiness-rows.ts";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Button } from "../components/button.tsx";
 
 export function ServerChecks({ inputs, technical = false, desktop = false, practice }: { inputs: ServerInputs; technical?: boolean; desktop?: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
@@ -35,11 +36,19 @@ function PlainServerChecks({ inputs, practice, desktop }: { inputs: ServerInputs
 export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
   const { language } = usePersonDate();
   const [restart, setRestart] = useState(false);
+  const headline = checksHeadline(rows, language);
+  const verdict = <p className="rr-g-verdict" role="status">{headline}</p>;
+  const checking = headline === CHECKING_DATACONNECT;
   return (
     <>
-      <p className="rr-g-verdict" role="status">{checksHeadline(rows, language)}</p>
+      {checking ? <BoundedLoading>{verdict}</BoundedLoading> : verdict}
       <RowGroup label="Checks">
         {rows.map((row) => {
+          if (row.status === "unknown") {
+            return <Row key={row.id ?? row.name} label="check" name={row.name} second={
+              checking ? undefined : <BoundedLoading inline><span role="status">{row.sentence}</span></BoundedLoading>
+            } />;
+          }
           const needsYou = row.status === "error" || row.status === "warn";
           const second = needsYou ? <StateMark tone="attention">{row.sentence}</StateMark> : row.sentence;
           // GRAMMAR.md 3: a check's fix is the row itself (a link to where it is done, or the
@@ -169,7 +178,11 @@ function statusWords(status: ReadinessRow["status"]): { label: string; sentence:
 
 const subscribeToAddress = () => () => {};
 function useBrowserOrigin(): string | null {
-  return useSyncExternalStore(subscribeToAddress, () => window.location.origin, () => null);
+  return useSyncExternalStore(
+    subscribeToAddress,
+    () => observedServerAddress(window.location.protocol.slice(0, -1), window.location.host),
+    () => null,
+  );
 }
 
 function useRefreshTokenProbe(skip = false): RefreshTokenProbe {

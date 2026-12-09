@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Exact existing sources from the owner-scoped retained-count feed. */
+import { countsAsConnectedSource } from "@pdpp/display";
 import {
   CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
   listConnectorSummaries,
@@ -9,6 +10,7 @@ import {
 } from "../lib/ref-client.ts";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import type { ExistingSourceSetupLink, UncataloguedSourceSetupLink } from "./existing-source-links.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 function latestImportFacts(coverage: RefConnectorRetainedCountSummary["acquisition_coverage"]): {
   file: string | null;
@@ -34,8 +36,9 @@ function toExistingSourceSetupLink(row: RefConnectorRetainedCountSummary): Exist
   };
 }
 
+/** A connected account: not disconnected, and not an archived entry of records from a removed data source. */
 function isLive(row: RefConnectorRetainedCountSummary): boolean {
-  return row.status !== "revoked" && !row.revoked_at;
+  return row.status !== "revoked" && !row.revoked_at && countsAsConnectedSource(row);
 }
 
 /**
@@ -101,7 +104,7 @@ async function fetchRetainedCountSummaries(
 export async function existingSourcesForConnector(connectorId: string): Promise<ExistingSourceSetupLink[]> {
   const { rows } = await fetchRetainedCountSummaries([connectorId]);
   const links = rows.filter(isLive).map(toExistingSourceSetupLink);
-  return links.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return links.sort((a, b) => compareNames(a.displayName, b.displayName));
 }
 
 export interface ExistingSourcesByConnectorCatalog {
@@ -147,9 +150,9 @@ export async function existingSourcesByConnectorCatalog(
   }
   for (const connectorId of Object.keys(byConnector)) {
     byConnector[connectorId] = (byConnector[connectorId] as ExistingSourceSetupLink[]).sort((a, b) =>
-      a.displayName.localeCompare(b.displayName)
+      compareNames(a.displayName, b.displayName)
     );
   }
-  uncataloguedSources.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  uncataloguedSources.sort((a, b) => compareNames(a.displayName, b.displayName));
   return { byConnector, truncated, uncataloguedSources };
 }

@@ -10,7 +10,7 @@
  */
 
 import { BlockList, isIP } from "node:net"
-import { requestHeadersStayOnThisDevice } from "./request-locality.ts"
+import { REACHABILITY_REQUEST_CONTEXT, requestHeadersStayOnThisDevice } from "./request-locality.ts"
 import { isThisDeviceHost } from "./this-device-host.ts"
 
 export const DEFAULT_BIND_HOST = "127.0.0.1"
@@ -77,11 +77,15 @@ export interface ReachabilityRequestContext {
    * passed through `evaluateReachabilityRequest`.
    */
   readonly provenLocal?: boolean
+  /**
+   * Whether the server may have been reachable from outside when this request
+   * arrived, so that no request was proven local (see `isProvenLocalRequest`).
+   * Absent on a request that never passed through `evaluateReachabilityRequest`.
+   */
+  readonly reachableFromOutside?: boolean
 }
 
-export const REACHABILITY_REQUEST_CONTEXT = Symbol.for(
-  "pdpp.reachability.request-context"
-)
+export { REACHABILITY_REQUEST_CONTEXT }
 
 export type ReachabilityRequestWithContext = ReachabilityRequest & {
   [REACHABILITY_REQUEST_CONTEXT]?: ReachabilityRequestContext
@@ -641,10 +645,15 @@ function isPrivateOrLoopbackOriginHost(hostname: string): boolean {
 /**
  * Which of the published origins of the routes this server holds the request
  * arrived for: the request host (or the forwarded host from a trusted proxy)
- * must equal that origin's host and port exactly. Only https origins count.
+ * must equal that origin's host, and its effective port must equal the
+ * origin's. Only https origins count, so a Host without a port and one with
+ * `:443` both mean port 443, while any other port (Funnel's `:8443`) must be
+ * named exactly.
  * A configured reference origin outranks every held route, so this answers
  * null whenever one is set.
  */
+const HTTPS_DEFAULT_PORT = 443
+
 export function publishedOriginForRequest(
   req: ReachabilityRequest,
   contract: ReachabilityContract,
@@ -663,7 +672,7 @@ export function publishedOriginForRequest(
     if (
       origin?.protocol === "https:" &&
       normalizeHostname(stripBrackets(origin.hostname)) === request.hostname &&
-      (origin.port || null) === request.port
+      Number(origin.port || HTTPS_DEFAULT_PORT) === Number(request.port ?? HTTPS_DEFAULT_PORT)
     ) {
       return origin.origin
     }
@@ -731,14 +740,19 @@ export function getReachabilityRequestContext(
  * did not send it for another site's page, and the console did not mark it as
  * made on behalf of a request from elsewhere (`x-pdpp-for-remote-request`).
  *
- * It cannot prove anything about a request that something on this device relays
- * with `Host: localhost` and no client address. Only an owner password covers that.
+ * A relay on this device delivers its callers from a loopback peer with whatever
+ * Host they chose, so none of this proves anything while the server may be
+ * reachable through one. `reachableFromOutside` says so (a published route, one
+ * being applied or not yet confirmed closed, or the saved remote-access posture
+ * on), and then no request is proven local. A relay that the server does not
+ * know about is not covered: only an owner password covers that.
  *
  * Reads the headers as they arrived, so call it before
  * `discardUntrustedForwardedHeaders`.
  */
-export function isProvenLocalRequest(req: ReachabilityRequest): boolean {
+export function isProvenLocalRequest(req: ReachabilityRequest, reachableFromOutside: boolean): boolean {
   return (
+    !reachableFromOutside &&
     isLoopbackRemoteAddress(peerAddress(req) ?? undefined) &&
     requestHeadersStayOnThisDevice((name) => headerValue(req, name), req.method ?? "GET")
   )
@@ -751,14 +765,18 @@ export function evaluateReachabilityRequest(
     hosted,
     mcpSurface = false,
     publishedOrigins,
+    reachableFromOutside,
   }: {
     readonly hosted: boolean
     readonly mcpSurface?: boolean
     /** The published origins of the routes this server holds right now. */
     readonly publishedOrigins?: () => readonly string[]
+    /** Whether the server may be reachable through a relay right now (see `isProvenLocalRequest`). */
+    readonly reachableFromOutside: () => boolean
   }
 ): ReachabilityResponseDecision | null {
-  const provenLocal = isProvenLocalRequest(req)
+  const outside = reachableFromOutside()
+  const provenLocal = isProvenLocalRequest(req, outside)
   discardUntrustedForwardedHeaders(req, contract)
   const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
   attachReachabilityRequestContext(req, {
@@ -766,6 +784,7 @@ export function evaluateReachabilityRequest(
     referenceOrigin: contract.referenceOrigin,
     provenLocal,
     publishedOrigin,
+    reachableFromOutside: outside,
   })
   if (hosted && !publishedOrigin && !isAllowedRequestHost(req, contract)) {
     return {

@@ -27,7 +27,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 function policy(signedIn: { on: boolean }) {
-  return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663, socketHomeUsable: () => undefined });
+  return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663 });
 }
 
 const refusedWith = (code: string) => (error: unknown) => error instanceof ReachabilityError && error.code === code;
@@ -93,13 +93,16 @@ test("a server install started with no owner password reports remote access as n
     ownerAuthSubjectId: "server_password_gate_owner",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
-    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
+    // With no password, nothing counts as this computer until the library has settled what an earlier run
+    // left. Where it cannot (a sandbox whose folders its state-path check refuses), the server rightly
+    // refuses even this computer, so this test needs a host whose folders the library accepts.
     reachabilityProfile: "server",
     reconcilePolyfillManifests: false,
     rsPort,
     startClientEventDeliveryWorker: false,
   });
   try {
+    await server.reachabilityRecoveryDone;
     const form = { "Content-Type": "application/x-www-form-urlencoded", Host: `localhost:${server.asPort}` };
     const started = JSON.parse(
       (await send(server.asPort, "POST", "/oauth/device_authorization", form, "client_id=cli_longview")).body
@@ -111,7 +114,10 @@ test("a server install started with no owner password reports remote access as n
       form,
       new URLSearchParams({ subject_id: "server_password_gate_owner", user_code: started.user_code }).toString()
     );
-    assert.ok(approved.status < 400, approved.body.slice(0, 200));
+    assert.ok(
+      approved.status < 400,
+      `this computer is refused; a library listing that could not finish fences it: ${approved.body.slice(0, 200)}`
+    );
     const issued = JSON.parse(
       (
         await send(

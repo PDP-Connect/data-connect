@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { humanizeFieldLabel, type StreamManifestEntry, streamDisplayLabel } from "@pdpp/display";
+import { humanizeFieldLabel, isApprovalOfferedKind, type StreamManifestEntry, streamDisplayLabel } from "@pdpp/display";
 /** Optional manifest policy: missing declarations leave a kind visible. */
 export type OwnerStreamDeclaration = StreamManifestEntry & { coverage_policy?: string };
 
@@ -13,14 +13,13 @@ export function isOwnerRecordKind(name: string, streams: readonly OwnerStreamDec
 }
 
 /**
- * What the approval picker offered before declarations, kept as it was. The manifests of three of these lists do
- * not say they are inventory only, so declarations cannot yet say what this says. Offering more is a change to what
- * an owner can allow, not a wording change: delete this, the picker's use of it and
- * `scan-allowlists/connector-names/lib.txt` together, when every list here is declared.
+ * What the approval picker offers: the rule every approval page shares (`isApprovalOfferedKind`), and, in this app
+ * only, lists of two local sources that their manifests do not yet declare. Offering more is a change to what an
+ * owner can allow, not a wording change: delete the second part, and `scan-allowlists/connector-names/lib.txt`,
+ * when those lists are declared.
  */
-const PICKER_BOOKKEEPING_KINDS = new Set(["backup_inventory", "cache_inventory", "coverage_diagnostics", "config_inventory", "context_mode", "session_index"]);
 export function isPickerOfferedKind(name: string, connectorId: string): boolean {
-  return !PICKER_BOOKKEEPING_KINDS.has(name) && !(connectorId === "claude-code" && ["attachments","usage","file_history","debug_artifacts","downloads","logs"].includes(name)) && !(connectorId === "codex" && ["history","memories"].includes(name));
+  return isApprovalOfferedKind(name) && !(connectorId === "claude-code" && ["attachments","usage","file_history","debug_artifacts","downloads","logs"].includes(name)) && !(connectorId === "codex" && ["history","memories"].includes(name));
 }
 
 export function sourceRecordLabel(name: string, streams: readonly StreamManifestEntry[] = []): string {

@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { NAV_DESTINATIONS, NAV_GROUPS } from "@pdpp/brand-react/navigation";
 import { LEGACY_SEGMENTS } from "@pdpp/operator-ui/components/command-registry";
 import { CONSOLE_SEGMENTS } from "@pdpp/operator-ui/components/views/routes";
 import { listDashboardCommands, matchDashboardCommands } from "../lib/actions.ts";
@@ -44,6 +45,9 @@ const OPERATOR_UI_PALETTE_DIR = fileURLToPath(
 );
 const RECORDROOM_SHELL_FILE = fileURLToPath(
   new URL("../../../../../../reference-implementation/vendor/brand-react/src/shell-frame.tsx", import.meta.url)
+);
+const SHARED_MARKS_FILE = fileURLToPath(
+  new URL("../../../../../../reference-implementation/vendor/brand-react/src/approval-marks.ts", import.meta.url)
 );
 const RECORDROOM_SHELL_BRIDGE_FILE = `${HERE}recordroom-shell-with-palette.tsx`;
 const DASHBOARD_PALETTE_PROVIDER_FILE = `${HERE}dashboard-palette-provider.tsx`;
@@ -87,12 +91,13 @@ const CLEAN_SANDBOX_SEGMENT_LEAK_RE = /\/(apps|sources|syncs|activity)(\b|\/|\?|
 const NAV_HREF_RE = (href: string) => new RegExp(`href:\\s*["']${href.replaceAll("/", "\\/")}["']`);
 
 const BANNED_VISIBLE_COMMAND_WORDS_RE = /\b(?:trace|grant|run|connector|manifest|cursor|projection)\b/i;
-const APPS_NAV_LINK_RE = /label:\s*["']Apps["'],\s*href:\s*["']\/apps["']/;
 const SHELL_JUMP_BUTTON_RE = /<span>Search or jump to…<\/span>/;
 const SHELL_JUMP_KEY_LABEL_RE = /<span className="rr-kbd">\{label\}<\/span>/;
 const SECTION_CHILDREN_RE = /item\.children && item\.section === section/;
 const PRODUCT_IDENTITY_RE = /const identity = DATACONNECT_PRODUCT_IDENTITY/;
-const PRODUCT_MARK_VIEWBOX_RE = /viewBox="120 190 606 452"/;
+// The shell draws the mark from the shared one, and that one owns the viewBox the approval pages use too.
+const PRODUCT_MARK_VIEWBOX_RE = /viewBox=\{NAV_BRAND_MARK\.viewBox\}/;
+const SHARED_MARK_VIEWBOX_RE = /viewBox: "120 190 606 452"/;
 const HOST_BUILD_CRUMB_RE = /\{host\}\s*·\s*\{build\}/;
 
 const TODAY_MENU_HREFS = [
@@ -239,27 +244,27 @@ test("the jump list keeps one entry for Explore and Data sources, using their me
 
 test("live shell menu uses the requested five destinations and section children", async () => {
   const src = await readFile(RECORDROOM_SHELL_FILE, "utf8");
-  const nav = await readFile(fileURLToPath(new URL("../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url)), "utf8");
-  const menu = nav.slice(nav.indexOf("export const NAV_GROUPS"), nav.indexOf("export const NAV_ITEMS"));
+  const primary = NAV_GROUPS.flatMap((group) => group.items);
   // DIRECTION.md "The frame and the menu": five primary destinations with named children.
-  for (const label of ["Home", "Data sources", "Explore", "Apps", "Settings"]) {
-    assert.match(nav, new RegExp(`label:\\s*["']${label}["']`));
-  }
-  // DIRECTION.md "The frame and the menu": each of the five primary items has a line icon.
-  assert.equal((menu.match(/icon:\s*["'](?:home|database|compass|apps|settings)["']/g) ?? []).length, 5);
-  for (const label of [
+  assert.deepEqual(primary.map(({ label, icon }) => [label, icon]), [
+    ["Home", "home"],
+    ["Data sources", "database"],
+    ["Explore", "compass"],
+    ["Apps", "apps"],
+    ["Settings", "settings"],
+  ]);
+  assert.deepEqual(primary.flatMap((item) => item.children?.map(({ label }) => label) ?? []), [
     "Sync history",
     "Schedules",
     "Connect an app",
     "Activity",
     "Notifications",
-    "Server checks",
-    "Collectors on your devices",
-    "Webhooks",
-  ]) {
-    assert.match(nav, new RegExp(`label(?::|Before:)\\s*["']${label}["']`));
+  ]);
+  const destinationLabels = NAV_DESTINATIONS.map(({ label }) => label);
+  for (const label of ["Server checks", "Collectors on your devices", "Webhooks"]) {
+    assert.ok(destinationLabels.includes(label), `${label} remains a destination`);
   }
-  assert.match(nav, APPS_NAV_LINK_RE);
+  assert.equal(primary.find(({ label }) => label === "Apps")?.href, "/apps");
   assert.match(src, SHELL_JUMP_BUTTON_RE);
   assert.match(src, SHELL_JUMP_KEY_LABEL_RE);
   assert.match(src, SECTION_CHILDREN_RE);
@@ -306,6 +311,7 @@ test("the owner-visible wordmark and mark are DataConnect", async () => {
   assert.equal(src.match(DATACONNECT_MARK_RE)?.length, 3);
   assert.match(src, PRODUCT_IDENTITY_RE);
   assert.match(src, PRODUCT_MARK_VIEWBOX_RE);
+  assert.match(await readFile(SHARED_MARKS_FILE, "utf8"), SHARED_MARK_VIEWBOX_RE);
   // No owner-visible JSX text node renders the internal component name.
   assert.doesNotMatch(src, RECORDROOM_AS_COPY_RE, "Recordroom must not appear as owner-visible copy");
 });

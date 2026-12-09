@@ -119,6 +119,9 @@ mock.module(new URL("../../components/connector-mark.tsx", import.meta.url).href
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
   namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError },
 });
+mock.module(new URL("../../history/server-day.ts", import.meta.url).href, {
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }) },
+});
 mock.module(new URL("../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
     getRunStatus: async () => runStatus,
@@ -355,14 +358,14 @@ async function renderScenario(name: string, scenarioOverride?: Scenario): Promis
   } as TimelineEnvelope;
   runStatus = scenario.status;
   const { default: RunDetailPage } = await import("./technical-page.tsx");
-  const realNow = Date.now;
-  Date.now = () => NOW;
+  mock.timers.enable({ apis: ["Date"], now: NOW });
   try {
     const element = await RunDetailPage({
       params: Promise.resolve({ runId: RUN_ID }),
       searchParams: Promise.resolve({}),
     });
     const { document } = new JSDOM(renderToStaticMarkup(element)).window;
+    assert.match(document.querySelector("header")?.textContent ?? "", /Started 2 minutes ago\./);
     const details = document.querySelector('[data-testid="sync-details"]');
     assert.ok(details, `${name}: the page has one folded Details`);
     const detailsText = details.textContent ?? "";
@@ -372,7 +375,7 @@ async function renderScenario(name: string, scenarioOverride?: Scenario): Promis
     );
     return { details: detailsText, visible: [document.body.textContent ?? "", ...attributes].join("\n") };
   } finally {
-    Date.now = realNow;
+    mock.timers.reset();
   }
 }
 
@@ -383,7 +386,6 @@ for (const name of Object.keys(scenarios)) {
       assert.match(visible, pattern, `${name}: expected ${pattern}`);
     }
     assert.match(visible, /Strava sync/);
-    assert.match(visible, /Started 2 minutes ago\./);
     const hits = BANNED.filter(([, pattern]) => pattern.test(visible)).map(([word]) => word);
     assert.deepEqual(hits, [], `${name} shows ${hits.join(", ")} outside Details:\n${visible}`);
     // The technical facts are folded, not removed.
