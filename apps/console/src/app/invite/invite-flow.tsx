@@ -549,7 +549,7 @@ export function InviteFlow() {
       );
     case "password":
       return (
-        <TaskPage title="Your name and password">
+        <TaskPage title="Set a password">
           <PasswordForm accept={accept} busy={busy} invite={screen.invite} problem={problem} />
         </TaskPage>
       );
