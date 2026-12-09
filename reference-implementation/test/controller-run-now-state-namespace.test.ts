@@ -16,6 +16,8 @@ import { getSyncState, putSyncState } from "../server/records.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 
 /** Asserts index i exists and returns it typed — avoids noUncheckedIndexedAccess churn on calls[i] throughout this file. */
@@ -286,7 +288,7 @@ async function seedCurrentRecoveryConnection() {
         connector_instance_id: "cin_recovery",
       })
     );
-  await reconcileDirtyConnectorSummaryEvidence(["cin_recovery"]);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_recovery"]);
 }
 
 test("explicit connection state is handed to the connector run and yields incremental mode", async (t) => {

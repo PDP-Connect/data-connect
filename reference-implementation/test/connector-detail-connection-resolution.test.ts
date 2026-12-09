@@ -41,9 +41,10 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { getConnectorDetail, RefControlError } from "../server/ref-control.ts";
 import { rebuildRetainedSize, reconcileDirtyRetainedSize } from "../server/retained-size-read-model.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/detail-connection-resolution";
 const WORK_INSTANCE_ID = "cin_test_detail_resolution_work";
 const PERSONAL_INSTANCE_ID = "cin_test_detail_resolution_personal";
@@ -195,7 +196,7 @@ test(
       .run(WORK_INSTANCE_ID);
     await reconcileDirtyRetainedSize(systemScope("test: refresh every row"));
 
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
 
     assert.equal(detail.connection_resolution, "resolved");
     assert.equal(
@@ -243,7 +244,7 @@ test(
     // ref-connectors-connection-projection.test.js) — so a bare connector_id
     // lookup with one active + one revoked connection is genuinely ambiguous,
     // not silently resolved to the active one.
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
 
     assert.equal(detail.connection_resolution, "ambiguous");
     // Per-connection evidence is omitted, never a fabricated zero:
@@ -285,7 +286,7 @@ test(
   withTmpDb(async () => {
     seedConnector();
 
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
 
     assert.equal(detail.connection_resolution, "unresolved");
     assert.equal(detail.total_records, null, "unresolved omits total_records — 0 would be a real (false) count claim");
@@ -353,7 +354,7 @@ test(
     }
     await rebuildRetainedSize();
 
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
 
     assert.equal(detail.connection_resolution, "ambiguous");
     // The crux of the fix: NOT the sum (8), NOT either sibling's real count
@@ -388,7 +389,7 @@ test(
   withTmpDb(async () => {
     seedConnector();
 
-    await assert.rejects(getConnectorDetail("https://test.pdpp.dev/connectors/does-not-exist"), (err: unknown) => {
+    await assert.rejects(getConnectorDetail("https://test.pdpp.dev/connectors/does-not-exist", null, { scope: defaultOwnerScope }), (err: unknown) => {
       assert.ok(err instanceof RefControlError, "expected a RefControlError");
       assert.equal(err.code, "not_found");
       return true;

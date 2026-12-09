@@ -10,13 +10,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  migrateRenamedConnectorIdsSqlite,
-} from "../server/connector-id-rename-migration.ts";
-import { systemScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { migrateRenamedConnectorIdsSqlite, type SqliteLike } from "../server/connector-id-rename-migration.ts";
+import { personScopeFromCheckedSubject, type SystemScope, systemScope } from "../server/person-scope.ts";
 
 /** Minimal SqliteLike stub with no stored rows (migration returns NO_RENAME). */
-function emptyDb(): import("../server/connector-id-rename-migration.ts").SqliteLike {
+function emptyDb(): SqliteLike {
   const noop = { all: () => [], get: () => undefined, run: () => ({ changes: 0 }) };
   return {
     exec: () => undefined,
@@ -32,7 +30,7 @@ function emptyDb(): import("../server/connector-id-rename-migration.ts").SqliteL
 test("migrateRenamedConnectorIdsSqlite refuses a PersonScope", () => {
   const person = personScopeFromCheckedSubject("user-1", "owner_session");
   assert.throws(
-    () => migrateRenamedConnectorIdsSqlite(person as never, emptyDb()),
+    () => migrateRenamedConnectorIdsSqlite(person as unknown as SystemScope, emptyDb()),
     /install-wide scope is required/,
   );
 });

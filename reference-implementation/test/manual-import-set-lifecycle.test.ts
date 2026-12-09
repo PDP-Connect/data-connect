@@ -13,9 +13,12 @@ import { cleanExpiredManualUploadStaging, cleanRetryableManualImportSets } from 
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { createPostgresManualUploadArtifactStore, createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { getManualImportSetForRun, manualImportSetDirectory } from "../server/stores/manual-import-set-store.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { seedCollision, type Query } from "./helpers/rename-collision-fixtures.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const RENAME_SCOPE = systemScope("test connector identifier migrations");
 
 const purge = {
   deleteRecordRejectionsPostgres: async () => 0,
@@ -29,7 +32,7 @@ const purge = {
 for (const backend of ["sqlite", "postgres"] as const) {
   const pg = backend === "postgres";
   const startupSweep = (base: string) => cleanExpiredManualUploadStaging(
-    base, pg ? createPostgresManualUploadArtifactStore() : createSqliteManualUploadArtifactStore()
+    systemScope("test"), base, pg ? createPostgresManualUploadArtifactStore() : createSqliteManualUploadArtifactStore()
   );
 
   function withDatabase(
@@ -49,7 +52,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
             await run(async sql => (await postgresQuery(sql)).rows, async () => {
               const client = await getPostgresPool().connect();
               try {
-                return await migrateRenamedConnectorIdsPostgres(client);
+                return await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client);
               } finally {
                 client.release();
               }
@@ -70,7 +73,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
             if (sql.startsWith("SELECT")) return db.prepare(sql).all() as Record<string, unknown>[];
             db.exec(sql);
             return [];
-          }, async () => migrateRenamedConnectorIdsSqlite(db), async () => {
+          }, async () => migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db), async () => {
             closeDb();
             db = initDb(path);
           });
@@ -105,7 +108,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
         await migrate();
       }
 
-      await cleanRetryableManualImportSets(base);
+      await cleanRetryableManualImportSets(systemScope("test"), base);
       for (const side of ["old", "new"]) {
         const id = `active-done_${side}`;
         assert.equal(await getManualImportSetForRun(`inst_${side}`, `run_${id}`), id);

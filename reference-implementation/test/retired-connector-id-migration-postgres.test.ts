@@ -9,6 +9,7 @@
  * skipped, when unset.
  */
 
+import { systemScope } from "../server/person-scope.ts";
 import { observationScenarios, seedObservationScenario, assertObservationScenario, collisionTables, seedCollision, assertCollision, bindingScenarios, seedBindingScenario, assertBindingScenario, key } from "./helpers/rename-collision-fixtures.ts";
 import { createPostgresAcquisitionBatchStore } from "../server/stores/acquisition-batch-store.ts";
 import { LOCAL_DEVICE_CANONICALIZATION_MIGRATION_ID } from "../server/postgres-migration-ledger.ts";
@@ -28,6 +29,8 @@ import {
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const RENAME_SCOPE = systemScope("test connector identifier migrations");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const NOW = "2026-11-14T00:00:00.000Z";
@@ -116,14 +119,14 @@ if (POSTGRES_URL) {
         ('claude_code', 'other', 'other manifest', $1)`, [NOW]);
       const client = await pool.connect();
       try {
-        const result = await migrateRenamedConnectorIdsPostgres(client);
+        const result = await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client);
         assert.equal(result.supersededRows.connector_activation_source_identity_evidence, 1);
         const rows = await client.query("SELECT connector_id,old_activation_id,canonical_manifest_json FROM connector_activation_source_identity_evidence ORDER BY old_activation_id");
         assert.deepEqual(rows.rows, [
           { connector_id: "claude-code", old_activation_id: "other", canonical_manifest_json: "other manifest" },
           { connector_id: "claude-code", old_activation_id: "same", canonical_manifest_json: "same manifest" },
         ]);
-        assert.equal((await migrateRenamedConnectorIdsPostgres(client)).changedRows, 0);
+        assert.equal((await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client)).changedRows, 0);
       } finally { client.release(); }
     });
   });
@@ -232,7 +235,7 @@ if (POSTGRES_URL) {
       const client = await pool.connect();
       try {
         assert.equal(
-          (await migrateRenamedConnectorIdsPostgres(client)).changedRows,
+          (await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client)).changedRows,
           0,
           "the function itself is a no-op on a migrated store"
         );
@@ -290,7 +293,7 @@ if (POSTGRES_URL) {
       ).rows;
       const client = await pool.connect();
       try {
-        const result = await migrateRenamedConnectorIdsPostgres(client);
+        const result = await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client);
         assert.deepEqual(result.disambiguatedRows, { connector_instances: 1, device_source_instances: 1 });
         assert.match(describeConnectorIdRename(result)!, /binding collisions disambiguated/);
         assert.deepEqual(
@@ -322,7 +325,7 @@ if (POSTGRES_URL) {
           [{ connector_instance_id: "inst_new" }, { connector_instance_id: "inst_old" }]
         );
         assert.deepEqual(await ids(pool, "device_source_instances"), ["claude-code", "claude-code"]);
-        assert.equal((await migrateRenamedConnectorIdsPostgres(client)).changedRows, 0);
+        assert.equal((await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client)).changedRows, 0);
       } finally {
         client.release();
       }

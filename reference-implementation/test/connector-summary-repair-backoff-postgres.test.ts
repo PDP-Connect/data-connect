@@ -43,6 +43,8 @@ import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-e
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-26T00:00:00.000Z";
@@ -118,7 +120,7 @@ async function runPassCountingBackoff(): Promise<{ backoffLines: number; timeout
     // exactly: the unit IS admitted, then Postgres itself cancels it under
     // the real per-unit bound. An already-expired deadline would abort
     // discovery before any repair unit ran and prove nothing.
-    await reconcileConnectorSummaryEvidence(null, { deadline: Date.now() + 1500 });
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null, { deadline: Date.now() + 1500 });
   } finally {
     console.error = original;
   }
@@ -271,7 +273,7 @@ test("FAIL-BEFORE/PASS-AFTER: an oversized canonical page learns a bounded limit
     await closePostgresStorage();
   });
 
-  const first = await reconcileConnectorSummaryEvidence([ADAPTIVE_INSTANCE_ID], { deadline: Date.now() + 1500 });
+  const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [ADAPTIVE_INSTANCE_ID], { deadline: Date.now() + 1500 });
   assert.equal(first.repaired, 0, "the deliberately oversized first page must defer, not publish partial evidence");
   assert.equal(first.failed, 0, "a statement timeout is a deferred repair, not a failed projection");
   const afterTimeout = await postgresQuery<{ resume_after_id: string; page_size: number }>(
@@ -285,7 +287,7 @@ test("FAIL-BEFORE/PASS-AFTER: an oversized canonical page learns a bounded limit
   assert.equal(afterTimeout.rows[0]?.page_size, 10_000, "the next attempt must halve the timed-out page limit");
 
   await new Promise((resolve) => setTimeout(resolve, 10));
-  const second = await reconcileConnectorSummaryEvidence([ADAPTIVE_INSTANCE_ID], { deadline: Date.now() + 1500 });
+  const second = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [ADAPTIVE_INSTANCE_ID], { deadline: Date.now() + 1500 });
   assert.equal(second.repaired, 1, "the learned smaller page must allow the full repair to publish");
   const evidence = await postgresQuery<{
     dirty: number;

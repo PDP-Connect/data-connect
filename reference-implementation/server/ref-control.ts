@@ -179,7 +179,7 @@ import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.t
 import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "./local-collection-scope.ts";
 import { readLocalCollectorRelease } from "./local-collector-profiles.ts";
 import { mapPendingPressureGaps } from "./pending-pressure-gap-map.ts";
-import { systemScope } from "./person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 import { readPostgresRecordLiveCountsBatch, readSqliteRecordLiveCountsBatch, type StreamLiveCount } from "./record-live-counts.ts";
 import {
@@ -4973,7 +4973,7 @@ export async function getConnectorOutboxAxis(
  * bounded route to accidentally enumerate an owner or borrow a sibling's
  * connector-id facts.
  */
-async function loadPageProductEvidence(connectorInstanceIds: readonly string[]): Promise<{
+async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds: readonly string[]): Promise<{
   readonly product: PageProductEvidence;
   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
 }> {
@@ -4995,8 +4995,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     coverageHorizons,
     revisionFences,
   ] = await Promise.all([
-    listRetainedSizeConnectionsByInstanceIds(ids),
-    listRetainedSizeStreamsByInstanceIds(ids),
+    listRetainedSizeConnectionsByInstanceIds(scope, ids),
+    listRetainedSizeStreamsByInstanceIds(scope, ids),
     Promise.resolve(
       detailStore.listPendingGapsByConnectorInstanceIds?.(ids, { limit: DETAIL_GAP_PROJECTION_LIMIT, now: nowIso })
     ).catch(() => null),
@@ -6294,8 +6294,8 @@ export interface ListConnectorSummariesOptions {
   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
   /** Test hook: invoked whenever the in-flight worker count changes. */
   readonly onInFlightChange?: (inFlight: number) => void;
-  /** Owner whose configured, owner-visible connections are projected. */
-  readonly ownerSubjectId?: string;
+  /** Person whose configured, owner-visible connections are projected. */
+  readonly scope: PersonScope;
   /**
    * Who is reading and whose data it is (`read-authority.ts`). Concurrent reads are
    * coalesced only when this is present, and only with an equal reader and data
@@ -6371,8 +6371,8 @@ function controllerCacheScopeIdentity(controller: ControllerLike): string {
 }
 
 export function connectorSummariesCacheKey(
-  controller?: ControllerLike | null,
-  options: ListConnectorSummariesOptions = {}
+  controller: ControllerLike | null | undefined,
+  options: ListConnectorSummariesOptions
 ): string {
   const storageKey = connectorSummariesCacheStorageKey();
   const controllerKey =
@@ -6386,7 +6386,7 @@ export function connectorSummariesCacheKey(
     runDepth = "singleton-active-runs";
   }
   const authorityKey = options.readAuthority ? readAuthorityCacheKey(options.readAuthority) : "reader:none";
-  const listedOwner = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  const listedOwner = options.scope.personId;
   return `${storageKey}:${controllerKey}:${runDepth}:${authorityKey}:listed:${listedOwner}`;
 }
 
@@ -8233,6 +8233,16 @@ async function projectConnectorSummaryForInstance(
 }
 
 /**
+ * A read that names no person (the scheduler's owner-action check, a test) is
+ * about the install owner, as it always was. One place makes that scope.
+ * Interim: it goes away when the last scope wave folds the gap reader built
+ * from a required scope into these readers.
+ */
+function scopeOrInstallOwner(scope: PersonScope | undefined): PersonScope {
+  return scope ?? personScopeFromCheckedSubject(REFERENCE_OWNER_SUBJECT_ID, "owner_token");
+}
+
+/**
  * Result of the batched connector-summary evidence read used by
  * `loadConnectorSummaryProjectionDeps`. A total read failure (e.g. the
  * evidence table/connection is unreachable) is distinct from a genuine
@@ -8241,7 +8251,10 @@ async function projectConnectorSummaryForInstance(
  * observe anything," and it must not be silently indistinguishable from
  * "there is honestly nothing to observe yet." Design.md task 5.4.
  */
-async function readSummaryEvidenceRowsOrFailure(connectorInstanceIds: readonly string[] | null = null): Promise<{
+async function readSummaryEvidenceRowsOrFailure(
+  scope: PersonScope,
+  connectorInstanceIds: readonly string[] | null = null
+): Promise<{
   readonly failed: boolean;
   readonly rows: readonly Row[];
 }> {
@@ -8249,6 +8262,7 @@ async function readSummaryEvidenceRowsOrFailure(connectorInstanceIds: readonly s
     return {
       failed: false,
       rows: (await listConnectorSummaryEvidence(
+        scope,
         connectorInstanceIds === null ? {} : { connectorInstanceIds }
       )) as readonly Row[],
     };
@@ -8400,7 +8414,8 @@ function indexProductRunHistoryByInstanceId(
 }
 
 async function loadConnectorSummaryProjectionDeps(
-  controller?: ControllerLike | null,
+  controller: ControllerLike | null | undefined,
+  scope: PersonScope,
   options: {
     readonly includeRetainedSizeSnapshot?: boolean;
     readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
@@ -8477,7 +8492,7 @@ async function loadConnectorSummaryProjectionDeps(
     // barrier above. A read failure degrades to no stored evidence (fail
     // closed downstream via `evidenceReadFailed`), never to a projection
     // error.
-    readSummaryEvidenceRowsOrFailure(options.connectorInstanceIds ?? null),
+    readSummaryEvidenceRowsOrFailure(scope, options.connectorInstanceIds ?? null),
     readLatestRunHistoryBatch(schedulerStore, runHistoryScopeIds, null),
     readLatestRunHistoryBatch(schedulerStore, runHistoryScopeIds, "succeeded"),
     // P1-1: the health/failure classification authority batch — newest
@@ -8749,12 +8764,12 @@ function parseLatestStreamFactsMap(raw: unknown): Map<string, LatestStreamFactRe
  */
 async function listAllConnectorSummariesByPaging(
   controller: ControllerLike | null | undefined,
-  options: ListConnectorSummariesOptions = {}
+  options: ListConnectorSummariesOptions
 ): Promise<ConnectorSummary[]> {
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  const { scope } = options;
   const includeRunSummaries: ConnectorRunSummaryInclusion = options.includeRunSummaries ?? true;
   if (options.visibleConnections) {
-    if (options.visibleConnections.some((row) => row.ownerSubjectId !== ownerSubjectId)) {
+    if (options.visibleConnections.some((row) => row.ownerSubjectId !== scope.personId)) {
       throw new Error("Visible connector inventory contains a connection for a different owner.");
     }
     const summaries: ConnectorSummary[] = [];
@@ -8762,7 +8777,7 @@ async function listAllConnectorSummariesByPaging(
       // biome-ignore lint/performance/noAwaitInLoops: each bounded projection page owns a separate evidence batch.
       const page = await projectConnectorSummaryIdentityPage(controller, {
         includeRunSummaries,
-        ownerSubjectId,
+        scope,
         rows: options.visibleConnections.slice(offset, offset + CONNECTOR_SUMMARY_PAGE_LIMIT_MAX),
       });
       summaries.push(...page);
@@ -8778,7 +8793,7 @@ async function listAllConnectorSummariesByPaging(
       after,
       includeRunSummaries,
       limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
-      ownerSubjectId,
+      scope,
     });
     summaries.push(...page.data);
     if (!(page.has_more && page.next_cursor)) {
@@ -8788,7 +8803,7 @@ async function listAllConnectorSummariesByPaging(
       throw new Error("Connector summary pagination repeated a cursor.");
     }
     visitedCursors.add(page.next_cursor);
-    after = decodeConnectorSummaryPageCursor(page.next_cursor, ownerSubjectId);
+    after = decodeConnectorSummaryPageCursor(page.next_cursor, scope.personId);
   }
   return summaries;
 }
@@ -8801,8 +8816,8 @@ async function listAllConnectorSummariesByPaging(
  * compute path.
  */
 export function listConnectorSummaries(
-  controller?: ControllerLike | null,
-  options: ListConnectorSummariesOptions = {}
+  controller: ControllerLike | null | undefined,
+  options: ListConnectorSummariesOptions
 ): Promise<ConnectorSummary[]> {
   if (shouldCacheConnectorSummaries(options)) {
     const key = connectorSummariesCacheKey(controller, options);
@@ -8872,15 +8887,15 @@ function summaryAccountLabels(
 
 async function projectConnectorIdentityInventoryPage(
   rows: readonly ConnectorInstanceRow[],
-  ownerSubjectId: string,
+  scope: PersonScope,
   complete: boolean
 ): Promise<readonly ConnectorIdentityInventorySummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const serviceIds = [...new Set(rows.map(row => row.connectorId))];
   const [connectorRows, summaryEvidenceRead, bindings] = await Promise.all([
     listRegisteredConnectorRows(),
-    readSummaryEvidenceRowsOrFailure(pageIds),
-    complete ? rows : getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, serviceIds),
+    readSummaryEvidenceRowsOrFailure(scope, pageIds),
+    complete ? rows : getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, serviceIds),
   ]);
   const manifestsByConnectorId = new Map(
     connectorRows.map((row) => [row.connector_id, resolveSummaryManifest(row.manifest).manifest])
@@ -9140,12 +9155,13 @@ function seededRetainedCountState(
 }
 
 async function projectConnectorRetainedCountSummaryPage(
-  rows: readonly ConnectorInstanceRow[]
+  rows: readonly ConnectorInstanceRow[],
+  scope: PersonScope
 ): Promise<readonly ConnectorRetainedCountSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const [connectorRows, summaryEvidenceRead, liveCounts, latestBatchByInstanceIdRaw] = await Promise.all([
     listRegisteredConnectorRows(),
-    readSummaryEvidenceRowsOrFailure(pageIds),
+    readSummaryEvidenceRowsOrFailure(scope, pageIds),
     readSummaryPageLiveCounts(pageIds),
     Promise.resolve(getAcquisitionBatchStore().listByConnectionIds(pageIds, { limit: 1 })).catch(
       () => new Map<string, AcquisitionBatchRow[]>()
@@ -9202,7 +9218,7 @@ async function projectConnectorSummaryIdentityPage(
   {
     includeRunSummaries,
     onProjectedSummary,
-    ownerSubjectId,
+    scope,
     rows,
   }: {
     readonly includeRunSummaries: ConnectorRunSummaryInclusion;
@@ -9211,15 +9227,16 @@ async function projectConnectorSummaryIdentityPage(
       readonly runtime: EphemeralBrowserRuntimeProjection | null;
       readonly summary: ConnectorSummary;
     }) => Promise<void>;
-    readonly ownerSubjectId: string;
+    readonly scope: PersonScope;
     readonly rows: readonly ConnectorInstanceRow[];
   }
 ): Promise<readonly ConnectorSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const [pageEvidence, liveCounts, deps, activeConnectionCounts] = await Promise.all([
-    loadPageProductEvidence(pageIds),
+    loadPageProductEvidence(scope, pageIds),
     readSummaryPageLiveCounts(pageIds),
-    loadConnectorSummaryProjectionDeps(controller, {
+    // The evidence is the owner's own: this page is already that owner's.
+    loadConnectorSummaryProjectionDeps(controller, scope, {
       connectorIds: rows.map((row) => row.connectorId),
       connectorInstanceIds: pageIds,
       includeRunSummaries,
@@ -9229,7 +9246,7 @@ async function projectConnectorSummaryIdentityPage(
     // for that aggregate directly; never walk the owner's full inventory.
     Promise.resolve(
       getConnectorInstanceStore().countActiveByOwnerConnectorIds(
-        ownerSubjectId,
+        scope.personId,
         rows.map((row) => row.connectorId)
       )
     ),
@@ -9311,7 +9328,7 @@ interface ListConnectorSummaryPageOptions {
   readonly connectorId?: string | readonly string[] | null;
   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
   readonly limit: number;
-  readonly ownerSubjectId: string;
+  readonly scope: PersonScope;
   /**
    * Named semantic profile (Fable ruling §8). `undefined` = the full
    * (`detail`-shaped) response, unchanged. `identity_inventory` = R8.1's
@@ -9322,6 +9339,13 @@ interface ListConnectorSummaryPageOptions {
    * a second projection implementation.
    */
   readonly profile?: ConnectorSummaryPageProfile;
+}
+
+interface ListConnectorSourcesSummaryPageOptions {
+  readonly after?: ConnectorIdentityPageBoundary | null;
+  readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
+  readonly limit: number;
+  readonly scope: PersonScope;
 }
 
 interface ListConnectorSummaryPageResult<TSummary> {
@@ -9352,7 +9376,7 @@ export async function listConnectorSummaryPage(
     connectorId = null,
     includeRunSummaries = "singleton-active",
     limit,
-    ownerSubjectId,
+    scope,
     profile,
   }: ListConnectorSummaryPageOptions
 ): Promise<
@@ -9360,19 +9384,19 @@ export async function listConnectorSummaryPage(
   | ListConnectorSummaryPageResult<ConnectorIdentityInventorySummary>
   | ListConnectorSummaryPageResult<ConnectorRetainedCountSummary>
 > {
-  const identityPage = await listOwnerVisibleConnectorInstancePage(ownerSubjectId, { after, connectorId, limit });
+  const identityPage = await listOwnerVisibleConnectorInstancePage(scope.personId, { after, connectorId, limit });
   let data:
     | readonly ConnectorSummary[]
     | readonly ConnectorIdentityInventorySummary[]
     | readonly ConnectorRetainedCountSummary[];
   if (profile === "identity_inventory") {
-    data = await projectConnectorIdentityInventoryPage(identityPage.rows, ownerSubjectId, !after && !identityPage.hasMore);
+    data = await projectConnectorIdentityInventoryPage(identityPage.rows, scope, !after && !identityPage.hasMore);
   } else if (profile === "retained_count_summary") {
-    data = await projectConnectorRetainedCountSummaryPage(identityPage.rows);
+    data = await projectConnectorRetainedCountSummaryPage(identityPage.rows, scope);
   } else {
     data = await projectConnectorSummaryIdentityPage(controller, {
       includeRunSummaries,
-      ownerSubjectId,
+      scope,
       rows: identityPage.rows,
     });
   }
@@ -9393,7 +9417,7 @@ export async function listConnectorSummaryPage(
               connectorInstanceId: last.connectorInstanceId,
               createdAt: last.createdAt,
             },
-            ownerSubjectId,
+            scope.personId,
             undefined,
             connectorId
           )
@@ -9416,26 +9440,16 @@ export async function listConnectorSummaryPage(
  */
 export async function listConnectorSourcesSummaryPage(
   controller: ControllerLike | null | undefined,
-  {
-    after = null,
-    includeRunSummaries = "singleton-active",
-    limit,
-    ownerSubjectId,
-  }: {
-    readonly after?: ConnectorIdentityPageBoundary | null;
-    readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
-    readonly limit: number;
-    readonly ownerSubjectId: string;
-  }
+  { after = null, includeRunSummaries = "singleton-active", limit, scope }: ListConnectorSourcesSummaryPageOptions
 ): Promise<ListConnectorSummaryPageResult<ConnectorSummary>> {
-  const identityPage = await listSourcesVisibleConnectorInstancePage(ownerSubjectId, { after, limit });
+  const identityPage = await listSourcesVisibleConnectorInstancePage(scope.personId, { after, limit });
   const data = await projectConnectorSummaryIdentityPage(controller, {
     includeRunSummaries,
-    ownerSubjectId,
+    scope,
     rows: identityPage.rows,
   });
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
-  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, [...serviceNames.keys()]);
+  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, [...serviceNames.keys()]);
   const labels = summaryAccountLabels(bindings, serviceNames);
   const last = identityPage.rows.at(-1);
   return {
@@ -9453,7 +9467,7 @@ export async function listConnectorSourcesSummaryPage(
               connectorInstanceId: last.connectorInstanceId,
               createdAt: last.createdAt,
             },
-            ownerSubjectId,
+            scope.personId,
             undefined,
             null,
             true
@@ -9564,43 +9578,43 @@ async function resolveOwnerVisibleConnectionForRoute(
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly ownerSubjectId?: string; readonly profile: "identity_inventory" }
+  options: { readonly scope?: PersonScope; readonly profile: "identity_inventory" }
 ): Promise<ConnectorIdentityInventorySummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly ownerSubjectId?: string; readonly profile: "retained_count_summary" }
+  options: { readonly scope?: PersonScope; readonly profile: "retained_count_summary" }
 ): Promise<ConnectorRetainedCountSummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
+  options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
 ): Promise<ConnectorSummary | null>;
 export async function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile } = {}
+  options: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile } = {}
 ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
   // The person whose connection this is. A caller with a request passes the
   // read authority's data owner; a background caller without one keeps the
   // install owner it always read.
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
-  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId, ownerSubjectId);
+  const scope = scopeOrInstallOwner(options.scope);
+  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId, scope.personId);
   if (match === null) {
     return null;
   }
   if (options.profile === "identity_inventory") {
-    const rows = await projectConnectorIdentityInventoryPage([match], match.ownerSubjectId, false);
+    const rows = await projectConnectorIdentityInventoryPage([match], scope, false);
     return rows[0] ?? null;
   }
   if (options.profile === "retained_count_summary") {
-    const rows = await projectConnectorRetainedCountSummaryPage([match]);
+    const rows = await projectConnectorRetainedCountSummaryPage([match], scope);
     return rows[0] ?? null;
   }
   // Scoped to exactly the one resolved connection: by this point the
   // unambiguous match is already known, so the observation barrier must not
   // pay for a complete census of every other connection the owner has.
-  const deps = await loadConnectorSummaryProjectionDeps(controller, {
+  const deps = await loadConnectorSummaryProjectionDeps(controller, scope, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
   });
@@ -9608,7 +9622,7 @@ export async function getConnectorSummaryForRoute(
   // store call `listConnectorSummaryPage` already uses for every connector_id
   // on its page, never a fleet-wide in-memory count.
   const activeConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
   // Plain active sibling cardinality, ungated: `match` is a connection the owner
   // already created and this route addressed it directly, so catalog listability
@@ -9685,12 +9699,12 @@ function buildUnresolvedConnectorDetail(
 
 export async function getConnectorDetail(
   connectorId: string,
-  controller?: ControllerLike | null,
-  options: { readonly ownerSubjectId?: string } = {}
+  controller: ControllerLike | null | undefined,
+  options: { readonly scope?: PersonScope }
 ): Promise<ConnectorDetail> {
   // The person whose connection this is; a caller without a request keeps the
   // install owner it always read.
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  const scope = scopeOrInstallOwner(options.scope);
   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
   if (!manifest) {
     throw new RefControlError(`Unknown connector: ${connectorId}`, "not_found");
@@ -9702,14 +9716,14 @@ export async function getConnectorDetail(
   // resolver rather than a divergent connector-wide read — bounded to a
   // point lookup plus (at most) one connector_id-filtered page, never the
   // full owner fleet.
-  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, ownerSubjectId);
+  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, scope.personId);
   if (match === null) {
     return buildUnresolvedConnectorDetail(connectorId, manifest, matchCount === 0 ? "unresolved" : "ambiguous");
   }
   // Scoped to exactly the one resolved connection, same rationale as
   // `getConnectorSummaryForRoute` above: the unambiguous match is already
   // known by this point, so the barrier must not census every connection.
-  const deps = await loadConnectorSummaryProjectionDeps(controller, {
+  const deps = await loadConnectorSummaryProjectionDeps(controller, scope, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
   });
@@ -9717,7 +9731,7 @@ export async function getConnectorDetail(
   // `status === "active"` sibling cardinality, which is exactly what this store
   // aggregate counts. Never a fleet-wide in-memory count.
   const activeVisibleConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
@@ -9786,7 +9800,7 @@ export async function getConnectorDetail(
 //
 // It is connection-scoped: it derives entirely from the ONE `ConnectorSummary`
 // whose `connector_instance_id` matches the addressed `connection_id`, looked up
-// among the connections of the `ownerSubjectId` the caller passes (the route has
+// among the connections of the `scope` person the caller passes (the route has
 // already checked that person owns it; without one, the install owner's, which
 // is what a background caller reads). `listConnectorSummaries` already projects per-configured-
 // connection rows that carry no sibling-connection or device-exporter-subsystem
@@ -9957,8 +9971,8 @@ function projectDiagnosticsSchedule(schedule: unknown): { enabled: boolean; inte
 
 export async function getOwnerConnectionDiagnostics(
   connectorInstanceId: string,
-  controller?: ControllerLike | null,
-  options: { readonly ownerSubjectId?: string } = {}
+  controller: ControllerLike | null | undefined,
+  options: { readonly scope?: PersonScope }
 ): Promise<OwnerConnectionDiagnostics | null> {
   const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller, options);
   if (!summary) {

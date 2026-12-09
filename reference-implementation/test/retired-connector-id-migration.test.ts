@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { systemScope } from "../server/person-scope.ts";
 import { observationScenarios, seedObservationScenario, assertObservationScenario, collisionTables, seedCollision, assertCollision, bindingScenarios, seedBindingScenario, assertBindingScenario, key } from "./helpers/rename-collision-fixtures.ts";
 import { createSqliteAcquisitionBatchStore } from "../server/stores/acquisition-batch-store.ts";
 import assert from "node:assert/strict";
@@ -17,6 +18,8 @@ import {
 } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+
+const RENAME_SCOPE = systemScope("test connector identifier migrations");
 
 type Db = ReturnType<typeof getDb>;
 
@@ -70,7 +73,7 @@ test(
       seedConnector(db, oldId);
     }
     seedConnector(db, "claude_code_extra");
-    migrateRenamedConnectorIdsSqlite(db);
+    migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db);
     assert.deepEqual(
       ids(db, "connectors"),
       [...pairs.map(([, newId]) => newId), "claude_code_extra"].sort(),
@@ -92,7 +95,7 @@ test(
        VALUES ('h', 'owner_local', 'google_takeout', 'b', ?, ?)`
     ).run(NOW, NOW);
 
-    const changed = migrateRenamedConnectorIdsSqlite(db).changedRows;
+    const changed = migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db).changedRows;
     assert.ok(changed >= 4, `expected the seeded rows to change, got ${changed}`);
 
     assert.deepEqual(ids(db, "connectors"), ["claude-code"]);
@@ -116,7 +119,7 @@ test(
     );
 
     const before = Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
-    assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
+    assert.equal(migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db).changedRows, 0);
     assert.equal(Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n), before, "no write");
   })
 );
@@ -127,7 +130,7 @@ test(
     seedConnector(db, "claude-code");
     seedConnector(db, "codex");
     const before = Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n);
-    assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
+    assert.equal(migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db).changedRows, 0);
     assert.equal(Number((db.prepare("SELECT total_changes() AS n").get() as { n: number }).n), before);
   })
 );
@@ -140,7 +143,7 @@ test(
       JSON.stringify({ storage_binding: { connector_id: "apple_photos", kind: "native" }, streams: [] }),
       NOW
     );
-    migrateRenamedConnectorIdsSqlite(db);
+    migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db);
     const manifest = JSON.parse(
       String((db.prepare("SELECT manifest FROM connectors").get() as { manifest: string }).manifest)
     );
@@ -162,7 +165,7 @@ test(
         NOW
       );
     }
-    const result = migrateRenamedConnectorIdsSqlite(db);
+    const result = migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db);
     assert.deepEqual(result.supersededRows, { connector_installs: 1, connectors: 1 });
     assert.match(String(describeConnectorIdRename(result)), SUPERSEDED_LOG);
     assert.deepEqual(ids(db, "connectors"), ["claude-code"]);
@@ -182,7 +185,7 @@ test(
     seedInstance(db, "inst_cc", "claude_code", "binding-a");
     seedInstance(db, "inst_codex", "codex", "binding-b");
     db.prepare("UPDATE connector_instances SET display_name = 'claude_code'").run();
-    migrateRenamedConnectorIdsSqlite(db);
+    migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db);
     const labels = db
       .prepare("SELECT connector_instance_id, display_name FROM connector_instances ORDER BY connector_instance_id")
       .all();
@@ -223,7 +226,7 @@ test(
     const currentSource = db
       .prepare("SELECT * FROM device_source_instances WHERE source_instance_id = 'src_new'")
       .get();
-    const result = migrateRenamedConnectorIdsSqlite(db);
+    const result = migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db);
     assert.deepEqual(result.disambiguatedRows, { connector_instances: 1, device_source_instances: 1 });
     assert.match(
       describeConnectorIdRename(result)!,
@@ -256,7 +259,7 @@ test(
     assert.deepEqual(ids(db, "connector_instances"), ["claude-code", "claude-code"]);
     assert.deepEqual(ids(db, "device_source_instances"), ["claude-code", "claude-code"]);
     const before = Number(db.prepare("SELECT total_changes() AS n").get()?.n);
-    assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
+    assert.equal(migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db).changedRows, 0);
     assert.equal(Number(db.prepare("SELECT total_changes() AS n").get()?.n), before);
   })
 );
@@ -266,20 +269,20 @@ test("activation evidence deduplicates matching manifests and retains distinct a
   insert.run("claude_code", "same", "{\"source\":1}", NOW);
   insert.run("claude-code", "same", "{\"source\":1}", NOW);
   insert.run("claude_code", "different", "{\"source\":2}", NOW);
-  const result = migrateRenamedConnectorIdsSqlite(db);
+  const result = migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db);
   assert.equal(result.supersededRows.connector_activation_source_identity_evidence, 1);
   assert.deepEqual(db.prepare("SELECT connector_id, old_activation_id, canonical_manifest_json FROM connector_activation_source_identity_evidence ORDER BY old_activation_id").all(), [
     { connector_id: "claude-code", old_activation_id: "different", canonical_manifest_json: "{\"source\":2}" },
     { connector_id: "claude-code", old_activation_id: "same", canonical_manifest_json: "{\"source\":1}" },
   ]);
-  assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
+  assert.equal(migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db).changedRows, 0);
 }));
 
 test("conflicting activation evidence aborts the rename without losing either row", withDb((db) => {
   const insert = db.prepare("INSERT INTO connector_activation_source_identity_evidence VALUES (?, ?, ?, ?)");
   insert.run("claude_code", "same", "old evidence", NOW);
   insert.run("claude-code", "same", "new evidence", NOW);
-  assert.throws(() => migrateRenamedConnectorIdsSqlite(db), /connector_activation_source_identity_evidence/);
+  assert.throws(() => migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db), /connector_activation_source_identity_evidence/);
   assert.deepEqual(ids(db, "connector_activation_source_identity_evidence"), ["claude-code", "claude_code"]);
 }));
 
@@ -373,7 +376,7 @@ test("unexpected unique collisions roll back and identify the migration, table a
     const db = initDb(path);
     db.exec("CREATE TABLE unexpected_bindings (id TEXT PRIMARY KEY, connector_id TEXT UNIQUE)");
     db.exec("INSERT INTO unexpected_bindings VALUES ('old', 'claude_code'), ('new', 'claude-code')");
-    assert.throws(() => migrateRenamedConnectorIdsSqlite(db), /renamed_connector_ids_v3.*unexpected_bindings/);
+    assert.throws(() => migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db), /renamed_connector_ids_v3.*unexpected_bindings/);
     assert.deepEqual(ids(db, "unexpected_bindings"), ["claude-code", "claude_code"]);
     closeDb();
     assert.throws(

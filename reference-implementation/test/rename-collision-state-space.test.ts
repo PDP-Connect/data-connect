@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,8 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Fixed seed, bounded product: independent old/new/both masks for each table,
 // with device pointers constrained to existing instances (or tombstoned sources).
+const RENAME_SCOPE = systemScope("test connector identifier migrations");
+
 let randomState = 0x7701128;
 const next = () => (randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0);
 // Tombstones under either spelling, next to a live connection under the other.
@@ -50,7 +53,7 @@ test("empty synthetic pairs have bounded planner table reads", async t => {
         prepare: sql => { if (plannerRead.test(sql)) reads++; return db.prepare(sql); },
         transaction: fn => db.transaction(fn),
       };
-      migrateRenamedConnectorIdsSqlite(raw);
+      migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, raw);
       counts.sqlite.push(reads);
     } finally { closeDb(); }
   }
@@ -67,7 +70,7 @@ test("empty synthetic pairs have bounded planner table reads", async t => {
           if (prop === "query") return (sql: string, params?: unknown[]) => { if (plannerRead.test(sql)) reads++; return target.query(sql, params); };
           return Reflect.get(target, prop);
         } });
-        await migrateRenamedConnectorIdsPostgres(counted);
+        await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, counted);
         counts.postgres.push(reads);
       }
     } finally { client.release(); }
@@ -116,9 +119,9 @@ test("synthetic rename pairs reuse every unique-key collision policy", async t =
     const query: Query = async sql => /^SELECT/.test(sql) ? db.prepare(sql).all() as Record<string, unknown>[] : (db.exec(sql), []);
     try {
       await seedSynthetic(query, shape, false);
-      migrateRenamedConnectorIdsSqlite(db);
+      migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db);
       await assertSynthetic(query, shape);
-      assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
+      assert.equal(migrateRenamedConnectorIdsSqlite(RENAME_SCOPE, db).changedRows, 0);
     } catch (error) { failures.push(`SQLite synthetic ${shape}: ${error instanceof Error ? error.message : error}`); }
     finally { closeDb(); }
   }
@@ -134,9 +137,9 @@ test("synthetic rename pairs reuse every unique-key collision policy", async t =
         try {
           await query("TRUNCATE device_enrollment_codes, device_ingest_credentials, records, connector_state, record_acquisition_provenance, record_changes, connectors, device_exporters, connector_instances, connector_instance_tombstones, connector_observation_runs, acquisition_batches, browser_surface_leases, run_history CASCADE");
           await seedSynthetic(query, shape, true);
-          await migrateRenamedConnectorIdsPostgres(client);
+          await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client);
           await assertSynthetic(query, shape);
-          assert.equal((await migrateRenamedConnectorIdsPostgres(client)).changedRows, 0);
+          assert.equal((await migrateRenamedConnectorIdsPostgres(RENAME_SCOPE, client)).changedRows, 0);
         } catch (error) { failures.push(`Postgres synthetic ${shape}: ${error instanceof Error ? error.message : error}`); }
       }
     } finally { client.release(); }

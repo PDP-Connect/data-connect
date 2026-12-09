@@ -46,6 +46,8 @@ import {
 } from "../server/connector-summary-read-model.ts";
 import type { ConnectorSummaryReconcileObservation } from "../server/connector-summary-reconcile-observability.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 
@@ -151,7 +153,7 @@ test(
     // it, so that assertion was only ever probabilistically true. Progress is
     // guaranteed across repeated NORMAL-budget rounds (proven separately),
     // never within one impossible one.
-    const result = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 1, pageSize: 10 });
+    const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 1, pageSize: 10 });
 
     assert.equal(result.incomplete, true, "a near-zero deadline cannot cover 50 connections in 10-per-page pages");
     assert.equal(
@@ -176,7 +178,7 @@ test(
 
     // First sweep: cap pages so it deliberately covers only part of the set
     // (never hits the deadline — proves resumability independent of timing).
-    const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, maxPages: 1, pageSize: 10 });
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, maxPages: 1, pageSize: 10 });
     assert.equal(first.incomplete, true, "a 1-page cap on a 30-connection set is genuinely incomplete");
     assert.equal(first.discovered, 10, "exactly one page (10 connections) was covered");
     assert.ok(first.resumeAfterId, "a page-capped sweep returns a resume cursor");
@@ -184,7 +186,7 @@ test(
 
     // Second sweep: resume from the first sweep's cursor, no page cap —
     // must cover every remaining connection and reach completion.
-    const second = await runBoundedSummaryEvidenceSweep({
+    const second = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: first.resumeAfterId,
       maxDurationMs: 60_000,
       pageSize: 10,
@@ -221,7 +223,7 @@ test(
   "a non-null resume cursor repairs the next page without recreating an earlier sentinel",
   withTempDb(async () => {
     const ids = seedConnections(5);
-    const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, maxPages: 1, pageSize: 2 });
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, maxPages: 1, pageSize: 2 });
     assert.equal(first.resumeAfterId, ids[1]);
     assert.ok(first.resumeAfterId);
     const db = getDb();
@@ -231,7 +233,7 @@ test(
     assert.equal(exists(ids[2]), false);
     db.prepare("DELETE FROM connector_summary_evidence WHERE connector_instance_id = ?").run(ids[0]);
 
-    const second = await runBoundedSummaryEvidenceSweep({
+    const second = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: first.resumeAfterId, maxDurationMs: 60_000, maxPages: 1, pageSize: 2,
     });
     assert.equal(second.resumeAfterId, ids[3]);
@@ -244,14 +246,14 @@ test(
   "a sweep that genuinely covers the complete set in one call runs complete-set orphan pruning",
   withTempDb(async () => {
     seedConnections(5);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: 10 });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: 10 });
     assert.equal(evidenceRowCount(), 5);
 
     // Delete one connection's canonical row entirely — its evidence row is
     // now a genuine orphan.
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = 'c1_cin_0002'").run();
 
-    const result = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: 10 });
+    const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: 10 });
     assert.equal(result.incomplete, false, "a 5-connection set fits in one 10-per-page pass");
     assert.equal(result.prunedComplete, true, "a genuinely complete sweep runs complete-set orphan pruning");
     assert.equal(evidenceRowCount(), 4, "the orphaned connection's evidence row was pruned by the complete pass");
@@ -266,9 +268,9 @@ test(
     // Warm every row to fresh/current first — every subsequent page has
     // ZERO repair candidates, proving the page-count/deadline bound is not
     // merely "only checked when there is something to repair."
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
-    const result = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, maxPages: 2, pageSize: 10 });
+    const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, maxPages: 2, pageSize: 10 });
     assert.equal(
       result.incomplete,
       true,
@@ -305,7 +307,7 @@ test(
     // its own discovery+fold+repair query cost must not depend on N.
     seedConnections(50);
     const { calls: calls50 } = await countRawPrepareCalls(() =>
-      runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, maxPages: 1, pageSize: 10 })
+      runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, maxPages: 1, pageSize: 10 })
     );
     assert.ok(calls50 > 0, "sanity: interception observed real prepare calls");
 
@@ -316,7 +318,7 @@ test(
     // is how many MORE connections exist beyond what this one page covers.
     seedConnections(200);
     const { result: page1of200, calls: calls200 } = await countRawPrepareCalls(() =>
-      runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, maxPages: 1, pageSize: 10 })
+      runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, maxPages: 1, pageSize: 10 })
     );
     rmSync(dir200, { force: true, recursive: true });
 
@@ -339,7 +341,7 @@ test(
   "SQLite: a 25-row first page folds before slow generic repairs, advances its durable checkpoints, and records non-zero-progress evidence",
   withTempDb(async () => {
     const ids = seedConnections(25);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const targetSeq = seedTerminalEvents(ids[0] as string, 274);
     getDb().prepare("UPDATE connector_summary_evidence SET dirty = 1").run();
 
@@ -347,7 +349,7 @@ test(
     setConnectorSummaryReconcileObservationSink((observation) => observations.push(observation));
     process.env.PDPP_TEST_REPAIR_CANDIDATE_SQLITE_DELAY_MS = "80";
     try {
-      const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 300, pageSize: 25 });
+      const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 300, pageSize: 25 });
       assert.equal(first.incomplete, true, "slow generic repairs consume the bounded round after the fold phase");
       assert.equal(
         first.resumeAfterId,
@@ -387,7 +389,7 @@ test(
       mock.timers.enable({ apis: ["Date"] });
       let restart: Awaited<ReturnType<typeof runBoundedSummaryEvidenceSweep>>;
       try {
-        restart = await runBoundedSummaryEvidenceSweep({
+        restart = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
           afterId: first.resumeAfterId,
           maxDurationMs: 300,
           pageSize: 25,
@@ -416,7 +418,7 @@ test(
   "SQLite: a newer terminal event on page two does not reclassify already-current page-one evidence for generic repair",
   withTempDb(async () => {
     const ids = seedConnections(26);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const pageOneComputedAt = getDb()
       .prepare(
         "SELECT connector_instance_id, computed_at FROM connector_summary_evidence WHERE connector_instance_id < ? ORDER BY connector_instance_id"
@@ -424,7 +426,7 @@ test(
       .all<{ computed_at: string; connector_instance_id: string }>(ids[25] as string);
     seedTerminalEvents(ids[25] as string, 1);
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 1, "only page two's lifecycle receipt needs generic repair");
     assert.equal(result.candidateReasonCounts.lifecycle_checkpoint_lag, 1);
     assert.equal(
@@ -464,7 +466,7 @@ test(
       // host, 10 of 10 runs admitted ZERO pages and repaired nothing, 9 of
       // those recorded zero observations, and all 10 still passed.
       const startedAt = Date.now();
-      const first = await runBoundedSummaryEvidenceSweep({
+      const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         maxDurationMs: ROUND_BUDGET_MS,
         pageSize: 25,
       });
@@ -510,7 +512,7 @@ test(
       setConnectorSummaryReconcileObservationSink(null);
     }
 
-    const resumed = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: 25 });
+    const resumed = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: 25 });
     assert.equal(resumed.incomplete, false, "a normal later round converges the cold page");
     assert.equal(evidenceRowCount(), 25, "all cold evidence rows eventually exist");
     const checkpoint = getDb()
