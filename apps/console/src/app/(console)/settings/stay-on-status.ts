@@ -6,6 +6,7 @@
 // stayOnStatus); this file only turns it into the words a person reads. No page writes its own.
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { formatLocalTime, type LocalTimeOptions } from "./plain-text.ts";
+import { TEMPORARY_STOPPED_SENTENCE } from "./route-display.ts";
 
 /** What /v1/owner/reachability/state reports as `stayOn`. Null where the host keeps nothing on across restarts. */
 export type StayOnState =
@@ -28,7 +29,7 @@ export const DOES_NOT_COME_BACK = "This way does not turn on again by itself aft
 
 /** Why it is off, in one sentence. Unknown causes get the plain fallback, never a code. */
 const OFF_REASONS: Record<string, string> = {
-  address_stopped: "This temporary address stopped working. Turn it on again to get a new address, then give your assistant the new one.",
+  address_stopped: TEMPORARY_STOPPED_SENTENCE,
   not_confirmed: "DataConnect could not confirm that the address still works.",
   saved_choice_unreadable: "DataConnect could not read that it was left on.",
   owner_password_required: "Remote access needs your password first.",

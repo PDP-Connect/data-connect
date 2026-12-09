@@ -87,7 +87,7 @@ test("a live address that did not pass its check says Needs you and then what to
   assert.equal(headline, "Needs you");
   assert.equal(needsActionSentence(route, { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
   assert.equal(needsActionSentence(liveUnverified("reconnect-trial", temporaryWay), { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
-  assert.equal(TEMPORARY_STOPPED_SENTENCE, "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.");
+  assert.equal(TEMPORARY_STOPPED_SENTENCE, "This temporary address stopped working. Turn it on again to get a new address, then give your assistant the new one.");
 });
 
 test("a cause this console has no sentence for reads the plain one, never the library's text", () => {
