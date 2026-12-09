@@ -1745,6 +1745,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // the failure (`recordCredentialFailure`) only after its final admission guard,
   // and hands the resulting record to recordAndNotify exactly once.
   async function resolveLaunchCredentials(
+    scope: PersonScope,
     connectorId: string,
     connectorInstanceId: string,
     ownerSubjectId: string
@@ -1753,7 +1754,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return { env: null };
     }
     try {
-      return { env: await resolveStaticSecretRunEnv({ connectorId, connectorInstanceId, ownerSubjectId }) };
+      return { env: await resolveStaticSecretRunEnv({ scope, connectorId, connectorInstanceId, ownerSubjectId }) };
     } catch (err) {
       // Pure: the lookup may have been abandoned by a stop or disable, so the
       // caller applies the failure's side effects only after its final guard.
@@ -1910,7 +1911,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return null;
     }
 
-    const credentials = await resolveLaunchCredentials(connectorId, connectorInstanceId, ownerSubjectId);
+    const credentials = await resolveLaunchCredentials(scope, connectorId, connectorInstanceId, ownerSubjectId);
     if (!(await stillAdmitted())) {
       return null;
     }

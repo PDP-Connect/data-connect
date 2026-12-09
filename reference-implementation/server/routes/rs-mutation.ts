@@ -181,6 +181,7 @@ async function maybeActivateDraftAfterIngest(
 
 async function maybeMarkAcquisitionBatchCommitted(
   ctx: MountRsMutationContext,
+  scope: PersonScope,
   storageNamespace: ConnectorNamespaceLike | null,
   counts: { recordsAccepted: number; recordsRejected: number },
   runId: string | null
@@ -193,6 +194,7 @@ async function maybeMarkAcquisitionBatchCommitted(
     return;
   }
   await ctx.markAcquisitionBatchCommitted(
+    scope,
     resolvedInstanceId,
     {
       acceptedCount: counts.recordsAccepted,
@@ -428,6 +430,7 @@ export interface MountRsMutationContext {
   readonly getDefaultClientEventSubscriptionStore: () => unknown;
   readonly getDefaultDeliveryWorker: () => { tick: () => Promise<void> };
   readonly getAcquisitionBatchForIngest?: (
+    scope: PersonScope,
     connectorInstanceId: string,
     runId: string | null
   ) => Promise<AcquisitionBatchLike | null> | AcquisitionBatchLike | null;
@@ -482,6 +485,7 @@ export interface MountRsMutationContext {
     stream: string;
   }) => Promise<unknown> | unknown;
   readonly markAcquisitionBatchCommitted?: (
+    scope: PersonScope,
     connectorInstanceId: string,
     counts: { acceptedCount?: number; failedCount?: number; updatedAt?: string },
     runId: string | null
@@ -1188,6 +1192,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
     try {
       let storageNamespace: ConnectorNamespaceLike | null = null;
       let acquisitionBatchPromise: Promise<AcquisitionBatchLike | null> | null = null;
+      const ingestOwnerScope = personScopeFromOwnerToken(req);
       // Explicit owner ingest addresses a concrete storage namespace. Paused
       // connections remain writable for owner-supplied backlog/manual ingest,
       // while connector-only fan-in stays active-only. `allowStatuses` is
@@ -1218,7 +1223,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           const result = await ingestRecordClassified(ctx, namespace, record, runId);
           if (ctx.getAcquisitionBatchForIngest && namespace.connectorInstanceId) {
             acquisitionBatchPromise ??= Promise.resolve(
-              ctx.getAcquisitionBatchForIngest(namespace.connectorInstanceId, runId)
+              ctx.getAcquisitionBatchForIngest(ingestOwnerScope, namespace.connectorInstanceId, runId)
             );
             await maybeRecordAcquisitionProvenance(
               ctx,
@@ -1279,7 +1284,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                     return;
                   }
                   acquisitionBatchPromise ??= Promise.resolve(
-                    getAcquisitionBatch(connectorInstanceIdForBatch, runId) ?? null
+                    getAcquisitionBatch(ingestOwnerScope, connectorInstanceIdForBatch, runId) ?? null
                   );
                   await maybeRecordAcquisitionProvenance(
                     ctx,
@@ -1350,12 +1355,13 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
       }
       await maybeActivateDraftAfterIngest(
         ctx,
-        personScopeFromOwnerToken(req),
+        ingestOwnerScope,
         storageNamespace,
         output.envelope.records_accepted
       );
       await maybeMarkAcquisitionBatchCommitted(
         ctx,
+        ingestOwnerScope,
         storageNamespace,
         {
           recordsAccepted: output.envelope.records_accepted,

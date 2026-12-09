@@ -846,12 +846,16 @@ export type {
  * Returns `null` only when the connector/setup family is not static-secret.
  * See `CreateControllerOptions.resolveStaticSecretRunEnv`.
  */
-export type StaticSecretRunEnvResolver = (args: {
+export interface StaticSecretRunEnvResolverArgs {
+  readonly scope: PersonScope;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
   readonly ownerSubjectId: string;
   readonly runId?: string;
-}) => Promise<Record<string, string> | null> | Record<string, string> | null;
+}
+
+export type StaticSecretRunEnvResolver = (args: StaticSecretRunEnvResolverArgs) =>
+  Promise<Record<string, string> | null> | Record<string, string> | null;
 
 export type MarkStaticSecretCredentialRejected = (args: {
   readonly connectorId: string;
@@ -4704,6 +4708,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // no optional stored login credential.
     const staticSecretEnv = opts.resolveStaticSecretRunEnv
       ? await opts.resolveStaticSecretRunEnv({
+          scope: options.scope,
           connectorId: admittedConnectorId,
           connectorInstanceId,
           ownerSubjectId: runOwnerSubjectId,

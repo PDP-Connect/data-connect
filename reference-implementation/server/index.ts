@@ -735,7 +735,6 @@ import {
   createSqliteManualUploadArtifactStore,
 } from "./stores/manual-upload-artifact-store.ts";
 import {
-  getManualImportSetForRun,
   getManualImportSetForRunFor,
   getMostRecentlyImportedSet,
   manualImportSetDirectory,
@@ -2962,17 +2961,17 @@ function manualUploadBaseDirectory(dbPath: string): string {
   return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
 }
 
-async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: string | null) {
+async function getAcquisitionBatchForIngest(scope: PersonScope, connectorInstanceId: string, runId: string | null) {
   const store = createRequestAcquisitionBatchStore();
-  const setId = runId ? await getManualImportSetForRun(connectorInstanceId, runId) : null;
+  const setId = runId ? await getManualImportSetForRunFor(scope, connectorInstanceId, runId) : null;
   if (setId) return store.get(setId);
   const [legacyBatch] = await store.listByConnection(connectorInstanceId, { limit: 1, legacyOnly: true });
-  if (legacyBatch && runId && await getMostRecentlyImportedSet(connectorInstanceId)) return null;
+  if (legacyBatch && runId && await getMostRecentlyImportedSet(scope, connectorInstanceId)) return null;
   return legacyBatch ?? null;
 }
 
 function buildControllerManualUploadRunEnvResolver(dbPath: string) {
-  return async ({ connectorInstanceId, runId }: { connectorInstanceId: string; runId?: string }) => {
+  return async ({ scope, connectorInstanceId, runId }: { scope: PersonScope; connectorInstanceId: string; runId?: string }) => {
     const instance = await createRequestConnectorInstanceStore().get(connectorInstanceId);
     const binding = instance?.sourceBinding as Record<string, unknown> | null | undefined;
     if (
@@ -2984,10 +2983,10 @@ function buildControllerManualUploadRunEnvResolver(dbPath: string) {
     ) {
       return null;
     }
-    const assignedSetId = runId ? await getManualImportSetForRun(connectorInstanceId, runId) : null;
+    const assignedSetId = runId ? await getManualImportSetForRunFor(scope, connectorInstanceId, runId) : null;
     // The existing explicit "Read the files again" action uses the most recent
     // successful export when the owner did not submit a new set for this run.
-    const setId = assignedSetId ?? (await getMostRecentlyImportedSet(connectorInstanceId));
+    const setId = assignedSetId ?? (await getMostRecentlyImportedSet(scope, connectorInstanceId));
     return {
       [binding.import_dir_env_var]: setId
         ? manualImportSetDirectory(manualUploadBaseDirectory(dbPath), setId)
@@ -3264,7 +3263,13 @@ function buildConnectionScopedRunEnvResolver(dbPath: string) {
   const staticSecretResolver = buildControllerStaticSecretRunEnvResolver();
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
   const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
-  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string }) => {
+  return async (args: {
+    readonly scope: PersonScope;
+    readonly connectorId: string;
+    readonly connectorInstanceId: string;
+    readonly ownerSubjectId: string;
+    readonly runId?: string;
+  }) => {
     const staticSecretEnv = await staticSecretResolver(args);
     if (staticSecretEnv !== null) {
       return staticSecretEnv;
@@ -7780,6 +7785,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       stream: string;
     }) => await markAcceptedRecordRejectionsStale(input),
     markAcquisitionBatchCommitted: async (
+      scope: PersonScope,
       connectorInstanceId: string,
       counts: {
         acceptedCount?: number;
@@ -7788,7 +7794,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       },
       runId: string | null
     ) => {
-      const batch = await getAcquisitionBatchForIngest(connectorInstanceId, runId);
+      const batch = await getAcquisitionBatchForIngest(scope, connectorInstanceId, runId);
       if (batch)
         await createRequestAcquisitionBatchStore().markCommittedForConnection(connectorInstanceId, {
           ...counts,
@@ -9554,8 +9560,7 @@ async function startServerOwned(
     },
     markStaticSecretCredentialRejected:
       buildControllerStaticSecretCredentialRejectionMarker() as import("../runtime/controller.ts").MarkStaticSecretCredentialRejected,
-    resolveStaticSecretRunEnv:
-      connectionScopedRunEnvResolver as import("../runtime/controller.ts").StaticSecretRunEnvResolver,
+    resolveStaticSecretRunEnv: connectionScopedRunEnvResolver,
     runtimeContext,
     blobUploadCredentialHooks: blobUploadCredentials,
     streamingTargetNonceHooks: {
@@ -10007,6 +10012,7 @@ async function startServerOwned(
   // closes the listener and fails the start (startPairwiseAfterListen), as it did before this change. One account or
   // instance that cannot be recorded is not such a failure: it is isolated, reported and retried below.
   await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
+      system: systemScope("boot pairwise identity context from storage"),
       backfill: async () => {
         const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {
@@ -11081,20 +11087,8 @@ export function createReferenceSchedulerManager({
   // runs MUST resolve credentials/import bindings identically: a connection row
   // satisfies both, and a scheduled launch never falls back to process-global
   // setup material when a connection-scoped binding exists.
-  const resolveScheduledConnectionScopedRunEnv = ({
-    connectorId,
-    connectorInstanceId,
-    ownerSubjectId,
-  }: {
-    connectorId: string;
-    connectorInstanceId: string;
-    ownerSubjectId: string;
-  }) =>
-    connectionScopedRunEnvResolver({
-      connectorId,
-      connectorInstanceId,
-      ownerSubjectId,
-    });
+  const resolveScheduledConnectionScopedRunEnv: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv =
+    connectionScopedRunEnvResolver;
 
   async function buildConnectors() {
     const schedules = await Promise.resolve(schedulerStore.listAllSchedules(scheduledSyncs));
@@ -11598,8 +11592,7 @@ export function createReferenceSchedulerManager({
         );
       },
       registerRunCancellation,
-      resolveStaticSecretRunEnv:
-        resolveScheduledConnectionScopedRunEnv as import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv,
+      resolveStaticSecretRunEnv: resolveScheduledConnectionScopedRunEnv,
       // Route managed-connector scheduled runs through controller.runNow so
       // they acquire the neko browser-surface lease (warm persistent profile,
       // cf_clearance cookie present) instead of launching a fresh headless
