@@ -1,6 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { isCancelledRunStatus, isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Pure formatting helpers that turn the reference's projected
  * `connection_health` snapshot plus auxiliary evidence (last run, last
@@ -472,7 +476,7 @@ export function formatProjectionFreshness(
   }
   const humanized = reasons.map(humanizeReason);
   return {
-    detail: `Projection evidence missing: ${humanized.join(", ")}.`,
+    detail: `Projection evidence missing: ${joinList(humanized, DEFAULT_LANGUAGE)}.`,
     reasons: humanized,
     unreliable: true,
   };
@@ -540,19 +544,19 @@ function formatOutboxCountScale(counts: RefLocalDeviceProgress["outbox_counts"] 
   const deadLetter = counts.dead_letter ?? 0;
   const backlog = counts.backlog_open ?? 0;
   if (pending > 0) {
-    parts.push(`${pending.toLocaleString()} waiting`);
+    parts.push(`${formatCount(pending, DEFAULT_LANGUAGE)} waiting`);
   }
   if (retrying > 0) {
-    parts.push(`${retrying.toLocaleString()} trying again`);
+    parts.push(`${formatCount(retrying, DEFAULT_LANGUAGE)} trying again`);
   }
   if (staleLeases > 0) {
-    parts.push(`${staleLeases.toLocaleString()} upload${staleLeases === 1 ? "" : "s"} started and not finished`);
+    parts.push(`${countWords(staleLeases, { one: "upload", other: "uploads" }, DEFAULT_LANGUAGE)} started and not finished`);
   }
   if (deadLetter > 0) {
-    parts.push(`${deadLetter.toLocaleString()} failed upload${deadLetter === 1 ? "" : "s"}`);
+    parts.push(`${countWords(deadLetter, { one: "failed upload", other: "failed uploads" }, DEFAULT_LANGUAGE)}`);
   }
   if (backlog > 0) {
-    parts.push(`${backlog.toLocaleString()} detail${backlog === 1 ? "" : "s"} still to copy`);
+    parts.push(`${countWords(backlog, { one: "detail", other: "details" }, DEFAULT_LANGUAGE)} still to copy`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }
@@ -637,10 +641,10 @@ function formatLeaseWindow(leaseMs: number | undefined): string {
   }
   const minutes = Math.round(leaseMs / 60_000);
   if (minutes < 60) {
-    return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+    return countWords(minutes, { one: "minute", other: "minutes" }, DEFAULT_LANGUAGE);
   }
   const hours = Math.round(minutes / 60);
-  return hours === 1 ? "1 hour" : `${hours} hours`;
+  return countWords(hours, { one: "hour", other: "hours" }, DEFAULT_LANGUAGE);
 }
 
 export function formatSourceOutboxState(
@@ -732,7 +736,7 @@ export function summarizeSchedule(schedule: RefSchedule | null | undefined): Sch
     } else {
       const reason = backoff.reason_class ? ` (${backoff.reason_class.replace(/[_-]+/g, " ")})` : "";
       const failures = backoff.consecutive_failures;
-      backoffLabel = `Backoff applied${reason} · ${failures} consecutive failure${failures === 1 ? "" : "s"}`;
+      backoffLabel = `Backoff applied${reason} · ${countWords(failures, { one: "consecutive failure", other: "consecutive failures" }, DEFAULT_LANGUAGE)}`;
     }
   }
   return {
@@ -783,9 +787,9 @@ export function resolveRecordCountDisplay(overview: ConnectorOverview): RecordCo
     };
   }
   return {
-    label: overview.totalRecords.toLocaleString(),
+    label: formatCount(overview.totalRecords, DEFAULT_LANGUAGE),
     reliable: true,
-    title: `${overview.totalRecords.toLocaleString()} records ingested`,
+    title: `${formatCount(overview.totalRecords, DEFAULT_LANGUAGE)} records ingested`,
   };
 }
 
@@ -821,7 +825,7 @@ export type SyncActionIdleLabel = "Retry sync" | "Sync now";
  * fresh first-time action; the underlying endpoint is the same.
  */
 export function syncActionIdleLabel(lastRunStatus: string | null | undefined): SyncActionIdleLabel {
-  if (lastRunStatus === "failed" || lastRunStatus === "cancelled" || lastRunStatus === "canceled") {
+  if (lastRunStatus === "failed" || isCancelledRunStatus(lastRunStatus)) {
     return "Retry sync";
   }
   return "Sync now";
@@ -993,16 +997,16 @@ export function deriveStreakDots(
 ): StreakDot[] {
   return runs.slice(0, 14).map((r): StreakDot => {
     const s = r.status;
-    if (s === "succeeded_with_gaps") {
+    if (isFinishedWithGapsRunStatus(s)) {
       return { at: r.first_at, statusLabel: "Succeeded with gaps", symbol: "⚠", tone: "warning" };
     }
-    if (s === "succeeded" || s === "success" || s === "completed") {
+    if (isFinishedWellRunStatus(s)) {
       return { at: r.first_at, statusLabel: "Succeeded", symbol: "✓", tone: "success" };
     }
-    if (s === "failed" || s === "error") {
+    if (isFailedRunStatus(s)) {
       return { at: r.first_at, statusLabel: r.failure_reason ?? "Failed", symbol: "✕", tone: "danger" };
     }
-    if (s === "cancelled" || s === "canceled") {
+    if (isCancelledRunStatus(s)) {
       return { at: r.first_at, statusLabel: "Cancelled", symbol: "⊘", tone: "neutral" };
     }
     if (s === "paused" || s === "skipped") {
@@ -1022,10 +1026,10 @@ export function summarizeStreakDots(dots: readonly StreakDot[]): string {
   const partialCount = dots.filter((d) => d.tone === "warning").length;
   const parts: string[] = [];
   if (failureCount > 0) {
-    parts.push(`${failureCount} failure${failureCount === 1 ? "" : "s"}`);
+    parts.push(`${countWords(failureCount, { one: "failure", other: "failures" }, DEFAULT_LANGUAGE)}`);
   }
   if (partialCount > 0) {
-    parts.push(`${partialCount} with gaps`);
+    parts.push(`${formatCount(partialCount, DEFAULT_LANGUAGE)} with gaps`);
   }
   return parts.length > 0 ? parts.join(" · ") : "0 failures";
 }
@@ -1175,13 +1179,13 @@ export function formatCollectionRateReadout(
     typeof backoff.reason === "string"
       ? [
           "DataConnect slowed down its requests to this source after it pushed back.",
-          `Interval at slowdown: ${backoff.at_interval_ms.toLocaleString()}ms.`,
+          `Interval at slowdown: ${formatCount(backoff.at_interval_ms, DEFAULT_LANGUAGE)}ms.`,
         ].join(" ")
       : null;
   return {
     backoffCode: backoffLabel === null ? null : backoff?.reason?.trim() || null,
     backoffLabel,
-    ceilingLabel: `ceiling ${rate.ceiling_rate_per_min.toLocaleString()}/min · interval ${rate.ceiling_interval_ms.toLocaleString()}ms`,
-    currentLabel: `${rate.effective_rate_per_min.toLocaleString()}/min · interval ${rate.current_interval_ms.toLocaleString()}ms`,
+    ceilingLabel: `ceiling ${formatCount(rate.ceiling_rate_per_min, DEFAULT_LANGUAGE)}/min · interval ${formatCount(rate.ceiling_interval_ms, DEFAULT_LANGUAGE)}ms`,
+    currentLabel: `${formatCount(rate.effective_rate_per_min, DEFAULT_LANGUAGE)}/min · interval ${formatCount(rate.current_interval_ms, DEFAULT_LANGUAGE)}ms`,
   };
 }

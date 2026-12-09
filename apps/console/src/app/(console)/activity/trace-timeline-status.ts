@@ -20,51 +20,16 @@
  */
 
 import type { TraceEndorseVariant } from "./trace-endorse-status.ts";
-import { traceEndorseStatus } from "./trace-endorse-status.ts";
+import { traceEventEndorseStatus } from "./trace-endorse-status.ts";
 
 /** The subset of a spine event this module needs. */
 export interface TraceEventStatus {
   status: string | null;
 }
 
-/**
- * Statuses that mean "this event reached a successful end". Only these can
- * contribute to a trace being called complete.
- */
-const TERMINAL_SUCCESS = new Set(["completed", "succeeded"]);
-
-/** Statuses that mean "this event ended, but not successfully". */
-const TERMINAL_FAILURE = new Set(["failed", "rejected"]);
-
-/**
- * Statuses the console recognises as a definite, still-open state. Anything
- * outside this set plus the two terminal sets is genuinely unrecognised.
- */
-const RECOGNISED_OPEN = new Set(["started", "in_progress", "pending", "cancelled", "revoked"]);
-
-/**
- * One event's Endorse variant.
- *
- * `traceEndorseStatus` owns the recognised spellings. The two mappings this
- * function adds on top are detail-page vocabulary that the trace-list status
- * enum does not carry: `completed` as a synonym for `succeeded`, and
- * `cancelled`/`revoked`/`pending` as their own definite states. A null or
- * unrecognised status maps to `unknown` — it is not evidence of progress.
- */
+/** One event uses the audit timeline vocabulary, including detail-only statuses. */
 export function eventEndorseStatus(status: string | null): TraceEndorseVariant {
-  if (!status) {
-    return "unknown";
-  }
-  if (status === "completed") {
-    return "active";
-  }
-  if (status === "cancelled" || status === "revoked") {
-    return "revoked";
-  }
-  if (status === "pending") {
-    return "expiring";
-  }
-  return traceEndorseStatus(status);
+  return traceEventEndorseStatus(status);
 }
 
 export interface TraceOverall {
@@ -87,15 +52,12 @@ export function traceOverall(events: readonly TraceEventStatus[]): TraceOverall 
   if (events.length === 0) {
     return { label: "empty", status: "unknown" };
   }
-  if (events.some((event) => event.status !== null && TERMINAL_FAILURE.has(event.status))) {
+  const variants = events.map((event) => eventEndorseStatus(event.status));
+  if (variants.includes("denied")) {
     return { label: "has failures", status: "denied" };
   }
 
-  const unreadable = events.filter(
-    (event) =>
-      event.status === null ||
-      !(TERMINAL_SUCCESS.has(event.status) || TERMINAL_FAILURE.has(event.status) || RECOGNISED_OPEN.has(event.status))
-  ).length;
+  const unreadable = variants.filter((variant) => variant === "unknown").length;
   if (unreadable > 0) {
     return {
       label: unreadable === events.length ? "status unknown" : "partly unknown",
@@ -103,7 +65,7 @@ export function traceOverall(events: readonly TraceEventStatus[]): TraceOverall 
     };
   }
 
-  if (events.every((event) => event.status !== null && TERMINAL_SUCCESS.has(event.status))) {
+  if (variants.every((variant) => variant === "active")) {
     return { label: "complete", status: "active" };
   }
   return { label: "in progress", status: "continuous" };

@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import test from "node:test";
 import { toSourceInstanceView, toSourcesView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
@@ -18,6 +19,21 @@ test("a retired setup shell is never connected even with unavailable counts and 
   const value = source({ source_visibility: "setup_failed", status: "revoked", total_records_state: "unobserved", total_records: 0, streams: ["messages"], last_successful_run: null, connection_health: health({ last_success_at: null }) });
   assert.equal(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, "Example source was never connected.");
   assert.equal(sourceStatusWords(value, { now: NOW }).action?.label, "Set up again");
+});
+
+test("manifest service names, not old package labels, name the status sentence", () => {
+  const examples = ["anthropic_live", "discord_browser", "github_browser", "oura_browser", "perplexity", "slack_browser", "strava_browser", "tiktok", "x_browser"];
+  for (const id of examples) {
+    const url = new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${id}/manifest.json`, import.meta.url);
+    const manifest = JSON.parse(readFileSync(url, "utf8")) as { display_name?: string; source?: { display?: { name?: string } } };
+    const authored = manifest.source?.display?.name?.trim();
+    assert.ok(authored, id);
+    const name = dataSourceServiceName(manifest, id);
+    const value = source({ connector_id: id, connector_display_name: "Old (Browser Sign-In)", source_visibility: "setup_failed", status: "revoked", total_records_state: "unobserved", total_records: 0, last_successful_run: null, connection_health: health({ last_success_at: null }) });
+    const sentence = sourceStateSentence(value, { now: NOW, name, serviceName: name }).text;
+    assert.equal(sentence, `${authored} was never connected.`, id);
+    assert.doesNotMatch(sentence, /\((?:browser sign-in|browser session|live session)\)/i, id);
+  }
 });
 
 test("a device with zero waiting records has no send-failure state", () => {
@@ -251,6 +267,10 @@ test("a paused archive sentence mentions sign-in only when repair is available",
     sourceStateSentence(archive, { now: NOW, name: "Example source", signInRepairAvailable: true }).text,
     /^Paused\. Your records and sign-in are kept\./,
   );
+  assert.match(
+    sourceStateSentence(archive, { now: NOW, name: "Example source", signInRepairAvailable: true, credentialKind: "api_key" }).text,
+    /^Paused\. Your records are kept\. The saved key stays available\./,
+  );
 });
 test("row 11 words an active sync", () => assertRow(11, "Syncing now", "accent"));
 test("a queued retry outranks an earlier maintainer verdict", () => {
@@ -273,7 +293,7 @@ test("row 16 words another degraded result", () => assertRow(16, "The last sync 
 test("row 17 words an old copy of a source that is checked only on request", () => assertRow(17, "Last synced 2 hours ago. DataConnect checks Example source only when you ask.", "plain", { kind: "sync_now", label: "Sync now", filled: false }));
 test("row 17 says a refresh is due only when a schedule is on", () => {
   const due = { ...fixture(17), schedule: automaticSchedule };
-  assert.equal(sourceStatusWords(due, { now: NOW }).words, "Hasn’t synced in 2 hours");
+  assert.equal(sourceStatusWords(due, { now: NOW }).words, "Last synced 2 hours ago");
   assert.equal(sourceStateSentence(due, { now: NOW, name: "Example source" }).text, "Last synced 2 hours ago. It should sync about every hour.");
 });
 test("row 18 words a completed import", () => assertRow(18, "Imported 2 hours ago", "plain"));
@@ -304,6 +324,20 @@ test("pending detail work never appends a second state to a stronger sentence", 
   );
 });
 test("row 22 words a manual import with no completed import", () => assertRow(22, "Nothing imported yet", "plain"));
+test("the stable pill code takes priority over its label", () => {
+  const modern = verdict("Healthy");
+  const value = source({
+    owner_state: null,
+    rendered_verdict: { ...modern, pill: { ...modern.pill, code: "missing_optional_data" } },
+  });
+  assert.equal(sourceStatusWords(value, { now: NOW, zone: "UTC" }).words, "Some optional data is missing · last synced 2 hours ago");
+});
+
+test("last-sync time uses the reader's language and calendar day", () => {
+  assert.equal(sourceStatusWords(fixture(19), { now: NOW, language: "fr-FR", zone: "UTC" }).words, "Up to date · synced il y a 2 heures");
+  assert.equal(sourceStatusWords(fixture(19), { now: NOW, zone: "Etc/GMT+11" }).words, "Up to date · synced yesterday");
+});
+
 test("row 23 uses the pill when the owner state is missing", () => assertRow(23, "Synced 2 hours ago", "plain"));
 test("row 24 is used when lifecycle and pill evidence are absent", () => assertRow(24, "Status not available", "faint"));
 
@@ -417,7 +451,7 @@ test("relative time and old dates have the required human forms and omit missing
 
 test("source page sentences use the same row and named slots for page-owned facts", () => {
   const sentence = (candidate: RefConnectorSummary) => sourceStateSentence(candidate, { now: NOW, name: "Example source" });
-  assert.deepEqual(sentence(fixture(3)), { text: "Disconnected. Your records stay.", slot: null });
+  assert.deepEqual(sentence(fixture(3)), { text: "Disconnected. Your records are kept.", slot: null });
   assert.deepEqual(sentence(fixture(5)), { text: "No Example source records were confirmed.", slot: "what_you_can_do" });
   assert.deepEqual(sentence(fixture(8)), { text: "Example source needs you to sign in again.", slot: null });
   assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", slot: null });
@@ -658,11 +692,11 @@ test("an idle source that only syncs when asked is not broken", () => {
     last_run: { event_count: 0, failure_reason: null, finished_at: "2026-11-14T12:00:00Z", first_at: "2026-11-14T12:00:00Z", last_at: "2026-11-14T12:00:00Z", run_id: "run-test", started_at: "2026-11-14T12:00:00Z", status: "succeeded" } as never,
   });
   const manual = sourceStatusWords({ ...idle, schedule: null }, { now: NOW });
-  assert.equal(manual.words, "Last synced 10 days ago. DataConnect checks Steam only when you ask.");
+  assert.equal(manual.words, "Last synced Nov 14. DataConnect checks Steam only when you ask.");
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Sync now", filled: false });
   assert.equal(sourceStateSentence({ ...idle, schedule: null }, { now: NOW, name: "Steam" }).text, manual.words);
   const scheduled = sourceStatusWords({ ...idle, schedule: automaticSchedule }, { now: NOW });
-  assert.equal(scheduled.words, "Hasn’t synced in 10 days");
+  assert.equal(scheduled.words, "Last synced Nov 14");
   assert.deepEqual(scheduled.action, { kind: "sync_now", label: "Sync now", filled: false });
 });
 
@@ -1166,9 +1200,9 @@ test("a device with stored records of a declared kind has synced even without ru
   assert.match(sourceStatusWords({ ...before, last_device_sync_at: SUCCESS }, { now: NOW }).words, /^Synced /);
 });
 
-test("source status sentences hide package suffixes", () => {
+test("source status sentences retain the published name when it includes a suffix", () => {
   const value = { ...fixture(8), connector_display_name: "Example (Live Session)" };
-  assert.doesNotMatch(sourceStateSentence(value, { now: NOW, name: "Example" }).text, /\(Live Session\)/);
+  assert.match(sourceStateSentence(value, { now: NOW, name: "Example" }).text, /^Example \(Live Session\) needs you/);
 });
 
 test("a run cut off by the app closing says how to finish, never 'doesn't know why'", () => {

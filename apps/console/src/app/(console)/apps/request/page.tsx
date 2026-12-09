@@ -4,7 +4,8 @@
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
-import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Callout, MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Textarea } from "@pdpp/operator-ui/components/ui/textarea";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { DeveloperModeGate } from "../developer-mode-gate.tsx";
@@ -71,13 +72,13 @@ function HeaderMeta({ workspace }: { workspace: Workspace | null }) {
 
 function WorkspaceError({ message }: { message: string }) {
   return (
-    <div className="pdpp-caption mb-6 rounded-md border border-destructive/30 border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-2.5">
+    <Callout className="pdpp-caption mb-6" tone="danger">
       <p className="font-medium text-destructive">The request could not be completed.</p>
       <details className="mt-2">
         <summary className="min-h-11 cursor-pointer text-muted-foreground">Details</summary>
         <p className="break-words text-muted-foreground">{message}</p>
       </details>
-    </div>
+    </Callout>
   );
 }
 
@@ -139,8 +140,7 @@ function DraftFormFields({ connectionOptions, draft }: { connectionOptions: Conn
       <FormField defaultValue={draft.view} label="View" name="view" />
       <label className="flex flex-col gap-1 md:col-span-2 xl:col-span-3" htmlFor="grant-request-purpose-description">
         <span className="pdpp-caption font-medium text-muted-foreground">Purpose description</span>
-        <textarea
-          className="pdpp-input"
+        <Textarea
           defaultValue={draft.purposeDescription}
           id="grant-request-purpose-description"
           name="purpose_description"
@@ -180,7 +180,7 @@ function ConnectionPinField({ connectionOptions, draft }: { connectionOptions: C
           data-testid="connection-pin-server-resolution-only"
           id="grant-request-connection_id"
         >
-          {connectionOptions.length === 1 ? "One eligible connection — the server resolves it." : "No listed connection — the server must have an explicit configured default."}
+          {connectionOptions.length > 0 ? "One eligible connection — the server resolves it." : "No listed connection — the server must have an explicit configured default."}
         </span>
       </label>
     );

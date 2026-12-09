@@ -318,7 +318,6 @@ export const CASE_DEFINITIONS = {
       "reference-implementation/server/queries/auth/agent-connect-attempts/prune.sql",
       "reference-implementation/server/queries/auth/agent-connect-attempts/recover-approved.sql",
       "reference-implementation/server/queries/auth/agent-connect-attempts/revoke-token-if-no-live-sibling.sql",
-      "reference-implementation/server/queries/auth/agent-connect-attempts/revoke-token.sql",
       "reference-implementation/server/queries/auth/agent-connect-attempts/set-expires-at-by-id.sql",
       "reference-implementation/server/queries/auth/agent-connect-attempts/set-response-json.sql",
       "reference-implementation/server/queries/auth/agent-connect-attempts/token-active.sql",

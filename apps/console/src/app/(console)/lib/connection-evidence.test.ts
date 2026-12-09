@@ -426,8 +426,7 @@ test("formatProjectionFreshness flags unreliable when unknown_reasons is non-emp
   );
   assert.equal(out.unreliable, true);
   assert.equal(out.reasons.length, 2);
-  assert.equal(out.detail.includes("schedule unavailable"), true);
-  assert.equal(out.detail.includes("freshness unknown"), true);
+  assert.equal(out.detail, "Projection evidence missing: schedule unavailable and freshness unknown.");
 });
 
 test("formatProjectionFreshness returns reliable when no unknown_reasons", () => {

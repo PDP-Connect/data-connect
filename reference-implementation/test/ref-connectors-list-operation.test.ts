@@ -40,6 +40,8 @@ import {
   projectConnectorSummaryConnectionHealth,
 } from "../server/ref-control.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const NOW = "2026-05-19T12:00:00.000Z";
 const FRESH = "2026-05-19T11:55:00.000Z";
 const OLD = "2026-05-19T11:00:00.000Z";
@@ -299,10 +301,10 @@ test("connector summaries cache decision is pure in-flight coalescing, no stale-
 test("connector summaries cache key separates reopened SQLite stores", () => {
   try {
     initDb(":memory:");
-    const firstKey = connectorSummariesCacheKey(null, { includeRunSummaries: "singleton-active" });
+    const firstKey = connectorSummariesCacheKey(null, { scope: defaultOwnerScope, includeRunSummaries: "singleton-active" });
     closeDb();
     initDb(":memory:");
-    const secondKey = connectorSummariesCacheKey(null, { includeRunSummaries: "singleton-active" });
+    const secondKey = connectorSummariesCacheKey(null, { scope: defaultOwnerScope, includeRunSummaries: "singleton-active" });
 
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.match(firstKey, /^sqlite:/);

@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Typed owner-facing recovery state, derived PURELY from evidence the connection
  * summary already carries on the wire: the server-owned `RefRenderedVerdict` and
@@ -328,16 +331,14 @@ function progressFrom(backlog: RefDetailGapBacklog | null): RecoveryProgress {
 }
 
 function countPhrase(count: RecoveryProgressCount, noun: string): string {
-  const plural = count.value === 1 ? noun : `${noun}s`;
-  return count.isFloor
-    ? `at least ${count.value.toLocaleString()} ${plural}`
-    : `${count.value.toLocaleString()} ${plural}`;
+  const label = countWords(count.value, { one: noun, other: `${noun}s` }, DEFAULT_LANGUAGE);
+  return count.isFloor ? `at least ${label}` : label;
 }
 
 function progressEvidence(progress: RecoveryProgress): string[] {
   const lines: string[] = [];
   if (progress.recovered !== null && progress.recovered > 0) {
-    lines.push(`${progress.recovered.toLocaleString()} caught up`);
+    lines.push(`${formatCount(progress.recovered, DEFAULT_LANGUAGE)} caught up`);
   }
   if (progress.pending) {
     lines.push(`${countPhrase(progress.pending, "item")} still waiting`);
@@ -346,7 +347,7 @@ function progressEvidence(progress: RecoveryProgress): string[] {
     lines.push(`${countPhrase(progress.pendingOther, "other item")} deferred`);
   }
   if (progress.terminal !== null && progress.terminal > 0) {
-    lines.push(`${progress.terminal.toLocaleString()} no longer retrievable at the source`);
+    lines.push(`${formatCount(progress.terminal, DEFAULT_LANGUAGE)} no longer retrievable at the source`);
   }
   return lines;
 }

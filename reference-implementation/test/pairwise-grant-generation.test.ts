@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
@@ -34,6 +35,7 @@ const { Pool } = pg;
 const POSTGRES_URL = configuredPostgresTestUrl;
 const TEST_KEY = Buffer.from("0123456789abcdef0123456789abcdef");
 const ISSUER = "https://as.example";
+const SETUP_SCOPE = systemScope("test the pairwise identity setup");
 const SECTOR = "https://sector.example/applications.json";
 const OTHER_SECTOR = "https://other.example/sector.json";
 const SCHEME_KEY = ["issuer", "subject_id", "client_id", "kind", "source_id", "internal_id", "scheme"];
@@ -350,7 +352,7 @@ async function seedMixedClients(): Promise<void> {
     clientSector: SECTOR,
     issuer: ISSUER,
   });
-  await completePairwiseIdentityLegacyBackfill(ISSUER);
+  await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
   await recordTrustedClientSectorMembership({
     clientId: "client-b",
     clientSector: SECTOR,
@@ -670,7 +672,7 @@ backendTest("ambiguous legacy aliases do not affect default HMAC issuance or loo
       issuer: ISSUER,
     });
   }
-  await completePairwiseIdentityLegacyBackfill(ISSUER);
+  await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
   const legacyBefore = await allRows(h, "legacy");
   const input = instanceInput("old-a", "cin-amb", "source-a");
 
@@ -900,7 +902,7 @@ backendTest("issuer migration moves both generations without re-deriving disclos
   const v1Before = project(await allRows(h, "v1"));
   const movedIssuer = "https://published-as.example";
 
-  await migratePairwiseIdentityIssuer({
+  await migratePairwiseIdentityIssuer(SETUP_SCOPE, {
     fromIssuer: ISSUER,
     toIssuer: movedIssuer,
   });

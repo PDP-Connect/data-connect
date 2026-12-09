@@ -3,6 +3,7 @@
 // First-answer brief Part B replaces the single address page with a URL-selected assistant path.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { approvalLabels } from "@pdpp/display";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -27,6 +28,23 @@ test("chooser puts assistant selection in the URL and does not offer an address"
   for (const app of assistants) assert.ok(html.includes(`/connect-an-app?app=${app.id}`));
   assert.doesNotMatch(html, /Server address|Waiting for/);
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
+});
+
+test("the chooser renders each named assistant's owned SVG and keeps the generic row", () => {
+  const html = render({ apps: [], origin: "https://data.example" });
+  const owned = assistants.filter((assistant) => assistant.icon !== null);
+  assert.equal(owned.length, 3);
+  assert.equal(new Set(owned.map((assistant) => assistant.icon?.svg)).size, 3);
+  for (const assistant of owned) {
+    const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
+    assert.ok(row);
+    assert.ok(row.includes("<svg"));
+    const color = assistant.icon?.backgroundColor;
+    assert.ok(color && row.toLowerCase().includes(color.toLowerCase()));
+  }
+  const generic = html.match(/<a[^>]+href="\/connect-an-app\?app=other"[^>]*>[\s\S]+?<\/a>/)?.[0];
+  assert.ok(generic);
+  assert.match(generic, /pdpp-connector-icon/);
 });
 
 test("a published server can connect an internet assistant through a forwarded localhost browser", () => {
@@ -382,7 +400,7 @@ const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/
 for (const [count, expected] of [
   [1, "Steam"],
   [2, "Steam and Gmail"],
-  [5, "Steam, Gmail and 3 more data sources"],
+  [5, "Steam, Gmail, and 3 more data sources"],
 ] as const) {
   test(`the approved access row shows "${expected}"`, () => {
     const app = {
@@ -402,7 +420,7 @@ test("listed and recently approved grants show the same capped source summary", 
     sources: ["Steam", "Gmail", "Calendar", "Photos"] };
   const props = { origin: "https://data.example", apps: [app], appId: "chatgpt" };
   for (const html of [render(props), render({ ...props, waited: app.clientIds })]) {
-    assert.ok(html.includes("Steam, Gmail and 2 more data sources"));
+    assert.ok(html.includes("Steam, Gmail, and 2 more data sources"));
     assert.ok(!html.includes("Calendar, Photos"));
     assert.ok(html.includes('href="/apps/grant-summary"'));
   }
@@ -465,14 +483,14 @@ test("an assistant with a relative or schemeless address still renders", () => {
   const originalUrl = assistant.url;
   try {
     for (const url of ["/apps/claude", "claude.ai"]) {
-      assistant.url = url;
+      (assistant as { url: string | null }).url = url;
       const html = render({ origin: "https://data.example", apps: [], appId: assistant.id });
       assert.match(html, /Connect Claude/);
       assert.ok(html.includes(`href="${url}"`));
       assert.doesNotMatch(html, /verified at/);
     }
   } finally {
-    assistant.url = originalUrl;
+    (assistant as { url: string | null }).url = originalUrl;
   }
 });
 
@@ -588,4 +606,40 @@ test("the password step tells the command-copy assistant what it will paste", ()
   });
   assert.match(html, /The command to paste appears here once step 1 is done\./);
   assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
+});
+
+test("ChatGPT shows the four steps ChatGPT's pages use, the plan note, and the Plugins link", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" },
+  });
+  const doc = new JSDOM(html).window.document;
+  const steps = [...doc.querySelectorAll("ol.rr-g-steps li")].map((li) => li.textContent);
+  assert.equal(steps.length, 4);
+  assert.match(steps[0]!, /^Open ChatGPT’s “Plugins” page, press “Add”, then choose “Add custom MCP server”\.$/);
+  assert.match(steps[1]!, /Under “Connection”, keep “Server URL” and paste the address below\. Leave “Authentication” on “OAuth”\. Tick “I understand and want to continue”, then choose “Create as a plugin”\. This can take up to a minute\.$/);
+  assert.match(steps[2]!, /^ChatGPT then shows “Continue to” and the name you typed\. Press it\./);
+  assert.equal(steps[3], "In a new chat, use @ to choose it.");
+  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("ChatGPT’s menus differ by plan"));
+  assert.equal(note?.textContent, "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.");
+  assert.equal(doc.querySelector("ol.rr-g-steps + p")?.textContent, note?.textContent);
+  assert.equal(doc.querySelector('a[href="https://chatgpt.com/plugins"]')?.textContent?.includes("Open ChatGPT"), true);
+  assert.ok(doc.querySelector('a[href^="https://help.openai.com/"]'));
+});
+
+test("the button word in ChatGPT's step 3 is the approval page's button word", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" },
+  });
+  const step = [...new JSDOM(html).window.document.querySelectorAll("ol.rr-g-steps li")][2]?.textContent;
+  assert.ok(step?.endsWith(`then press “${approvalLabels.allow}”.`));
+});
+
+test("only ChatGPT carries the plan note", () => {
+  for (const app of assistants) assert.equal(app.note !== undefined, app.id === "chatgpt");
 });

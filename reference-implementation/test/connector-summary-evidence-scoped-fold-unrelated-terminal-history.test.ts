@@ -52,6 +52,8 @@ import {
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const UNRELATED_TERMINAL_EVENT_COUNT = 4001;
@@ -212,7 +214,7 @@ test(
   withTempDb(async () => {
     seedSqliteConnection("cin_scoped_target", MANIFEST.connector_id, MANIFEST);
     seedSqliteConnection("cin_scoped_unrelated", UNRELATED_MANIFEST.connector_id, UNRELATED_MANIFEST);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // Thousands of terminal events, every one attributed ONLY to the
     // unrelated connection — none reference the target at all.
@@ -228,7 +230,7 @@ test(
     ]);
 
     const { result: foldResult, rowsReturned } = await countRowsReturned(() =>
-      foldConnectorSummaryStreamFacts(["cin_scoped_target"])
+      foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_scoped_target"])
     );
 
     assert.equal(foldResult.participants, 1, "only the one requested connection participates");
@@ -240,7 +242,7 @@ test(
         `rows scanned must scale with the target's own history, not unrelated volume`
     );
 
-    const evidence = await getConnectorSummaryEvidence("cin_scoped_target");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_scoped_target");
     assert.ok(evidence, "the target connection must have an evidence row");
     assert.equal(
       evidence.stream_facts_event_seq,
@@ -255,7 +257,7 @@ test(
     // The unrelated connection's own evidence is untouched by the scoped
     // fold call above (it was never in scope) — confirms isolation, not
     // merely omission from this pass's return value.
-    const unrelatedEvidence = await getConnectorSummaryEvidence("cin_scoped_unrelated");
+    const unrelatedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_scoped_unrelated");
     assert.ok(unrelatedEvidence, "the unrelated connection must have an evidence row (stamped by the earlier rebuild)");
     assert.equal(
       unrelatedEvidence.stream_facts_event_seq,
@@ -277,7 +279,7 @@ test(
          VALUES (?, 'cin_scoped_target', 'messages', 'r1', '{}', ?, ?, 1, 0)`
       )
       .run(MANIFEST.connector_id, NOW, NOW);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     for (let i = 0; i < UNRELATED_TERMINAL_EVENT_COUNT; i += 1) {
       seedSqliteTerminalEvent("cin_scoped_unrelated", [{ record_count: i, resolved: true, stream: "messages" }]);
@@ -397,7 +399,7 @@ test("real PostgreSQL: scoped fold reads/folds ONLY the target connection's term
     await cleanupPostgres();
     await seedPostgresConnection("cin_scoped_target_pg", MANIFEST.connector_id, MANIFEST);
     await seedPostgresConnection("cin_scoped_unrelated_pg", UNRELATED_MANIFEST.connector_id, UNRELATED_MANIFEST);
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     for (let i = 0; i < UNRELATED_TERMINAL_EVENT_COUNT; i += 1) {
       // eslint-disable-next-line no-await-in-loop
@@ -411,7 +413,7 @@ test("real PostgreSQL: scoped fold reads/folds ONLY the target connection's term
     ]);
 
     const { result: foldResult, rowsReturned } = await countPostgresRowsReturned(() =>
-      foldConnectorSummaryStreamFacts(["cin_scoped_target_pg"])
+      foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_scoped_target_pg"])
     );
 
     assert.equal(foldResult.participants, 1);
@@ -423,7 +425,7 @@ test("real PostgreSQL: scoped fold reads/folds ONLY the target connection's term
         `real PostgreSQL — rows scanned must scale with the target's own history, not unrelated volume`
     );
 
-    const evidence = await getConnectorSummaryEvidence("cin_scoped_target_pg");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_scoped_target_pg");
     assert.ok(evidence, "the target connection must have an evidence row on real PostgreSQL");
     assert.equal(
       evidence.stream_facts_event_seq,
@@ -453,7 +455,7 @@ test("real PostgreSQL: the real mounted route resolves correctly despite thousan
          VALUES ($1, 'cin_scoped_target_pg', 'messages', 'r1', '{}'::jsonb, $2, 1, false, 'r1')`,
       [MANIFEST.connector_id, NOW]
     );
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     for (let i = 0; i < UNRELATED_TERMINAL_EVENT_COUNT; i += 1) {
       // eslint-disable-next-line no-await-in-loop
