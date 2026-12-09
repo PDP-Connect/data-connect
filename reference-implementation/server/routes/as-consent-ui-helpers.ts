@@ -2428,7 +2428,7 @@ ${streamRows}</details>`;
 }
 
 const APPROVE_ALL_SUPPRESSION_LABELS: Record<string, string> = {
-  continuous_all_streams: "a source requests continuous access to all of its streams",
+  continuous_all_streams: "a source requests continuous access to all types of data",
   sensitive_no_time_bound: "a sensitive source has no time bound",
   three_or_more_sensitive_sources: "three or more sources are sensitive",
 };
