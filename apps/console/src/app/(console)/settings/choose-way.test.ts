@@ -280,9 +280,9 @@ test("only this computer is named as the reader only with its question, and only
   assert.equal(short.shown.find((line) => line.kind === "traffic")?.text, "Tailscale can't read what passes through.");
   assert.ok(short.rest.some((line) => line.text === answer));
 
-  // The private way says the same reader, but its facts do not say the service can't read: no claim, the way is named.
+  // The private way says the same reader, but its facts make no claim about who can read: no line about it at all.
   const tailnet = texts(review("tailscale-private", traffic("tailscale-private")));
-  assert.ok(tailnet.includes("Tailscale may be able to read what passes through. DataConnect can't check."), tailnet.join("\n"));
+  assert.ok(!tailnet.some((line) => /read what passes through|can see what passes through/u.test(line)), tailnet.join("\n"));
   assert.ok(!tailnet.includes(answer), tailnet.join("\n"));
 
   // Facts that do not back the claim never show it.

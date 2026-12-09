@@ -403,7 +403,8 @@ export function formatDisclosures(candidate: Candidate, words: WayWords | null =
     lines.push({ kind: "traffic", text: "This connection is not encrypted. Others may be able to read what passes through." });
   }
   const service = readerName(words);
-  let payloadReading = `${service} may be able to read what passes through. DataConnect can't check.`;
+  // Said only where the way's facts answer it: a way that makes no claim gets no line about who can read.
+  let payloadReading: string | null = null;
   // Read before the section below takes the facts it words.
   const answer = readerAnswer(words, isDisclosureRecord(rest.traffic) ? rest.traffic : {});
   section("traffic", (traffic) => {
@@ -424,7 +425,7 @@ export function formatDisclosures(candidate: Candidate, words: WayWords | null =
     // Reference to supporting evidence, not a statement about the connection.
     take(traffic, "evidenceRef", (v): v is string | null => v === null || typeof v === "string");
   });
-  lines.push({ kind: "traffic", text: payloadReading });
+  if (payloadReading) lines.push({ kind: "traffic", text: payloadReading });
   if (answer) lines.push({ kind: "traffic", text: answer });
 
   let price = "We can't tell what this costs.";
