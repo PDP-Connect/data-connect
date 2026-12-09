@@ -91,7 +91,7 @@ export function BeforeInviteCheck({
   }
 
   /** Take the server's answer: open the invite form on a pass, otherwise say what is left. */
-  function answer(outcome: Extract<CheckFirstInviteResult, { ok: true }>, afterClaim = false) {
+  function answer(outcome: Extract<CheckFirstInviteResult, { ok: true }>) {
     const saved = {
       displayName: outcome.displayName,
       signInName: outcome.signInName ?? "",
@@ -106,8 +106,8 @@ export function BeforeInviteCheck({
       return;
     }
     const unowned = outcome.ownership?.unowned ?? {};
-    // After a press, what is still left could not be made theirs: say so on the page, never the same panel again.
-    const mine = outcome.claimOffered && !afterClaim;
+    // After a press the server no longer offers it: what is left is said on the page, not in the same panel again.
+    const mine = outcome.claimOffered;
     setLeft({
       mine,
       sentence: mine ? savedBeforeSignInSentence(unowned) : notYoursSentence(unowned),
@@ -148,7 +148,7 @@ export function BeforeInviteCheck({
         message: "Couldn’t make them yours. Try again.",
       }));
       if (outcome.ok) {
-        answer(outcome, true);
+        answer(outcome);
         return;
       }
       setPanelOpen(false);

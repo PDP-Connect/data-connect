@@ -657,7 +657,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.status(200)
 			.setHeader("Content-Type", "application/json")
 			.json({
-				claimOffered: !outcome.invitingAllowed && (await onlyPerson()),
+				claimOffered: outcome.claimOffered,
 				// Rows with no owner the check made the admin's on its own (a server that has only ever had them).
 				claimed: outcome.claimed,
 				displayName: outcome.displayName,
@@ -670,14 +670,6 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				signInName: outcome.signInName,
 			});
 	});
-
-	/**
-	 * True on a server that has only ever had one person (removed and purged ones count) and has not yet
-	 * allowed inviting: the only case where rows with no owner can only be the admin's.
-	 */
-	async function onlyPerson(): Promise<boolean> {
-		return (await deps.people.list()).length === 1 && (await deps.people.readInvitingAllowedAt()) == null;
-	}
 
 	// "Make them mine": give the admin the rows that have no owner, then run the check again.
 	post("/owner/people/claim-unowned", requireAdmin, async (req, res: S) => {
@@ -721,7 +713,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.setHeader("Content-Type", "application/json")
 			.json({
 				claimed: claim.claimed,
-				claimOffered: false,
+				claimOffered: claim.claimOffered,
 				displayName: claim.displayName,
 				invitingAllowed: claim.invitingAllowed,
 				object: "first_invite_check",

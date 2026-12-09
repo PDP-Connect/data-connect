@@ -351,6 +351,11 @@ export interface FirstInviteResult {
 	readonly ownership: OwnershipCheck | null;
 	/** Rows with no owner the check made the admin's before it answered (see FIRST_OWNER_ONLY). */
 	readonly claimed: number;
+	/**
+	 * "Make them mine" can be offered: the check did not pass and the server has only ever had this person, read in
+	 * the same locked step as the check (FIRST_OWNER_ONLY), as claimUnassigned reads it.
+	 */
+	readonly claimOffered: boolean;
 	readonly signInName: string;
 }
 
@@ -407,7 +412,7 @@ export async function runFirstInviteCheck(
 			if (marked != null) {
 				if (actor.sign_in_name !== signInName) return { kind: "name_locked" };
 				// Already passed: nothing is written, so the stored name is the answer, not the one typed.
-				return { claimed: 0, displayName: actor.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName };
+				return { claimOffered: false, claimed: 0, displayName: actor.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName };
 			}
 			if (actor.sign_in_name !== signInName) {
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
@@ -416,7 +421,8 @@ export async function runFirstInviteCheck(
 			if (options.displayName) tx.exec("UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?", [options.displayName, admin.subjectId]);
 			let ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			let claimed = 0;
-			if (!ownership.passed && ownership.claimable > 0 && Number(tx.query<{ n: number }>(FIRST_OWNER_ONLY)[0]?.n) === 1) {
+			const firstOwnerOnly = Number(tx.query<{ n: number }>(FIRST_OWNER_ONLY)[0]?.n) === 1;
+			if (!ownership.passed && ownership.claimable > 0 && firstOwnerOnly) {
 				for (const root of ROOTS) claimed += tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
 				ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			}
@@ -424,7 +430,7 @@ export async function runFirstInviteCheck(
 				const now = nowSeconds();
 				tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 			}
-			return { claimed, displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
+			return { claimOffered: !ownership.passed && firstOwnerOnly, claimed, displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
 		});
 	}
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
@@ -443,7 +449,7 @@ export async function runFirstInviteCheck(
 		if (marked !== null && marked !== undefined) {
 			// Already passed. The name was fixed when it did.
 			if (current !== signInName) return { kind: "name_locked" } as const;
-			return { claimed: 0, displayName: stored?.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
+			return { claimOffered: false, claimed: 0, displayName: stored?.name ?? "", invitingAllowed: true, kind: "ok", ownership: null, signInName } as const;
 		}
 		if (current !== signInName) {
 			const taken = await tx.query(
@@ -462,7 +468,8 @@ export async function runFirstInviteCheck(
 		await checkpoint("name_saved");
 		let ownership = await checkOwnership(tx, admin.subjectId);
 		let claimed = 0;
-		if (!ownership.passed && ownership.claimable > 0 && (await countRow(tx, FIRST_OWNER_ONLY, [])) === 1) {
+		const firstOwnerOnly = (await countRow(tx, FIRST_OWNER_ONLY, [])) === 1;
+		if (!ownership.passed && ownership.claimable > 0 && firstOwnerOnly) {
 			for (const root of ROOTS) claimed += await tx.exec(claimStatement(root, "no owner"), [admin.subjectId]);
 			ownership = await checkOwnership(tx, admin.subjectId);
 		}
@@ -472,6 +479,7 @@ export async function runFirstInviteCheck(
 			await tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 		}
 		return {
+			claimOffered: !ownership.passed && firstOwnerOnly,
 			claimed,
 			displayName: options.displayName || (stored?.name ?? ""),
 			invitingAllowed: ownership.passed,
@@ -601,6 +609,8 @@ export async function claimUnassigned(people: PeopleStore, adminSubject: string,
 			await tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 		}
 		return {
+			// What is still left could not be made theirs by this press, so it is not offered again.
+			claimOffered: false,
 			claimed,
 			displayName: storedName,
 			invitingAllowed: ownership.passed,

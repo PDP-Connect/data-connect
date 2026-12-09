@@ -88,6 +88,7 @@ test("a second page that saves other names right after the claim's locked step i
 			// The answer describes the claim's own locked step, which ran under the names this page checked.
 			assert.deepEqual({ name: claim.displayName, signIn: claim.signInName }, { name: "Sam A", signIn: "sam" });
 			assert.equal(claim.invitingAllowed, false, "the registration no claim can take still keeps inviting off");
+			assert.equal(claim.claimOffered, false, "what the press could not take is not offered again");
 		}
 	} finally {
 		await change(`UPDATE oauth_clients SET metadata_json = ${json(original)} WHERE client_id = '${grant.client_id}'`);

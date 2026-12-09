@@ -54,10 +54,11 @@ mock.module("./people-actions.ts", {
           changed: { displayName: server.displayName, signInName: server.signInName },
         };
       }
-      // The server makes what is left the admin's, then runs the same check again.
+      // The server makes what is left the admin's, then runs the same check again; it never offers the press twice
+      // (claimUnassigned in reference-implementation/server/people-upgrade.ts).
       left = stuck;
       server.passed = stuck === null;
-      return answer();
+      return { ...answer(), claimOffered: false };
     },
   },
 });
