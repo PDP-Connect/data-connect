@@ -166,7 +166,8 @@ mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
       assert.ok(model && device);
       return {
         ...model,
-        source: { ...model.source, display_name: longAccountName },
+        source: { ...model.source, connection_account_label: longAccountName, display_name: longAccountName },
+        otherConnections: [{ connection_id: "cin_heading_second", connector_display_name: "Northwind", connector_id: "northwind", display_name: "Northwind · Home" }],
         sourceInstances: [device, {
           ...device,
           connector_instance_id: "cin_heading_second",
@@ -188,14 +189,14 @@ async function renderDemo(demo: string): Promise<JSDOM> {
   return new JSDOM(renderToStaticMarkup(page));
 }
 
-test("the source route keeps its full account under the service title and breaks after punctuation", async () => {
+test("a service connected twice is its full name in the title, and breaks after punctuation without losing text", async () => {
   const { window } = await renderDemo("heading-account-wrap");
   const header = window.document.querySelector("header.rr-g-page__head");
-  assert.equal(header?.querySelector("h1")?.textContent, "Northwind");
-  const account = [...(header?.querySelectorAll("p") ?? [])].find((line) => line.textContent === longAccountName);
-  assert.ok(account, "the full account is visible under the service title");
+  const title = header?.querySelector("h1");
+  assert.equal(title?.textContent, `Northwind · ${longAccountName}`);
+  assert.equal(header?.querySelector(".rr-g-page__source-account"), null, "one name, not a title with a second line");
   assert.deepEqual(
-    [...account.querySelectorAll("wbr")].map((point) => point.previousSibling?.textContent?.slice(-1)),
+    [...(title?.querySelectorAll("wbr") ?? [])].map((point) => point.previousSibling?.textContent?.slice(-1)),
     [".", ".", ".", ".", "@", ".", "."],
   );
 });
@@ -671,14 +672,19 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/, "a row says what is held; the gap is on the main line once");
 });
 
-test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
+test("one name for the source: the service when it is connected once, the full name when it is connected more than once", async () => {
   const one = (await renderDemo("long-account-name")).window.document;
-  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
-  assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one connection: nothing under the title");
-  assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
+  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the service's name, whatever the connection was saved as");
+  assert.equal(one.querySelector('nav[aria-label="Breadcrumb"] [aria-current="page"]')?.textContent, "Northwind", "the breadcrumb");
+  assert.doesNotMatch(one.body.textContent ?? "", /deliberately long account/);
+  assert.match(one.body.textContent ?? "", /Remove Northwind\b/);
   const two = (await renderDemo("two-accounts")).window.document;
-  assert.equal(two.querySelector("h1")?.textContent, "Northwind");
-  assert.equal(two.querySelector(".rr-g-page__source-account")?.textContent, "Work", "two connections: the account is the line under the title");
+  const text = (two.body.textContent ?? "").replace(/\s+/gu, " ");
+  assert.equal(two.querySelector("h1")?.textContent, "Northwind · Work", "the title");
+  assert.match(two.querySelector('nav[aria-label="Breadcrumb"]')?.textContent ?? "", /Northwind · Work/, "the breadcrumb");
+  assert.match(text, /Remove Northwind · Work/, "the Remove button");
+  assert.match(text, /Stops syncing Northwind · Work\./, "the sentence under it");
+  assert.doesNotMatch(text, /Stops syncing Northwind\./, "no sentence names only the service");
   const count = two.querySelector(".rr-g-page__count");
   assert.ok(count, "the count has a line of its own");
   assert.equal(two.querySelector("h1")?.contains(count), false, "the count is not squeezed beside the title");

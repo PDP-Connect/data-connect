@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { midSentenceKind } from "./source-record-label.ts";
 
 /** A manifest property's own `title`, when it declares one; the record page labels a field with it. */
 export function manifestFieldLabels(
@@ -13,10 +14,14 @@ export function manifestFieldLabels(
   return labels;
 }
 
-const LEADING_YOUR = /^your\s+/i;
-
-/** "Your owned games" -> "Browse all owned games →": the link names the kind it opens. */
-export function browseKindLinkText(kindLabel: string): string {
-  const name = kindLabel.trim().replace(LEADING_YOUR, "");
-  return name ? `Browse all ${name.charAt(0).toLowerCase()}${name.slice(1)} →` : "Browse all →";
+/**
+ * "Your owned games" -> "Browse all owned games →": the link names the kind it opens, in the source's own spelling
+ * ("Chase transactions" keeps its capital). A service connected more than once says which connection it opens:
+ * "Browse all Chase transactions in Chase · Joint →".
+ */
+export function browseKindLinkText(kindLabel: string, source?: { line: string; serviceName: string } | null): string {
+  const kind = midSentenceKind(kindLabel, source ? { displayName: source.serviceName } : undefined);
+  if (!kind) return "Browse all →";
+  const which = source && source.line !== source.serviceName ? ` in ${source.line}` : "";
+  return `Browse all ${kind}${which} →`;
 }

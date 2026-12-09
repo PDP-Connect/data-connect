@@ -83,11 +83,15 @@ let actorNames = ["from_name"];
 // a capability with no role, or an explicit denial, for a field the manifest declares.
 let liveOverrides: Record<string, { granted?: boolean; role?: string; type?: string; currency?: string; currency_field?: string }> = {};
 
+// The person's other connections of the service, and the name this connection was saved under.
+let otherConnections: Array<{ connection_id: string; connector_display_name: string; connector_id: string; display_name: string }> = [];
+let garminSavedName: string | null = null;
+mock.module(new URL("../../../../lib/other-connections.ts", import.meta.url).href, { namedExports: { readOtherConnections: async () => otherConnections } });
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
     connectorInstanceIdForConnection: () => "inst-1",
     resolveConnectionForRecordsRoute: async (id: string) => id === "cin_garmin"
-      ? { connection_id: id, connector_display_name: garmin.display_name, connector_id: garmin.connector_key, display_name: null }
+      ? { connection_id: id, connector_display_name: garmin.display_name, connector_id: garmin.connector_key, display_name: garminSavedName }
       : { connection_id: id, connector_display_name: "Mail", connector_id: "c", display_name: null },
   },
 });
@@ -305,5 +309,35 @@ test("an author value the manifest does not list, or lists as a step, names nobo
   } finally {
     actorNames = ["from_name"];
     data.author_kind = "user";
+  }
+});
+
+/** The link under the record's technical details, as a person reads it. */
+function browseAllLink(html: string): string {
+  const link = /<a class="rr-x-stream-all"[^>]*>([^<]*)<\/a>/.exec(html)?.[1];
+  assert.ok(link, "the page draws the link to the rest of this kind");
+  return link.replace(/&#x27;|&#39;/g, "'");
+}
+
+test("the link to the rest of a kind keeps the service's own spelling, and names no account while the service is connected once", async () => {
+  garminSavedName = `${garmin.display_name} \u00b7 Home`;
+  otherConnections = [];
+  try {
+    assert.equal(browseAllLink(await render("hrv", { technical: "1" }, statusData.id, "cin_garmin")), "Browse all Garmin HRV status \u2192");
+  } finally {
+    garminSavedName = null;
+  }
+});
+
+test("the link to the rest of a kind names the full source when the service is connected more than once", async () => {
+  garminSavedName = `${garmin.display_name} \u00b7 Home`;
+  otherConnections = [{ connection_id: "cin_garmin_work", connector_display_name: garmin.display_name, connector_id: garmin.connector_key, display_name: `${garmin.display_name} \u00b7 Work` }];
+  try {
+    const html = await render("hrv", { technical: "1" }, statusData.id, "cin_garmin");
+    assert.equal(browseAllLink(html), `Browse all Garmin HRV status in ${garmin.display_name} \u00b7 Home \u2192`);
+    assert.ok(breadcrumb(await render("hrv", {}, statusData.id, "cin_garmin")).includes(`${garmin.display_name} \u00b7 Home`), "the trail names the same source");
+  } finally {
+    garminSavedName = null;
+    otherConnections = [];
   }
 });

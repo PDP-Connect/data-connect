@@ -28,8 +28,10 @@ interface Props {
 	dataHome?: DataHome;
 	activeRunId?: string | null;
 	connectionId: string | null;
+	/** The source's one name, as the page, lists and every sentence call it. */
 	displayName: string;
-  serviceName?: string;
+	/** What the server compares the typed confirmation with: the name the connection is stored under. Left out: `displayName`. */
+	confirmName?: string;
   /** What the source saved ("username_password", a key…): the noun in "Your records and <noun> are kept". */
   credentialKind?: string | null;
 	error?: string;
@@ -62,7 +64,7 @@ export function ConnectionDangerZone({
 	activeRunId = null,
 	connectionId,
 	displayName,
-  serviceName = displayName,
+	confirmName = displayName,
   credentialKind,
 	error,
 	message,
@@ -83,12 +85,11 @@ export function ConnectionDangerZone({
 	// GRAMMAR.md 4: "Copy everything again" is a row in Manage; Remove is its own group, last, its
 	// rows in the danger colour where they erase something, each with its consequence as the second line.
 	const reset = setupFailed || inactive ? null : connectorNotInstalled ? (
-		<p className="rr-g-second">Copying everything again needs {serviceName} to be installed again first.</p>
+		<p className="rr-g-second">Copying everything again needs {displayName} to be installed again first.</p>
 	) : (
 		<ResetSourceForm
 			connectionId={connectionId}
 			displayName={displayName}
-			serviceName={serviceName}
 			credentialKind={credentialKind}
 			initialOpen={initialDialog === "reset"}
 		/>
@@ -104,7 +105,7 @@ export function ConnectionDangerZone({
 				activeRunId={activeRunId}
 				connectionId={connectionId}
 				displayName={displayName}
-				serviceName={serviceName}
+				confirmName={confirmName}
 				initialOpen={initialDialog === "disconnect" || initialDialog === "delete"}
 				initialChoice={initialDialog === "delete" ? "erase" : "keep"}
 			/>
@@ -186,13 +187,11 @@ function QuestionButtons({ children, onCancel }: { children: ReactNode; onCancel
 function ResetSourceForm({
 	connectionId,
 	displayName,
-  serviceName = displayName,
   credentialKind,
 	initialOpen,
 }: {
 	connectionId: string;
 	displayName: string;
-  serviceName?: string;
   credentialKind?: string | null;
 	initialOpen: boolean;
 }) {
@@ -204,7 +203,7 @@ function ResetSourceForm({
 	} | null>(null);
 	const [isPending, startTransition] = useTransition();
 	const label = "Copy everything again";
-	const sentence = sourceRemovalCopy.reset(serviceName, credentialKind);
+	const sentence = sourceRemovalCopy.reset(displayName, credentialKind);
 	return (
 		<ActionRow label={label} sentence={sentence} open={open} onClick={() => setOpen(true)}>
 			{open ? (
@@ -253,7 +252,7 @@ function RemoveForm({
 	activeRunId,
 	connectionId,
 	displayName,
-	serviceName = displayName,
+	confirmName,
 	initialOpen,
 	initialChoice,
 }: {
@@ -263,7 +262,7 @@ function RemoveForm({
 	activeRunId: string | null;
 	connectionId: string;
 	displayName: string;
-	serviceName?: string;
+	confirmName: string;
 	initialOpen: boolean;
 	initialChoice: RemoveChoice;
 }) {
@@ -278,12 +277,12 @@ function RemoveForm({
 	const [picked, setPicked] = useState<RemoveChoice>(keepOffered ? initialChoice : "erase");
 	const choice = keepOffered ? picked : "erase";
 	const erasing = choice === "erase";
-	const confirmed = !erasing || neverConnected || typed === displayName;
+	const confirmed = !erasing || neverConnected || typed === confirmName;
 	const label = neverConnected ? "Delete it" : keepOffered ? `Remove ${displayName}` : "Delete and erase the records";
 	const sentence = neverConnected
-		? `Takes ${serviceName} off your list. There is nothing to erase.`
+		? `Takes ${displayName} off your list. There is nothing to erase.`
 		: keepOffered
-			? sourceRemovalCopy.remove(serviceName)
+			? sourceRemovalCopy.remove(displayName)
 			: sourceRemovalCopy.delete(displayName, dataHome);
 	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? "Delete the records and remove" : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
@@ -299,7 +298,7 @@ function RemoveForm({
 				<span>
 					{REMOVE_KEEP_CHOICE}
 					<br />
-					<span className="rr-g-second">{sourceRemovalCopy.disconnect(serviceName)}</span>
+					<span className="rr-g-second">{sourceRemovalCopy.disconnect(displayName)}</span>
 				</span>
 			</label>
 			<label className="rr-g-check">
@@ -323,7 +322,7 @@ function RemoveForm({
 							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
 							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
 							{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
-							{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
+							{neverConnected ? <input name="typed_name" type="hidden" value={confirmName} /> : <Field id="confirm-delete-input" label={`Type ${confirmName} to confirm.`}>
 								<IcInput
 									aria-label="Type the data source name to confirm deletion"
 									autoComplete="off"

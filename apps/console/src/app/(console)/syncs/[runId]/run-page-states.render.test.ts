@@ -13,6 +13,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RunStatusEnvelope, SpineEvent, TimelineEnvelope } from "../../lib/ref-client.ts";
+import { syncingSentence } from "../../lib/source-status-words.ts";
 
 const NOW = Date.parse("2026-11-25T12:00:00.000Z");
 const RUN_ID = "run_render_1";
@@ -172,6 +173,7 @@ function event(eventType: string, data: Record<string, unknown> = {}, extra: Par
 }
 
 const started = event("run.started");
+const startedAt = () => started.occurred_at;
 const progress = event("run.progress_reported", { count: 40, message: "Fetched activities", total: 80 });
 const otpRequest = event("run.assistance_requested", {
   assistance_request_id: "assist_otp",
@@ -393,6 +395,13 @@ for (const name of Object.keys(scenarios)) {
     assert.match(details, /Command line/);
   });
 }
+
+test("sync page, running: the technical page says when it started in the words the source page uses", async () => {
+  const { visible } = await renderScenario("running");
+  const [, started] = /Syncing now\.( Started .+\.)$/.exec(syncingSentence(startedAt(), { language: "en-US", now: new Date(NOW), zone: 0 })) ?? [];
+  assert.ok(started, "the shared running sentence names when it started");
+  assert.ok(visible.includes(started.trim()), `expected "${started.trim()}" in:\n${visible}`);
+});
 
 test("sync page, needs-browser: remote browser steps link to the browser page", async () => {
   const { visible } = await renderScenario("needs-browser");

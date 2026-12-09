@@ -29,8 +29,8 @@ export type PageKind = "list" | "thing" | "task" | "check" | "technical" | "docu
 type FrameProps = {
   kind: PageKind;
   title: ReactNode;
-  /** Source headings are not record excerpts: both lines wrap without truncation. */
-  sourceHeading?: { under: string | null };
+  /** The title is a source's full name (a string): it is not a record excerpt, so it wraps, after "@" and ".", without truncation. */
+  sourceHeading?: boolean;
   /** The breadcrumb line: only when the page is not in the menu. */
   trail?: readonly Crumb[] | undefined;
   /** A Thing's mark (its logo tile), drawn 40px left of the name. */
@@ -109,9 +109,8 @@ function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, stat
         <div className="rr-g-page__title-row">
           <div className="rr-g-page__name">
             {mark ? <span className="rr-g-page__mark">{mark}</span> : null}
-            {sourceHeading ? <div className="rr-g-page__source-name">
-              <h1 className="rr-g-page__title">{title}</h1>
-              {sourceHeading.under ? <p className="rr-g-page__source-account"><bdi><SourceNameBreaks value={sourceHeading.under} /></bdi></p> : null}
+            {sourceHeading && typeof title === "string" ? <div className="rr-g-page__source-name">
+              <h1 className="rr-g-page__title"><bdi><SourceNameBreaks value={title} /></bdi></h1>
             </div> : <h1 className="rr-g-page__title">{title}</h1>}
           </div>
           {action ? <div>{action}</div> : null}

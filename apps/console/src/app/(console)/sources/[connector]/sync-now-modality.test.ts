@@ -289,8 +289,9 @@ test("a paused schedule keeps its one primary server action and secondary sync c
   assert.match(button, /disabled=\{busy\}/);
 });
 
-test("a renamed source page identifies its connector: the title is the source's own name", async () => {
+test("the source page is titled with the one shared source name, not a name of its own", async () => {
   const src = await readFile(new URL("./source-page.tsx", import.meta.url), "utf8");
-  assert.match(src, /sourceHeaderLines\(\{ displayName, serviceName,/);
-  assert.match(src, /title=\{header\.title\}/);
+  assert.match(src, /connectionPresentationName\(source, model\.otherConnections,/);
+  assert.match(src, /title=\{sourceName\}/);
+  assert.doesNotMatch(src, /sourceHeaderLines/);
 });

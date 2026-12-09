@@ -19,6 +19,17 @@ test("the link names the kind", () => {
   assert.equal(browseKindLinkText("Playtime"), "Browse all playtime →");
 });
 
+test("the link keeps the source's own spelling and says which connection it opens when there is more than one", () => {
+  const once = { line: "Chase", serviceName: "Chase" };
+  assert.equal(browseKindLinkText("Your Chase transactions", once), "Browse all Chase transactions →");
+  assert.equal(browseKindLinkText("Chase transactions", once), "Browse all Chase transactions →");
+  assert.equal(browseKindLinkText("Your owned games", { line: "Steam", serviceName: "Steam" }), "Browse all owned games →");
+  const twice = { line: "Chase · Joint", serviceName: "Chase" };
+  assert.equal(browseKindLinkText("Your Chase transactions", twice), "Browse all Chase transactions in Chase · Joint →");
+  assert.equal(browseKindLinkText("Your owned games", { line: "Steam · Game room", serviceName: "Steam" }), "Browse all owned games in Steam · Game room →");
+  assert.equal(browseKindLinkText("", twice), "Browse all →");
+});
+
 test("a field without a manifest label reads as words, not run-together ids", () => {
   const html = renderToStaticMarkup(createElement(RecordBody, { data: { appid: 401, steamid: "7656" }, stream: "owned_games" }));
   assert.match(html, />App id</);

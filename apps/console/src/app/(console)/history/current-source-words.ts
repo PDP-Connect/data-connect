@@ -11,7 +11,7 @@ const FINAL_STOP = /\.$/;
 /** History keeps the past event and the present answer as separate facts. */
 export function currentSourceWords(row:RefConnectorSummary,source:HistorySource,_sources:HistorySource[],offset?:number,now=new Date()) {
   const setupFailed = isSetupFailedSource(row);
-  const status = sourceAnswer(row, { now, offset, streams: source.kinds });
+  const status = sourceAnswer(row, { now, offset, streams: source.kinds, name: source.name });
   const answer = setupFailed ? { ...status, action: null, needsYou: false } : status;
   const interruptedRunId = row.last_run?.terminal_reason === "orphaned_started_run" ? row.last_run.run_id : undefined;
   const currentKinds = Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,row.connector_id)).map(kind => [kind, sourceKindLine(row, kind)] as const));

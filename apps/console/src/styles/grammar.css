@@ -162,15 +162,6 @@
   overflow: visible;
   overflow-wrap: anywhere;
 }
-.rr-g-page__source-account {
-  margin: 0;
-  font-size: var(--text-second);
-  line-height: var(--leading-row);
-  color: var(--muted-foreground);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-overflow: clip;
-}
 .rr-g-page__count {
   margin: 0;
   font-size: var(--text-second);

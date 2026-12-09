@@ -261,11 +261,12 @@ function buildPracticeModel(
       saving_stalled_after_ms: 1_200_000,
     };
   }
-  // A second connection of this same source: the account goes on the line under the title.
+  // A second connection of this same service: each is then named in full, service and account, everywhere.
   if (state === "two-accounts") {
     const [first] = buildRecoveryDemoModel(1).sourceInstances;
     if (first) model.sourceInstances = [first, { ...first, connector_instance_id: "cin_second_account", source_instance_id: "si_second_account" }];
     model.source = { ...model.source, display_name: "Northwind · Work" };
+    model.otherConnections = [{ connection_id: "cin_second_account", connector_display_name: "Northwind", connector_id: "northwind", display_name: "Northwind · Home" }];
   }
   if (state === "own-account") model.otherAccounts = [{ connectionId: model.connectionId, displayName: "Northwind" }, { connectionId: "cin_sample_other", displayName: "Northwind (work)" }];
   if (state === "settings-machine-change" || state === "settings-migration-choice" || state === "settings-long-list") {
@@ -294,6 +295,8 @@ function buildPracticeModel(
 export function buildSourcePracticeModel(state: string): ConnectorPageModel | null {
   let model = state.startsWith("agreement-") ? agreementPractice(state.slice(10)) : buildPracticeModel(state);
   if (!model) return null;
+  // A practice source is connected once unless its state adds another connection of the same service.
+  model = { ...model, otherConnections: model.otherConnections ?? [] };
   if (state === "trouble-unknown") {
     const healthy = buildRecoveryDemoModel(19);
     const verdict = { ...fixtureValue(model.source.rendered_verdict), required_actions: [] };

@@ -76,6 +76,23 @@ export function sourceConnectionDisplayName(row: ConnectionNameRow, accountLabel
     : sourcePresentationName({ id: row.connection_id, serviceId: row.connector_id, service, account: accountLabel }).line;
 }
 
+function presentationInput(row: ConnectionNameRow): SourcePresentationInput {
+  const service = formatConnectionDisplayName(null, row.connector_display_name, row.connector_id);
+  return {
+    id: row.connection_id,
+    serviceId: row.connector_id,
+    service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(row.connector_id) : service,
+    account: row.connection_account_label ?? statedConnectionAccount({
+      accountIdentity: row.connection_account_identity,
+      displayName: row.display_name,
+      id: row.connection_id,
+      service: row.connector_id,
+      serviceName: row.connector_display_name,
+    }),
+    connectedAt: row.connection_added_at,
+  };
+}
+
 /** The visible connector inventory contains all available siblings; never add a sibling solely by its name. */
 export function connectionPresentationNames(
   rows: readonly ConnectionNameRow[],
@@ -83,25 +100,26 @@ export function connectionPresentationNames(
 ): Map<string, SourcePresentationName> {
   const grouped = new Map<string, SourcePresentationInput[]>();
   for (const row of rows) {
-    const serviceId = row.connector_id;
-    const service = formatConnectionDisplayName(null, row.connector_display_name, serviceId);
-    const input: SourcePresentationInput = {
-      id: row.connection_id,
-      serviceId,
-      service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
-      account: row.connection_account_label ?? statedConnectionAccount({
-        accountIdentity: row.connection_account_identity,
-        displayName: row.display_name,
-        id: row.connection_id,
-        service: serviceId,
-        serviceName: row.connector_display_name,
-      }),
-      connectedAt: row.connection_added_at,
-    };
-    const group = grouped.get(serviceId) ?? [];
+    const input = presentationInput(row);
+    const group = grouped.get(input.serviceId) ?? [];
     group.push(input);
-    grouped.set(serviceId, group);
+    grouped.set(input.serviceId, group);
   }
   return new Map([...grouped.values()].flatMap(group => group.map(row =>
     [row.id, sourcePresentationName(row, group, formatDate)] as const)));
+}
+
+/**
+ * The name one connection is shown under, from every connection the person has of its service.
+ * One reading of the same rule as {@link connectionPresentationNames}, for a page that holds one connection
+ * and its service's other connections instead of the whole inventory. `others` left out means the page could
+ * not read them: the name then keeps the account, as a caller that does not know the count does.
+ */
+export function connectionPresentationName(
+  row: ConnectionNameRow,
+  others?: readonly ConnectionNameRow[],
+  formatDate?: (date: string) => string,
+): SourcePresentationName {
+  const self = presentationInput(row);
+  return sourcePresentationName(self, others?.filter(other => other.connection_id !== row.connection_id).map(presentationInput), formatDate);
 }

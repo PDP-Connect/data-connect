@@ -179,7 +179,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
       id: kind,
       kind,
       name: needGroupLine(kind, sources.length, sources.every((instance) => instance.lastRunFailed)),
-      names: needGroupNames(sources.map((instance) => instance.displayName)),
+      names: needGroupNames(sources.map((instance) => instance.rowTitle)),
       items,
     }];
   });
@@ -227,16 +227,16 @@ function SourceRow({
         router.refresh();
       } else {
         setToast(result.reason === "connector_not_installed" || result.reason === "connector_install_invalid"
-          ? { kind: "error", message: connectorReinstallWords(instance.displayName, result.reason === "connector_install_invalid"), setupHref: instance.detailHref }
+          ? { kind: "error", message: connectorReinstallWords(instance.rowTitle, result.reason === "connector_install_invalid"), setupHref: instance.detailHref }
           : { kind: "error", message: result.message });
       }
     });
-  }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
+  }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.rowTitle, router, runNowAction]);
   return (
     <NeedListRow menu sourceId={instance.id}>
       <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
-        mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
-        second={<>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
+        mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.rowTitle} />}
+        second={<SourceRowStatus instance={instance} />}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
       {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}
@@ -349,7 +349,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
   return (
     <>
       <Menu.Root>
-        <Menu.Trigger aria-label={`More actions for ${instance.displayName}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+        <Menu.Trigger aria-label={`More actions for ${instance.rowTitle}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">

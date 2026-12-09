@@ -21,6 +21,7 @@ import type {
   RefSchedule,
 } from "../lib/ref-client.ts";
 import { deriveRenderedSourceStatus } from "../lib/source-actionability.ts";
+import { SERVICE_ACCOUNT_SEPARATOR } from "../lib/connection-display-name.ts";
 import {
   buildDuplicateSourceReview,
   buildSourcesChurnAdvisory,
@@ -1078,8 +1079,14 @@ test("Data sources uses the same account labels as the approval picker", () => {
 
   const expected = ["SteamUser", "User", "Work - Home"];
   assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
-  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
-  assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
+  // Steam is connected three times, so each row is the full name: the service, then the account the picker shows.
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowTitle), expected.map(account => `Steam${SERVICE_ACCOUNT_SEPARATOR}${account}`));
+});
+
+test("a service connected once is its own name in the list, whatever its account is called", () => {
+  const [view] = toSourcesView([summary({ connection_id: "cin_steam_1", connector_display_name: "Steam", connector_id: "steam", display_name: "Steam - Game room" })]);
+  assert.equal(view?.rowTitle, "Steam");
+  assert.doesNotMatch(JSON.stringify(view?.statusWords), /Game room/);
 });
 
 test("toSourcesView disambiguates duplicate unnamed connections without exposing ids", () => {

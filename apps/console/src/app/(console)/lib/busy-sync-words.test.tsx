@@ -14,7 +14,7 @@ import { HistoryRuns } from "../syncs/history-runs.tsx";
 import type { HistorySource } from "../history/source-names.ts";
 import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
 import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
-import { sourceStatusWords } from "./source-status-words.ts";
+import { sourceAnswer, sourceStatusWords, syncingSentence, WAITING_FOR_SAVE } from "./source-status-words.ts";
 import { keptSentence, recordCount, resolveSyncCause, retryPendingForRun } from "./sync-cause.ts";
 
 // The brand icon in a row needs React in scope, as in the other rendered history tests.
@@ -338,4 +338,21 @@ test("every failure code the runtime writes has words in the sync-cause table, o
   assert.deepEqual(stale, [], "drop codes from the list once they stop being written");
   // Words, or out of the scan with a reason, never both: a code in the scan list has no entry because it is not a failure.
   for (const code of Object.keys(NOT_A_RUN_FAILURE)) assert.ok(wordless(code), `${code} is not a sync failure and must not render as one`);
+});
+
+// The source page and the sync page tell one running sync in one sentence, from the same instant, language and zone.
+test("one running sync reads the same on the source page and on the sync page, and keeps the waiting-for-save sentence", () => {
+  const base = busySource("manual", undefined);
+  const startedAt = "2026-06-12T23:57:00Z";
+  const running: RefConnectorSummary = { ...base, last_run: { ...base.last_run!, failure_reason: null, started_at: startedAt, status: "in_progress" } };
+  const now = new Date("2026-06-13T00:00:00Z");
+  assert.equal(sourceAnswer(running, { language: "en-US", now, zone: 0 }).sentence.text, "Syncing now. Started 3 minutes ago.");
+  for (const [language, zone] of [["en-US", 0], ["en-US", 330], ["fr-FR", 0], ["de-DE", -300]] as const) {
+    const options = { language, now, zone };
+    assert.equal(sourceAnswer(running, options).sentence.text, syncingSentence(startedAt, options), `${language} ${zone}`);
+  }
+  const waiting: RefConnectorSummary = { ...running, last_run: { ...running.last_run!, waiting_for_save: { since: "2026-06-12T23:58:00Z" } } };
+  assert.equal(sourceAnswer(waiting, { language: "en-US", now, zone: 0 }).sentence.text, WAITING_FOR_SAVE);
+  assert.equal(syncingSentence(startedAt, { language: "en-US", now, zone: 0 }, true), WAITING_FOR_SAVE);
+  assert.equal(sourceAnswer(waiting, { language: "en-US", now, zone: 0 }).tone, "accent");
 });
