@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words"
 import { useEffect, useState } from "react"
 import { z } from "zod"
 
@@ -24,5 +25,5 @@ export function ProviderSignInHint() {
       .catch(() => undefined)
     return () => request.abort()
   }, [])
-  return label ? <p className="rr-g-second">When the app asks you to sign in, choose Continue with {label}.</p> : null
+  return label ? <p className="rr-g-second">When the app asks you to sign in, choose {continueWithService(label)}.</p> : null
 }
