@@ -24,6 +24,7 @@ import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-e
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
 import { getConnectorSummaryForRoute, invalidateConnectorSummariesCache } from "../server/ref-control.ts";
+import { recountRenderCounts } from "./fixtures/recount-render-counts.ts";
 import { readRecountSummary, recountManifest, recordEmptyFullInventorySync } from "./helpers/recount-summary.ts";
 
 const CONNECTOR_ID = "recount_after_update";
@@ -175,7 +176,8 @@ test("an update keeps a successfully scanned but unobserved count unobserved", (
 		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), {
 			backfillRetrievalIndexes: false,
 		});
-		assert.equal((await summary()).total_records_state, "unobserved");
+		const { total_records, total_records_state } = await summary();
+		assert.deepEqual({ total_records, total_records_state }, recountRenderCounts.unobserved);
 	}));
 
 test("a measured zero that is then marked for a recount stays a stale zero", () =>
@@ -213,9 +215,8 @@ test("a manifest-proven zero stays visible on both profiles during a recount", (
 		assert.equal(measured?.total_records_state, "known_zero");
 
 		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), { backfillRetrievalIndexes: false });
-		const pending = await summary();
-		assert.equal(pending.total_records, 0);
-		assert.equal(pending.total_records_state, "stale");
+		const { total_records, total_records_state } = await summary();
+		assert.deepEqual({ total_records, total_records_state }, recountRenderCounts.measuredZero);
 	}));
 
 test("a failed recount keeps the last measured count on both profiles", () =>
