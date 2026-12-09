@@ -31,6 +31,7 @@ function load(): Promise<typeof import("./owner-sessions-data.ts")> {
     mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
       namedExports: {
         getAsInternalUrl: () => riUrl,
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
       },
     })
