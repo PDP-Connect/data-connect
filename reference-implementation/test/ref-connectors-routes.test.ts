@@ -609,6 +609,21 @@ test("a paused connection has no admission answer: unknown, neither admitted nor
   });
 });
 
+test("a draft connection has an admission answer: its first sync is admitted by the same checks, so its retry is not guessed", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId, "draft");
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: true });
+  });
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerUninstalledSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId, "draft");
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: false, reason: "connector_not_installed", until: null });
+  });
+});
+
 test("GET /_ref/connectors reports that a connector is unpublished before any run is attempted", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "ref-summary-catalog-"));
   const service = createConnectorInstallService({

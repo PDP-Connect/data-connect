@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus, SpineEvent } from "../../../lib/ref-client.ts";
-import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, headingWords, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, headingWords, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -705,6 +705,33 @@ test("a cooldown's time on a failed first sync is said in the person's own langu
   const manualStart = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
   const german = firstSyncOutcome(failed, "Amazon", { ...noCounts, manualStart, now: new Date("2026-12-01T13:10:00Z"), language: "de-DE", zone: "Europe/Berlin" });
   assert.match(german.note ?? "", /DataConnect can sync it again in 20 Minuten\./);
+});
+
+test("a draft that has its credential asks the server before it offers Try again, and an install that no longer verifies shows its reason instead", () => {
+  const draft = status({ setup_kind: "static_secret", credential: presentCredential, setup_state: "first_sync_failed", status: "draft" });
+  assert.equal(mayOfferRetry(draft), true, "a draft's retry is a manual start the server may refuse");
+  assert.equal(mayOfferRetry({ ...draft, running: true }), false, "nothing to retry while it copies");
+  assert.equal(mayOfferRetry({ ...draft, status: "paused" }), false);
+  assert.equal(mayOfferRetry({ ...draft, status: "active" }), true);
+  const refused = firstSyncOutcome(draft, "Amazon", { ...noCounts, manualStart: { admitted: false, reason: "connector_install_invalid", until: null } });
+  assert.equal("action" in (refused.primary ?? {}) && (refused.primary as { action?: string }).action === "retry", false, "no Try again");
+  assert.match(refused.note ?? "", /DataConnect couldn't verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
+  const asked = firstSyncOutcome(draft, "Amazon", { ...noCounts, manualStart: { admitted: true } });
+  assert.deepEqual(asked.primary, { action: "retry", label: "Try again" });
+});
+
+test("a repair the stop needs stays the one button, and an install that must be fixed first is said after it", () => {
+  const rejected = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
+  const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
+  const invalid = withRefusal("connector_install_invalid");
+  assert.match(String((invalid.primary as { label?: string }).label), /key/i, "the key repair stays");
+  assert.match(invalid.note ?? "", /didn't accept that key/);
+  assert.match(invalid.note ?? "", /DataConnect couldn't verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
+  assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");
+  // A cooldown is not an install problem: the repair does not start a sync, and its note stays as it was.
+  const cooling = withRefusal("provider_pressure_cooldown");
+  assert.doesNotMatch(cooling.note ?? "", /installed again/);
+  assert.equal(cooling.note, firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: true } }).note);
 });
 
 test("an install the server will not run says so on a failed first sync, in the current words, with no retry", () => {
