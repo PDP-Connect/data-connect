@@ -189,3 +189,53 @@ test("server file errors explain the reason and a successful check shows plain f
     dom.window.close();
   }
 });
+
+// Sweep D row 66: Import and Check stay greyed until a file is chosen, and say so beside them.
+test("Import and Check the file are greyed until a file is chosen, with the reason beside them", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ManualUploadForm } = await import("./manual-upload-form.tsx");
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(ManualUploadForm, {
+          name: "Strava",
+          existingSources: [],
+          setup: {
+            connector_id: "strava",
+            display_name: "Strava",
+            accepted_file_extensions: [".csv"],
+            accepted_file_names: [],
+            validation_expectations: ["Activity export"],
+          },
+        }),
+      ),
+    );
+    const importButton = () => container.querySelector<HTMLButtonElement>('button[value="import"]')!;
+    const checkButton = () => container.querySelector<HTMLButtonElement>('button[value="preview"]')!;
+    assert.equal(importButton().disabled, true);
+    assert.equal(checkButton().disabled, true);
+    const reasonId = importButton().getAttribute("aria-describedby");
+    assert.ok(reasonId, "Import points at its reason");
+    assert.equal(checkButton().getAttribute("aria-describedby"), reasonId);
+    const reason = dom.window.document.getElementById(reasonId);
+    assert.equal(reason?.textContent, "Choose a file first.");
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [new dom.window.File(["sample"], "activities.csv")] });
+    await act(async () => input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    assert.equal(importButton().disabled, false);
+    assert.equal(checkButton().disabled, false);
+    assert.equal(importButton().getAttribute("aria-describedby"), null);
+    assert.doesNotMatch(container.textContent ?? "", /Choose a file first/);
+
+    Object.defineProperty(input, "files", { configurable: true, value: [] });
+    await act(async () => input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    assert.equal(importButton().disabled, true, "clearing the choice greys Import again");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
