@@ -9,6 +9,7 @@ import * as navigation from "next/navigation";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
 import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
 import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
@@ -1206,4 +1207,19 @@ test("recovery times are worded in the page's zone and language", async (t) => {
   }))).window.document.body.textContent ?? "";
   assert.match(read({ language: "en-US", zone: "America/Los_Angeles" }), /Last upload Nov 13 · DataConnect there last checked in Nov 13/);
   assert.match(read(PERSON), /Last upload Nov 14 · DataConnect there last checked in Nov 14/);
+});
+
+test("a source's page keeps its last count and words it as being recounted while the recount is pending", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const count = (input: Pick<typeof base.source, "total_records" | "total_records_state">) => {
+    const model = { ...base, source: { ...base.source, stream_records: [], ...input } };
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+    return doc.querySelector(".rr-g-page__count")?.textContent ?? null;
+  };
+  assert.equal(count({ total_records: 3, total_records_state: "stale" }), "3 records (being recounted)");
+  assert.equal(count({ total_records: 1, total_records_state: "stale" }), "1 record (being recounted)");
+  assert.equal(count({ total_records: 3, total_records_state: "known" }), "3 records");
+  assert.equal(count(recountRenderCounts.measuredZero), "0 records (being recounted)", "a kept zero is still a kept number");
+  assert.equal(count(recountRenderCounts.unobserved), null, "a count never observed shows no count");
 });

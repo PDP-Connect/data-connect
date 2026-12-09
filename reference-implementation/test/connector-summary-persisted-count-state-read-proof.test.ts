@@ -33,9 +33,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { STREAM_FACTS_FOLD_LOGIC_VERSION } from "../server/connector-summary-read-model.ts";
+import { markConnectorSummaryEvidenceDirty, STREAM_FACTS_FOLD_LOGIC_VERSION } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { listConnectorSummaries } from "../server/ref-control.ts";
+import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-08-09T00:00:00.000Z";
@@ -185,6 +185,12 @@ test("(a) a persisted known_zero with NO runtime fact at all presents as unobser
       "unobserved",
       "the aggregate must not re-assert at the connection level the claim the per-stream read just withdrew"
     );
+
+    await markConnectorSummaryEvidenceDirty({ connectorInstanceId: "cin_persisted_no_fact", reason: "recount" });
+    invalidateConnectorSummariesCache();
+    const pending = await streamEntryFor("cin_persisted_no_fact", "messages");
+    assert.equal(pending.entry.count_state, "unobserved");
+    assert.equal(pending.summary.total_records_state, "unobserved");
   }));
 
 test("(b) a persisted known_zero whose checkpoint never staged or committed presents as unobserved", () =>
