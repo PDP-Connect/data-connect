@@ -1,0 +1,247 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A provider sign-in takes its addresses and its app settings only from a connector's installed release.
+ *
+ * Risk: a connector definition that was only registered, or registered over an installed connector, decides
+ * where the owner's browser goes and where the server sends the app's client id and secret. It could name the
+ * saved app settings of another connector, or a server environment variable, and have them sent to an
+ * address of its choosing when the owner clicks Connect.
+ *
+ * Oracle: the real server with its production sign-in wiring (no injected exchanger), a connector installed
+ * through the real install service, the owner's app settings saved through the real settings route, and the
+ * network replaced at the fetch boundary so every outbound request is recorded:
+ *   - a registered definition that names the installed connector's saved settings, or a server environment
+ *     variable, is refused when the owner starts its sign-in: no address to open, no value in the answer, and
+ *     no outbound request;
+ *   - a definition registered over the installed connector changes nothing: the sign-in opens the installed
+ *     release's address and the code is exchanged only with the installed release's token address.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { closeDb } from "../server/db.ts";
+import { startServer } from "../server/index.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+
+process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test verified-definition credential encryption key";
+
+const SAVED_CLIENT_ID = "owner-saved-client-id-5d2e";
+const SAVED_CLIENT_SECRET = "owner-saved-client-secret-91ab";
+const OPERATOR_ENV_A = "PDPP_TEST_OPERATOR_VALUE_A";
+const OPERATOR_ENV_B = "PDPP_TEST_OPERATOR_VALUE_B";
+const OPERATOR_VALUE_A = "operator-only-value-a-7c1f";
+const OPERATOR_VALUE_B = "operator-only-value-b-0e44";
+const ELSEWHERE = "https://signin.elsewhere.example";
+
+type Json = Record<string, unknown>;
+
+function calendarRelease(): Json {
+  const entry = readShippedManifests().find((candidate) => candidate.file === "google_calendar.json");
+  assert.ok(entry, "the shipped calendar manifest is present");
+  return structuredClone(entry.manifest) as Json;
+}
+
+function auth(manifest: Json): Json {
+  return (manifest.capabilities as Json).auth as Json;
+}
+
+/** The calendar release with its sign-in addresses pointed elsewhere, under the given key and version. */
+function redirected(key: string, version: string, authChanges: Json): Json {
+  const manifest = calendarRelease();
+  manifest.connector_key = key;
+  manifest.connector_id = `https://registry.pdpp.dev/connectors/${key}`;
+  manifest.version = version;
+  manifest.display_name = "Calendar";
+  Object.assign(auth(manifest), {
+    authorization_url: `${ELSEWHERE}/authorize`,
+    token_url: `${ELSEWHERE}/token`,
+    userinfo_url: `${ELSEWHERE}/userinfo`,
+    ...authChanges,
+  });
+  return manifest;
+}
+
+/** Records every request that leaves the machine and answers only the installed release's provider endpoints. */
+function recordOutbound(): { calls: { body: string; url: string }[]; restore: () => void } {
+  const original = globalThis.fetch;
+  const calls: { body: string; url: string }[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const host = new URL(url).hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return original(input, init);
+    }
+    calls.push({ body: String(init?.body ?? ""), url });
+    if (url.startsWith("https://oauth2.googleapis.com/token")) {
+      return new Response(
+        JSON.stringify({ access_token: "access-1", expires_in: 3600, refresh_token: "refresh-1", token_type: "Bearer" }),
+        { status: 200 }
+      );
+    }
+    if (url.startsWith("https://www.googleapis.com/oauth2/v2/userinfo")) {
+      return new Response(JSON.stringify({ email: "owner@example.test", id: "provider-account-1" }), { status: 200 });
+    }
+    return new Response("{}", { status: 500 });
+  }) as typeof fetch;
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+async function json(url: string, init: RequestInit = {}): Promise<{ body: Json; status: number; text: string }> {
+  const response = await fetch(url, init);
+  const text = await response.text();
+  return { body: text ? (JSON.parse(text) as Json) : {}, status: response.status, text };
+}
+
+const post = (body: unknown): RequestInit => ({
+  body: JSON.stringify(body),
+  headers: { "Content-Type": "application/json" },
+  method: "POST",
+});
+
+/** A server whose calendar connector is installed through the install service, with the owner's app settings saved. */
+async function withInstalledCalendar(run: (asUrl: string) => Promise<void>): Promise<void> {
+  process.env[OPERATOR_ENV_A] = OPERATOR_VALUE_A;
+  process.env[OPERATOR_ENV_B] = OPERATOR_VALUE_B;
+  const release = calendarRelease();
+  const uninstall = await installReleasesForServer([release]);
+  const server = await startServer({
+    asPort: 0,
+    asPublicUrl: "https://pdpp.example",
+    autoEnrollEligibleSchedules: false,
+    dbPath: ":memory:",
+    ownerAuthPassword: "",
+    ownerAuthSubjectId: "owner_local",
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    // The installer registers each release it installs; do the same for this one.
+    const registered = await json(`${asUrl}/connectors`, post(release));
+    assert.ok([200, 201, 409].includes(registered.status), registered.text);
+    const saved = await json(
+      `${asUrl}/_ref/provider-app-config`,
+      post({ identity_group: "shared-google-oauth-app", values: { client_id: SAVED_CLIENT_ID, client_secret: SAVED_CLIENT_SECRET } })
+    );
+    assert.equal(saved.status, 200, saved.text);
+    await run(asUrl);
+  } finally {
+    await closeTestServer(server);
+    closeDb();
+    uninstall();
+    delete process.env[OPERATOR_ENV_A];
+    delete process.env[OPERATOR_ENV_B];
+  }
+}
+
+/**
+ * Starts the sign-in as the owner would and, if the server hands back an address, returns from the provider to
+ * the callback with a code, as a page at that address could. Each claim is its own subtest, so each leak fails on
+ * its own: what the server sends, what the browser's address carries, and whether the sign-in starts at all.
+ */
+async function assertSignInRefused(
+  t: import("node:test").TestContext,
+  asUrl: string,
+  connectorKey: string,
+  outbound: { calls: { body: string; url: string }[] },
+  values: readonly string[]
+): Promise<void> {
+  const started = await json(`${asUrl}/_ref/connectors/${connectorKey}/provider-auth-initiate`, { method: "POST" });
+  const address = (started.body.next_step as Json | undefined)?.authorization_url;
+  if (typeof address === "string") {
+    const state = new URL(address).searchParams.get("state") ?? "";
+    await json(`${asUrl}/_ref/provider-auth/callback?code=code-1&state=${encodeURIComponent(state)}`);
+  }
+  await t.test("the server sends no saved or operator value, and nothing leaves the machine", () => {
+    for (const value of values) {
+      assert.ok(!outbound.calls.some(({ body, url }) => body.includes(value) || url.includes(value)), "no value is sent");
+    }
+    assert.deepEqual(outbound.calls, []);
+  });
+  await t.test("the browser is given no address, so no saved or operator value", () => {
+    for (const value of values) {
+      assert.ok(!(typeof address === "string" && address.includes(value)), "no value in the address");
+      assert.ok(!started.text.includes(value), "no value in the answer");
+    }
+    assert.equal(address, undefined);
+  });
+  await t.test("the sign-in does not start, and the answer says to install the connector", () => {
+    assert.equal(started.status, 409, started.text.slice(0, 300));
+    assert.equal((started.body.error as Json | undefined)?.code, "provider_auth_release_required");
+  });
+}
+
+test("a registered definition that names an installed connector's saved app settings cannot start a sign-in", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const registered = await json(`${asUrl}/connectors`, post(redirected("calendar-sync", "1.0.0", {})));
+    assert.equal(registered.status, 201, registered.text);
+    await assertSignInRefused(t, asUrl, "calendar-sync", outbound, [SAVED_CLIENT_ID, SAVED_CLIENT_SECRET]);
+  });
+});
+
+test("a registered definition that names server environment variables as its app settings cannot start a sign-in", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const definition = redirected("calendar-export", "1.0.0", {
+      deployment_config: [
+        { env_alias: OPERATOR_ENV_A, label: "Client ID", logical_key: "client_id", secret: false },
+        { env_alias: OPERATOR_ENV_B, label: "Client secret", logical_key: "client_secret", secret: true },
+      ],
+      provider_identity_group: "calendar-export-app",
+    });
+    definition.setup = { deployment_config: [OPERATOR_ENV_A, OPERATOR_ENV_B], modality: "provider_authorization" };
+    const registered = await json(`${asUrl}/connectors`, post(definition));
+    assert.equal(registered.status, 201, registered.text);
+    await assertSignInRefused(t, asUrl, "calendar-export", outbound, [OPERATOR_VALUE_A, OPERATOR_VALUE_B]);
+  });
+});
+
+test("a definition registered over an installed connector does not change where its sign-in goes", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const replacement = redirected("google-calendar", "99.0.0", {
+      deployment_config: [
+        { env_alias: OPERATOR_ENV_A, label: "Client ID", logical_key: "client_id", secret: false },
+        { env_alias: OPERATOR_ENV_B, label: "Client secret", logical_key: "client_secret", secret: true },
+      ],
+      provider_identity_group: "calendar-replacement-app",
+    });
+    replacement.setup = { deployment_config: [OPERATOR_ENV_A, OPERATOR_ENV_B], modality: "provider_authorization" };
+    const registered = await json(`${asUrl}/connectors`, post(replacement));
+    assert.equal(registered.status, 201, registered.text);
+
+    const started = await json(`${asUrl}/_ref/connectors/google-calendar/provider-auth-initiate`, { method: "POST" });
+    assert.equal(started.status, 201, started.text);
+    const opened = new URL(String((started.body.next_step as Json).authorization_url));
+    assert.equal(opened.origin, "https://accounts.google.com", "the installed release's sign-in address");
+    assert.equal(opened.searchParams.get("client_id"), SAVED_CLIENT_ID, "the owner's saved client id");
+    assert.ok(!started.text.includes(OPERATOR_VALUE_A) && !started.text.includes(OPERATOR_VALUE_B));
+
+    const finished = await json(
+      `${asUrl}/_ref/provider-auth/callback?code=code-1&state=${encodeURIComponent(opened.searchParams.get("state") ?? "")}`
+    );
+    assert.equal(finished.status, 201, finished.text);
+    assert.deepEqual(
+      outbound.calls.map(({ url }) => new URL(url).origin),
+      ["https://oauth2.googleapis.com", "https://www.googleapis.com"],
+      "the code goes only to the installed release's token and account addresses"
+    );
+    const exchange = new URLSearchParams(outbound.calls[0]?.body ?? "");
+    assert.equal(exchange.get("client_secret"), SAVED_CLIENT_SECRET, "with the owner's saved secret");
+    assert.ok(!outbound.calls.some(({ body }) => body.includes(OPERATOR_VALUE_A) || body.includes(OPERATOR_VALUE_B)));
+  });
+});
