@@ -176,6 +176,20 @@ export async function post(path: string) { return send(path); }`,
 	assert.deepEqual(analyzer.routesFrom("/app/a.ts", ["cancel"]), ["AS POST /owner/people/invites/:inviteId/cancel"]);
 });
 
+test("a call to the console's server fetch is a send at its call site, read like fetch", () => {
+	const analyzer = analyzerOver(
+		{
+			"/app/a.ts": `import { referenceFetch } from "./owner-token.ts";
+export async function cancel(id: string) { return referenceFetch(\`\${getAsInternalUrl()}/owner/people/invites/\${id}/cancel\`, await withOwnerSessionCookie({})); }`,
+			"/app/owner-token.ts": `export async function referenceFetch(input: string, init: RequestInit = {}) { return fetch(input, { ...init, headers: new Headers(init.headers) }); }`,
+		},
+		ROUTES,
+	);
+	const found = analyzer.targetsFrom("/app/a.ts", ["cancel"]);
+	assert.deepEqual(found.routes, ["AS POST /owner/people/invites/:inviteId/cancel"]);
+	assert.deepEqual(found.other, [], "the walk does not step into the console's server fetch");
+});
+
 test("a module constant handed to a wrapper by name is the path it holds", () => {
 	const analyzer = analyzerOver(
 		{

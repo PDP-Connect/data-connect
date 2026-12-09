@@ -151,6 +151,26 @@ test("an unverified request names the callback without a trust chip", () => {
   assertPlainCopy(view.container);
 });
 
+test("the header says where this DataConnect is in people's words, never a raw address", () => {
+  const header = (address) => {
+    const view = render(createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      dataConnectAddress: address,
+      model: buildConsentDemoModel("normal"),
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    }));
+    const text = view.container.querySelector("header")?.textContent ?? "";
+    cleanup();
+    return text;
+  };
+  assert.equal(header("http://127.0.0.1:18702"), "DataConnecton this computer");
+  assert.equal(header("http://[::1]:18702"), "DataConnecton this computer");
+  assert.equal(header("https://data.example.com"), "DataConnectdata.example.com");
+  assert.equal(header("https://data.example.com:8443"), "DataConnectdata.example.com:8443");
+  // An address that cannot be read is left out, never shown as given.
+  assert.equal(header("https://exa mple.com"), "DataConnect");
+});
+
 test("domain proof does not say the website is unverified", () => {
   const domainModel = structuredClone(model);
   domainModel.client.trust = "domain";

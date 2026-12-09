@@ -274,8 +274,9 @@ async function withServer(
   {
     configuredKeys = ["test_provider"],
     deploymentConfigured = true,
+    ownerPassword = "",
     trustedProxies,
-  }: { configuredKeys?: string[]; deploymentConfigured?: boolean; trustedProxies?: string },
+  }: { configuredKeys?: string[]; deploymentConfigured?: boolean; ownerPassword?: string; trustedProxies?: string },
   fn: (handles: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>
 ): Promise<void> {
   await withDeploymentEnv(deploymentConfigured ? TEST_PROVIDER_DEPLOYMENT_ENV : {}, async () => {
@@ -285,7 +286,7 @@ async function withServer(
       configuredProviderAuthConnectorKeys: configuredKeys,
       ...(trustedProxies === undefined ? {} : { trustedProxies }),
       dbPath: ":memory:",
-      ownerAuthPassword: "",
+      ownerAuthPassword: ownerPassword,
       ownerAuthSubjectId: OWNER_SUBJECT_ID,
       providerAuthExchanger: exchanger,
       quiet: true,
@@ -534,8 +535,18 @@ test("callback whose recomputed redirect_uri matches the one used at initiate pr
 // to what was actually used at initiate.
 test("callback via a trusted proxy without a forwarded-host header still matches the initiate redirect_uri", async () => {
   const exchanger = buildTestExchanger();
-  await withServer(exchanger, { trustedProxies: "127.0.0.1/32,::1/128" }, async ({ asUrl }) => {
-    const session = OPEN_SESSION_COOKIE;
+  // A server reached through a proxy has an owner password: with none, it answers owner requests only
+  // from its own device, so this deployment cannot exist without one.
+  const password = "proxy deployment password 7351";
+  await withServer(exchanger, { ownerPassword: password, trustedProxies: "127.0.0.1/32,::1/128" }, async ({ asUrl }) => {
+    const login = await fetch(`${asUrl}/owner/login`, {
+      body: JSON.stringify({ password }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+      redirect: "manual",
+    });
+    const session = login.headers.getSetCookie().find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";")[0] ?? "";
+    assert.ok(session, `the owner signs in: ${login.status}`);
     // The initiate request is forwarded through the trusted proxy, presenting
     // the deployment's real public host.
     const initWithProxyHeaders = await fetchJson(`${asUrl}/_ref/connectors/test_provider/provider-auth-initiate`, {

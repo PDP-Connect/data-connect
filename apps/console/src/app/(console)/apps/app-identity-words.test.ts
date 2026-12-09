@@ -31,6 +31,23 @@ test("a return to this computer says where the browser returns, never who runs t
   }
 });
 
+// Every address on this device reads the same, by the one rule the gates use (isThisDeviceHost). A recorded return
+// host comes from a URL parser, which has already dropped its scheme's usual port, so any port it still has is said.
+test("a return address is said as a place: this computer for any address on this device, else the host with any port it names", () => {
+  for (const host of ["127.0.0.1:17912", "127.0.0.2:3000", "[::1]:8080", "localhost:3000"]) {
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "After you approve, you come back to this computer.", host);
+  }
+  for (const [host, said] of [["tools.example", "tools.example"], ["tools.example:443", "tools.example:443"], ["tools.example:80", "tools.example:80"], ["tools.example:8443", "tools.example:8443"], ["127.evil.example", "127.evil.example"]] as const) {
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, `After you approve, you go back to ${said}.`, host);
+  }
+});
+
+test("a return address that cannot be read is said in neutral words, never as given", () => {
+  for (const host of ["exa mple.com", "[127.0.0.1]", "notes.example:99999"]) {
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "Its return address could not be read.", host);
+  }
+});
+
 test("a request whose own details could not be read says so and claims nothing", () => {
   const identity = pendingClientIdentity("Notes", null, true);
   assert.equal(identity.title, "Could not check who is asking.");

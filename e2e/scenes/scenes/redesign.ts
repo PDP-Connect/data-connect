@@ -94,7 +94,7 @@ export const redesignScenes = [
     title: "An earlier app grant is listed separately",
     publicOrigin,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
-    pages: assistantPage("Apps listed as ChatGPT"),
+    pages: assistantPage("Apps that say they are ChatGPT"),
   }),
   defineScene({
     id: "assistant-connected-questions",

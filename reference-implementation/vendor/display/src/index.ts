@@ -41,6 +41,8 @@ export {
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
+  approvalPlace,
+  approvalServerPlace,
   approvalIdentity,
   appConnectionsLine,
   appIdentityDescription,
@@ -62,6 +64,7 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
+export { isThisDeviceHost } from "./identity/this-device-host.ts";
 export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";

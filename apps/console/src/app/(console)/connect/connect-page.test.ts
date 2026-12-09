@@ -320,6 +320,7 @@ test("a single connected app shows its origin and verification line", () => {
   const app = { ...base, name: "ChatGPT", place: "only.example", verified: false, verifiedHost: null };
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
   assert.ok(html.includes("Connected through only.example"));
+  assert.doesNotMatch(html, /not verified/);
 });
 
 test("same-name grants do not prove the selected assistant is connected", () => {
@@ -330,7 +331,7 @@ test("same-name grants do not prove the selected assistant is connected", () => 
   }));
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
   assert.doesNotMatch(html, /ChatGPT is connected|It can read Mail/);
-  assert.match(html, /Apps listed as ChatGPT/);
+  assert.match(html, /Apps that say they are ChatGPT/);
   assert.doesNotMatch(html, />ChatGPT can already read</);
   for (const app of apps) {
     assert.ok(html.includes(`/apps/${app.hrefId}`));
@@ -408,6 +409,18 @@ test("a read with no remaining records shows only the heading and the count", ()
   assert.ok(html.includes("Test Assistant just read your data"));
   assert.ok(html.includes("It read 3 records from Field journal."));
   assert.ok(["rr-g-record-name", "Activity", ">Done<"].every(value => !html.includes(value)));
+});
+
+test("an app that gave no name is called this app, never by its address or the assistant chosen for the steps", () => {
+  const unnamed = { ...access, name: "notes.example", nameGiven: false };
+  const props = { ...approvedProps, apps: [unnamed] };
+  const ready = render(props);
+  assert.ok(ready.includes("This app can read your data now"));
+  const read = render({ ...props, latestRead: { count: 3, sourceNames: ["Field journal"], records: records.slice(0, 3), recordsFailed: false, now } });
+  assert.ok(read.includes("This app just read your data"));
+  for (const html of [ready, read]) {
+    assert.doesNotMatch(html, /notes\.example (?:can|just)|in notes\.example|what notes\.example/u);
+  }
 });
 
 const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/span>/;
@@ -490,6 +503,7 @@ test("a local app is named as such without an identity warning", () => {
   assert.ok(row);
   assert.ok(row.includes("ChatGPT on this computer"));
   assert.ok(!row.includes("Identity not verified"));
+  assert.ok(!row.includes("not verified"));
 });
 
 test("an assistant with a relative or schemeless address still renders", () => {

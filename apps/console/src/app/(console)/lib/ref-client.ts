@@ -15,7 +15,7 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
-import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
+import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
@@ -1574,7 +1574,7 @@ export async function refFetch(
   }
   let res: Response;
   try {
-    res = await fetch(
+    res = await referenceFetch(
       url.toString(),
       await withOwnerSessionCookie({
         cache: "no-store",
@@ -3055,7 +3055,7 @@ async function postManualUploadFile(
   });
   let res: Response;
   try {
-    res = await fetch(url.toString(), init);
+    res = await referenceFetch(url.toString(), init);
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
     // Error's native `cause` (see its constructor in owner-token.ts); Biome's
