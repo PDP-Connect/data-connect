@@ -71,7 +71,7 @@ import {
   type OwnerSessionSameSite,
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
-import { getReachabilityRequestContext } from "./reachability-contract.ts";
+import { requestArrivedWhileReachableFromOutside } from "./request-locality.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
@@ -1443,8 +1443,7 @@ export const NOT_ANSWERING_WHILE_REACHABLE = {
 
 /** The no-password refusal for this request: which of the two states it was refused in. */
 export function localRequestsOnlyRefusal(req: unknown): { readonly code: string; readonly message: string } {
-  const context = getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0]);
-  return context?.reachableFromOutside === true ? NOT_ANSWERING_WHILE_REACHABLE : LOCAL_REQUESTS_ONLY;
+  return requestArrivedWhileReachableFromOutside(req) ? NOT_ANSWERING_WHILE_REACHABLE : LOCAL_REQUESTS_ONLY;
 }
 
 function handleDisabledOwnerSession(

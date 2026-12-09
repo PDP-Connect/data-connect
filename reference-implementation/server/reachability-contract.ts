@@ -10,7 +10,7 @@
  */
 
 import { BlockList, isIP } from "node:net"
-import { requestHeadersStayOnThisDevice } from "./request-locality.ts"
+import { REACHABILITY_REQUEST_CONTEXT, requestHeadersStayOnThisDevice } from "./request-locality.ts"
 import { isThisDeviceHost } from "./this-device-host.ts"
 
 export const DEFAULT_BIND_HOST = "127.0.0.1"
@@ -85,9 +85,7 @@ export interface ReachabilityRequestContext {
   readonly reachableFromOutside?: boolean
 }
 
-export const REACHABILITY_REQUEST_CONTEXT = Symbol.for(
-  "pdpp.reachability.request-context"
-)
+export { REACHABILITY_REQUEST_CONTEXT }
 
 export type ReachabilityRequestWithContext = ReachabilityRequest & {
   [REACHABILITY_REQUEST_CONTEXT]?: ReachabilityRequestContext

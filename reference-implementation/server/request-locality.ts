@@ -11,6 +11,20 @@ import { isThisDeviceHost } from "./this-device-host.ts"
  */
 export const FOR_REMOTE_REQUEST_HEADER = "x-pdpp-for-remote-request"
 
+/** Where `evaluateReachabilityRequest` (reachability-contract.ts) hangs its answers on a request. */
+export const REACHABILITY_REQUEST_CONTEXT = Symbol.for("pdpp.reachability.request-context")
+
+/**
+ * Whether the server may have been reachable from outside when this request arrived, so that no request was
+ * proven to come from this device. False for a request that never passed through `evaluateReachabilityRequest`.
+ */
+export function requestArrivedWhileReachableFromOutside(req: unknown): boolean {
+  const context = (req as { [REACHABILITY_REQUEST_CONTEXT]?: { readonly reachableFromOutside?: boolean } } | null)?.[
+    REACHABILITY_REQUEST_CONTEXT
+  ]
+  return context?.reachableFromOutside === true
+}
+
 /** One request header by lower-case name, as one comma-joined string, or undefined when absent. */
 export type RequestHeaderReader = (name: string) => string | undefined
 
