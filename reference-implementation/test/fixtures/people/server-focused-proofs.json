@@ -1,6 +1,23 @@
 {
   "AS DELETE /_ref/connectors/:connectorId/schedule": "test/people-source-setup-isolation-a.test.ts",
+  "AS GET /_ref/connector-manifests": "test/people-source-setup-isolation-a.test.ts",
   "AS GET /_ref/connectors/:connectorId/manual-upload-setup": "test/people-source-setup-isolation-a.test.ts",
   "AS GET /_ref/connectors/:connectorId/static-secret-setup": "test/people-source-setup-isolation-a.test.ts",
-  "AS GET /_ref/connector-manifests": "test/people-source-setup-isolation-a.test.ts"
+  "AS GET /owner/password": "test/people-own-account-controls-b.test.ts",
+  "AS GET /owner/session": "test/people-own-account-controls-a.test.ts",
+  "AS GET /owner/sign-in-help": "test/people-own-account-controls-c.test.ts",
+  "AS GET /owner/sign-in-help/activity": "test/people-own-account-controls-c.test.ts",
+  "AS POST /owner/desktop-pairings": "test/people-own-account-controls-d.test.ts",
+  "AS POST /owner/desktop-pairings/redeem": "test/people-own-account-controls-d.test.ts",
+  "AS POST /owner/login": "test/people-own-account-controls-a.test.ts",
+  "AS POST /owner/logout": "test/people-own-account-controls-a.test.ts",
+  "AS POST /owner/password/change": "test/people-own-account-controls-b.test.ts",
+  "AS POST /owner/recover": "test/people-own-account-controls-b.test.ts",
+  "AS POST /owner/recovery-code": "test/people-own-account-controls-b.test.ts",
+  "AS POST /owner/sessions/revoke-all": "test/people-own-account-controls-a.test.ts",
+  "AS POST /owner/sessions/revoke-others": "test/people-own-account-controls-a.test.ts",
+  "AS POST /owner/sign-in-help": "test/people-own-account-controls-c.test.ts",
+  "AS POST /owner/sign-in-help/notice/dismiss": "test/people-own-account-controls-c.test.ts",
+  "AS POST /owner/sign-in-help/preview": "test/people-own-account-controls-c.test.ts",
+  "AS POST /owner/sign-in-help/use": "test/people-own-account-controls-c.test.ts"
 }
