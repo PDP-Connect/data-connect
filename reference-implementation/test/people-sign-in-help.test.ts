@@ -14,6 +14,7 @@ import { after, before, test } from "node:test";
 
 import { issueOwnerToken } from "../server/auth.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
 import { issueSignInHelpLink } from "../server/people-sign-in-help.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
@@ -350,7 +351,7 @@ test("an expired link is refused, and a backup restore cancels an unused one", a
 	assert.ok((await activity(b)).some((event) => event.kind === "expired"), "B sees it expired");
 
 	const restored = tokenOf((await issueFor(a, ids.B)).body?.link);
-	await beginStorageEpochAfterRestore();
+	await beginStorageEpochAfterRestore(systemScope("test"));
 	assert.equal((await spendLink(restored)).status, 404, "a link from before a restore cannot be used after it");
 	assert.ok((await activity(a)).some((event) => event.kind === "cancelled" && event.reason === "restored"));
 });

@@ -40,6 +40,8 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-12-05T00:00:00.000Z";
@@ -185,7 +187,7 @@ async function runAdmissionBehindHeldWriteGate() {
     lines.push(args.map(String).join(" "));
   };
   try {
-    const result = await reconcileConnectorSummaryEvidence([INSTANCE_ID], { deadline: startedAt + ADMISSION_MS });
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID], { deadline: startedAt + ADMISSION_MS });
     await holder;
     return { elapsedMs: Date.now() - startedAt, lines, result };
   } finally {
@@ -292,7 +294,7 @@ test("FAIL-BEFORE/PASS-AFTER: a first page that overruns the deadline does not e
     }
   });
 
-  const result = await reconcileConnectorSummaryEvidence([INSTANCE_ID], { deadline: Date.now() + ADMISSION_MS });
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID], { deadline: Date.now() + ADMISSION_MS });
 
   assert.equal(result.failed, 0);
   assert.equal(

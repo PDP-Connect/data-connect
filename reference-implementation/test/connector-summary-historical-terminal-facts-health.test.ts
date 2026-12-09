@@ -37,6 +37,9 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -98,7 +101,7 @@ function storageTarget() {
 
 // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
 async function listBypassCache() {
-  return listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  return listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
 }
 
 function summaryFor(summaries: readonly ConnectorSummary[]): ConnectorSummary {
@@ -124,9 +127,9 @@ test("a fresh manual-import source with zero run.* events converges terminal_fac
       key: "loc_1",
       stream: STREAM,
     });
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
-    await foldConnectorSummaryStreamFacts([INSTANCE_ID]);
+    await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
 
     const row = getDb()
       .prepare(
@@ -152,7 +155,7 @@ test("terminal_facts_historical (a legacy generation-mismatched fact) still forc
       key: "loc_1",
       stream: STREAM,
     });
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
 
     // Model the fold's real verdict for a row whose only attributable

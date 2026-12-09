@@ -66,6 +66,7 @@ import { retainClientFilterEntries } from "./client-request-filters.ts";
 import { recordReceivedHead } from "./continuation-budget.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "./hosted-ingest-limits.ts";
 import { READS_THROUGH_READ_AUTHORITY } from "./read-authority.ts";
+import { runAsRequest } from "./person-scope.ts";
 
 // Header name the reference sets on responses to expose the protocol trace
 // ID (handler-set via setReferenceTraceId in server/index.js).
@@ -485,7 +486,8 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
   fastify.addHook("onRequest", (request, reply, done) => {
     recordReceivedHead(request.raw);
     reply.header("connection", "close");
-    done();
+    // Everything this request runs is marked as request handling (server/person-scope.ts).
+    runAsRequest(done);
   });
 
   // Fastify rejects a route body that exceeds its local bodyLimit before the
