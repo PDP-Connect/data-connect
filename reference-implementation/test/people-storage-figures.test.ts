@@ -107,8 +107,8 @@ test("an admin gets each person's total and the server's total, and nothing fine
   assert.ok(typeof bBytes === "number" && bBytes > 0);
   assert.equal(bytesOf(body, "Cam Empty"), 0);
   // What is stored, once: the sum of what each owner's own Storage page says they store.
-  const ownStorage = await Promise.all([A, B].map((person) => getPersonalRetainedSize(person.subject)));
-  assert.equal(body.serverStorageBytes, ownStorage[0].total_retained_bytes + ownStorage[1].total_retained_bytes);
+  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(A.subject), getPersonalRetainedSize(B.subject)]);
+  assert.equal(body.serverStorageBytes, ownA.total_retained_bytes + ownB.total_retained_bytes);
   for (const person of [A, B]) {
     for (const marker of [person.connectionId, person.connectorId, person.recordKey, "attachments"]) {
       assert.ok(!raw.includes(marker), `no per-source detail: ${marker}`);
