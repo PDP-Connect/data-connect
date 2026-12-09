@@ -1225,7 +1225,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
               />
               {primaryAction.kind === "reinstall_needed" && !installPromptShown ? (
                 <Section title="Sync options">
-                  <p className="mb-2 text-sm text-muted-foreground" data-testid="reinstall-detail">{primaryAction.detail}</p>
+                  <p className="rr-g-second" data-testid="reinstall-detail">{primaryAction.detail}</p>
                 </Section>
               ) : null}
               {primaryAction.kind === "cooldown_wait" ? (
