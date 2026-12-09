@@ -128,6 +128,7 @@ test("a grant's reads still succeed after a declaration-only update installs on 
     const review = await request<{ approval_review_revision: string }>(`${asUrl}/consent/review`, undefined, { request_uri: initiated.body.request_uri, subject_id: "owner_local" });
     const approved = await request<{ token: string }>(`${asUrl}/consent/approve`, undefined, {
       approval_review_revision: review.body.approval_review_revision,
+      confirm_reviewed_decision: "1",
       request_uri: initiated.body.request_uri,
     });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
