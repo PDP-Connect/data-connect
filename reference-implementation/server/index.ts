@@ -732,6 +732,7 @@ import {
   ConnectorInstanceResolutionError,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
+  foreignConnectionAsUnknown,
   isExpectedMissingConnectorInstance,
   makeConnectorInstanceSourceBindingKey,
   resolveOwnerConnectorInstanceNamespace,
@@ -3425,7 +3426,9 @@ function buildConnectionScopedRunEnvResolver(dbPath: string) {
   };
 }
 
-// biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+// Every route that takes a connection id resolves it here, so this is the one place where another
+// person's connection answers exactly as an id nobody has (connector_instance_not_found): a caller
+// cannot learn which ids exist or whose they are.
 async function resolveOwnerConnectorNamespace(
   req: ReqLike,
   connectorId: string | null,
@@ -3450,22 +3453,26 @@ async function resolveOwnerConnectorNamespace(
   // supply either form, so normalise here before the instance-store lookup to
   // prevent FK mismatches on ensureDefaultAccountConnection.
   const canonicalId = (connectorId && canonicalConnectorKey(connectorId)) ?? connectorId;
-  return resolveOwnerConnectorInstanceNamespace({
-    allowDefaultAccount: options.allowDefaultAccount ?? true,
-    connectorId: canonicalId,
-    connectorInstanceId: explicitConnectorInstanceId,
-    connectorInstanceStore: authority ? {
-      ...store,
-      get: (id) => store.getForOwner(id, ownerSubjectId),
-    } : store,
-    ownerSubjectId,
-    // Only the owner-session capture path and the owner-authenticated
-    // first-ingest path pass `['active','draft']` to reach a static-secret
-    // draft. Every other caller inherits the active-only default.
-    ...(options.allowStatuses ? { allowStatuses: options.allowStatuses } : {}),
-    displayName: options.displayName ?? connectorId,
-    ...(options.now === undefined ? {} : { now: options.now }),
-  });
+  try {
+    return await resolveOwnerConnectorInstanceNamespace({
+      allowDefaultAccount: options.allowDefaultAccount ?? true,
+      connectorId: canonicalId,
+      connectorInstanceId: explicitConnectorInstanceId,
+      connectorInstanceStore: authority ? {
+        ...store,
+        get: (id) => store.getForOwner(id, ownerSubjectId),
+      } : store,
+      ownerSubjectId,
+      // Only the owner-session capture path and the owner-authenticated
+      // first-ingest path pass `['active','draft']` to reach a static-secret
+      // draft. Every other caller inherits the active-only default.
+      ...(options.allowStatuses ? { allowStatuses: options.allowStatuses } : {}),
+      displayName: options.displayName ?? connectorId,
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
+  } catch (err) {
+    throw explicitConnectorInstanceId ? foreignConnectionAsUnknown(err, explicitConnectorInstanceId) : err;
+  }
 }
 
 function storageTargetForConnectorNamespace(namespace: {
