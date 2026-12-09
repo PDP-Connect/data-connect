@@ -651,7 +651,7 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
       if (!pointer) {
         return null;
       }
-      const row = await readRevisionPostgres(connectorInstanceId, pointer.activeRevision, ...owner.binds);
+      const row = await readRevisionPostgres(connectorInstanceId, pointer.activeRevision);
       return mapActiveRevision(row);
     },
 
