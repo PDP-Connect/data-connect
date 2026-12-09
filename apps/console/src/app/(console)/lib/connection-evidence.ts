@@ -32,6 +32,7 @@ import type {
   RefCoverageAsOf,
   RefForwardDisposition,
   RefLocalDeviceProgress,
+  RefManualStartAdmission,
   RefRenderedVerdict,
   RefRequiredAction,
   RefSchedule,
@@ -792,16 +793,8 @@ export function resolveRecordCountDisplay(overview: ConnectorOverview): RecordCo
   };
 }
 
-/**
- * The reason code the reference projects onto a `cooling_off` connection when
- * the pause is a cross-run **source-pressure cooldown** (the scheduler is
- * deferring the next automatic attempt because the connection still has pending
- * retryable source-pressure detail gaps), not a failure streak. It is the
- * `reason_class` the reference's `mergeBackoffAndCooldown` stamps when the
- * cooldown governor — not failure back-off — is the sole driver. Connector-
- * agnostic: any connector that defers work under upstream pressure surfaces it.
- */
-const SOURCE_PRESSURE_REASON_CODE = "source_pressure";
+/** The refusal code the controller gives a manual start while a provider-pressure cooldown holds (`ManualStartAdmission.reason`). */
+const PROVIDER_PRESSURE_REFUSAL = "provider_pressure_cooldown";
 
 /**
  * The honest primary action for a records row.
@@ -1098,11 +1091,15 @@ export function deriveAutoPausedBanner(
 
 export function derivePrimaryRowAction(input: {
   connectorId: string | null | undefined;
-  health?: RefConnectionHealthSnapshot | null;
+  /**
+   * The server's own admission answer (`ConnectorSummary.manual_start`). This helper infers nothing about a cooldown
+   * from health, backlog or time: it words the refusal the server gave. Absent or `null` is unknown and refuses nothing.
+   */
+  manualStart?: RefManualStartAdmission | null;
   /** True when the reference has a push-mode local-device progress row for this connection. */
   hasLocalDeviceProgress: boolean;
 }): PrimaryRowAction {
-  const { hasLocalDeviceProgress, health } = input;
+  const { hasLocalDeviceProgress, manualStart } = input;
   if (hasLocalDeviceProgress) {
     return {
       detail:
@@ -1112,22 +1109,11 @@ export function derivePrimaryRowAction(input: {
     };
   }
 
-  if (health?.state === "cooling_off" && health.reason_code === SOURCE_PRESSURE_REASON_CODE) {
+  if (manualStart?.admitted === false && manualStart.reason === PROVIDER_PRESSURE_REFUSAL) {
     return {
-      detail: health.next_attempt_at
-        ? `This source is throttling PDPP, so the next ordinary sync waits until ${health.next_attempt_at}. Captured progress is retained.`
+      detail: manualStart.until
+        ? `This source is throttling PDPP, so the next ordinary sync waits until ${manualStart.until}. Captured progress is retained.`
         : "This source is throttling PDPP, so ordinary sync is paused until the next scheduled retry. Captured progress is retained.",
-      kind: "cooldown_wait",
-      label: "Cooling off",
-    };
-  }
-
-  const sourcePressureBacklog = health?.detail_gap_backlog;
-  if (sourcePressureBacklog && sourcePressureBacklog.pending > 0) {
-    const gaps = countWords(sourcePressureBacklog.pending, { one: "pending provider-pressure gap", other: "pending provider-pressure gaps" }, DEFAULT_LANGUAGE);
-    const pending = sourcePressureBacklog.pending_is_floor ? `at least ${gaps}` : gaps;
-    return {
-      detail: `This connection has ${pending}, so ordinary sync may be rejected by the provider-pressure cooldown. Captured progress is retained.`,
       kind: "cooldown_wait",
       label: "Cooling off",
     };

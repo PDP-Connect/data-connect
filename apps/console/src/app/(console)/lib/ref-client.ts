@@ -701,6 +701,16 @@ export interface RefConnectorImplementation {
   state: "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
+/**
+ * The server's one answer to "would a manual start be admitted now?" (`ConnectorSummary.manual_start` in
+ * `server/ref-control.ts`, from the controller's own `runNow` preconditions). `reason` is the code `runNow` would refuse
+ * with (`provider_pressure_cooldown`, `run_already_active`, `connector_not_installed`, ...); `until` is when the refusal
+ * ends, when known. It is the only fact that shows or hides "Sync now"; a stop's recovery hint is only a suggestion.
+ */
+export type RefManualStartAdmission =
+  | { readonly admitted: true }
+  | { readonly admitted: false; readonly reason: string; readonly until: string | null };
+
 /** See {@link RefConnectorSummary.coverage_as_of}. */
 export interface RefCoverageAsOf {
   readonly artifact_digest: string;
@@ -748,6 +758,12 @@ export interface RefConnectorSummary {
    */
   connector_implementation?: RefConnectorImplementation | null;
   connector_instance_id?: string;
+  /**
+   * Whether an ordinary manual start would be admitted now ({@link RefManualStartAdmission}). `null` or absent: no
+   * answer (a device-backed or inactive connection, an older reference, a failed check). That is unknown: the console
+   * hides nothing on it, and the server still decides when the person presses Sync now.
+   */
+  manual_start?: RefManualStartAdmission | null;
   /**
    * Durable, attributed disclosures of provider-retention boundaries. Optional
    * on the mirror: a reference predating this field omits it and the console

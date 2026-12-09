@@ -40,24 +40,10 @@ import {
 import type {
   RefConnectionHealthCondition,
   RefConnectionHealthSnapshot,
-  RefDetailGapBacklog,
   RefRenderedVerdict,
   RefSchedule,
 } from "./ref-client.ts";
 import type { ConnectorOverview } from "./rs-client.ts";
-
-function backlog(overrides: Partial<RefDetailGapBacklog> = {}): RefDetailGapBacklog {
-  return {
-    max_attempt_count: 0,
-    next_attempt_at: null,
-    pending: 0,
-    pending_is_floor: false,
-    pending_other: 0,
-    pending_other_is_floor: false,
-    recovered: null,
-    ...overrides,
-  };
-}
 
 test("formatForwardDisposition renders checking coverage as neutral, not resumable", () => {
   const out = formatForwardDisposition("checking");
@@ -836,15 +822,11 @@ test("derivePrimaryRowAction keeps Sync now for an existing browser-bound connec
   assert.equal(derivePrimaryRowAction({ connectorId: "amazon", hasLocalDeviceProgress: false }).kind, "sync");
 });
 
-test("derivePrimaryRowAction disables ordinary sync during source-pressure cooldown", () => {
+test("derivePrimaryRowAction words the server's provider-pressure refusal as a cooldown, with the time the server gave", () => {
   const action = derivePrimaryRowAction({
     connectorId: "chatgpt",
     hasLocalDeviceProgress: false,
-    health: snapshot({
-      next_attempt_at: "2026-06-10T22:30:00.000Z",
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
+    manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: "2026-06-10T22:30:00.000Z" },
   });
   assert.equal(action.kind, "cooldown_wait");
   if (action.kind === "cooldown_wait") {
@@ -852,39 +834,15 @@ test("derivePrimaryRowAction disables ordinary sync during source-pressure coold
     assert.match(action.detail, /2026-06-10T22:30:00\.000Z/);
     assert.match(action.detail, /retained/i);
   }
+  const untimed = derivePrimaryRowAction({ connectorId: "chatgpt", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: null } });
+  assert.equal(untimed.kind, "cooldown_wait");
+  if (untimed.kind === "cooldown_wait") assert.match(untimed.detail, /next scheduled retry/);
 });
 
-test("derivePrimaryRowAction disables ordinary sync when source-pressure backlog coexists with a blocked headline state", () => {
-  const action = derivePrimaryRowAction({
-    connectorId: "chatgpt",
-    hasLocalDeviceProgress: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({
-        max_attempt_count: 10,
-        pending: 100,
-        pending_is_floor: true,
-      }),
-      next_attempt_at: "2026-06-11T14:17:24.984Z",
-      reason_code: "connector_reported_failed",
-      state: "blocked",
-    }),
-  });
-  assert.equal(action.kind, "cooldown_wait");
-  if (action.kind === "cooldown_wait") {
-    assert.equal(action.label, "Cooling off");
-    assert.ok(action.detail.includes("at least 100 pending provider-pressure gaps"));
-    assert.ok(action.detail.includes("ordinary sync may be rejected"));
-    assert.ok(action.detail.includes("retained"));
+test("derivePrimaryRowAction infers nothing: an admitted or missing answer and any other refusal keep the sync kind", () => {
+  for (const manualStart of [undefined, null, { admitted: true as const }, { admitted: false as const, reason: "run_already_active", until: null }, { admitted: false as const, reason: "connector_not_installed", until: null }]) {
+    assert.equal(derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart }).kind, "sync", JSON.stringify(manualStart));
   }
-});
-
-test("derivePrimaryRowAction keeps ordinary sync for non-pressure cooling-off", () => {
-  const action = derivePrimaryRowAction({
-    connectorId: "github",
-    hasLocalDeviceProgress: false,
-    health: snapshot({ reason_code: "scheduler_backoff_active", state: "cooling_off" }),
-  });
-  assert.equal(action.kind, "sync");
 });
 
 test("derivePrimaryRowAction keeps local-device push mode non-clickable even for a browser-bound key", () => {

@@ -84,6 +84,7 @@ import type {
   BrowserSurfaceRuntimeManagement,
   ConnectorImplementationState,
 } from "../runtime/controller.ts";
+import type { ManualStartAdmission } from "../runtime/manual-start-admission.ts";
 import type { ConnectionCoverageHorizon } from "../runtime/coverage-horizon.ts";
 import {
   type ClassifiedRunForOwnerState,
@@ -881,6 +882,10 @@ interface ScheduleLike {
 
 export interface ControllerLike {
   getBrowserSurfaceRuntimeAllocatorScopeId?: () => string | null;
+  /** See `Controller.manualStartAdmissions` in runtime/controller.ts. */
+  manualStartAdmissions?: (
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+  ) => Promise<ReadonlyMap<string, ManualStartAdmission | null>>;
   /** See `Controller.inspectConnectorImplementations` in runtime/controller.ts. */
   inspectConnectorImplementations?: (
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
@@ -1007,6 +1012,15 @@ export interface ConnectorSummary {
    */
   readonly connector_implementation: ConnectorImplementationSummary | null;
   readonly connector_instance_id: string;
+  /**
+   * Whether an ordinary manual start of this connection would be admitted now, from the controller's own
+   * `runNow` preconditions (`Controller.manualStartAdmissions`): `{ admitted: true }`, or `{ admitted: false,
+   * reason, until }` with the code `runNow` would refuse with and, when known, when the refusal ends. This is
+   * the only fact a surface may read to show or hide "Sync now"; the last run's stop is a suggestion, never a
+   * refusal. `null`: no answer (a device-backed or inactive connection, a controller that cannot answer, or a
+   * check that failed), which is unknown, not admitted and not refused.
+   */
+  readonly manual_start: ManualStartAdmission | null;
   /**
    * Provider coverage-horizon/provenance disclosures for this connection —
    * see `runtime/coverage-horizon.ts`. PURE PASS-THROUGH: this field is
@@ -6995,6 +7009,8 @@ interface ConnectorSummarySynthesisInput {
   /** Pre-resolved by the caller; see `ConnectorSummary.connector_implementation`. */
   readonly connectorImplementation: ConnectorImplementationSummary | null;
   readonly connectorInstanceId: string;
+  /** Pre-resolved by the caller; see `ConnectorSummary.manual_start`. */
+  readonly manualStart: ManualStartAdmission | null;
   /** Current owner boundary; null if the state read failed. */
   readonly declaredLocalCollectionScope: string | null;
   /** The connection's collection-revision fence; null off the local device path or when that read failed. */
@@ -7553,6 +7569,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     connector_display_name: connectorDisplayName,
     connector_id: connectorId,
     connector_implementation: input.connectorImplementation,
+    manual_start: input.manualStart,
     connector_instance_id: connectorInstanceId,
     // Read from `ConnectorCoverageHorizonStore` by the caller
     // (`projectConnectorSummaryForInstance`/`loadPageProductEvidence`) and
@@ -8146,6 +8163,35 @@ function connectorImplementationForSummary(
   return { connector_id: state === "not_installed" ? currentConnectorInstallId(connectorId) : connectorId, state: state ?? "unknown" };
 }
 
+/**
+ * The connections' `manual_start` answers: the controller's own, read for every eligible connection at once (see
+ * `Controller.manualStartAdmissions`). A device that pushes its own data and a connection that is not active are not
+ * asked: the controller does not start them. A controller without the seam, or a read that fails, gives no answer
+ * (`null`): never "admitted" and never "refused".
+ */
+async function readManualStartAdmissions(
+  controller: ControllerLike | null | undefined,
+  instances: readonly ConnectorInstanceRow[],
+  manifestsByConnectorId: ReadonlyMap<string, ConnectorManifest>
+): Promise<ReadonlyMap<string, ManualStartAdmission | null>> {
+  if (!controller?.manualStartAdmissions) {
+    return new Map();
+  }
+  const items = instances
+    .filter((instance) => instance.status === "active" && !isLocalDeviceConnection(instance))
+    .map((instance) => {
+      const manifest = manifestsByConnectorId.get(instance.connectorId);
+      return manifest
+        ? { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId, manifest }
+        : { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId };
+    });
+  try {
+    return await controller.manualStartAdmissions(items);
+  } catch {
+    return new Map();
+  }
+}
+
 // Project one configured connection into its summary, or `null` when the
 // connection is not a public reference connector / has no registered manifest.
 // This is the single source of truth for a connection-summary item: both
@@ -8161,6 +8207,8 @@ async function projectConnectorSummaryForInstance(
     readonly onRuntimeProjected?: (runtime: EphemeralBrowserRuntimeProjection | null) => void;
     /** Owner-only gap reads for the signed-in person; background work passes none. */
     readonly ownerGaps?: OwnerGapReader;
+    /** This connection's answer from `readManualStartAdmissions`; absent means no answer. */
+    readonly manualStart?: ManualStartAdmission | null;
   } = {}
 ): Promise<ConnectorSummary | null> {
   const {
@@ -8385,6 +8433,7 @@ async function projectConnectorSummaryForInstance(
   const connectorImplementation = localDeviceBacked
     ? null
     : connectorImplementationForSummary(deps.connectorImplementationStates, connectorId);
+  const manualStart = options.manualStart ?? null;
   // The revision fence retires a terminal proof that a later observed event has
   // superseded. Page callers batch it; a singleton read fails open, as the batch does.
   let localRevisionFence: LocalCoverageRevisionFence | null = null;
@@ -8401,6 +8450,7 @@ async function projectConnectorSummaryForInstance(
     collectionRate,
     connectorId,
     connectorImplementation,
+    manualStart,
     browserSurfaceRepair,
     connectorInstanceId,
     declaredLocalCollectionScope,
@@ -9487,12 +9537,14 @@ async function projectConnectorSummaryIdentityPage(
   // reporting a pre-filter `has_more`. The `.filter` below removes only rows
   // whose manifest is entirely absent — a projection that cannot be built at
   // all, not a visibility policy.
+  const manualStarts = await readManualStartAdmissions(controller, rows, pageDeps.manifestsByConnectorId);
   return (
     await runWithConcurrency(rows, LIST_CONNECTOR_SUMMARIES_CONCURRENCY, async (instance) => {
       let runtime: EphemeralBrowserRuntimeProjection | null = null;
       const summary = await projectConnectorSummaryForInstance(instance, pageDeps, {
         activeVisibleConnectionCount: activeConnectionCounts.get(instance.connectorId) ?? 0,
         liveCounts: liveCounts.get(instance.connectorInstanceId) ?? null,
+        manualStart: manualStarts.get(instance.connectorInstanceId) ?? null,
         onRuntimeProjected: (projectedRuntime) => {
           runtime = projectedRuntime;
         },
@@ -9854,9 +9906,11 @@ export async function getConnectorSummaryForRoute(
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
   return projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
+    manualStart: manualStarts.get(match.connectorInstanceId) ?? null,
     ...(options.ownerGaps ? { ownerGaps: options.ownerGaps } : {}),
   });
 }
@@ -9963,9 +10017,11 @@ export async function getConnectorDetail(
     getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
+    manualStart: manualStarts.get(match.connectorInstanceId) ?? null,
     ...(options.ownerGaps ? { ownerGaps: options.ownerGaps } : {}),
   });
   if (isNullish(summary)) {
