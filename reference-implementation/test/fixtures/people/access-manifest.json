@@ -1915,16 +1915,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS DELETE /v1/owner/connections/:connectionId/schedule": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId": {
@@ -1946,16 +1944,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS DELETE /v1/streams/:stream/records/:id": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /": {
@@ -2058,24 +2054,21 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/connections/:connectionId/config": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/connections/:connectionId/config/revisions": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/connections/:connectionId/diagnostics": {
@@ -2251,8 +2244,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/streams": {
@@ -2331,8 +2323,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/event-subscriptions": {
@@ -2354,8 +2345,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/app-config": {
@@ -2378,80 +2368,70 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/pause": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/reactivate": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/resume": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/revoke": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/run": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/schedule/pause": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectionId/schedule/resume": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connections/:connectorInstanceId/reset-state": {
@@ -2718,16 +2698,14 @@
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS PUT /v1/state/:connectorId": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"existence": "discloses",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": {
