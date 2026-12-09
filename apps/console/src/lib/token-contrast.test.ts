@@ -162,3 +162,58 @@ test("tokens: a listed below-AA pair does not get worse than its floor", () => {
     [],
   );
 });
+
+// ─── Controls and links the person must be able to find (sweep D rows 148, 42, 128) ───────────────
+// The thresholds are WCAG's own: 3:1 for the edge or fill that marks a control (1.4.11 non-text
+// contrast) and 4.5:1 for link text (1.4.3). The colours are read from the rules that paint the
+// controls, so a rule that goes back to a divider colour fails here, not in a screenshot.
+const AA_CONTROL = 3;
+const GRAMMAR = "apps/console/src/styles/grammar.css";
+const HOSTED_UI = "reference-implementation/server/hosted-ui.ts";
+const CONTROL_SURFACES = ["background", "card", "popover"] as const;
+
+/** The last `var(--token)` in `property` of the rule whose selector is exactly `selector`; fails when there is no such rule or property. */
+function paintedWith(css: string, selector: string, property: string): string {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rule = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`, "m").exec(stripped);
+  assert.ok(rule, `no rule for ${selector}`);
+  const declaration = new RegExp(`(?:^|;|\\s)${property}\\s*:\\s*([^;]+);`).exec(rule[1] as string);
+  assert.ok(declaration, `${selector} sets no ${property}`);
+  const tokens = [...(declaration[1] as string).matchAll(/var\(--([a-z0-9-]+)/g)].map((match) => match[1] as string);
+  assert.ok(tokens.length > 0, `${selector} ${property} names no colour token`);
+  return tokens.at(-1) as string;
+}
+
+const atLeast = (results: readonly PairResult[], floor: number) =>
+  results.filter((result) => result.ratio < floor).map((result) => `${result.id} ${result.ratio.toFixed(2)} < ${floor}`);
+
+test("controls: an off switch's edge reaches 3:1 on the page, card and popover in both themes", () => {
+  const edge = paintedWith(read(GRAMMAR), ".rr-g-switch", "border");
+  const results = (["light", "dark"] as const).flatMap((theme) => measure(theme, CONTROL_SURFACES.map((surface) => pair(edge, surface))));
+  assert.deepEqual(atLeast(results, AA_CONTROL), []);
+});
+
+test("controls: an off switch's knob reaches 3:1 on its track in both themes", () => {
+  const knob = paintedWith(read(GRAMMAR), '.rr-g-switch:not([aria-checked="true"])::after', "background");
+  const track = paintedWith(read(GRAMMAR), ".rr-g-switch", "background");
+  assert.deepEqual(atLeast((["light", "dark"] as const).flatMap((theme) => measure(theme, [pair(knob, track)])), AA_CONTROL), []);
+});
+
+test("controls: an unchosen radio's edge reaches 3:1 on the page, card and popover in both themes", () => {
+  const edge = paintedWith(read(GRAMMAR), '.rr-g-check input[type="radio"]', "border");
+  const results = (["light", "dark"] as const).flatMap((theme) => measure(theme, CONTROL_SURFACES.map((surface) => pair(edge, surface))));
+  assert.deepEqual(atLeast(results, AA_CONTROL), []);
+});
+
+test("links: the link colour, and the one the approval pages' disclosure links take, reach 4.5:1 on every surface in both themes", () => {
+  const linkTokens = new Set([
+    paintedWith(read(GRAMMAR), ".rr-g-inline", "color"),
+    paintedWith(read(HOSTED_UI), ".hosted-ui-console-page .hosted-ui-details > summary", "color"),
+  ]);
+  const results = (["light", "dark"] as const).flatMap((theme) =>
+    measure(theme, [...linkTokens].flatMap((link) => ["background", "card", "popover", "muted"].map((surface) => pair(link, surface)))),
+  );
+  assert.deepEqual(atLeast(results, AA_TEXT), []);
+  assert.deepEqual([...linkTokens], ["primary"], "a link is drawn in the one link colour, not the muted text colour of a disabled line");
+});

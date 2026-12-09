@@ -93,13 +93,15 @@ test("a server install started with no owner password reports remote access as n
     ownerAuthSubjectId: "server_password_gate_owner",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
-    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
+    // With no password, nothing counts as this computer until the boot listing shows nothing is published.
+    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 10_000 },
     reachabilityProfile: "server",
     reconcilePolyfillManifests: false,
     rsPort,
     startClientEventDeliveryWorker: false,
   });
   try {
+    await server.reachabilityRecoveryDone;
     const form = { "Content-Type": "application/x-www-form-urlencoded", Host: `localhost:${server.asPort}` };
     const started = JSON.parse(
       (await send(server.asPort, "POST", "/oauth/device_authorization", form, "client_id=cli_longview")).body

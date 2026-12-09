@@ -42,7 +42,7 @@ test("a date that could not be checked says so in the date's place; a stream wit
 	};
 	assert.match(
 		recordRowText(record, null, { language: "en-US", dateKnown: false }).line,
-		/ · Date not known$/,
+		/ · Time not available$/,
 	);
-	assert.doesNotMatch(recordRowText(record, null, { language: "en-US" }).line, /Date not known/);
+	assert.doesNotMatch(recordRowText(record, null, { language: "en-US" }).line, /Time not available/);
 });

@@ -11,6 +11,8 @@
  * connection is never told to "log in again".
  */
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { scheduleReasonSentence } from "./schedule-reason.ts";
 import { navTrail } from "../components/navigation-trail.ts";
 import { recentSyncsHref, type RecentSyncsFilterOption, RecentSyncsFilterPopover } from "./history-source-filter.tsx";
@@ -23,7 +25,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
-import { sourceStatusWords } from "../lib/source-status-words.ts";
+import { FINISHED_PARTIAL_SYNC, sourceStatusWords } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { SOURCE_WORK_GROUP_COPY } from "../lib/source-actionability.ts";
 import type {
@@ -269,23 +271,21 @@ function AttentionSection({ cards, connectorIcons, pendingSetupCards, section }:
   );
 }
 
-function DuplicateSyncGroupPanel({ group, connectorIcons }: { group: DuplicateSyncGroup; connectorIcons: ConnectorIconMap }) {
+function DuplicateSyncGroupPanel({ group, connectorIcons, language }: { group: DuplicateSyncGroup; connectorIcons: ConnectorIconMap; language: string }) {
   return (
     <aside className="rr-sync-duplicates" data-testid="syncs-duplicate-group">
       <span className="rr-sync-duplicates__eyebrow">Several sources need labels</span>
       <p className="rr-sync-duplicates__head">
         <ConnectorMark spacing="after" connectorId={group.connectorId} icon={connectorIcons[group.connectorId]} name={group.kind} />
-        {group.total.toLocaleString()} unnamed {group.kind} sources are collapsed in this overview.
+        {formatCount(group.total, language)} unnamed {group.kind} sources are collapsed in this overview.
       </p>
       <p className="rr-sync-duplicates__note">
-        They still represent {group.streamCount.toLocaleString()} stream{group.streamCount === 1 ? "" : "s"}.
+        They still represent {countWords(group.streamCount, { one: "stream", other: "streams" }, language)}.
         {group.ownerActionCount > 0
-          ? ` ${group.ownerActionCount.toLocaleString()} ${group.ownerActionCount === 1 ? "source needs" : "sources need"} your attention.`
+          ? ` ${countWords(group.ownerActionCount, { one: "source needs", other: "sources need" }, language)} your attention.`
           : ""}
         {group.advisoryCount > 0
-          ? ` ${group.advisoryCount.toLocaleString()} ${
-              group.advisoryCount === 1 ? "source has" : "sources have"
-            } the same advisory.`
+          ? ` ${countWords(group.advisoryCount, { one: "source has", other: "sources have" }, language)} the same advisory.`
           : ""}{" "}
         Open Sources to label, try again or remove access for each source.
       </p>
@@ -307,12 +307,12 @@ function DuplicateSyncGroupPanel({ group, connectorIcons }: { group: DuplicateSy
  * gesture on this page is "open the sync I am looking at".
  */
 export function recentSyncPhrase(entry: RecentSyncEntry, needsYou: boolean): string {
-  if (needsYou) return "Needs you";
+  if (needsYou) return NEEDS_YOU;
   if (entry.outcome === "ok") {
-    return "Sync finished";
+    return "Finished";
   }
   if (entry.outcome === "partial") {
-    return "Sync finished with gaps";
+    return FINISHED_PARTIAL_SYNC;
   }
   if (entry.outcome === "failed") return "Sync failed";
   if (entry.outcome === "running") return "Syncing now";
@@ -506,7 +506,7 @@ function RecentSyncsSection({
  * Format the per-stream collected count for display.
  * Returns null when collection_report is absent (honest empty state).
  */
-function formatCollectedThisRun(row: SyncRow): string | null {
+function formatCollectedThisRun(row: SyncRow, language: string): string | null {
   if (row.streamSkipped) {
     return "Skipped";
   }
@@ -517,7 +517,7 @@ function formatCollectedThisRun(row: SyncRow): string | null {
   // connection-level failure flag: a stream that collected rows did not fail,
   // even if the run as a whole did.
   if (row.collectedThisRun > 0) {
-    return `+${row.collectedThisRun.toLocaleString()} collected`;
+    return `+${formatCount(row.collectedThisRun, language)} collected`;
   }
   if (row.failed) {
     return "Sync failed";
@@ -542,8 +542,8 @@ function coverageSuffix(condition: string | null): string {
   return ` · ${formatCoverageAxis(condition).value}`;
 }
 
-function SyncTableRow({ row }: { row: SyncRow }) {
-  const collectedText = formatCollectedThisRun(row);
+function SyncTableRow({ row, language }: { row: SyncRow; language: string }) {
+  const collectedText = formatCollectedThisRun(row, language);
   const isQuiet = !row.failed && row.collectedThisRun !== null && row.collectedThisRun <= 0 && !row.streamSkipped;
   const deltaClass = ["rr-sync-row__delta", isQuiet ? "is-quiet" : undefined, row.failed ? "is-failed" : undefined]
     .filter(Boolean)
@@ -630,7 +630,7 @@ function SyncGroupSchedule({
   );
 }
 
-function SyncGroupBlock({ connectorIcons, group }: { connectorIcons: ConnectorIconMap; group: SyncGroup }) {
+function SyncGroupBlock({ connectorIcons, group, language }: { connectorIcons: ConnectorIconMap; group: SyncGroup; language: string }) {
   const healthy = group.health === "ok";
   const activeRunHref = group.activeRunId ? `/sync-history/${encodeURIComponent(group.activeRunId)}` : null;
   // Reserve an accurate placeholder height for content-visibility so off-screen
@@ -650,7 +650,7 @@ function SyncGroupBlock({ connectorIcons, group }: { connectorIcons: ConnectorIc
           {group.name}
         </span>
         <span className="rr-sync-group__count">
-          {group.streams.length} {group.streams.length === 1 ? "type of data" : "types of data"}
+          {countWords(group.streams.length, { one: "type of data", other: "types of data" }, language)}
         </span>
         <SyncGroupLastRun
           outcome={group.lastRunOutcome}
@@ -677,7 +677,7 @@ function SyncGroupBlock({ connectorIcons, group }: { connectorIcons: ConnectorIc
         </TableHeaderRow>
         {group.streams.map((row) => {
           const key = `${group.connectionId}:${row.stream}`;
-          return <SyncTableRow key={key} row={row} />;
+          return <SyncTableRow key={key} language={language} row={row} />;
         })}
       </Table>
     </section>
@@ -690,6 +690,7 @@ export function SyncsView({
   title = "Technical details for sync history",
   connectorIcons = {},
   model,
+  language = "en-US",
   recentSyncsPaging,
   sourceSummaries = [],
   sourcePager,
@@ -698,6 +699,7 @@ export function SyncsView({
   title?: string;
   connectorIcons?: ConnectorIconMap;
   model: SyncsViewModel;
+  language?: string;
   sourceSummaries?: readonly RefConnectorSummary[];
   sourcePager?: ReactNode;
   /** Absent only for the seeded `?demo=` render, which has no live runs feed to page. */
@@ -734,7 +736,7 @@ export function SyncsView({
           {model.duplicateGroups.length > 0 ? (
             <div className="rr-sync__duplicates">
               {model.duplicateGroups.map((group) => (
-                <DuplicateSyncGroupPanel connectorIcons={connectorIcons} group={group} key={group.connectorId} />
+                <DuplicateSyncGroupPanel connectorIcons={connectorIcons} group={group} key={group.connectorId} language={language} />
               ))}
             </div>
           ) : null}
@@ -746,7 +748,7 @@ export function SyncsView({
             {model.groups.length > 0 ? (
               <div className="rr-sync__groups">
                 {model.groups.map((group) => (
-                  <SyncGroupBlock connectorIcons={connectorIcons} group={group} key={group.connectionId} />
+                  <SyncGroupBlock connectorIcons={connectorIcons} group={group} key={group.connectionId} language={language} />
                 ))}
               </div>
             ) : (

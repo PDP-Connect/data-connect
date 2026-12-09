@@ -160,6 +160,8 @@ export class ReachabilityService {
   private readonly checks = new Map<string, Promise<void>>();
   private recoveryPending: boolean;
   private recoveryTimedOut = false;
+  // The last library listing failed, so what the library holds is unknown (see `mayCarryOutsideRequests`).
+  private libraryListingFailed = false;
   private recoveryRun: Promise<{ closed: number; reproved: number; failed: number }> | null = null;
   private readonly unsettled = new Set<string>();
   private readonly externalOrigins = new Set<string>();
@@ -806,6 +808,25 @@ export class ReachabilityService {
     }
     return origins;
   }
+  /**
+   * Whether anything this process published, is publishing, or has not yet confirmed closed may
+   * still carry a request here from outside this device. A relay delivers such a request from a
+   * loopback peer with whatever Host its caller chose, so while this is true no request can be
+   * proven to come from this device. Fails closed: unknown never counts as nothing published.
+   * A route counts until its cleanup is confirmed, and so do an apply in progress, boot recovery
+   * and the restart reconcile while they run, a library listing that timed out or failed until a
+   * later listing succeeds, and a journal that could not be read or held unreadable receipts.
+   */
+  mayCarryOutsideRequests(): boolean {
+    if (this.starting || this.applying !== null || this.recoveryPending || this.restartPending) return true;
+    if (this.recoveryTimedOut || this.libraryListingFailed) return true;
+    if (this.journalScan === "unavailable" || this.journalUnreadable > 0) return true;
+    if (this.unreconciled.size > 0 || this.unsettled.size > 0 || this.externalOrigins.size > 0) return true;
+    for (const route of this.routes.values()) {
+      if (route.cleanup.state !== "confirmed") return true;
+    }
+    return false;
+  }
   // The one acceptance test for a proof: the full Verified rule (usable, published, verified with
   // every required check passed, not past its validity or the route's deadline) for this boot,
   // this instance, the target this process serves and the route's exact origin.
@@ -1022,7 +1043,14 @@ export class ReachabilityService {
     const result = { closed: 0, failed: 0, reproved: 0 };
     this.recoveryPending = true;
     try {
-      const listed = await this.listWithRetry();
+      let listed: Awaited<ReturnType<ReachabilityService["listWithRetry"]>>;
+      try {
+        listed = await this.listWithRetry();
+      } catch (error) {
+        this.libraryListingFailed = true;
+        throw error;
+      }
+      this.libraryListingFailed = false;
       if (this.recoveryTimedOut) {
         this.recoveryTimedOut = false;
         const cleared = reduceLifecycle(this.lifecycle, { type: "recovery-cleared" });

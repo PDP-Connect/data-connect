@@ -97,6 +97,7 @@
 //      (skips when unset, matching this repo's existing Postgres-parity
 //      test convention — see test/postgres-records-ingest-noop.test.ts).
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -139,7 +140,7 @@ function seedActiveConnection(connectorId: string, connectorInstanceId: string):
 }
 
 function startRunSqlite(runId: string, connectorId: string, connectorInstanceId: string): void {
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId,
     connectorInstanceId,
@@ -152,7 +153,7 @@ function startRunSqlite(runId: string, connectorId: string, connectorInstanceId:
 }
 
 function cancelRunSqlite(runId: string, connectorId: string, connectorInstanceId: string): void {
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId,
     connectorInstanceId,

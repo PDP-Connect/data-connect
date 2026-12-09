@@ -182,6 +182,7 @@ async function withRemoteAccessDesktop(
   for (const name of ["PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL"]) delete process.env[name];
   const service = {
     publishedOrigins: typeof held === "function" ? held : () => held,
+    mayCarryOutsideRequests: () => (typeof held === "function" ? held() : held).length > 0,
     reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
   };
   const server = await startServer({

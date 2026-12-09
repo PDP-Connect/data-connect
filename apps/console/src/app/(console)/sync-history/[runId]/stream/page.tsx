@@ -43,6 +43,7 @@ import { setupStatusHref, signInDestination } from "../../../syncs/[runId]/strea
 
 import { projectCredentialInteraction } from "../../../syncs/[runId]/credential-interaction.ts";
 import { SignInPreview } from "../../../syncs/[runId]/stream/sign-in-preview.tsx";
+import { PAGE_LOST_CONTACT } from "../../../lib/connect-error-words.ts";
 
 export const dynamic = "force-dynamic";
 export const viewport: Viewport = {
@@ -166,7 +167,7 @@ export default async function RunInteractionStreamPage({
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
-        <SignInFrame connector={null} title="This page lost contact with DataConnect.">
+        <SignInFrame connector={null} title={PAGE_LOST_CONTACT}>
           <section className="rounded-lg border border-destructive/30 p-6">
             <h1 className="pdpp-heading text-foreground">Can't reach DataConnect right now.</h1>
             <p className="mt-3 text-muted-foreground text-sm leading-6">

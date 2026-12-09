@@ -79,6 +79,7 @@ import { ReferenceServerUnreachableError } from "../lib/reference-server-unreach
 import {
   buildNextPageHref,
   buildRestartHref,
+  COULD_NOT_LOAD_PAGE,
   type ConnectorSummaryPageState,
   type RawSearchParams,
 } from "./connector-summary-pager.ts";
@@ -172,7 +173,7 @@ export async function loadConnectorSummaryPage<T, R = undefined, H = undefined>(
     }
     return {
       kind: "error",
-      message: err instanceof Error ? err.message : "Could not load this page.",
+      message: err instanceof Error ? err.message : COULD_NOT_LOAD_PAGE,
     };
   }
 }

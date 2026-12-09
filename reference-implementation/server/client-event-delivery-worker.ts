@@ -206,6 +206,7 @@ export const defaultHttpTransport = async (
 };
 
 export interface DeliveryWorkerOptions {
+  readonly afterClaimForTest?: () => Promise<void>;
   readonly beforeSendForTest?: () => Promise<void>;
   readonly beforeSubscriptionTransitionForTest?: () => Promise<void>;
   readonly defaultTransportDeps?: HttpTransportDeps;
@@ -248,6 +249,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
   }
 
   async function processOne(row: QueueRow, claimId: string): Promise<DeliveryOutcome | null> {
+    if (opts.afterClaimForTest) await opts.afterClaimForTest();
     const inactive = new Error("person_inactive_before_send");
     const requireLiveClaim = async () => {
       if (!(await mayDeliver(row, claimId))) throw inactive;

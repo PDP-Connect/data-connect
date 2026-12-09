@@ -26,6 +26,7 @@
  * uploaded artifact contents, owner/browser cookie, or grant-scoped bearer.
  */
 
+import { isActiveOrRawRunStatus } from "@pdpp/display/run-status";
 import type { ConnectionHealthState } from "./connection-health.ts";
 
 // Owner-facing setup lifecycle states. Each maps 1:1 onto a canonical
@@ -272,7 +273,6 @@ export interface ConnectionSetupStatus {
 }
 
 const TERMINAL_FAILURE_STATUSES = new Set(["failed", "errored", "error", "cancelled", "canceled", "aborted"]);
-const RUNNING_STATUSES = new Set(["started", "in_progress", "running", "pending"]);
 const TERMINAL_SUCCESS_STATUSES = new Set(["completed", "complete", "succeeded", "success"]);
 const TRANSITIONAL_SETUP_STATES = new Set<StaticSecretSetupState>([
   "awaiting_browser_login",
@@ -292,7 +292,7 @@ function runIsFailure(run: SetupStatusRun | null): boolean {
 }
 
 function runIsRunning(run: SetupStatusRun | null): boolean {
-  return run !== null && typeof run.status === "string" && RUNNING_STATUSES.has(run.status);
+  return isActiveOrRawRunStatus(run?.status);
 }
 
 function runIsTerminalSuccess(run: SetupStatusRun | null): boolean {

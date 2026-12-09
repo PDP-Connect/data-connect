@@ -27,6 +27,12 @@ test("labelFor prettifies unknown snake_case keys and strips ref", () => {
   assert.equal(prettify("account_ref"), "Account");
 });
 
+test("joined generic IDs stay readable without guessing service-specific words", () => {
+  assert.equal(prettify("userid"), "User id");
+  assert.equal(prettify("steamid"), "Steamid");
+  assert.equal(prettify("clanid"), "Clanid");
+});
+
 // ─── nounFor ──────────────────────────────────────────────────────
 
 test("nounFor maps streams to a singular human noun, with a fallback", () => {

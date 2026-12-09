@@ -38,7 +38,7 @@ test("the Activity entry names disclosed source, kind and count when present", a
   const src = await readFile(ENTRY_PAGE, "utf8");
   const list = await readFile(PAGE, "utf8");
   // Brief item 1: the entry uses disclosure facts when the event provides them.
-  assert.ok(src.includes("traceEntryReadFacts(events, !(cursor || envelope.truncated))"));
+  assert.ok(src.includes("traceEntryReadFacts(events, !(cursor || envelope.truncated), clock.language)"));
   assert.ok(src.includes('firstKind === "Data read" ? readFacts ?? "Data read" : firstKind'));
   assert.ok(src.includes("traceAppName(matchedTrace)"));
   assert.ok(list.includes("traceAppName(trace)"));
