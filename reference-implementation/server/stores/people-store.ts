@@ -17,7 +17,7 @@ import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
-import { decideArrival, type ServiceGroups } from "../people-admission.ts";
+import { decideArrival, type GroupsEvidence, groupsUnder } from "../people-admission.ts";
 import {
 	isPostgresStorageBackend,
 	postgresQuery,
@@ -664,8 +664,8 @@ interface ProviderInviteIdentity {
 	contact?: string | null;
 	/** The name the service gave (see `profileFromClaims`). It replaces the invitation's name; with none, the invitation's stays. */
 	name?: string | null;
-	/** The groups the service sent at this sign-in; stored with the link, and what the rule is checked against. */
-	groups?: ServiceGroups;
+	/** The groups the service sent at this sign-in, with their claim; stored with the link, and checked against the rule. */
+	groups?: GroupsEvidence;
 }
 
 /**
@@ -765,9 +765,13 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 		return steps;
 	};
 	// The rule is checked again here, on what the transaction reads: a rule changed, a removal or a link made since
-	// the sign-in decided wins over that decision.
-	const admitted = (rule: AdmissionRow | undefined, links: ArrivalLinkRow[], notLetBack: unknown[]) =>
-		decideArrival(admissionFromRow(rule).rule, arrivalFromRows(links, notLetBack, provider?.groups)).kind === "join";
+	// the sign-in decided wins over that decision. The groups count only if read under the claim saved now; read under
+	// another, they are not known, and a group rule refuses. (`providerCurrent` has already required the owner's check
+	// under People, so the saved rule is the rule in force.)
+	const admitted = (row: AdmissionRow | undefined, links: ArrivalLinkRow[], notLetBack: unknown[]) => {
+		const { rule, groupsClaim } = admissionFromRow(row);
+		return decideArrival(rule, arrivalFromRows(links, notLetBack, groupsUnder(groupsClaim, provider?.groups))).kind === "join";
+	};
 
 	try {
 		// Claim, insert and (for provider sign-in) link commit together.

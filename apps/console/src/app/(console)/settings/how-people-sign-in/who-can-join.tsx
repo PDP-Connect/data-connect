@@ -34,7 +34,16 @@ export function WhoCanJoin() {
     return <p>Loading who can join…</p>;
   }
   const service = admission.label;
-  const groupsUsable = admission.groupsSent === "sent";
+  // What the admin's sign-in showed holds only for the saved claim name; under a new one, groups are not known yet.
+  const claimChanged = (join.claim.trim() || "groups") !== admission.groupsClaim;
+  const groupsUsable = admission.groupsSent === "sent" && !claimChanged;
+  // Until the owner's check under People has passed, nobody joins without an invitation, so only that choice is open.
+  const ready = admission.joiningReady;
+  const groupsWords = claimChanged
+    ? WHO_CAN_JOIN.claimChanged(service)
+    : admission.groupsSent === "not_sent"
+      ? WHO_CAN_JOIN.groupsUnavailable(service)
+      : WHO_CAN_JOIN.groupsUnknown(service);
   const typed = typedGroups(join.groupsText);
   const rule =
     join.choice === "groups" ? ({ kind: "groups", groups: typed } as const) : ({ kind: join.choice } as const);
@@ -65,17 +74,12 @@ export function WhoCanJoin() {
           join.save();
         }}
       >
+        {ready ? null : <p className="rr-g-prose">{WHO_CAN_JOIN.notReady}</p>}
         <fieldset className="rr-g-stack">
           <legend className="sr-only">{WHO_CAN_JOIN.heading}</legend>
           {option("invite", WHO_CAN_JOIN.inviteOnly)}
-          {option("groups", WHO_CAN_JOIN.inGroup(service), !groupsUsable && join.choice !== "groups")}
-          {groupsUsable ? null : (
-            <p className="rr-g-prose">
-              {admission.groupsSent === "not_sent"
-                ? WHO_CAN_JOIN.groupsUnavailable(service)
-                : WHO_CAN_JOIN.groupsUnknown(service)}
-            </p>
-          )}
+          {option("groups", WHO_CAN_JOIN.inGroup(service), (!ready || !groupsUsable) && join.choice !== "groups")}
+          {groupsUsable || !ready ? null : <p className="rr-g-prose">{groupsWords}</p>}
           {join.choice === "groups" ? (
             <Field help={WHO_CAN_JOIN.groupNamesHelp} id="who-can-join-groups" label={WHO_CAN_JOIN.groupNames}>
               <input
@@ -107,7 +111,7 @@ export function WhoCanJoin() {
                 </p>
               ))
             : null}
-          {option("anyone", WHO_CAN_JOIN.anyone(service))}
+          {option("anyone", WHO_CAN_JOIN.anyone(service), !ready && join.choice !== "anyone")}
           {join.choice === "anyone" ? <p role="note">{WHO_CAN_JOIN.anyoneWarning(service)}</p> : null}
         </fieldset>
         {lines.length ? (

@@ -18,6 +18,10 @@ export const WHO_CAN_JOIN = {
 	anyoneConfirm: (service: string) => `Let anyone from ${service} join`,
 	groupsUnavailable: (service: string) => `${service} doesn’t send groups when someone signs in.`,
 	groupsUnknown: (service: string) => `Sign out, then sign in with ${service} once, to check whether it sends groups.`,
+	claimChanged: (service: string) =>
+		`Save this claim name, then sign out and sign in with ${service} once, to check that it sends groups under it.`,
+	notReady:
+		"Nobody can join without an invitation yet. First, in People, press Invite someone and finish the check that everything here is yours.",
 	groupNames: "Group names",
 	groupNamesHelp: "A newcomer in any of these groups can join. Names must match exactly.",
 	seenGroups: (service: string) => `Groups ${service} has sent:`,

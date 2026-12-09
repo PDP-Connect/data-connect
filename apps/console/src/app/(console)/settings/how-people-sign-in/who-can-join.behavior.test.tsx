@@ -18,6 +18,7 @@ const admission = {
   seenGroups: ["family", "friends"],
   turnedAway: [{ name: "Alex Kim", reason: "not_in_group", groups: ["family"], at: "2026-12-08T12:00:00.000Z" }],
   notLetBack: [{ id: "sub-jo", name: "Jo Rivera", removedAt: "2026-12-07T12:00:00.000Z" }],
+  joiningReady: true,
 };
 
 async function withSection(respond: Respond, check: (root: HTMLElement) => Promise<void>) {
@@ -145,13 +146,65 @@ test("typed group names get the server's preview and a Did you mean for a near m
       const input = root.querySelector<HTMLInputElement>("#who-can-join-groups");
       assert.ok(input);
       await type(input, "/Family");
-      assert.deepEqual(previews.at(-1), { rule: "groups", groups: ["/Family"] });
+      assert.deepEqual(previews.at(-1), { rule: "groups", groups: ["/Family"], groupsClaim: "groups" });
       const text = root.textContent ?? "";
       assert.match(text, /You are in \/Family\./u);
       assert.match(text, /Maya is in \/Family\./u);
       assert.match(text, /Alex is not\./u);
       await act(async () => button(root, "Did you mean family?").click());
       assert.equal(input.value, "family");
+    }
+  );
+});
+
+test("before the owner's check under People, only invitations are open, and the section says what to do first", async () => {
+  await withSection(
+    () => Response.json({ ...admission, joiningReady: false }),
+    async (root) => {
+      assert.equal(radio(root, "Only people I invite").disabled, false);
+      assert.equal(radio(root, "People in a group at Hearth").disabled, true);
+      assert.equal(radio(root, "Anyone Hearth lets in").disabled, true);
+      assert.match(
+        root.textContent ?? "",
+        /Nobody can join without an invitation yet\. First, in People, press Invite someone and finish the check that everything here is yours\./u
+      );
+    }
+  );
+});
+
+test("a new claim name sends the preview for that name, and groups under it are not known until a sign-in", async () => {
+  const previews: unknown[] = [];
+  await withSection(
+    (path, init) => {
+      if (path === "/owner/provider/admission/preview") {
+        previews.push(JSON.parse(String(init.body)));
+        return Response.json({ preview: { you: "unknown", joins: [], not: [], unknown: ["Maya"] }, suggestions: [] });
+      }
+      return Response.json({ ...admission, rule: { kind: "groups", groups: ["family"] } });
+    },
+    async (root) => {
+      const claim = root.querySelector<HTMLInputElement>("#who-can-join-claim");
+      assert.ok(claim);
+      await type(claim, "roles");
+      assert.deepEqual(previews.at(-1), { rule: "groups", groups: ["family"], groupsClaim: "roles" });
+      assert.match(root.textContent ?? "", /Save this claim name, then sign out and sign in with Hearth once/u);
+    }
+  );
+});
+
+test("Allow again names the service the page showed", async () => {
+  const sent: unknown[] = [];
+  await withSection(
+    (path, init) => {
+      if (path === "/owner/provider/admission/allow-again") {
+        sent.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(admission);
+    },
+    async (root) => {
+      await act(async () => button(root, "Allow again").click());
+      assert.deepEqual(sent, [{ id: "sub-jo", revision: "rev-1" }]);
     }
   );
 });

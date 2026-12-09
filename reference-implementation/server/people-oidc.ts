@@ -3,7 +3,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { createRemoteJWKSet, customFetch, jwtVerify, type JWTVerifyGetKey } from "jose";
-import { DEFAULT_GROUPS_CLAIM, readServiceGroups, type ServiceGroups } from "./people-admission.ts";
+import { DEFAULT_GROUPS_CLAIM, type GroupsEvidence, readServiceGroups } from "./people-admission.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 const SIGNATURE_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"];
@@ -76,8 +76,11 @@ export interface OidcIdentity {
 	name: string | null;
 	/** What shows under the name in People: the service's email, else its username. */
 	contact: string | null;
-	/** The groups the service sent for this person, read once at the exchange (see `readServiceGroups`). Absent: not read. */
-	groups?: ServiceGroups;
+	/**
+	 * The groups the service sent for this person, read once at the exchange under the claim name in force when the
+	 * sign-in began (see `readServiceGroups`). Absent: not read.
+	 */
+	groups?: GroupsEvidence;
 }
 
 /** The longest name or contact kept from a service. Longer values are not used. */
@@ -280,7 +283,7 @@ export async function startOidc(
 				? await userinfoClaims(userinfo, result.access_token, payload.sub, deadline) : undefined;
 			return {
 				issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email,
-				groups: readServiceGroups(groupsClaim, payload, fromUserinfo),
+				groups: { claim: groupsClaim, groups: readServiceGroups(groupsClaim, payload, fromUserinfo) },
 			};
 		},
 	};

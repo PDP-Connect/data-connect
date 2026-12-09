@@ -27,6 +27,7 @@ const admissionSchema = z.object({
     })
   ),
   notLetBack: z.array(z.object({ id: z.string(), name: z.string(), removedAt: z.string() })),
+  joiningReady: z.boolean(),
 });
 const previewSchema = z.object({
   preview: z.object({
@@ -48,7 +49,11 @@ const loadFailed = "Couldn’t load who can join. Try again.";
 const saveFailed = "Couldn’t save who can join. Try again.";
 const refusals: ReadonlyMap<string, string> = new Map([
   ["stale_provider_config", "The sign-in settings changed since this page opened. Open them again, then save."],
-  ["provider_sends_no_groups", "Your own sign-in hasn’t shown that the service sends groups."],
+  ["provider_sends_no_groups", "Your own sign-in hasn’t shown that the service sends groups under this claim name."],
+  [
+    "joining_not_ready",
+    "Nobody can join without an invitation yet. First, in People, press Invite someone and finish the check.",
+  ],
   ["invalid_admission_rule", "Type at least one group name, each under 256 characters."],
 ]);
 
@@ -82,8 +87,10 @@ async function readAdmission(): Promise<Admission | null> {
   }
 }
 
-function ruleBody(choice: Choice, groupsText: string) {
-  return choice === "groups" ? { rule: choice, groups: typedGroups(groupsText) } : { rule: choice };
+function ruleBody(choice: Choice, groupsText: string, groupsClaim: string) {
+  return choice === "groups"
+    ? { rule: choice, groups: typedGroups(groupsText), groupsClaim }
+    : { rule: choice, groupsClaim };
 }
 
 /** "Who can join" (R26): the saved rule, the choice being edited, its preview from the server, and saving it. */
@@ -119,11 +126,12 @@ export function useWhoCanJoin() {
     apply(await readAdmission());
   }
 
-  // The preview is the server's: the same decision a sign-in gets, run on what it already holds. An answer is shown
-  // only while it is for what the page shows now.
+  // The preview is the server's: the same decision a sign-in gets, run on what it already holds, for the claim name
+  // shown now (groups read under another name are not known). An answer is shown only while it is for what the page
+  // shows now.
   const previewKey =
     admission && choice !== "invite" && !(choice === "groups" && typedGroups(groupsText).length === 0)
-      ? JSON.stringify(ruleBody(choice, groupsText))
+      ? JSON.stringify(ruleBody(choice, groupsText, claim))
       : null;
   const latest = useRef<string | null>(null);
   useEffect(() => {
@@ -173,8 +181,7 @@ export function useWhoCanJoin() {
     try {
       const response = await call(base, {
         revision: admission.revision,
-        groupsClaim: claim,
-        ...ruleBody(choice, groupsText),
+        ...ruleBody(choice, groupsText, claim),
         ...(choice === "anyone" ? { confirmAnyone: true } : {}),
       });
       if (response.ok) {
@@ -193,11 +200,15 @@ export function useWhoCanJoin() {
   }
 
   async function allowAgain(id: string) {
-    if (busy) return;
+    if (!admission || busy) return;
     setBusy(true);
     try {
-      const response = await call(`${base}/allow-again`, { id });
-      if (!response.ok) setFeedback(saveFailed);
+      // Bound to the service this page shows; the server refuses it once another is active.
+      const response = await call(`${base}/allow-again`, { id, revision: admission.revision });
+      if (!response.ok) {
+        const parsed = errorSchema.safeParse(await response.json().catch(() => null));
+        setFeedback((parsed.success && refusals.get(parsed.data.error.code)) || saveFailed);
+      }
       await load();
     } catch {
       setFeedback(saveFailed);

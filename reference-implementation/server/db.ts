@@ -1311,9 +1311,11 @@ CREATE TABLE IF NOT EXISTS people_oidc_not_let_back (
 );
 
 -- Recent sign-ins through the service that were not let in: 7 days and 20 rows at most. who is a hash of the
--- service's address and the person's ID there, so one person trying again is one row.
+-- service's address and the person's ID there, so one person trying again is one row; issuer is that
+-- address, and only the active service's rows are shown.
 CREATE TABLE IF NOT EXISTS people_oidc_turned_away (
   who TEXT PRIMARY KEY,
+  issuer TEXT NOT NULL,
   name TEXT,
   reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'not_let_back')),
   rule_groups_json TEXT NOT NULL DEFAULT '[]',

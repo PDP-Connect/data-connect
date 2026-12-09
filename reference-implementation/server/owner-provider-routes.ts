@@ -24,6 +24,7 @@ import {
 	adminSeesGroups,
 	allowAgain,
 	decideServiceArrival,
+	joiningReady,
 	listNotLetBack,
 	listTurnedAway,
 	previewPeople,
@@ -1012,12 +1013,13 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const active = await readOidcConfig("active");
 		if (!active) return error(res, 404, "provider_disabled");
 		const admin = req.readAuthority.reader.subjectId;
-		const [{ rule, groupsClaim }, groupsSent, seenGroups, turnedAway, notLetBack] = await Promise.all([
-			readAdmission(active.issuer), adminSeesGroups(active.revision, admin), seenGroupNames(active.revision),
-			listTurnedAway(), listNotLetBack(active.issuer),
+		const { rule, groupsClaim } = await readAdmission(active.issuer);
+		const [groupsSent, seenGroups, turnedAway, notLetBack, ready] = await Promise.all([
+			adminSeesGroups(active.revision, admin, groupsClaim), seenGroupNames(active.revision, groupsClaim),
+			listTurnedAway(active.issuer), listNotLetBack(active.issuer), joiningReady(),
 		]);
 		res.json({
-			revision: active.revision, label: active.label, rule, groupsClaim, groupsSent, seenGroups, turnedAway,
+			revision: active.revision, label: active.label, rule, groupsClaim, groupsSent, seenGroups, turnedAway, joiningReady: ready,
 			notLetBack: notLetBack.map(({ subject, name, removedAt }) => ({ id: subject, name, removedAt })),
 			csrfToken: deps.ensureCsrfToken(req, res),
 		});
@@ -1030,9 +1032,11 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const active = await readOidcConfig("active");
 		if (!active) return error(res, 404, "provider_disabled");
 		const rule = ruleFromBody(req.body);
-		if (!rule) return error(res, 400, "invalid_admission_rule");
+		// The groups read under the claim name the page proposes; read under another, they are not known.
+		const claim = claimFromBody(req.body);
+		if (!rule || claim === null) return error(res, 400, "invalid_admission_rule");
 		const admin = req.readAuthority.reader.subjectId;
-		const [people, seen] = await Promise.all([previewPeople(active.revision, admin), seenGroupNames(active.revision)]);
+		const [people, seen] = await Promise.all([previewPeople(active.revision, admin, claim), seenGroupNames(active.revision, claim)]);
 		res.json({ preview: previewRule(rule, people), suggestions: rule.kind === "groups" ? didYouMean(rule.groups, seen) : [] });
 	});
 
@@ -1050,8 +1054,10 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const revision = field(req.body, "revision");
 		if (!active || active.revision !== revision) return error(res, 409, "stale_provider_config");
 		const admin = req.readAuthority.reader.subjectId;
-		// A group rule only where the admin's own sign-in showed the service sends groups (R26 item 3).
-		if (rule.kind === "groups" && (await adminSeesGroups(active.revision, admin)) !== "sent") {
+		// Nobody joins without an invitation until the owner's check under People has passed; the join needs it.
+		if (rule.kind !== "invite" && !(await joiningReady())) return error(res, 409, "joining_not_ready");
+		// A group rule only where the admin's own sign-in showed the service sends groups under this claim (R26 item 3).
+		if (rule.kind === "groups" && (await adminSeesGroups(active.revision, admin, groupsClaim)) !== "sent") {
 			return error(res, 409, "provider_sends_no_groups");
 		}
 		if (!(await saveAdmission(admin, { revision, rule, groupsClaim }))) return error(res, 409, "stale_provider_config");
@@ -1062,9 +1068,13 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	app.post(`${BASE}/admission/allow-again`, requireAdmin, async (req, res) => {
 		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
 		if (req.readAuthority?.access !== "server_pages_only") return;
+		// Bound to the service the page showed, here and in the write: a page left open across a change of service
+		// allows nobody.
 		const active = await readOidcConfig("active");
 		if (!active) return error(res, 404, "provider_disabled");
-		const allowed = await allowAgain(req.readAuthority.reader.subjectId, { issuer: active.issuer, subject: field(req.body, "id") });
+		const revision = field(req.body, "revision");
+		if (active.revision !== revision) return error(res, 409, "stale_provider_config");
+		const allowed = await allowAgain(req.readAuthority.reader.subjectId, revision, field(req.body, "id"));
 		if (!allowed) return error(res, 404, "not_found");
 		res.status(204).end();
 	});

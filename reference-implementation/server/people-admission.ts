@@ -36,6 +36,28 @@ export type ServiceGroups =
 	| { readonly sent: false; readonly shape: "absent" | "empty" | "wrong_type" };
 
 /**
+ * What one sign-in showed about groups, with the claim name they were read under. Evidence is good only for the
+ * claim that decides: read under another name, it says nothing about membership (`groupsUnder`).
+ */
+export interface GroupsEvidence {
+	readonly claim: string;
+	readonly groups: ServiceGroups;
+}
+
+/** The groups this evidence shows under `claim`; null (not known) when there is none or it was read under another claim. */
+export function groupsUnder(claim: string, evidence: GroupsEvidence | null | undefined): ServiceGroups | null {
+	return evidence && evidence.claim === claim ? evidence.groups : null;
+}
+
+/**
+ * The rule in force. Until the owner has passed the check under People that makes inviting possible, nobody joins
+ * without an invitation, whatever rule is saved: the join itself needs that check.
+ */
+export function ruleInForce(rule: AdmissionRule, joiningReady: boolean): AdmissionRule {
+	return joiningReady ? rule : INVITE_ONLY;
+}
+
+/**
  * How the arriving service identity stands here, read from storage by issuer and subject only (never by email).
  * "unproven": a link exists but was not made under the active client (or names none), so it says nobody is or is not
  * this person; it neither signs them in nor lets the rule make them a second person.
@@ -46,6 +68,7 @@ export interface Arrival {
 	readonly link: LinkState;
 	/** An admin removed the person this identity belonged to; the rule does not let them back in. */
 	readonly notLetBack: boolean;
+	/** The groups under the claim that decides; groups not known count as not sent, so a group rule refuses. */
 	readonly groups: ServiceGroups;
 }
 

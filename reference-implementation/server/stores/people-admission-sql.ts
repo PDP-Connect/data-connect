@@ -11,6 +11,7 @@ import {
 	type AdmissionRule,
 	type Arrival,
 	DEFAULT_GROUPS_CLAIM,
+	type GroupsEvidence,
 	INVITE_ONLY,
 	type LinkState,
 	MAX_SENT_GROUPS,
@@ -73,27 +74,41 @@ export function linkStateFromRows(rows: readonly ArrivalLinkRow[]): LinkState {
 	return link.paused_at !== null ? "paused" : "active";
 }
 
+/** Whether the owner has passed the check under People that lets anyone new in (`ruleInForce`). */
+export const JOINING_READY_SQL = "SELECT 1 AS hit FROM people_install_state WHERE inviting_allowed_at IS NOT NULL";
+
+/** The facts the decision runs on. `groups` must already be checked against the deciding claim (`groupsUnder`). */
 export function arrivalFromRows(
 	links: readonly ArrivalLinkRow[],
 	notLetBack: readonly unknown[],
-	groups: ServiceGroups | undefined,
+	groups: ServiceGroups | null,
 ): Arrival {
 	return { link: linkStateFromRows(links), notLetBack: notLetBack.length > 0, groups: groups ?? { sent: false, shape: "absent" } };
 }
 
-/** The groups as stored with a person's link: what the service sent, already capped by `readServiceGroups`. */
-export function storedGroups(groups: ServiceGroups): string {
-	return JSON.stringify(groups.sent ? { sent: true, values: groups.values.slice(0, MAX_SENT_GROUPS), from: groups.from } : groups);
+/**
+ * The groups as stored with a person's link: what the service sent, already capped by `readServiceGroups`, and the
+ * claim name it was read under.
+ */
+export function storedGroups({ claim, groups }: GroupsEvidence): string {
+	return JSON.stringify({
+		claim,
+		groups: groups.sent ? { sent: true, values: groups.values.slice(0, MAX_SENT_GROUPS), from: groups.from } : groups,
+	});
 }
 
-export function groupsFromStored(json: string): ServiceGroups | null {
+/** Stored groups as evidence. Anything without a claim name or in another shape is not evidence (null: not known). */
+export function groupsFromStored(json: string): GroupsEvidence | null {
 	try {
-		const value = JSON.parse(json) as { sent?: unknown; values?: unknown; from?: unknown; shape?: unknown };
+		const stored = JSON.parse(json) as { claim?: unknown; groups?: unknown };
+		if (typeof stored.claim !== "string" || typeof stored.groups !== "object" || stored.groups === null) return null;
+		const value = stored.groups as { sent?: unknown; values?: unknown; from?: unknown; shape?: unknown };
 		if (value.sent === true && Array.isArray(value.values) && value.values.every((item) => typeof item === "string")) {
-			return { sent: true, values: value.values.slice(0, MAX_SENT_GROUPS), from: value.from === "userinfo" ? "userinfo" : "id_token" };
+			const from = value.from === "userinfo" ? "userinfo" : "id_token";
+			return { claim: stored.claim, groups: { sent: true, values: value.values.slice(0, MAX_SENT_GROUPS), from } };
 		}
 		if (value.sent === false && (value.shape === "absent" || value.shape === "empty" || value.shape === "wrong_type")) {
-			return { sent: false, shape: value.shape };
+			return { claim: stored.claim, groups: { sent: false, shape: value.shape } };
 		}
 		return null;
 	} catch {

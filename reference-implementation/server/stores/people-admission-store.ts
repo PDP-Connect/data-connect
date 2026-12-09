@@ -13,7 +13,9 @@ import {
 	type Arrival,
 	type ArrivalDecision,
 	decideArrival,
+	groupsUnder,
 	type PreviewPerson,
+	ruleInForce,
 	type ServiceGroups,
 	type TurnedAwayReason,
 	wouldJoin,
@@ -28,6 +30,7 @@ import {
 	arrivalFromRows,
 	groupsFromStored,
 	isoNow,
+	JOINING_READY_SQL,
 	NOT_LET_BACK_SQL,
 	storedGroups,
 	UPSERT_LAST_GROUPS_SQL,
@@ -44,22 +47,35 @@ export async function readAdmission(issuer: string): Promise<{ rule: AdmissionRu
 	return admissionFromRow(row);
 }
 
-/** The facts the decision needs about someone arriving through the active service. */
-export async function readArrival(identity: Pick<OidcIdentity, "issuer" | "subject" | "groups">, revision: string): Promise<Arrival> {
+/** Whether the owner has passed the check under People that lets anyone new in. Once passed, it stays passed. */
+export async function joiningReady(): Promise<boolean> {
+	return (await sqlAll(JOINING_READY_SQL, [])).length > 0;
+}
+
+/**
+ * The facts the decision needs about someone arriving through the active service. Their groups count only when read
+ * under `claim`, the claim that decides now.
+ */
+export async function readArrival(
+	identity: Pick<OidcIdentity, "issuer" | "subject" | "groups">,
+	revision: string,
+	claim: string,
+): Promise<Arrival> {
 	const [links, notLetBack] = await Promise.all([
 		sqlAll<ArrivalLinkRow>(ARRIVAL_LINK_SQL, [revision, identity.issuer, identity.subject]),
 		sqlAll(NOT_LET_BACK_SQL, [identity.issuer, identity.subject]),
 	]);
-	return arrivalFromRows(links, notLetBack, identity.groups);
+	return arrivalFromRows(links, notLetBack, groupsUnder(claim, identity.groups));
 }
 
-/** The decision for a sign-in through the active service, from stored facts. */
+/** The decision for a sign-in through the active service, from stored facts, and the rule in force that made it. */
 export async function decideServiceArrival(
 	identity: Pick<OidcIdentity, "issuer" | "subject" | "groups">,
 	revision: string,
 ): Promise<{ decision: ArrivalDecision; rule: AdmissionRule }> {
-	const [{ rule }, arrival] = await Promise.all([readAdmission(identity.issuer), readArrival(identity, revision)]);
-	return { decision: decideArrival(rule, arrival), rule };
+	const [{ rule: saved, groupsClaim }, ready] = await Promise.all([readAdmission(identity.issuer), joiningReady()]);
+	const rule = ruleInForce(saved, ready);
+	return { decision: decideArrival(rule, await readArrival(identity, revision, groupsClaim)), rule };
 }
 
 /**
@@ -112,10 +128,11 @@ export async function recordTurnedAway(
 ): Promise<void> {
 	const at = isoNow();
 	await sqlAll(
-		`INSERT INTO people_oidc_turned_away(who, name, reason, rule_groups_json, at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(who) DO UPDATE SET name = excluded.name, reason = excluded.reason, rule_groups_json = excluded.rule_groups_json, at = excluded.at
+		`INSERT INTO people_oidc_turned_away(who, issuer, name, reason, rule_groups_json, at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(who) DO UPDATE SET issuer = excluded.issuer, name = excluded.name, reason = excluded.reason,
+			rule_groups_json = excluded.rule_groups_json, at = excluded.at
 		RETURNING who`,
-		[whoHash(identity), identity.name, reason, JSON.stringify(rule.kind === "groups" ? rule.groups : []), at],
+		[whoHash(identity), identity.issuer, identity.name, reason, JSON.stringify(rule.kind === "groups" ? rule.groups : []), at],
 	);
 	await pruneTurnedAway(at);
 }
@@ -141,12 +158,12 @@ export interface TurnedAway {
 	readonly at: string;
 }
 
-/** The last sign-ins turned away, newest first, within the window. */
-export async function listTurnedAway(): Promise<TurnedAway[]> {
+/** The last sign-ins the service at `issuer` turned away, newest first, within the window. Another service's are not shown. */
+export async function listTurnedAway(issuer: string): Promise<TurnedAway[]> {
 	const rows = await sqlAll<{ name: string | null; reason: TurnedAwayReason; rule_groups_json: string; at: string }>(
-		`SELECT name, reason, rule_groups_json, at FROM people_oidc_turned_away WHERE at >= ?
+		`SELECT name, reason, rule_groups_json, at FROM people_oidc_turned_away WHERE issuer = ? AND at >= ?
 		ORDER BY at DESC, who LIMIT ${TURNED_AWAY_ROWS}`,
-		[turnedAwayCutoff(isoNow())],
+		[issuer, turnedAwayCutoff(isoNow())],
 	);
 	return rows.map((row) => ({ name: row.name, reason: row.reason, groups: parseList(row.rule_groups_json), at: row.at }));
 }
@@ -175,12 +192,16 @@ export async function listNotLetBack(issuer: string): Promise<NotLetBack[]> {
 	return rows.map((row) => ({ issuer: row.issuer, subject: row.oidc_subject, name: row.name, removedAt: row.removed_at }));
 }
 
-/** "Allow again": the admin lets the rule admit this identity again. The admin is checked in the write. */
-export async function allowAgain(actorSubject: string, identity: { issuer: string; subject: string }): Promise<boolean> {
+/**
+ * "Allow again": the admin lets the rule admit this identity again. The admin, and that the page was showing the
+ * service now active (`revision`), are checked in the write.
+ */
+export async function allowAgain(actorSubject: string, revision: string, subject: string): Promise<boolean> {
 	const rows = await sqlAll(
-		`DELETE FROM people_oidc_not_let_back WHERE issuer = ? AND oidc_subject = ?
+		`DELETE FROM people_oidc_not_let_back WHERE oidc_subject = ?
+		AND issuer = (SELECT issuer FROM people_oidc_config WHERE slot = 'active' AND revision = ?)
 		AND EXISTS (SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}) RETURNING issuer`,
-		[identity.issuer, identity.subject, actorSubject],
+		[subject, revision, actorSubject],
 	);
 	return rows.length === 1;
 }
@@ -210,32 +231,37 @@ async function linkedPeople(revision: string): Promise<LinkedPersonRow[]> {
 	);
 }
 
-/** What the preview runs on: each linked person's name and last groups; the admin's own row is marked. */
-export async function previewPeople(revision: string, adminSubject: string): Promise<PreviewPerson[]> {
+/** A linked person's last groups under `claim`: null (not known) when none were kept or they were read under another. */
+function lastGroups(row: LinkedPersonRow, claim: string): ServiceGroups | null {
+	return row.groups_json === null ? null : groupsUnder(claim, groupsFromStored(row.groups_json));
+}
+
+/** What the preview runs on: each linked person's name and last groups under `claim`; the admin's own row is marked. */
+export async function previewPeople(revision: string, adminSubject: string, claim: string): Promise<PreviewPerson[]> {
 	return (await linkedPeople(revision)).map((row) => ({
 		name: row.name,
 		you: row.subject_id === adminSubject,
-		groups: row.groups_json === null ? null : groupsFromStored(row.groups_json),
+		groups: lastGroups(row, claim),
 	}));
 }
 
-/** Every group name the service has sent for anyone linked here: what "Who can join" offers to pick from. */
-export async function seenGroupNames(revision: string): Promise<string[]> {
+/** Every group name the service has sent under `claim` for anyone linked here: what "Who can join" offers to pick from. */
+export async function seenGroupNames(revision: string, claim: string): Promise<string[]> {
 	const names = new Set<string>();
 	for (const row of await linkedPeople(revision)) {
-		const groups = row.groups_json === null ? null : groupsFromStored(row.groups_json);
+		const groups = lastGroups(row, claim);
 		if (groups?.sent) for (const name of groups.values) names.add(name);
 	}
 	return [...names].sort((a, b) => a.localeCompare(b));
 }
 
 /**
- * Whether the service sends groups, as far as the admin's own sign-ins through it showed: "sent", "not_sent", or
- * "unknown" when the admin has not signed in through it since groups were read.
+ * Whether the service sends groups under `claim`, as far as the admin's own sign-ins through it showed: "sent",
+ * "not_sent", or "unknown" when the admin has not signed in through it since groups were read under that claim.
  */
-export async function adminSeesGroups(revision: string, adminSubject: string): Promise<"sent" | "not_sent" | "unknown"> {
+export async function adminSeesGroups(revision: string, adminSubject: string, claim: string): Promise<"sent" | "not_sent" | "unknown"> {
 	const own = (await linkedPeople(revision)).find((row) => row.subject_id === adminSubject);
-	const groups = own?.groups_json ? groupsFromStored(own.groups_json) : null;
+	const groups = own ? lastGroups(own, claim) : null;
 	return groups === null ? "unknown" : groups.sent ? "sent" : "not_sent";
 }
 
@@ -251,9 +277,9 @@ export interface JoinedByRule {
 
 /** People who joined by the rule, and whether their last groups still match it (R26 items 7 and 12). */
 export async function listJoinedByRule(revision: string, issuer: string): Promise<JoinedByRule[]> {
-	const [{ rule }, rows] = await Promise.all([readAdmission(issuer), linkedPeople(revision)]);
+	const [{ rule, groupsClaim }, rows] = await Promise.all([readAdmission(issuer), linkedPeople(revision)]);
 	return rows.filter((row) => row.joined_at !== null).map((row) => {
-		const groups: ServiceGroups | null = row.groups_json === null ? null : groupsFromStored(row.groups_json);
+		const groups = lastGroups(row, groupsClaim);
 		const stillMatches = rule.kind !== "groups" || groups === null || wouldJoin(rule, groups);
 		return {
 			subjectId: row.subject_id,

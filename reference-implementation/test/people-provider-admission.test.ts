@@ -26,6 +26,7 @@ import {
 	type Arrival,
 	decideArrival,
 	didYouMean,
+	type GroupsEvidence,
 	type LinkState,
 	previewRule,
 	readServiceGroups,
@@ -35,6 +36,7 @@ import { previewWords, turnedAwayWords } from "../server/people-admission-words.
 import { forgetProviderKeys } from "../server/people-oidc.ts";
 import { purgeExpiredPeople } from "../server/people-purge.ts";
 import {
+	adminSeesGroups,
 	allowAgain,
 	decideServiceArrival,
 	listJoinedByRule,
@@ -42,9 +44,11 @@ import {
 	listTurnedAway,
 	previewPeople,
 	recordTurnedAway,
+	seenGroupNames,
 	saveAdmission,
 	TURNED_AWAY_ROWS,
 } from "../server/stores/people-admission-store.ts";
+import { storedGroups } from "../server/stores/people-admission-sql.ts";
 import { findOidcPersonSubject, listProviderOnlyNames } from "../server/stores/people-oidc-store.ts";
 import {
 	changePersonAccess,
@@ -68,6 +72,8 @@ const ADMIN = "admission-admin";
 
 const list = (values: string[], from: "id_token" | "userinfo"): ServiceGroups => ({ sent: true, values, from });
 const none = (shape: "absent" | "empty" | "wrong_type"): ServiceGroups => ({ sent: false, shape });
+/** Groups as a sign-in carries them: read under a claim name, by default the one a rule saved by `setRule` uses. */
+const under = (groups: ServiceGroups, claim = "groups"): GroupsEvidence => ({ claim, groups });
 
 test("groups are read from the ID token, else from userinfo; only a list of text or one text counts", () => {
 	const shapes: Array<[string, unknown, ServiceGroups, ServiceGroups]> = [
@@ -217,10 +223,11 @@ test("the preview words name who would join, who would not, and whose groups are
 
 // --- Store: one join path, two proofs ----------------------------------------------------------------------------------
 
-async function serviceOn(): Promise<{ adminPersonId: string }> {
+/** The service on, with the admin linked. `ready`: the owner has passed the check under People (unset on a fresh install). */
+async function serviceOn({ ready = true }: { ready?: boolean } = {}): Promise<{ adminPersonId: string }> {
 	const people = createPeopleStore();
 	const admin = await people.adoptInstallOwner(ADMIN);
-	await sqlAll("UPDATE people_install_state SET inviting_allowed_at = ? RETURNING singleton", [Math.floor(Date.now() / 1000)]);
+	if (ready) await markReady();
 	await sqlAll(
 		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('active', ?, ?, ?, ?) RETURNING slot",
 		[REVISION, ISSUER, CLIENT, SERVICE],
@@ -232,12 +239,16 @@ async function serviceOn(): Promise<{ adminPersonId: string }> {
 	return { adminPersonId: admin.personId };
 }
 
+async function markReady(): Promise<void> {
+	await sqlAll("UPDATE people_install_state SET inviting_allowed_at = ? RETURNING singleton", [Math.floor(Date.now() / 1000)]);
+}
+
 async function setRule(rule: AdmissionRule): Promise<void> {
 	assert.equal(await saveAdmission(ADMIN, { revision: REVISION, rule, groupsClaim: "groups" }), true);
 }
 
-function newcomer(subject: string, name: string, groups: ServiceGroups = none("absent")) {
-	return { issuer: ISSUER, subject, revision: REVISION, name, contact: `${subject}@example.test`, groups };
+function newcomer(subject: string, name: string, groups: ServiceGroups = none("absent"), claim = "groups") {
+	return { issuer: ISSUER, subject, revision: REVISION, name, contact: `${subject}@example.test`, groups: under(groups, claim) };
 }
 
 async function linkOf(subject: string) {
@@ -272,7 +283,7 @@ eachBackend("the join after admission is the invitation's join: one function, ca
 		assert.deepEqual(await linkOf(subject), { person_id: result.person.personId, client_id: CLIENT });
 	}
 	const [stored] = await sqlAll<{ groups_json: string }>("SELECT groups_json FROM people_oidc_last_groups WHERE person_id = ?", [byRule.person.personId]);
-	assert.deepEqual(JSON.parse(stored!.groups_json), { sent: true, values: ["family"], from: "userinfo" });
+	assert.deepEqual(JSON.parse(stored!.groups_json), { claim: "groups", groups: { sent: true, values: ["family"], from: "userinfo" } });
 	const joined = await listJoinedByRule(REVISION, ISSUER);
 	assert.deepEqual(joined.map((join) => join.name), ["Sam Rivera"], "only the rule's join is recorded as one");
 
@@ -339,8 +350,9 @@ eachBackend("a removed person is not let back in by the rule, even after their d
 	assert.deepEqual((await listNotLetBack(ISSUER)).map(({ subject, name }) => ({ subject, name })), [{ subject: "sub-maya", name: "Maya Rivera" }]);
 
 	// "Allow again" is the admin's; a member cannot.
-	assert.equal(await allowAgain("not-a-person", { issuer: ISSUER, subject: "sub-maya" }), false);
-	assert.equal(await allowAgain(ADMIN, { issuer: ISSUER, subject: "sub-maya" }), true);
+	assert.equal(await allowAgain("not-a-person", REVISION, "sub-maya"), false);
+	assert.equal(await allowAgain(ADMIN, "another-revision", "sub-maya"), false, "a page showing another service allows nobody");
+	assert.equal(await allowAgain(ADMIN, REVISION, "sub-maya"), true);
 	assert.equal((await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-maya", "Maya Rivera") })).kind, "joined");
 });
 
@@ -403,21 +415,55 @@ eachBackend("the preview and a real sign-in give the same answer for the same gr
 	}
 	await sqlAll(
 		"INSERT INTO people_oidc_last_groups(person_id, issuer, groups_json, seen_at) VALUES (?, ?, ?, ?) RETURNING person_id",
-		[adminPersonId, ISSUER, JSON.stringify(list(["friends"], "id_token")), new Date().toISOString()],
+		[adminPersonId, ISSUER, storedGroups(under(list(["friends"], "id_token"))), new Date().toISOString()],
 	);
 	const rule = { kind: "groups", groups: ["family"] } as const;
-	const preview = previewRule(rule, await previewPeople(REVISION, ADMIN));
+	const preview = previewRule(rule, await previewPeople(REVISION, ADMIN, "groups"));
 	assert.deepEqual(preview, { you: "not", joins: ["Ana"], not: ["Ben", "Cy"], unknown: [] });
 	// The same groups arriving as newcomers under that rule: what the sign-in decides.
 	await setRule(rule);
 	for (const [subject, name, groups] of people) {
-		const { decision } = await decideServiceArrival({ issuer: ISSUER, subject: `${subject}-new`, groups }, REVISION);
+		const { decision } = await decideServiceArrival({ issuer: ISSUER, subject: `${subject}-new`, groups: under(groups) }, REVISION);
 		assert.equal(decision.kind === "join", preview.joins.includes(name), name);
 	}
 	const sam = await listJoinedByRule(REVISION, ISSUER);
 	assert.deepEqual(sam.map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince !== null]), [
 		["Ana", false], ["Ben", true], ["Cy", true],
 	], "People says \"No longer in family\" for those whose last groups do not match");
+});
+
+eachBackend("groups read under another claim name admit nobody: at the sign-in, at the Join, and in the preview", async () => {
+	const { adminPersonId } = await serviceOn();
+	await setRule({ kind: "anyone" });
+	const ana = await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-ana", "Ana", list(["family"], "id_token")) });
+	assert.equal(ana.kind, "joined");
+	await sqlAll(
+		"INSERT INTO people_oidc_last_groups(person_id, issuer, groups_json, seen_at) VALUES (?, ?, ?, ?) RETURNING person_id",
+		[adminPersonId, ISSUER, storedGroups(under(list(["family"], "id_token"))), new Date().toISOString()],
+	);
+	await setRule({ kind: "groups", groups: ["family"] });
+	const family = list(["family"], "id_token");
+	const arriving = (subject: string, claim: string) => ({ issuer: ISSUER, subject, groups: under(family, claim) });
+
+	// Under the claim the rule was saved with, "family" admits.
+	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "groups"), REVISION)).decision, { kind: "join" });
+	// The same values read under another claim name say nothing about membership.
+	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "roles"), REVISION)).decision, { kind: "turned_away", reason: "no_groups" });
+	assert.deepEqual(await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-new", "New", family, "roles") }), { kind: "not_admitted" });
+
+	// The admin changes the claim name after these groups were read: everything read before admits nobody.
+	assert.equal(await saveAdmission(ADMIN, { revision: REVISION, rule: { kind: "groups", groups: ["family"] }, groupsClaim: "roles" }), true);
+	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "groups"), REVISION)).decision, { kind: "turned_away", reason: "no_groups" });
+	assert.deepEqual(await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-new", "New", family) }), { kind: "not_admitted" });
+	assert.deepEqual(previewRule({ kind: "groups", groups: ["family"] }, await previewPeople(REVISION, ADMIN, "roles")), {
+		you: "unknown", joins: [], not: [], unknown: ["Ana"],
+	});
+	assert.equal(await adminSeesGroups(REVISION, ADMIN, "roles"), "unknown");
+	assert.deepEqual(await seenGroupNames(REVISION, "roles"), []);
+	assert.deepEqual((await listJoinedByRule(REVISION, ISSUER)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince]), [["Ana", null]],
+		"groups not known are not \"No longer in\"");
+	// Read under the new name, they count again.
+	assert.equal((await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-new", "New", family, "roles") })).kind, "joined");
 });
 
 eachBackend("\"Turned away recently\" keeps 20 rows and 7 days, one row per person", async () => {
@@ -427,13 +473,13 @@ eachBackend("\"Turned away recently\" keeps 20 rows and 7 days, one row per pers
 		await recordTurnedAway({ issuer: ISSUER, subject: `sub-away-${i}`, name: `Person ${i}` }, "not_in_group", rule);
 	}
 	await recordTurnedAway({ issuer: ISSUER, subject: "sub-away-24", name: "Person 24 again" }, "no_groups", rule);
-	const rows = await listTurnedAway();
+	const rows = await listTurnedAway(ISSUER);
 	assert.equal(rows.length, TURNED_AWAY_ROWS);
 	const again = rows.find((row) => row.name === "Person 24 again");
 	assert.deepEqual(again && { name: again.name, reason: again.reason, groups: again.groups }, { name: "Person 24 again", reason: "no_groups", groups: ["family"] });
 	assert.equal(rows.filter((row) => row.name?.startsWith("Person 24")).length, 1);
 	await sqlAll("UPDATE people_oidc_turned_away SET at = ? RETURNING who", [new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()]);
-	assert.deepEqual(await listTurnedAway(), []);
+	assert.deepEqual(await listTurnedAway(ISSUER), []);
 });
 
 // --- Over HTTP, with the service played in-process ------------------------------------------------------------------------
@@ -524,8 +570,8 @@ async function withServer(run: (world: {
 	get(path: string, cookies?: string): Promise<Response>;
 	/** Sign in through the service in a fresh browser: the callback's answer and that browser's cookie. */
 	signInThroughService(account: ServiceAccount, accept?: string): Promise<{ answer: Response; browser: string }>;
-}) => Promise<void>) {
-	await serviceOn();
+}) => Promise<void>, { ready = true }: { ready?: boolean } = {}) {
+	await serviceOn({ ready });
 	forgetProviderKeys();
 	const port = await loopbackPort();
 	const origin = `http://127.0.0.1:${port}`;
@@ -620,7 +666,7 @@ eachBackend("groups sent only in userinfo admit; someone not in the group sees t
 		assert.match(await outsider.answer.text(), /You don’t have a DataConnect here yet\./u);
 		const silent = await signInThroughService({ sub: "sub-lee", name: "Lee" }, "text/html");
 		assert.equal(silent.answer.status, 403);
-		assert.deepEqual((await listTurnedAway()).map(({ name, reason }) => [name, reason]), [["Lee", "no_groups"], ["Alex", "not_in_group"]]);
+		assert.deepEqual((await listTurnedAway(ISSUER)).map(({ name, reason }) => [name, reason]), [["Lee", "no_groups"], ["Alex", "not_in_group"]]);
 		assert.equal(await linkOf("sub-alex"), null, "nothing but the turned-away row is kept about them");
 	});
 });
@@ -658,4 +704,62 @@ eachBackend("the admin saves a rule through the page's routes; anyone needs the 
 		assert.deepEqual((await (await get("/owner/provider/admission", admin)).json() as { rule: AdmissionRule }).rule, { kind: "anyone" });
 		assert.equal((await post("/owner/provider/admission", { revision: "old", rule: "invite" }, admin)).status, 409);
 	});
+});
+
+eachBackend("a claim name changed between the sign-in and the Join: the groups read under the old name do not admit", async () => {
+	await withServer(async ({ post, signInThroughService }) => {
+		await setRule({ kind: "groups", groups: ["family"] });
+		const { answer, browser } = await signInThroughService(MAYA);
+		const { join: handle } = await answer.json() as { join?: string };
+		assert.ok(handle, "family admits under the saved claim name");
+		assert.equal(await saveAdmission(ADMIN, { revision: REVISION, rule: { kind: "groups", groups: ["family"] }, groupsClaim: "roles" }), true);
+		const joined = await post("/owner/provider/join", { join: handle }, browser);
+		assert.equal(joined.status, 403);
+		assert.equal(await linkOf(MAYA.sub), null, "nobody was made");
+	});
+});
+
+eachBackend("on a fresh install the rule waits for the owner's check under People: no Join is offered, and saving says why", async () => {
+	await withServer(async ({ admin, get, post, signInThroughService }) => {
+		const state = await (await get("/owner/provider/admission", admin)).json() as { joiningReady: boolean };
+		assert.equal(state.joiningReady, false);
+		const refused = await post("/owner/provider/admission", { revision: REVISION, rule: "anyone", confirmAnyone: true }, admin);
+		assert.equal(refused.status, 409);
+		assert.equal(((await refused.json()) as { error: { code: string } }).error.code, "joining_not_ready");
+		assert.equal((await post("/owner/provider/admission", { revision: REVISION, rule: "invite" }, admin)).status, 204);
+
+		// Even a rule already stored lets nobody in before the check: the sign-in gets today's page, not a Join.
+		await setRule({ kind: "anyone" });
+		const early = await signInThroughService(MAYA, "text/html");
+		assert.equal(early.answer.status, 403);
+		assert.doesNotMatch(await early.answer.text(), /Join DataConnect/u);
+		assert.deepEqual((await listTurnedAway(ISSUER)).map(({ name, reason }) => [name, reason]), [["Maya Rivera", "not_invited"]]);
+
+		await markReady();
+		assert.equal(((await (await get("/owner/provider/admission", admin)).json()) as { joiningReady: boolean }).joiningReady, true);
+		const { answer, browser } = await signInThroughService(MAYA);
+		const { join: handle } = await answer.json() as { join?: string };
+		assert.ok(handle, "after the check the rule admits");
+		assert.equal((await post("/owner/provider/join", { join: handle }, browser)).status, 303);
+	}, { ready: false });
+});
+
+eachBackend("Allow again from a page that showed another service allows nobody", async () => {
+	await withServer(async ({ admin, post }) => {
+		await sqlAll(
+			"INSERT INTO people_oidc_not_let_back(issuer, oidc_subject, name, removed_at) VALUES (?, ?, ?, ?) RETURNING issuer",
+			[ISSUER, "sub-gone", "Gone", new Date().toISOString()],
+		);
+		assert.equal((await post("/owner/provider/admission/allow-again", { id: "sub-gone", revision: "old-revision" }, admin)).status, 409);
+		assert.equal((await listNotLetBack(ISSUER)).length, 1);
+		assert.equal((await post("/owner/provider/admission/allow-again", { id: "sub-gone", revision: REVISION }, admin)).status, 204);
+		assert.equal((await listNotLetBack(ISSUER)).length, 0);
+	});
+});
+
+eachBackend("\"Turned away recently\" shows only the active service's sign-ins", async () => {
+	await serviceOn();
+	await recordTurnedAway({ issuer: "https://old-service.admission.test", subject: "sub-old", name: "Old" }, "not_invited", { kind: "invite" });
+	await recordTurnedAway({ issuer: ISSUER, subject: "sub-now", name: "Now" }, "not_invited", { kind: "invite" });
+	assert.deepEqual((await listTurnedAway(ISSUER)).map(({ name }) => name), ["Now"]);
 });
