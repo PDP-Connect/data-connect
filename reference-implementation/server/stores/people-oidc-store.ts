@@ -180,11 +180,14 @@ export async function enableOidc(people: PeopleStore, input: {
 				AND ${activeAdmin}`, [input.revision, input.personId, input.sessionHash],
 		);
 		if (!draft?.tested_oidc_subject) {
-			// A repeat of an Enable whose answer was lost: this admin's tested revision is already the active one.
+			// A repeat of an Enable whose answer was lost: the active config is this revision, enabled from this
+			// same session by this admin (activation keeps the session's hash as its proof). Any other admin,
+			// session or revision is stale.
 			const [enabled] = await tx.query(
-				`SELECT 1 FROM people_oidc_config c JOIN people p ON p.person_id = ?
-				JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.person_id = p.person_id
-				WHERE c.slot = 'active' AND c.revision = ? AND ${activeAdmin}`, [input.personId, input.revision],
+				`SELECT 1 FROM people_oidc_config c JOIN owner_sessions s ON s.id_hash = c.tested_session_id_hash
+				JOIN people p ON p.subject_id = s.subject_id
+				WHERE c.slot = 'active' AND c.revision = ? AND c.tested_session_id_hash = ? AND p.person_id = ?
+					AND ${activeAdmin}`, [input.revision, input.sessionHash, input.personId],
 			);
 			return enabled ? "enabled" : "stale";
 		}
@@ -232,8 +235,10 @@ export async function enableOidc(people: PeopleStore, input: {
 		})) await tx.exec(sql, params);
 		await tx.exec("DELETE FROM people_oidc_config WHERE slot = 'active'");
 		await tx.exec(
+			// The session's hash stays as the proof of who enabled it, for a repeat whose answer was lost. Without
+			// tested_person_id the active config never reads as "tested" (owner-provider-routes.ts configView).
 			`UPDATE people_oidc_config SET slot = 'active', tested_person_id = NULL, tested_oidc_subject = NULL,
-				tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL WHERE slot = 'draft'`,
+				tested_until = NULL, tested_name = NULL, tested_contact = NULL WHERE slot = 'draft'`,
 		);
 		return "enabled";
 	});

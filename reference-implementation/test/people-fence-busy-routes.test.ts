@@ -12,9 +12,10 @@
  * connection that resets when COMMIT is sent: the first invite answers 503
  * `people_outcome_unknown` with the same words, and every busy answer is
  * `people_busy` (the sign-in service enable route is checked the same way in
- * people-provider-sign-in.test.ts, which runs with a public origin). When a pause or restore did commit and
+ * people-provider-sign-in.test.ts, which runs with a public origin). When a pause, remove or restore did commit and
  * only its answer was lost, the repeat answers 204 and runs the follow-up the
- * lost answer skipped: the person's runs are cancelled, or schedules resume.
+ * lost answer skipped: the person's runs are cancelled (pause, remove), or a
+ * schedule refresh is started (restore).
  */
 
 import assert from "node:assert/strict";
@@ -103,7 +104,7 @@ test("allowing invitations answers people_outcome_unknown, with the same words, 
 	assert.equal(retried.status, 200, "repeating it is safe");
 });
 
-test("a pause or restore that committed but lost its answer: the repeat answers 204 and runs the skipped follow-up", { skip }, async () => {
+test("a pause, restore or remove that committed but lost its answer: the repeat answers 204 and runs the skipped follow-up", { skip }, async () => {
 	assert.ok(world);
 	const { A, B } = world.people;
 	const { controller, schedulerManager } = world.server;
@@ -128,6 +129,14 @@ test("a pause or restore that committed but lost its answer: the repeat answers 
 		assert.equal(cancelled.mock.calls.filter((call) => call.arguments[0] === B.subject).length, 0);
 		assert.equal((await post(path, A.sessionCookie, { action: "pause" })).status, 204, "the repeat is done, not refused");
 		assert.deepEqual(cancelled.mock.calls.map((call) => call.arguments[0]), [B.subject], "the repeat cancelled B's runs only");
+
+		const lostRemove = await whileFenceCommit("answer lost", () => post(path, A.sessionCookie, { action: "remove" }));
+		assert.equal(await errorCode(lostRemove), "people_outcome_unknown");
+		assert.notEqual((await createPeopleStore().findBySubject(B.subject))?.removedAt, null, "the removal did commit");
+		assert.equal(cancelled.mock.callCount(), 1, "the lost answer skipped cancelling B's runs");
+		assert.equal((await post(path, A.sessionCookie, { action: "remove" })).status, 204, "the repeat is done, not refused");
+		assert.deepEqual(cancelled.mock.calls.map((call) => call.arguments[0]), [B.subject, B.subject], "the repeat cancelled B's runs");
+		assert.equal((await post(path, A.sessionCookie, { action: "restore" })).status, 204);
 	} finally {
 		cancelled.mock.restore();
 		refreshed.mock.restore();
