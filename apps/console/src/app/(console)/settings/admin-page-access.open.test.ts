@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { mock, test } from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
@@ -45,18 +46,17 @@ test("the named sole owner with sign-in off opens all eight management pages", a
       await closePostgresStorage();
     }
   });
-  const { sqlAll, createPeopleStore, createPeopleInvite, previewPeopleInvite } = await import(
+  const { sqlAll, previewPeopleInvite } = await import(
     `${referenceDir}/server/stores/people-store.ts`
   ) as {
-    sqlAll(sql: string, params: readonly unknown[]): Promise<{ subject_id: string }[]>;
-    createPeopleStore(): unknown;
-    createPeopleInvite(subjectId: string, name: string): Promise<{ token: string } | null>;
+    sqlAll(sql: string, params: readonly unknown[]): Promise<{ person_id: string }[]>;
     previewPeopleInvite(token: string): Promise<{ invitedBy: string | null } | null>;
   };
   const chosenName = "Maya Chen";
-  const owners = await sqlAll("UPDATE people SET name = ?, name_source = 'typed' RETURNING subject_id", [chosenName]);
+  const owners = await sqlAll("UPDATE people SET name = ?, name_source = 'typed' RETURNING person_id", [chosenName]);
   assert.equal(owners.length, 1);
-  const subjectId = owners[0]!.subject_id;
+  const owner = owners[0];
+  assert.ok(owner);
 
   const sessions = await fetch(`${reference.asUrl}/owner/sessions`, { headers: { Accept: "application/json" } });
   assert.equal(sessions.status, 404);
@@ -102,21 +102,25 @@ test("the named sole owner with sign-in off opens all eight management pages", a
     assert.ok(React.isValidElement(await Page({ searchParams: Promise.resolve({}) })));
   }
 
-  // The stored preview can name this owner. The HTTP endpoint still requires sign-in to be enabled.
-  const { runFirstInviteCheck } = await import(`${referenceDir}/server/people-upgrade.ts`) as {
-    runFirstInviteCheck(people: unknown, admin: { subjectId: string }, name: string): Promise<{ invitingAllowed?: boolean }>;
-  };
-  assert.equal((await runFirstInviteCheck(createPeopleStore(), { subjectId }, "maya")).invitingAllowed, true);
-  const storedInvite = await createPeopleInvite(subjectId, "Someone");
-  assert.ok(storedInvite);
-  assert.equal((await previewPeopleInvite(storedInvite.token))?.invitedBy, chosenName);
-  const preview = await fetch(`${reference.asUrl}/owner/invite/preview`, {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ token: storedInvite.token }),
-  });
-  assert.equal(preview.status, 404);
-  assert.equal((await preview.json()).error.code, "owner_auth_disabled");
+  // Seed a stored invitation without turning on invitation issuance in this fixture.
+  const token = randomBytes(32).toString("base64url");
+  const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  await sqlAll("INSERT INTO people_invites (invite_id, token_hash, inviter_id, name, expires_at) VALUES (?, ?, ?, ?, ?) RETURNING invite_id",
+    [inviteId, tokenHash, owner.person_id, "Someone", Math.floor(Date.now() / 1000) + 3600],
+  );
+  try {
+    assert.equal((await previewPeopleInvite(token))?.invitedBy, chosenName);
+    const preview = await fetch(`${reference.asUrl}/owner/invite/preview`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(preview.status, 404);
+    assert.equal((await preview.json()).error.code, "owner_auth_disabled");
+  } finally {
+    await sqlAll("DELETE FROM people_invites WHERE invite_id = ? RETURNING invite_id", [inviteId]);
+  }
 
   const { loadOwnerSessionInventory } = await import("./owner-sessions-data.ts");
   const realFetch = globalThis.fetch;
