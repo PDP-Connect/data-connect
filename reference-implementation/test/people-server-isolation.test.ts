@@ -366,7 +366,8 @@ test("every focused proof names a real route and runs: a passed test for it, on 
   const faults = focusedProofFaults({
     registry: focusedProofs,
     routeKeys: serverKeys,
-    unproven: [unprovenControls.both, unprovenControls.sqlite, unprovenControls.postgres],
+    unproven: [unprovenControls.both, unprovenControls.sqlite],
+    postgresUnproven: unprovenControls.postgres,
     testDir: new URL("./", import.meta.url),
     postgresConfigured: backend === "postgres",
   });
