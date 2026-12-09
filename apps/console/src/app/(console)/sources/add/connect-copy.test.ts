@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type ConnectorReadinessReason, READINESS_REASONS } from "../../lib/connector-readiness-contract.ts";
-import { acceptedFilesLine, accountCopy, addSourceBlockCopy, browserSetupBlock, fileRejectionCopy, newServiceNote } from "./connect-copy.ts";
+import { acceptedFilesLine, accountCopy, addSourceBlockCopy, browserSetupBlock, fileRejectionCopy, isWrongFileKind, newServiceNote, notThisKindOfFile, uploadFileLabel, youChoseFile } from "./connect-copy.ts";
 
 test("browser setup describes a pending catalog as a check in progress", () => {
   const block = browserSetupBlock("Example", "catalog_loading");
@@ -68,6 +68,21 @@ test("missing storage gives the person who runs the server the setup link and ev
     addSourceBlockCopy("Example", "sign-in-storage", [], false).message,
     "This server is not set up to store sign-in details yet. Ask the person who runs this server.",
   );
+});
+
+test("a refused file is named for the kind it is not, with what was chosen, in the data source's own label", () => {
+  assert.equal(notThisKindOfFile("Strava account export"), "This isn’t a Strava account export.");
+  assert.equal(notThisKindOfFile("Instagram data download"), "This isn’t an Instagram data download.");
+  assert.equal(youChoseFile("wrong.txt"), "You chose: wrong.txt");
+  assert.equal(isWrongFileKind("import_file_unsupported"), true);
+  assert.equal(isWrongFileKind("import_file_name_rejected"), true);
+  for (const other of ["import_file_empty", "import_file_too_large", "import_file_duplicate", undefined]) assert.equal(isWrongFileKind(other), false);
+});
+
+test("the upload label is the one the manifest declares, else the service name and 'export'", () => {
+  assert.equal(uploadFileLabel({ setup: { manual_or_upload: { label: " WhatsApp chat export " } } }, "WhatsApp"), "WhatsApp chat export");
+  assert.equal(uploadFileLabel({ display_name: "Strava" }, "x"), "Strava export");
+  assert.equal(uploadFileLabel(null, "Fallback"), "Fallback export");
 });
 
 test("a data source is called a data source, and the new-source note and name example read as plain words", () => {

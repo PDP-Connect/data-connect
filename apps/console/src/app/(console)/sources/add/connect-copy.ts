@@ -83,6 +83,20 @@ export const fileCopy = {
   separate: "Keep as a separate data source",
 } as const;
 
+/** The file is not the kind the data source declares (by its name or type, or by what is inside it). */
+export function isWrongFileKind(code: string | undefined): boolean {
+  return code === "import_file_unsupported" || code === "import_file_name_rejected";
+}
+
+/** "This isn’t a Strava account export." The label is the data source's own declared upload label. */
+export function notThisKindOfFile(label: string): string {
+  return `This isn’t ${/^[aeiou]/i.test(label.trim()) ? "an" : "a"} ${label.trim()}.`;
+}
+
+export function youChoseFile(fileName: string): string {
+  return `You chose: ${fileName}`;
+}
+
 /** Only authored sentences reach the form. Service messages can include paths or file contents. */
 export function fileRejectionCopy(code: string | undefined, name: string, fallback: string = fileCopy.unknownError): string {
   switch (code) {
