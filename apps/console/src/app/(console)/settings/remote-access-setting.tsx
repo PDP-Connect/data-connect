@@ -628,6 +628,7 @@ export function RemoteAccessSetting({
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
 
+  const lanPaused = host.known && host.value.lanPaused === true;
   const mutationBlocked = busy || stale || state.starting;
   // The password is the only gate on an address reachable from the internet,
   // so nothing can be turned on until the owner has chosen one.
@@ -747,7 +748,7 @@ export function RemoteAccessSetting({
       (outcome === "done" && state.routes.length > 0 && operation.kind !== "start"));
   const recoveryPending = state.recovery?.pending === true;
   const recoveryBlocked = Boolean(state.recovery?.blockedBy);
-  const readyToPrepare = idle && platformConfirmed && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null;
+  const readyToPrepare = !lanPaused && idle && platformConfirmed && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null;
 
   // A way that can no longer run stops whatever was under way for it: a late answer must not start it.
   useEffect(() => {
@@ -1240,6 +1241,19 @@ export function RemoteAccessSetting({
       if (!result.ok) throw new ReachabilityFailure(publicError("owner_password_required", result.message, "change"));
     }, "change");
   }
+  async function turnOffPausedLan() {
+    if (!host.known || host.value.lanPaused !== true) return;
+    await turnOff(async () => {
+      const updated = await send<HostSettings>("/host-settings", {
+        expectedRevision: host.value.revision,
+        mode: "off",
+        port: null,
+        acknowledgeDisconnect: true,
+      });
+      setHost({ known: true, value: updated });
+    });
+  }
+
   async function savePort() {
     if (!host.known) return;
     await edit(async () => {
@@ -1335,7 +1349,7 @@ export function RemoteAccessSetting({
     (state.journalUnreadable ?? 0) > 0;
   const permissionsBlocked = (error ?? prepError)?.code === "unsafe_state_path";
   // Under the list when the list is on screen, so the selected way always has its block there; else where it always was.
-  const actionAreaShown = idle && !passwordMissing && !(operation && outcome === "did-not-turn-on");
+  const actionAreaShown = !lanPaused && idle && !passwordMissing && !(operation && outcome === "did-not-turn-on");
   const recoveryBlock = recoveryPending || recoveryBlocked;
   const recoveryNotice = (
     <>
@@ -1475,7 +1489,22 @@ export function RemoteAccessSetting({
       ) : null)}
       {firstAddress ? <Text as="p" role="status" size="small" weight="medium">This server has no address yet.</Text> : null}
       {!(recoveryBlock && actionAreaShown) ? recoveryNotice : null}
-      {showOffStatus && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
+      {lanPaused ? (
+        <div className="grid gap-2 border-y border-border/70 py-3">
+          <p className="rr-g-text-body" role="status">
+            Same Wi-Fi only is paused because this computer has no private network address.
+          </p>
+          <p className="rr-g-text-body text-muted-foreground">
+            Turn it off to keep it from starting again when a private address is available.
+          </p>
+          <div>
+            <Button tone="outlined" disabled={mutationBlocked} onClick={() => void turnOffPausedLan()} type="button">
+              Turn off Same Wi-Fi only
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {showOffStatus && !lanPaused && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
         <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} />
       ) : null}
       {actionAreaShown ? (

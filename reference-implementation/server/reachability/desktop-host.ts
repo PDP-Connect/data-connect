@@ -120,14 +120,17 @@ export async function startDesktopReachability(input: {
   // An earlier folder that a move could not remove is not in use: say so once per start, with what blocked it.
   if (settled.leftover) console.error(`[reachability] the earlier remote access folder ${settled.leftover.path} could not be removed (${settled.leftover.why})`);
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
-  const config = createRemoteAccessConfigStore(dataDir);
+  const config = createRemoteAccessConfigStore(dataDir, undefined, {
+    lanPaused: process.env.PDPP_DESKTOP_LAN_PAUSED === "1",
+  });
   const read: HostSettingsBridge["read"] = async () => {
     const [saved, listener, password] = await Promise.all([config.load(), observe(), passwordReady()]);
     return {
       revision: createHash("sha256").update(JSON.stringify([
-        saved.posture, saved.console_port ?? null, listener?.pid ?? null, listener?.port ?? null,
+        saved.posture, saved.lan_paused ?? null, saved.console_port ?? null, listener?.pid ?? null, listener?.port ?? null,
       ])).digest("hex"),
       mode: saved.posture === "off" ? "off" : saved.posture === "my_devices_only" ? "lan" : "route",
+      ...(saved.lan_paused === true ? { lanPaused: true as const } : {}),
       password: known(password),
       confinement: listener ? known(true) : unknown,
       port: listener ? known(listener.port) : unknown,

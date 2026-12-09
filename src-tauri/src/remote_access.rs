@@ -697,6 +697,40 @@ fn validate_my_devices_only_config(
     Ok(my_devices_only_config_for_host(config.console_port, lan_host))
 }
 
+impl RemoteAccessConfig {
+    pub(crate) fn lan_bind_host(&self) -> Option<&str> {
+        if self.posture != RemoteAccessPosture::MyDevicesOnly {
+            return None;
+        }
+        self.my_devices_only.as_ref().map(|lan| lan.lan_host.as_str())
+    }
+
+    pub(crate) fn lan_paused(&self) -> bool {
+        self.posture == RemoteAccessPosture::MyDevicesOnly && self.lan_bind_host().is_none()
+    }
+}
+
+// Loading a persisted preference is not the same as enabling a LAN listener.
+// Without fresh private-address evidence, retain the choice and port but strip
+// the old origin, trusted hosts, provider data and any reachability observation.
+// This snapshot never goes back on disk and is never accepted as a write.
+fn resolve_stored_remote_access_config(
+    config: RemoteAccessConfig,
+    detect: impl FnOnce() -> Option<IpAddr>,
+) -> Result<RemoteAccessConfig, String> {
+    if config.posture != RemoteAccessPosture::MyDevicesOnly || config.console_port == Some(0) {
+        return validate_remote_access_config(config);
+    }
+    Ok(match detect().filter(|address| is_private_lan_host(*address)) {
+        Some(host) => my_devices_only_config_for_host(config.console_port, host),
+        None => RemoteAccessConfig {
+            posture: RemoteAccessPosture::MyDevicesOnly,
+            console_port: config.console_port,
+            ..off_remote_access_config()
+        },
+    })
+}
+
 /// The pure half of `validate_my_devices_only_config`: given an already-
 /// resolved (and already-verified-private) LAN address, build the
 /// `RemoteAccessConfig` to persist. Split out so tests can exercise this
@@ -866,7 +900,7 @@ pub(crate) fn load_remote_access_config(app: &AppHandle) -> Result<RemoteAccessC
         .map_err(|error| format!("Failed to read remote-access configuration: {error}"))?;
     let config = serde_json::from_str(&content)
         .map_err(|error| format!("Failed to parse remote-access configuration: {error}"))?;
-    validate_remote_access_config(config)
+    resolve_stored_remote_access_config(config, detect_lan_host)
 }
 
 pub(crate) fn save_remote_access_config(
@@ -991,6 +1025,36 @@ mod tests {
                 "{address} should be a private LAN host"
             );
         }
+    }
+
+    #[test]
+    fn stored_lan_pauses_without_fresh_private_address_and_resumes_only_on_detected_private_address() {
+        let old_host = "192.168.20.4".parse().unwrap();
+        let current_host = "10.20.30.4".parse().unwrap();
+        let saved = my_devices_only_config_for_host(Some(4321), old_host);
+        for missing in [None, Some("203.0.113.4".parse().unwrap())] {
+            let paused = resolve_stored_remote_access_config(saved.clone(), || missing).unwrap();
+            assert!(paused.lan_paused());
+            assert_eq!(paused.lan_bind_host(), None);
+            assert_eq!(paused.fields, ReachabilityFields::loopback());
+            assert_eq!(paused.console_port, Some(4321));
+            assert!(paused.provider.is_none());
+        }
+        let resumed =
+            resolve_stored_remote_access_config(saved, || Some(current_host)).unwrap();
+        assert!(!resumed.lan_paused());
+        assert_eq!(resumed.lan_bind_host(), Some("10.20.30.4"));
+        assert_eq!(
+            resumed.fields.reference_origin.as_deref(),
+            Some("http://10.20.30.4:4321")
+        );
+    }
+
+    #[test]
+    fn stored_lan_pause_does_not_mask_invalid_pinned_port() {
+        let saved = my_devices_only_config_for_host(Some(0), "192.168.20.4".parse().unwrap());
+        let result = resolve_stored_remote_access_config(saved, || panic!("invalid pin"));
+        assert_eq!(result.unwrap_err(), "Pinned console port cannot be zero");
     }
 
     #[test]

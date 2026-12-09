@@ -530,6 +530,37 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
   });
 });
 
+test("paused Same Wi-Fi only can be turned off without trying to start a route", async () => {
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let paused = true;
+  const fallback = readyWorld();
+  const handler: Handler = (url, body) => {
+    if (body) calls.push({ url, body });
+    if (url !== "/host-settings") return fallback(url, body);
+    if (body) {
+      paused = false;
+      return ok({ ...host.value, revision: "off-h2" });
+    }
+    return ok(paused ? { ...host, value: { ...host.value, mode: "lan", lanPaused: true } } : host);
+  };
+  await withScreen(handler, async ({ container, act, settle }) => {
+    await settle();
+    assert.match(visibleText(container), /Same Wi-Fi only is paused/);
+    assert.equal(container.querySelector('[aria-label="Turn on remote access"]'), null);
+    assert.deepEqual(calls, [], "the paused screen must not prepare or start another route");
+    const off = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Turn off Same Wi-Fi only");
+    assert.ok(off);
+    await act(async () => off.click());
+    await settle();
+    assert.deepEqual(calls.find((call) => call.url === "/host-settings"), {
+      url: "/host-settings",
+      body: { expectedRevision: "h1", mode: "off", port: null, acknowledgeDisconnect: true },
+    });
+    assert.doesNotMatch(visibleText(container), /Same Wi-Fi only is paused/);
+  });
+});
+
 test("clearing a port asks before it acknowledges that remote access may stop", async () => {
   const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
   const handler: Handler = (url, body) => {

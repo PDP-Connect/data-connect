@@ -6,6 +6,8 @@ import { ReachabilityError } from "./approvals.ts";
 export type HostSettings = {
   revision: string;
   mode: "off" | "lan" | "route";
+  /** Saved LAN preference, with the supervised desktop's actual LAN bind paused. */
+  lanPaused?: true;
   password: Observation<boolean>;
   port: Observation<number | null>;
   target: Observation<string>;
@@ -44,6 +46,7 @@ export function projectHostSettings(settings: HostSettings): HostSettings {
   return {
     confinement: observation(settings.confinement),
     mode: settings.mode,
+    ...(settings.lanPaused === true ? { lanPaused: true as const } : {}),
     password: observation(settings.password),
     port: observation(settings.port),
     revision: settings.revision,

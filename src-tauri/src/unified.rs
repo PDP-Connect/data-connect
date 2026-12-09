@@ -363,6 +363,9 @@ struct ShutdownState {
 struct UnifiedStack {
     ri: SupervisorHandle,
     console: SupervisorHandle,
+    // Actual LAN bind chosen for the installed process specs, not a separate
+    // watcher sample that might predate a network change during restart.
+    lan_bind_host: Option<String>,
     // A supervised RI restart uses the same process spec and output directory.
     _startup_identity_dir: tempfile::TempDir,
     /// Unlike ngrok's `HeldNgrok` (held OUTSIDE `stack` in
@@ -1149,6 +1152,10 @@ fn ri_process_spec(
     remote_access: &RemoteAccessConfig,
 ) -> ProcessSpec {
     env.extend(remote_access.fields.environment());
+    env.insert(
+        OsString::from("PDPP_DESKTOP_LAN_PAUSED"),
+        OsString::from(if remote_access.lan_paused() { "1" } else { "0" }),
+    );
     add_browser_host_environment(app, &mut env);
     // The server may build its record lookups once before it listens (see startup_wait.rs). The wait grows with the
     // database file, so a large store keeps showing "Starting" instead of being killed mid-build and started again.
@@ -1405,12 +1412,7 @@ fn console_process_spec(
     // listener, not the RS's `PDPP_BIND_HOST`, even though both end up
     // carrying the same detected address via `remote_access.fields`. Every
     // other posture keeps today's hardcoded loopback exactly as before.
-    let console_hostname = match remote_access.posture {
-        crate::remote_access::RemoteAccessPosture::MyDevicesOnly => {
-            remote_access.fields.bind_host.clone()
-        }
-        _ => "127.0.0.1".to_string(),
-    };
+    let console_hostname = remote_access.lan_bind_host().unwrap_or("127.0.0.1");
     let mut env = env_map(vec![
         (OsString::from("NODE_ENV"), OsString::from("production")),
         (OsString::from("HOSTNAME"), OsString::from(console_hostname)),
@@ -1846,6 +1848,7 @@ fn start_managed_stack(
             ri,
             console,
             _startup_identity_dir: startup_identity_dir,
+            lan_bind_host: remote_access.lan_bind_host().map(str::to_owned),
             cloudflare_tunnel,
         },
         ngrok,
@@ -2413,6 +2416,9 @@ fn apply_public_url_tunnel_outcome(
             return;
         }
     };
+    if current.lan_paused() {
+        return; // A stale public-route observation cannot change a paused LAN preference.
+    }
     let tunnel_error = tunnel_error.map(str::to_string);
     if &current.fields == fields && current.tunnel_error == tunnel_error {
         return;
@@ -2464,6 +2470,9 @@ fn record_origin_verification(
             return;
         }
     };
+    if current.lan_paused() {
+        return; // A stale public-route observation cannot change a paused LAN preference.
+    }
     let checked_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
@@ -4410,6 +4419,9 @@ fn apply_pending_credential_handoff(
     // The keychain can block while the owner writes from another process.
     // Reload only after it succeeds, and change only the handoff we consumed.
     let mut current = reload()?;
+    if current.lan_paused() {
+        return Ok(current); // An effective snapshot is not a credential handoff or a write.
+    }
     let pending = pending_field(&mut current);
     if pending.as_deref() == Some(consumed.as_str()) {
         *pending = None;
@@ -4485,6 +4497,26 @@ mod pending_credential_handoff_tests {
         config.ngrok_authtoken_sealed = Some("ngrok-sealed-fixture".to_owned());
         config.cloudflare_tunnel_token_sealed = Some("cloudflare-sealed-fixture".to_owned());
         config
+    }
+
+    #[test]
+    fn credential_reload_does_not_persist_a_paused_lan_snapshot() {
+        for field in pending_fields() {
+            let initial = initial_config();
+            let paused = RemoteAccessConfig {
+                posture: crate::remote_access::RemoteAccessPosture::MyDevicesOnly,
+                console_port: Some(4321),
+                ..off_remote_access_config()
+            };
+            let current = apply_pending_credential_handoff(
+                initial,
+                field,
+                |_| Ok(()),
+                || Ok(paused.clone()),
+                |_| panic!("a paused LAN snapshot must not be written"),
+            ).unwrap();
+            assert_eq!(current, paused);
+        }
     }
 
     #[test]
@@ -4606,6 +4638,15 @@ fn restart_relevant_view(config: &RemoteAccessConfig) -> RemoteAccessConfig {
     }
 }
 
+fn remote_access_restart_needed(
+    current: &RemoteAccessConfig,
+    last_observed: &RemoteAccessConfig,
+    running_lan_bind: Option<Option<&str>>,
+) -> bool {
+    restart_relevant_view(current) != restart_relevant_view(last_observed)
+        || running_lan_bind.is_some_and(|host| host != current.lan_bind_host())
+}
+
 pub(crate) fn spawn_remote_access_config_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut last_applied = load_remote_access_config(&app).unwrap_or_else(|error| {
@@ -4674,7 +4715,11 @@ pub(crate) fn spawn_remote_access_config_watcher(app: AppHandle) {
             } else {
                 current
             };
-            if restart_relevant_view(&current) == restart_relevant_view(&last_applied) {
+            let running_lan_bind = app.state::<UnifiedRuntimeState>().stack.lock().ok()
+                .and_then(|stack| stack.as_ref().map(|stack| stack.lan_bind_host.clone()));
+            if !remote_access_restart_needed(
+                &current, &last_applied, running_lan_bind.as_ref().map(|host| host.as_deref()),
+            ) {
                 last_applied = current;
                 continue;
             }
@@ -7297,6 +7342,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 ri,
                 console,
                 _startup_identity_dir: tempfile::tempdir().expect("fake startup directory"),
+                lan_bind_host: None,
                 cloudflare_tunnel: None,
             },
             ri_port,
@@ -8132,6 +8178,19 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             let note = "shutdown_has_been_requested()";
         "#;
         assert!(!contains_code(source, "shutdown_has_been_requested"));
+    }
+
+    #[test]
+    fn watcher_restarts_a_stale_lan_listener_even_when_its_prior_sample_was_paused() {
+        let paused = RemoteAccessConfig {
+            posture: crate::remote_access::RemoteAccessPosture::MyDevicesOnly,
+            ..off_remote_access_config()
+        };
+        assert!(remote_access_restart_needed(&paused, &paused, Some(Some("192.168.20.4"))));
+        assert!(!remote_access_restart_needed(&paused, &paused, Some(None)));
+        assert!(!remote_access_restart_needed(&paused, &paused, None));
+        let off = off_remote_access_config();
+        assert!(remote_access_restart_needed(&off, &paused, Some(None)));
     }
 
     /// A reading that proved the origin reaches this console, taken at
