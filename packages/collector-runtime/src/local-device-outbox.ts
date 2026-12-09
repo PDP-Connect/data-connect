@@ -197,12 +197,14 @@ export interface LocalDeviceOutboxPruneSentInput {
    * Pass `false` to actually delete (caller must backup the DB first).
    */
   dryRun?: boolean;
+  /** Also cap the stored payload bytes of eligible recent rows. Requires `keepCount`. */
+  keepBytes?: number;
   /**
    * Keep only the most-recent `keepCount` succeeded rows per
    * `source_instance_id`, deleting all older ones. This bounds the
    * maximum retained-sent row count regardless of run history length.
    *
-   * Must be a positive integer.
+   * Must be a non-negative safe integer.
    */
   keepCount?: number;
   /**
@@ -944,9 +946,8 @@ export class LocalDeviceOutbox {
   }
 
   /**
-   * Delete succeeded (sent) rows that are older than a retention boundary
-   * or exceed a per-source count cap. Never touches `pending`, `leased`,
-   * `retrying`, or `dead_letter` rows.
+   * Delete succeeded (sent) rows outside the requested age or retention bounds.
+   * Never touches `ready`, `leased`, `retrying`, or `dead_letter` rows.
    *
    * Safety invariants:
    * - Only rows with `status = 'succeeded'` and a non-gap kind are ever considered.
@@ -954,7 +955,8 @@ export class LocalDeviceOutbox {
    *   without an explicit acknowledged timestamp still age out correctly.
    * - `keepCount` uses a `NOT IN (SELECT id … ORDER BY rowid DESC LIMIT n)`
    *   sub-select scoped per source instance to retain the newest N rows.
-   * - Both predicates are ANDed when both are supplied.
+   * - With `keepBytes`, retain only the newest prefix inside both caps.
+   * - If an age limit is also supplied, candidates must be older than it.
    * - When `dryRun` is true (the default) the matched count is returned
    *   without any DELETE — no write lock is acquired.
    * - Deleting a succeeded row also deletes its observed-stream index
@@ -965,6 +967,12 @@ export class LocalDeviceOutbox {
   pruneSent(input: LocalDeviceOutboxPruneSentInput = {}): LocalDeviceOutboxPruneSentResult {
     if (input.keepCount !== undefined && (!Number.isSafeInteger(input.keepCount) || input.keepCount < 0)) {
       throw new Error("pruneSent keepCount must be a non-negative safe integer");
+    }
+    if (input.keepBytes !== undefined && (!Number.isSafeInteger(input.keepBytes) || input.keepBytes < 0)) {
+      throw new Error("pruneSent keepBytes must be a non-negative safe integer");
+    }
+    if (input.keepBytes !== undefined && input.keepCount === undefined) {
+      throw new Error("pruneSent keepBytes requires keepCount");
     }
 
     // A delivered gap is still open for its lane until recovery deletes it (see
@@ -992,15 +1000,24 @@ export class LocalDeviceOutbox {
         ? "source_instance_id = ? AND status = 'succeeded'"
         : "status = 'succeeded'";
       const scopeParams = input.sourceInstanceId ? [input.sourceInstanceId] : [];
+      const byteCutoff =
+        input.keepBytes === undefined
+          ? null
+          : this.#sentByteCutoff(input.keepBytes, input.keepCount, input.sourceInstanceId);
+      const byteClause = byteCutoff === null ? "" : " AND rowid > ?";
       clauses.push(
         `id NOT IN (
            SELECT id FROM local_device_outbox
-            WHERE ${scopeClause}
+            WHERE ${scopeClause}${byteClause}
             ORDER BY rowid DESC
             LIMIT ?
          )`
       );
-      params.push(...scopeParams, input.keepCount);
+      params.push(...scopeParams);
+      if (byteCutoff !== null) {
+        params.push(byteCutoff);
+      }
+      params.push(input.keepCount);
     }
 
     const whereClause = clauses.join(" AND ");
@@ -1054,6 +1071,44 @@ export class LocalDeviceOutbox {
       this.#db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /** The first eligible row that cannot fit; all older rows are outside the retained prefix. */
+  #sentByteCutoff(keepBytes: number, keepCount: number, sourceInstanceId: string | undefined): number | null {
+    if (keepCount === 0) {
+      return null;
+    }
+    // Live database pages upper-bound the stored payload bytes. If they already
+    // fit, keep the count-only query and do not touch payload pages.
+    const { freelistPages, pageCount, pageSizeBytes } = this.pageStats();
+    if ((pageCount - freelistPages) * pageSizeBytes <= keepBytes) {
+      return null;
+    }
+
+    const scope = sourceInstanceId ? " AND source_instance_id = ?" : "";
+    const params = sourceInstanceId ? [sourceInstanceId, keepCount] : [keepCount];
+    // SQLite text length counts characters; the BLOB length counts stored bytes.
+    // Use the count policy's insertion ordering, not the acknowledgment clock.
+    const rows = this.#db
+      .prepare(
+        `SELECT rowid AS insert_order, length(CAST(payload_json AS BLOB)) AS payload_bytes
+           FROM local_device_outbox
+          WHERE status = 'succeeded' AND kind != 'gap'${scope}
+          ORDER BY rowid DESC
+          LIMIT ?`
+      )
+      .iterate(...params);
+    let remainingBytes = keepBytes;
+    for (const row of rows) {
+      if (typeof row.payload_bytes !== "number" || typeof row.insert_order !== "number") {
+        throw new Error("local outbox succeeded-byte query returned an invalid row");
+      }
+      if (row.payload_bytes > remainingBytes) {
+        return row.insert_order;
+      }
+      remainingBytes -= row.payload_bytes;
+    }
+    return null;
   }
 
   /**

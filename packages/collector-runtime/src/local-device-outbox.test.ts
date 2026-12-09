@@ -1790,6 +1790,84 @@ function seedSucceededRows(path: string, sourceInstanceId: string, count: number
   }
 }
 
+test("pruneSent keeps only a newest UTF-8 byte prefix and protects unsent rows and open gaps", async (t) => {
+  const sourceInstanceId = "src-byte-tail";
+  const outbox = new LocalDeviceOutbox({ path: await tempOutboxPath(t) });
+  const holder = "fixture";
+  const olderPayload = { blob: "old" };
+  const largePayload = { blob: "🌲".repeat(4096) };
+  // The old small row could still fit after the first overflow; do not backfill it.
+  const keepBytes = 2 * Buffer.byteLength(JSON.stringify(largePayload)) + Buffer.byteLength(JSON.stringify(olderPayload));
+  function enqueueSucceeded(id: string, source: string, payload: unknown, kind: "record_batch" | "gap" = "record_batch") {
+    outbox.enqueue({ id, kind, payload, sourceInstanceId: source });
+    const [claimed] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId: source });
+    assert.equal(claimed?.id, id);
+    assert.ok(claimed);
+    outbox.acknowledge({ holder, id, leaseEpoch: claimed.lease_epoch });
+  }
+  try {
+    enqueueSucceeded("old-small", sourceInstanceId, olderPayload);
+    for (let index = 0; index < 16; index += 1) {
+      enqueueSucceeded(`batch-${index}`, sourceInstanceId, largePayload);
+    }
+    enqueueSucceeded("other-source", "other-source", largePayload);
+    enqueueSucceeded("open-gap", sourceInstanceId, olderPayload, "gap");
+
+    outbox.enqueue({ id: "leased-checkpoint", kind: "checkpoint", payload: olderPayload, sourceInstanceId });
+    const [leased] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
+    assert.equal(leased?.id, "leased-checkpoint");
+    outbox.enqueue({ id: "dead", kind: "record_batch", payload: olderPayload, sourceInstanceId });
+    const [dead] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
+    assert.equal(dead?.id, "dead");
+    assert.ok(dead);
+    outbox.deadLetter({ error: "fixture", holder, id: dead.id, leaseEpoch: dead.lease_epoch });
+    outbox.enqueue({ id: "ready", kind: "record_batch", payload: olderPayload, sourceInstanceId });
+
+    assert.deepEqual(outbox.pruneSent({ dryRun: false, keepBytes, keepCount: 64, sourceInstanceId }), {
+      matched: 15,
+      pruned: 15,
+    });
+    assert.deepEqual(
+      outbox.list({ sourceInstanceId }).map((item) => [item.id, item.status]),
+      [
+        ["batch-14", "succeeded"],
+        ["batch-15", "succeeded"],
+        ["open-gap", "succeeded"],
+        ["leased-checkpoint", "leased"],
+        ["dead", "dead_letter"],
+        ["ready", "ready"],
+      ]
+    );
+    assert.equal(outbox.get("other-source")?.status, "succeeded");
+  } finally {
+    outbox.close();
+  }
+});
+
+test("pruneSent does not query payloads when live pages are below the byte cap", async (t) => {
+  const path = await tempOutboxPath(t);
+  const sourceInstanceId = "src-free-pages";
+  seedFatSucceededRows(path, sourceInstanceId, 128);
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    outbox.pruneSent({ dryRun: false, keepCount: 2, sourceInstanceId });
+    const { freelistPages, pageCount, pageSizeBytes } = outbox.pageStats();
+    const keepBytes = (pageCount - freelistPages) * pageSizeBytes + 1;
+    assert.ok(pageCount * pageSizeBytes > keepBytes, "allocated size is over the cap");
+    const pageStats = t.mock.method(outbox, "pageStats");
+    const prepare = t.mock.method(DatabaseSync.prototype, "prepare");
+
+    assert.deepEqual(outbox.pruneSent({ dryRun: false, keepBytes, keepCount: 1, sourceInstanceId }), {
+      matched: 1,
+      pruned: 1,
+    });
+    assert.equal(pageStats.mock.callCount(), 1);
+    assert.ok(prepare.mock.calls.every(({ arguments: [sql] }) => !sql.includes("payload_json")));
+  } finally {
+    outbox.close();
+  }
+});
+
 test("pruneSent keeps a delivered failure gap until recovery deletes it", async (t) => {
   // Delivery marks a gap succeeded; only recovery removes it. Pruning the
   // acknowledged tail must not close a barrier the server still holds open.
