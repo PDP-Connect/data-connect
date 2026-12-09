@@ -28,8 +28,6 @@ const acceptPath = "/owner/invite/accept";
 before(async () => {
   world = await startPeopleWorld({ soloOwner: true });
   admin = world.people.A.sessionCookie;
-  // An invitation needs its sender's own name; the test that starts unnamed puts the placeholder back itself.
-  assert.equal((await request("/owner/me/name", { name: "Ada" }, admin)).status, 204);
 });
 
 after(async () => world?.close());
@@ -78,7 +76,8 @@ test("inviting stays off through an ownership failure and opens when the same in
   });
   assert.ok(await issueOwnerToken("stray-invite-test", { clientId: "pdpp_cli" }));
   try {
-    const check = await request("/owner/people/first-invite", { signInName: "ada" }, admin);
+    // The check is where the admin gives the name their invitations show.
+    const check = await request("/owner/people/first-invite", { name: "Ada", signInName: "ada" }, admin);
     assert.equal(check.status, 200);
     const result = await check.json() as { invitingAllowed: boolean; ownership: { unowned: { tokens: number } } };
     assert.equal(result.invitingAllowed, false);
@@ -89,7 +88,7 @@ test("inviting stays off through an ownership failure and opens when the same in
   } finally {
     await sqlAll("DELETE FROM tokens WHERE subject_id = ? RETURNING subject_id", ["stray-invite-test"]);
   }
-  const passed = await request("/owner/people/first-invite", { signInName: "ada" }, admin);
+  const passed = await request("/owner/people/first-invite", { name: "Ada", signInName: "ada" }, admin);
   assert.equal(passed.status, 200);
   assert.equal((await passed.json() as { invitingAllowed: boolean }).invitingAllowed, true);
 });
