@@ -220,7 +220,7 @@ export const importantViewScenes = [
     pages: [{
       path: "/settings/people",
       heading: "People",
-      expect: "Name / sign-in name",
+      expect: "Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.",
     }],
   }),
 ] as const
