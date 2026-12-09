@@ -63,10 +63,7 @@ export function rosterOrder(people: readonly RosterPerson[]): RosterPerson[] {
 const MEGABYTE = 1_000_000;
 
 /** Space in the words a person uses, never bytes. */
-export function spaceWords(bytes: number | null): string {
-  if (bytes === null) {
-    return "Calculating";
-  }
+export function spaceWords(bytes: number): string {
   if (bytes <= 0) {
     return "No data yet";
   }

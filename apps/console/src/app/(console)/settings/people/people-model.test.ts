@@ -54,7 +54,6 @@ test("a claim cannot clear what is not the admin's rows, and the page says so", 
 
 test("space is shown in words a person uses, never in bytes", async () => {
   const { spaceWords } = await import("./people-model.ts");
-  assert.equal(spaceWords(null), "Calculating");
   assert.equal(spaceWords(0), "No data yet");
   assert.equal(spaceWords(556), "Under 1 MB");
   assert.equal(spaceWords(1_200_000_000), "1.20 GB");

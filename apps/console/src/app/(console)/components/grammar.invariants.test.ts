@@ -301,7 +301,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/server-checks/technical/page.tsx": [41, 10, 2, 1, 3],
   "(console)/server-checks/access-for-scripts-and-tools/page.tsx": [1, 0, 0, 0, 4],
   "(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx": [40, 19, 0, 0, 0],
-  "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
+  "(console)/device-exporters/page.tsx": [45, 26, 0, 0, 1],
   "(console)/webhooks/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/webhooks/page.tsx": [1, 0, 0, 0, 1],
   "(console)/explore/page.tsx": [2, 0, 0, 2, 0],

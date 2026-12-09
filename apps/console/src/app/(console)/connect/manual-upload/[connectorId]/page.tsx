@@ -4,6 +4,7 @@
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { FileConnectBody } from "../../../sources/add/connect-bodies.tsx";
+import { uploadFileLabel } from "../../../sources/add/connect-copy.ts";
 import { NewServiceNote } from "../../../sources/add/connect-parts.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { existingSourcesForConnector as fetchExistingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
@@ -75,6 +76,7 @@ export default async function ManualUploadConnectPage({
         form={
           <ManualUploadForm
             existingSources={existingSources}
+            fileLabel={uploadFileLabel(context.manifest, serviceName)}
             name={serviceName}
             note={<NewServiceNote name={serviceName} tier={context.tier} />}
             setup={setup}

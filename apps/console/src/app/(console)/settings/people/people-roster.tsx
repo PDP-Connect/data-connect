@@ -201,10 +201,15 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                   {signInLine(person) ? <p className={styles.signInName}>{signInLine(person)}</p> : null}
                 </div>
               </div>
+              {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
               <p className={styles.space}>
-                {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
-                <span className="sr-only max-[40rem]:not-sr-only">Space used: </span>
-                {spaceWords(person.storageBytes)}
+                {person.storageBytes === null ? null : (
+                  <>
+                    {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
+                    <span className="sr-only max-[40rem]:not-sr-only">Space used: </span>
+                    {spaceWords(person.storageBytes)}
+                  </>
+                )}
               </p>
               <div className={styles.actions}>
                 <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />
