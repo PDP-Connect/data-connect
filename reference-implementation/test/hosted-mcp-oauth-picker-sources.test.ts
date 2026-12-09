@@ -252,6 +252,7 @@ async function approvePinPackage({
   });
 
   await bindHostedMcpConsentChallenge(asUrl, params);
+  params.set("confirm_reviewed_decision", "1");
   const approveResp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
     body: params.toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -540,6 +541,7 @@ test("GET /oauth/authorize?connector_id=<URL> stages pending consent with canoni
     // POST /consent/approve
     const approveParams = new URLSearchParams();
     approveParams.set("approval_review_revision", reviewRevision);
+    approveParams.set("confirm_reviewed_decision", "1");
     approveParams.set("request_uri", requestUri);
     const approveResp = await fetch(`${asUrl}/consent/approve`, {
       body: approveParams.toString(),

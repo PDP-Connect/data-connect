@@ -147,7 +147,7 @@ export const routeScenes = [
     ],
     pages: [
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true } },
-      { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true } },
+      { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true } },
     ],
   }),
 ]

@@ -433,7 +433,7 @@ async function completeScopedMcpFlow(
     body: new URLSearchParams({
       _csrf: session.csrfField,
       approval_review_revision: approvalReviewRevision,
-      request_uri: requestUri,
+      confirm_reviewed_decision: "1", request_uri: requestUri,
     }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: session.cookie },
     method: "POST",

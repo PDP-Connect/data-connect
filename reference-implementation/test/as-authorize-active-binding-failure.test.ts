@@ -94,7 +94,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
   assert.ok(postHandler, "mount must register the package POST handler");
   await postHandler(
     {
-      body: {
+      body: { confirm_reviewed_decision: true,
         client_id: "client_test",
         code_challenge: "a".repeat(43),
         code_challenge_method: "S256",
@@ -234,7 +234,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
   assert.ok(postHandler, "mount must register the package POST handler");
   await postHandler(
     {
-      body: {
+      body: { confirm_reviewed_decision: true,
         consent_challenge: "cc_cleanup",
         decision_digest: computeHostedMcpDecisionDigest({
           accessMode: "continuous",
