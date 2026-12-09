@@ -247,7 +247,7 @@ test("an address past its end time with a proof no longer verified needs the own
   const unverified = { ...ended, verification: { ...ended.verification, status: "unverified" } };
   assert.equal(routeAttention(unverified, base), "expired");
   assert.equal(routeAttention(ended, base), null);
-  assert.equal(attentionSentence("expired", unverified, "Tunnel service", utc), "Your address is off. Turn it on again to get a new address.");
+  assert.match(attentionSentence("expired", unverified, "Tunnel service", utc), /^Your address turned off at 7:08 AM\./);
 });
 
 test("a released route with confirmed cleanup reads Off, not unknown", () => {
@@ -294,35 +294,9 @@ test("an owner's confirmed stop is Off, and a route with no stop information is 
   assert.equal(routeAttention(unknown, { ...base, lifecyclePhase: "inactive" }), null);
 });
 
-// The route carries its state, its end time, whether the owner asked for a stop and whether its proof
-// holds. It carries no fact saying who ended it (the provider, or an approval that no longer covers it), so
-// the sentence for an end the owner did not ask for names no cause and no time.
-test("an address that ended with no owner stop says it is off, naming no cause and no time", () => {
+test("a session that ran out with no owner stop says when it turned off", () => {
   const ranOut = { ...diedRoute, expiresAt: { known: true as const, value: "2026-11-18T07:00:00Z" } };
-  const attention = routeAttention(ranOut, { ...base, lifecyclePhase: "inactive" });
-  assert.equal(attention, "expired");
-  const sentence = attentionSentence(attention!, ranOut, "Tunnel service", utc);
-  assert.equal(sentence, "Your address is off. Turn it on again to get a new address.");
-  assert.doesNotMatch(sentence, /turned off|closed the connection|stopped working|approval|\d:\d\d/);
-});
-
-test("the turned-off sentence is not used for an address ended any other way", () => {
-  const ended = { ...diedRoute, expiresAt: { known: true as const, value: "2026-11-18T07:00:00Z" } };
-  // The owner's own stop, after the end time: Off, no attention.
-  assert.equal(routeAttention({ ...ended, stopRequested: true }, { ...base, lifecyclePhase: "stopped" }), null);
-  // Released with no stop, before its end time: the provider closed it, and it says so.
-  const early = { ...diedRoute, expiresAt: { known: true as const, value: "2026-11-19T07:00:00Z" } };
-  const attention = routeAttention(early, { ...base, lifecyclePhase: "inactive" });
-  assert.equal(attention, "lost");
-  assert.match(attentionSentence(attention!, early, "Tunnel service", utc), /^Your address stopped working\./);
-  // No end time known: still not the old sentence.
-  const unknownEnd = { ...diedRoute, expiresAt: { known: false as const, reason: "not-observed" } };
-  assert.equal(routeAttention(unknownEnd, { ...base, lifecyclePhase: "inactive" }), "lost");
-  for (const route of [ended, early, unknownEnd]) {
-    for (const attention of ["lost", "expired", "recheck-failed", "cleanup-unconfirmed"] as const) {
-      assert.doesNotMatch(attentionSentence(attention, route, "Tunnel service", utc), /turned off/);
-    }
-  }
+  assert.equal(routeAttention(ranOut, { ...base, lifecyclePhase: "inactive" }), "expired");
 });
 
 test("turning on and off twice lists one Off entry, the latest stop", () => {

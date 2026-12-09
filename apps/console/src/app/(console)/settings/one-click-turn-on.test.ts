@@ -657,7 +657,7 @@ test("an effectful setup action waits for Allow, and Allow runs it with its own 
 
 test("Choose another way selects the next way without running the step", async () => {
   const effectful = action({ effects: { ...none, requiresPrivilege: true } });
-  const second = { ...provider, providerId: "tunnl-gg", label: "Second", addressStability: { known: true, value: "ephemeral" } };
+  const second = { ...provider, providerId: "tunnl-gg", label: "Second" };
   const handler = host({
     "/catalog": ok({ ...catalog, providers: [provider, second] }),
     "/drafts": (call) => ok(call.body?.providerId === "localhost-run" ? draftWith([effectful]) : draftWith()),
@@ -1042,7 +1042,7 @@ test("a review that expires between the console's check and the approve is refus
 test("a hung old draft does not block preparation of a newly selected way", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const never = deferred<Result>();
-  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", addressStability: { known: true, value: "ephemeral" } };
+  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
   const nextDraft = { ...draftWith(), draftId: "d-next" };
   const nextReview = review("rev-next", "digest-next");
   nextReview.candidate.providerId = other.providerId;
@@ -1140,7 +1140,7 @@ test("an older missing-password observation cannot overwrite a newer true poll",
 
 test("a route preparation read stops applying after the selected way changes", async () => {
   const oldState = deferred<Result>();
-  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", addressStability: { known: true, value: "ephemeral" } };
+  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
   const signIn = action({ step: { actor: "owner", purpose: "authorize" } });
   const handler = host({
     "/catalog": ok({ ...catalog, providers: [provider, alternate] }),

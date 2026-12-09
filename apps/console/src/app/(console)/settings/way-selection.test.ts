@@ -68,7 +68,7 @@ const catalogWith = (setup: string | null) => ({
     id.startsWith("tailscale-") && setup ? way(id, { prerequisites: [prerequisite("local-setup", setup)] }) : way(id)
   ),
 });
-// With Tailscale not set up, the ready way that keeps its address is recommended; the temporary address only when none is.
+// Without a Tailscale prerequisite at all, the temporary address is recommended.
 const noTailscale = catalogWith("missing");
 const tailscaleReady = catalogWith("present");
 const tailscaleUnknown = catalogWith("unknown");
@@ -212,7 +212,7 @@ test("catalog polls do not switch the way being prepared", async (t) => {
     "/drafts": (call) => (call.body?.providerId === "tailscale-funnel" ? slow.promise : ok(draftOf(String(call.body?.providerId)))),
   });
   await withScreen(handler, async ({ calls, container, settle, text }) => {
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"]);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     for (const next of [tailscaleUnknown, tailscaleReady, tailscaleUnknown, tailscaleReady]) {
       catalog = next;
       await act(async () => t.mock.timers.tick(3000));
@@ -220,10 +220,10 @@ test("catalog polls do not switch the way being prepared", async (t) => {
     }
     await act(async () => slow.resolve(ok(draftOf("tailscale-funnel"))));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"], "one preparation for each way chosen");
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"], "one preparation for each way chosen");
     assert.deepEqual(
       calls.filter((call) => call.url.endsWith("/review")).map((call) => call.url),
-      ["/drafts/d-tailscale-funnel/review"]
+      ["/drafts/d-localhost-run/review", "/drafts/d-tailscale-funnel/review"]
     );
     assert.match(text(), /Turn on remote access/);
     assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale/);
@@ -234,11 +234,11 @@ test("a selected way that becomes unusable stays selected, blocked with its reas
   t.mock.timers.enable({ apis: ["setInterval", "Date"] });
   let catalog: unknown = tailscaleReady;
   await withScreen(host(() => catalog), async ({ calls, container, settle, text }) => {
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"]);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     catalog = noTailscale;
     await act(async () => t.mock.timers.tick(3000));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"], "no other way is prepared for the person");
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"], "no other way is prepared for the person");
     const checked = container.querySelector("[aria-label='Choose a way'] input:checked");
     assert.match(checked!.closest("label")!.textContent!, /Tailscale · public address/, "the selection is kept");
     const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
@@ -255,7 +255,7 @@ test("a selected way whose provider has left the catalog stays selected and bloc
     catalog = { ...noTailscale, providers: [way("localhost-run")] };
     await act(async () => t.mock.timers.tick(3000));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"]);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
     assert.ok(alerts.some((alert) => /Tailscale · public address can't be used now\.\s*This computer no longer offers it\./.test(alert)), alerts.join(" | "));
     assert.equal(container.querySelectorAll("[aria-label='Choose a way'] input:checked").length, 0, "the row is gone, so nothing else is checked for the person");
@@ -612,11 +612,11 @@ const funnelHost = (view: unknown) =>
     "/setup-operations/op-1": () => ok(view),
   });
 
-test("a Funnel setup blocked on the administrator step leaves Funnel in its place, selected but disabled with the step", async () => {
-  await withScreen(funnelHost(blockedView("tailscale-funnel-policy")), async ({ calls, container }) => {
-    // Funnel is ready and keeps its address, so it was the default; the page never moves the person off a selected way.
-    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale · public address/);
-    assert.ok(!draftsFor(calls).includes("localhost-run"), "the temporary address is not prepared");
+test("a Funnel setup blocked on the administrator step leaves Funnel in its place, disabled with the step, and the temporary address selected", async () => {
+  await withScreen(funnelHost(blockedView("tailscale-funnel-policy")), async ({ calls, container,  text }) => {
+    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
+    assert.ok(draftsFor(calls).includes("localhost-run"), "the temporary address is prepared");
+    assert.doesNotMatch(text(), /can't be used now/, "it was never the selected way, so nothing is switched away from");
     assert.deepEqual([...container.querySelectorAll("[aria-label='Choose a way'] > label input")].map((node) => (node as HTMLInputElement).value).slice(0, 2), ["localhost-run", "tailscale-funnel"], "it keeps its place");
     const row = [...container.querySelectorAll("label")].find((node) => /Tailscale · public address/.test(node.textContent ?? ""))!;
     // RAISE rule 4: the missing step names the action in plain words.
@@ -689,7 +689,7 @@ test("typed disclosures hide only the exact localhost-run false condition", () =
 
 test("a denied prerequisite on the selected way blocks it in place and never moves the person to another way", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"] });
-  let catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named", { addressStability: { known: true, value: "ephemeral" } })] };
+  let catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named")] };
   await withScreen(host(() => catalog), async ({ calls, container, settle, text }) => {
     assert.deepEqual(draftsFor(calls), ["localhost-run"]);
     catalog = { ...catalog, providers: catalog.providers.map((row) => row.providerId === "localhost-run"
@@ -903,13 +903,11 @@ test("the assistant step adds \", with a free account\" when the named way's dat
   }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
 });
 
-test("in Settings, with no assistant, the temporary address keeps its place with its label, and a way that keeps its address is selected", async () => {
+test("in Settings, with no assistant, the temporary address keeps its place and gets the short line", async () => {
   await withScreen(host(() => noTailscale), async ({ container, settle }) => {
     await settle();
-    assert.match(checkedWay(container) ?? "", /Cloudflare/);
-    const temporary = [...container.querySelectorAll("label")].find((node) => /Temporary address/.test(node.textContent ?? ""));
-    assert.ok(temporary, "the temporary address is still listed");
-    assert.match(temporary.textContent ?? "", /Free\. No account\. This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
+    assert.match(checkedWay(container) ?? "", /Temporary address/);
+    assert.match(container.textContent ?? "", /Free\. No account\. This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
     assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same|turns off by itself/i);
   });
 });

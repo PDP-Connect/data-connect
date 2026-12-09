@@ -7,7 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { TEMPORARY_ADDRESS_LABEL, type AddressStability, addressPortNote, serviceName, wayAddressStability, WAY_TEXT } from "./way-text.ts";
+import { type AddressStability, addressPortNote, serviceName, TEMPORARY_ADDRESS_LABEL, wayAddressStability, WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -177,10 +177,10 @@ function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Pr
 }
 
 /**
- * The way selected when the page opens: the first listed way this computer can finish now, with every
- * prerequisite readable, whose address stays the same (by the way's own data). Only when none is ready, the first ready way, which is then one
- * whose address changes. Readiness never reorders the list. For an assistant on the internet it is never
- * a way whose address changes: only a way that keeps the same address, and none when no such way is ready.
+ * The way selected when the page opens: the first listed way this computer can finish now. That is
+ * the temporary address whenever it can run, whatever else is set up. Readiness never reorders the list.
+ * For an assistant on the internet it is never the temporary address: only a way that keeps the same
+ * address, and none when no such way is ready.
  */
 export function recommendedWay(
   inventory: Inventory,
@@ -189,11 +189,7 @@ export function recommendedWay(
   scope: WayScope = {}
 ): Provider | undefined {
   const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
-  const usable = listedProviders(inventory, scope, ready).filter(ready);
-  // A way whose prerequisite the host cannot read right now (for example Tailscale not running) may still be
-  // chosen by hand, but is not the default: nothing says this computer can run it.
-  const lasting = usable.find((item) => wayAddressStability(item) === "stable" && item.prerequisites.every((need) => need.state !== "unknown"));
-  return scope.assistantReach === "internet" ? lasting : lasting ?? usable[0];
+  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) === "stable") && ready(item));
 }
 
 export function wayRow(
