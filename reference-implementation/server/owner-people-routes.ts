@@ -246,7 +246,6 @@ const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 /** The design lead's ruled sentence for the recovery code; both versions of the page say it, word for word. */
 const RECOVER_WITH_CODE = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
 
-/** The last two ways on the "Forgot password?" page of a server with several people. Names nobody. */
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
 const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-surface">
   <h2>Ask the person who manages this DataConnect</h2>
@@ -913,6 +912,8 @@ ${elsewhere}
 			object: "sign_in_help",
 			available: Boolean(person && state?.available && deps.credentialSourceFor(person) === "app"),
 			on: state?.on ?? false,
+			// Whether to send the person to their recovery code: only once they have one.
+			hasRecoveryCode: Boolean(person?.hasRecoveryCode),
 			notice: state?.notice ?? null,
 		});
 	});

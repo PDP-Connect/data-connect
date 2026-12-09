@@ -18,8 +18,8 @@ import { personDateWithYear, personDay } from "../(console)/history/day-cut.ts";
 import { usePersonDate } from "../(console)/history/person-date-context.tsx";
 import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
 import {
+  helpOnSentences,
   JOIN_HELP_FAILED,
-  joinHelpDetail,
   joinHelpLabel,
 } from "../(console)/settings/sign-in-help/sign-in-help-words.ts";
 import { turnSignInHelp } from "../(console)/settings/sign-in-help/turn-sign-in-help.ts";
@@ -685,7 +685,8 @@ function SaveRecoveryCode({
           <label>
             <input checked={help} onChange={(event) => setHelp(event.currentTarget.checked)} type="checkbox" />{" "}
             {joinHelpLabel(helper ?? "")}
-            <span className="rr-g-second"> {joinHelpDetail(helper ?? "")}</span>
+            {/* This page shows the person's new recovery code, so it exists. */}
+            <span className="rr-g-second"> {helpOnSentences({ hasRecoveryCode: true })}</span>
           </label>
         ) : null}
         {problem ? <p role="alert">{problem}</p> : null}
