@@ -173,14 +173,14 @@ function manualStartWithheldOn(facts: Pick<FirstSyncFacts, "manualStart">): bool
 }
 
 /** What the page says about the start it does not offer: the server's own current refusal with its time, or that it cannot say yet. Null when a start is on offer. */
-function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now">): string | null {
+function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now">, name: string | null): string | null {
   if (facts.manualStart === null) return words.startUnknown;
-  return manualStartRefusalSentence(facts.manualStart, facts.now ?? new Date());
+  return manualStartRefusalSentence(facts.manualStart, facts.now ?? new Date(), name);
 }
 
 /** A note with the current word on a start that is not offered, after what the outcome says. */
-function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now">): string | null {
-  const next = withheldWords(facts);
+function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now">, name: string | null): string | null {
+  const next = withheldWords(facts, name);
   return next ? [note, next].filter(Boolean).join(" ") : note;
 }
 
@@ -374,7 +374,7 @@ function failurePresentation(
     return {
       title: wasCopying ? (stop?.head(name ?? "the service", false) ?? STOPPED_SYNC) : words.stoppedSetup,
       // What the person has: the stored count, or that none was confirmed. Never a guess.
-      note: withNextStep(wasCopying ? (keptSentence(copiedCount) ?? words.noneConfirmedBeforeStop) : null, facts),
+      note: withNextStep(wasCopying ? (keptSentence(copiedCount) ?? words.noneConfirmedBeforeStop) : null, facts, name),
       primary: retryAction(status, view, words.startAgain, manualStartWithheldOn(facts)),
     };
   }
@@ -426,7 +426,7 @@ function failurePresentation(
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : ((repair ? note : withNextStep(note, facts)) || null) };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : ((repair ? note : withNextStep(note, facts, name)) || null) };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
@@ -614,7 +614,7 @@ export function firstSyncOutcome(
     return {
       kind: "empty",
       title: words.nothingCopied(name),
-      note: withNextStep(words.empty(name), facts),
+      note: withNextStep(words.empty(name), facts, name),
       primary: retryAction(status, view, RETRY_AFTER_FAILURE_LABEL, manualStartWithheldOn(facts)),
       secondary: ADD_ANOTHER,
       technical,
@@ -626,7 +626,7 @@ export function firstSyncOutcome(
   return {
     kind: "unverified",
     title: words.noneConfirmed(name),
-    note: withNextStep(reportedZero ? words.unverifiedZero : words.unverifiedNoCount, facts),
+    note: withNextStep(reportedZero ? words.unverifiedZero : words.unverifiedNoCount, facts, name),
     primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }, RETRY_AFTER_FAILURE_LABEL, manualStartWithheldOn(facts)) : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,
     technical,

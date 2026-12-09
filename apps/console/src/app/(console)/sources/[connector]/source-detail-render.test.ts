@@ -447,6 +447,18 @@ test("a source the server could not answer for offers no Sync now, with or witho
   assert.doesNotMatch(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.parentElement?.textContent ?? "", new RegExp(refusal.until.slice(0, 16)), "no raw timestamp beside the action");
 });
 
+test("an install the server will not run is worded on the technical page: what stopped this attempt and what to do, with no Sync now", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  for (const [reason, expected] of [["connector_install_invalid", /DataConnect couldn't verify the installed files for .+\. .+ needs to be installed again before it can sync\./], ["connector_not_installed", /needs to be installed again before it can sync\./]] as const) {
+    const model = coolingModel({ admitted: false, reason, until: null });
+    const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
+    assert.match(dom.window.document.querySelector('[data-testid="reinstall-detail"]')?.textContent ?? "", expected, reason);
+    const page = await renderModelPage(model);
+    assert.deepEqual(page.manualStarts.filter((label) => label !== "Force run anyway"), [], `${reason}: no Sync now`);
+  }
+});
+
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));

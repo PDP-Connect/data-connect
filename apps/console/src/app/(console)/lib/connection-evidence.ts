@@ -22,6 +22,7 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
  * without a browser harness.
  */
 
+import { CONNECTOR_INSTALL_INVALID_CODE, CONNECTOR_NOT_INSTALLED_CODE, connectorReinstallWords } from "./connector-implementation.ts";
 import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
 import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis, formatRelative } from "@pdpp/display";
@@ -815,6 +816,7 @@ const PROVIDER_PRESSURE_REFUSAL = "provider_pressure_cooldown";
 export type PrimaryRowAction =
   | { kind: "sync" }
   | { kind: "cooldown_wait"; detail: string; label: string }
+  | { kind: "reinstall_needed"; detail: string }
   | { kind: "device_wait"; detail: string; label: string };
 
 export type SyncActionIdleLabel = "Retry sync" | "Sync now";
@@ -1091,12 +1093,15 @@ export function deriveAutoPausedBanner(
 
 /**
  * What the server's refusal of a manual start says, in plain words and the shared relative date: its own reason and the
- * time it gives. Null for an answer that is not a refusal and for a reason these pages have no plain words for. A
- * cooldown with no time promises nothing about a retry.
+ * time it gives, or that the connector must be installed again. Null for an answer that is not a refusal and for a reason
+ * these pages have no plain words for. A cooldown with no time promises nothing about a retry.
  */
-export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date): string | null {
+export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, name?: string | null): string | null {
   if (answer?.admitted !== false) return null;
   if (answer.reason === "run_already_active") return "A sync is already running.";
+  if (answer.reason === CONNECTOR_NOT_INSTALLED_CODE || answer.reason === CONNECTOR_INSTALL_INVALID_CODE) {
+    return connectorReinstallWords(name ?? "This data source", answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
+  }
   if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
   const until = answer.until ? new Date(answer.until) : null;
   return until && until.getTime() > now.getTime()
@@ -1114,6 +1119,8 @@ export function derivePrimaryRowAction(input: {
   manualStart?: RefManualStartAdmission | null;
   /** The time the refusal's words are said relative to. */
   now?: Date;
+  /** The name the refusal's words use for the data source. */
+  displayName?: string | null;
   /** True when the reference has a push-mode local-device progress row for this connection. */
   hasLocalDeviceProgress: boolean;
 }): PrimaryRowAction {
@@ -1125,6 +1132,13 @@ export function derivePrimaryRowAction(input: {
       kind: "device_wait",
       label: "Waiting for the local device",
     };
+  }
+
+  const reinstall = manualStart?.admitted === false && (manualStart.reason === CONNECTOR_NOT_INSTALLED_CODE || manualStart.reason === CONNECTOR_INSTALL_INVALID_CODE)
+    ? manualStartRefusalSentence(manualStart, input.now ?? new Date(), input.displayName)
+    : null;
+  if (reinstall) {
+    return { detail: reinstall, kind: "reinstall_needed" };
   }
 
   if (manualStart?.admitted === false && manualStart.reason === PROVIDER_PRESSURE_REFUSAL) {

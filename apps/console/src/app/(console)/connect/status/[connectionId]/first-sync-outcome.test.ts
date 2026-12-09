@@ -711,6 +711,15 @@ test("the server's refusal removes the retry from a stopped, a verified-empty, a
   }
 });
 
+test("an install the server will not run says so on a failed first sync, in the current words, with no retry", () => {
+  const facts = (reason: string): FirstSyncFacts => ({ ...noCounts, manualStart: { admitted: false, reason, until: null } });
+  const invalid = firstSyncOutcome(failed, "Amazon", facts("connector_install_invalid"));
+  assert.match(invalid.note ?? "", /DataConnect couldn't verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
+  assert.equal("action" in (invalid.primary ?? {}) && (invalid.primary as { action?: string }).action === "retry", false, "no retry");
+  const missing = firstSyncOutcome(failed, "Amazon", facts("connector_not_installed"));
+  assert.match(missing.note ?? "", /Amazon needs to be installed again before it can sync\./);
+});
+
 test("a slow-down on the last try hides no retry once the server admits a manual start, and only the refusal or no answer hides it", () => {
   const slowed = (manualStart: FirstSyncFacts["manualStart"]) => firstSyncOutcome(failed, "Amazon", {
     ...noCounts,

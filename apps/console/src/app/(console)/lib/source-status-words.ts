@@ -21,7 +21,7 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
 import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
-import { isConnectorNotInstalled } from "./connector-implementation.ts";
+import { connectorReinstallWords, isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
 
 export type SourceStatusRow =
@@ -175,8 +175,8 @@ export function manualStartWithheld(source: Pick<RefConnectorSummary, "manual_st
 }
 
 /** The words for a start that is not on offer: the server's own refusal (its reason and its time), or that it cannot say yet. Null when a start is on offer. */
-export function manualStartWithheldWords(source: RefConnectorSummary, now: Date): string | null {
-  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now);
+export function manualStartWithheldWords(source: RefConnectorSummary, now: Date, name?: string): string | null {
+  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now, name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
   return manualStartUnknown(source) && canActOnSource(source) ? firstSyncWords.startUnknown : null;
 }
 
@@ -292,10 +292,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
 
 export const REINSTALL_SOURCE = "Reinstall";
 
-export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
-  const installAgain = `${name} needs to be installed again before it can sync.`;
-  return installedFilesInvalid ? `DataConnect couldn't verify the installed files for ${name}. ${installAgain}` : installAgain;
-}
+export { connectorReinstallWords };
 
 /** A running sync that met a busy save path waits and carries on by itself: it says so and offers nothing to press. */
 export const WAITING_FOR_SAVE = "Waiting for DataConnect to finish saving. This sync carries on by itself.";
