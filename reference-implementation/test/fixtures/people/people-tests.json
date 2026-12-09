@@ -192,12 +192,6 @@
 			"slice": "S2 lane 2",
 			"status": "green_guard"
 		},
-		"console-credential-reveal-requires-admin": {
-			"file": "people-risks.test.ts",
-			"reason": "The console forwards the caller's session and several-person installs do not reveal the credential.",
-			"slice": "S3",
-			"status": "green_guard"
-		},
 		"console-connector-install-requires-admin": {
 			"file": "people-risks.test.ts",
 			"reason": "Only an admin session can uninstall a connector.",

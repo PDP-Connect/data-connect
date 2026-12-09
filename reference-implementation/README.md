@@ -169,8 +169,8 @@ The way back in for an admin who lost both is a server command, not the
 sign-in page: `reset-owner-password <sign-in-name>` resets that admin's sign-in
 and refuses a person who is not an admin. The server records which person
 adopted the install and refuses to start if `PDPP_OWNER_SUBJECT_ID` names a
-different subject; the error names that command. `GET
-/v1/owner/credential/reveal` is offered only while one person exists. Creating
+different subject; the error names that command. The server never reveals a
+password: there is no reveal route, and a person chooses their own. Creating
 a second person is not available yet; `GET/POST /owner/people/first-invite`
 lets the admin pick their sign-in name and checks that everything on the
 install is theirs first, in one transaction with the mark that allows

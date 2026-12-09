@@ -499,11 +499,6 @@ import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
 import { createServerRecoveryKitExporter, mountOwnerRecoveryKit, recoveryKitAdminRefusal } from "./routes/owner-recovery-kit.ts";
 import {
-  hasLocalOwnerCredentialRevealProof,
-  mountOwnerCredentialReveal,
-  ownerCredentialRevealPeopleAllowed,
-} from "./routes/owner-credential-reveal.ts";
-import {
   mountRefApprovals,
   mountRefCimdClientDocuments,
   mountRefClients,
@@ -7747,13 +7742,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     }
     return trustedRsResource(trustedBase);
   };
-  const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
-  // Pure accessor for GET /v1/owner/credential/reveal (routes/owner-credential-reveal.ts):
-  // the password this process was started with, or null when owner auth is
-  // disabled. Never mints or mutates a credential.
-  const readOwnerPassword = (): string | null => rsOwnerAuthConfig.password || null;
-  const ownerCredentialRevealEnabled = ownerPasswordManagedByDesktop();
-  const ownerCredentialRevealProof = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF?.trim() || null;
   const trustedMetadataHosts =
     opts.trustedMetadataHosts ?? (opts.ignoreAmbientPublicUrls ? null : process.env.PDPP_TRUSTED_HOSTS);
   const rsIntrospectionCredentials = opts.rsIntrospectionCredentials ?? readIntrospectionCredentialsFromEnv();
@@ -9025,21 +9013,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     ownerPassword: recoveryPasswordCheck,
     requireAdmin: requireRecoveryKeyExport,
   } as unknown as Parameters<typeof mountOwnerRecoveryKit>[1]);
-
-  // Owner-authenticated HTTP route for revealing the owner's own login
-  // password, so it can be typed into a second device's login page. See
-  // routes/owner-credential-reveal.ts for the full rationale.
-  mountOwnerCredentialReveal(app, {
-    handleError,
-    // Offered only on a one-person install: with several people there is no
-    // single owner password to reveal, so it is refused for everyone, the owner included.
-    isEligibleForReveal: async (req: { headers?: Record<string, string | string[] | undefined> }) =>
-      ownerCredentialRevealEnabled &&
-      hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof) &&
-      ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
-    readOwnerPassword,
-    requireAdmin: requireInstallAdmin,
-  } as unknown as Parameters<typeof mountOwnerCredentialReveal>[1]);
 
   // GET /v1/owner/control is the bearer-authed owner-agent control entrypoint:
   // a non-secret capability document that names every owner-agent control

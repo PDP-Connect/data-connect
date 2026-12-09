@@ -8,7 +8,7 @@ import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "@/app/(console)/lib/product-identity.ts"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
@@ -42,10 +42,10 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
   const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory()
-  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
-    ? [practice.revealProof, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+  const [inDesktopApp, ownerPasswordState, ownerPasswordSet] = practice
+    ? [practice.inDesktopApp, { source: practice.passwordSource, severalPeople: false }, practice.passwordSet] as const
     : ownerSessions.enabled
-      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
+      ? await Promise.all([hasValidDesktopWindowProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
       : [false, null, false] as const
   const canManageServer = !isInvitedPerson(ownerSessions)
   const ownerPasswordSource = ownerPasswordState?.source
@@ -81,12 +81,12 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />
           {canManageServer ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
-        {managedDesktopHost && hasLocalRevealProof && canManageServer ? (
+        {managedDesktopHost && inDesktopApp && canManageServer ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
             <QuitDesktop readRunning={readRunningSyncs} />
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
             <Row name="Recovery code">
-              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.credentialRevealPeopleAllowed === false} />}
+              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.severalPeople === true} />}
             </Row>
           </RowGroup>
         ) : null}

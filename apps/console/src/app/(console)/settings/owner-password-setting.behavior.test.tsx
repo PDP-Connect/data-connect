@@ -16,9 +16,6 @@ mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).
 mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
   exports: { changeOwnerPasswordAction() {}, requestDesktopOwnerPasswordChangeAction: async () => { calls.push("change"); return { ok: true }; } },
 });
-mock.module(new URL("./owner-credential-setting.tsx", import.meta.url).href, {
-  exports: { OwnerCredentialSetting: () => null },
-});
 
 test("the desktop action follows the owner's password fact and refreshes when the desktop window closes", async () => {
   const dom = new JSDOM('<div id="root"></div>');
@@ -28,12 +25,12 @@ test("the desktop action follows the owner's password fact and refreshes when th
   const container = document.querySelector("#root")!;
   const root = createRoot(container);
   try {
-    for (const [passwordSet, label, request] of [[false, "Set a password", "set"], [true, "Change password", "change"]] as const) {
+    for (const [passwordSet, label, request] of [[false, "Choose a password", "set"], [true, "Change password", "change"]] as const) {
       calls.length = 0;
-      await React.act(async () => root.render(<OwnerPasswordSetting source="desktop" canReveal passwordSet={passwordSet} />));
+      await React.act(async () => root.render(<OwnerPasswordSetting source="desktop" inDesktopApp passwordSet={passwordSet} />));
       const button = container.querySelector("button")!;
       assert.equal(button.textContent, label);
-      assert.match(container.textContent ?? "", passwordSet ? /You chose this password/ : /You haven’t set a password/);
+      assert.match(container.textContent ?? "", passwordSet ? /You chose this password/ : /You haven’t chosen a password yet\. DataConnect asks for one when you turn on remote access\./);
       await React.act(async () => button.click());
       assert.deepEqual(calls, [request]);
       await React.act(async () => {

@@ -21,6 +21,7 @@ import { requestOwnerAccountRecheck } from "../../components/owner-account-reche
 import { navTrail } from "../../components/navigation-trail.ts";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
+import { CHOOSE_PASSWORD } from "../password-prompt.ts";
 import { usePasswordWindow } from "../password-gate.ts";
 import styles from "./before-invite-check.module.css";
 import { checkFirstInvite, claimUnassigned } from "./people-actions.ts";
@@ -214,10 +215,10 @@ export function BeforeInviteCheck({
         </form>
       ) : (
         <div className="rr-g-stack">
-          <h2 className={styles.heading}>Set a password</h2>
-          <p>Choose your own password before inviting someone.</p>
+          <h2 className={styles.heading}>{CHOOSE_PASSWORD}</h2>
+          <p>Choose a password before inviting someone.</p>
           <div className="rr-g-form__submit">
-            <Button onClick={setPassword}>Set a password</Button>
+            <Button onClick={setPassword}>{CHOOSE_PASSWORD}</Button>
           </div>
           {message ? <p role="alert">{message}</p> : null}
         </div>
