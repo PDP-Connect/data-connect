@@ -124,6 +124,7 @@ export async function acceptConsentChallenge(
     accessMode: decision.accessMode,
     clientId,
     grantExpiry: decision.grantExpiry,
+    grantExpiryZone: decision.grantExpiryZone ?? null,
     sources: decision.sources.map((source) => ({
       sourceKey: source.sourceId,
       streams: source.streamNames.map((streamName, index) => {
@@ -139,8 +140,11 @@ export async function acceptConsentChallenge(
 
   return postChallenge(challenge, "accept", {
     access_mode: decision.accessMode,
+    // The person pressed Allow on this review; the AS refuses an approval without this confirmation.
+    confirm_reviewed_decision: true,
     decision_digest: decisionDigest,
     grant_expiry: decision.grantExpiry,
+    ...(decision.grantExpiryZone ? { grant_expiry_zone: decision.grantExpiryZone } : {}),
     review_digest: decision.reviewDigest,
     source_id: decision.sources.map((source) => source.sourceId),
     stream: decision.sources.flatMap((source) => source.streamIds),

@@ -2494,13 +2494,57 @@
 			"readAuthority": "function",
 			"adminGate": "session"
 		},
-		"RS POST /v1/owner/connector-install/update": {
-			"class": "person",
-			"evidence": "read",
+		"RS GET /v1/owner/connector-install/auto-update": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Install-wide: whether automatic connector updates are on for this install and which offered versions were skipped or rolled back. Whether a stopped sync was the caller's own is one true or false for the caller; no other person, source or owner id is in the answer (people-connector-install-person.test.ts)."
+		},
+		"RS POST /v1/owner/connector-install/auto-update/settings": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#setAutoUpdateAction": {
+			"class": "admin",
+			"evidence": "graph",
 			"result": "cannot_drive",
-			"code": "needs_install_service",
-			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
-			"readAuthority": "function"
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), so it may call a route the map does not name."
+		},
+		"job interval server/connector-auto-update-runtime.ts#every": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Install-wide: checks the catalog for newer connector versions and updates or rolls back the installed package for every connection of that connector; no subject chosen.",
+			"kind": "install_maintenance"
+		},
+		"RS GET /v1/owner/connector-install/update-batch": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
+		"RS POST /v1/owner/connector-install/update-batch": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
+		"RS POST /v1/owner/connector-install/update": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/pause": {
 			"class": "person",
@@ -3372,6 +3416,20 @@
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": {
 			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), so it may call a route the map does not name."
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#readConnectorUpdateBatchAction": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), so it may call a route the map does not name."
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#startConnectorUpdateBatchAction": {
+			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",

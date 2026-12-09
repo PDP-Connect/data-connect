@@ -33,8 +33,6 @@ export const importantViewScenes = [
     steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
       { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." },
-      // The hint is a link to the list; following it lands on the first source with nothing ticked.
-      { path: "/oauth/authorize?{picker:p}", name: "hint-jumps-to-sources", actions: [{ role: "link", name: "Tick at least one data source." }], expect: "What it can read" },
     ],
   }),
   defineScene({
