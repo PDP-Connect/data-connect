@@ -119,6 +119,26 @@ export const routeScenes = [
     ],
   }),
   defineScene({
+    id: "approval-picker-archived-entry",
+    title: "An app asks for Steam: the chooser also lists the records saved from a removed Steam data source",
+    steps: [
+      steam("a", steamRun(2)),
+      {
+        store: "an archived entry: records of a removed Steam data source, given back by the before-invite check",
+        why: "Only the before-invite check writes this row, on a server whose data source row was lost and whose records stayed; no scene step can remove a row that way",
+        sql: [
+          `INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at) SELECT 'cin_scene_archived', owner_subject_id, 'steam', 'Steam', 'paused', 'account', 'removed:cin_scene_archived', '{"kind":"historical_archive","recovery_reason":"connection_metadata_missing"}', created_at, updated_at FROM connector_instances WHERE connector_instance_id = '{conn:a}'`,
+          "INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES ('steam', 'cin_scene_archived', 'owned_games', 'archived_game_1', '{\"name\":\"Kept game\"}', '2026-01-01T00:00:00Z')",
+        ],
+      },
+      { picker: { as: "p", client: "Scene Assistant" } },
+    ],
+    pages: [
+      { also: ["Saved from a data source that was removed."], expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}" },
+      { also: ["Saved from a data source that was removed."], expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}" },
+    ],
+  }),
+  defineScene({
     id: "approval-two-accounts",
     title: "An app requests games played since a date from two Steam accounts",
     steps: [
