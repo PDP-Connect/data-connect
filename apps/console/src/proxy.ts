@@ -8,6 +8,7 @@ import { resolveReferenceTopology } from "pdpp-reference-implementation/referenc
 import { normalizeDashboardReturnTo } from "@/app/(console)/lib/return-to.ts";
 import { proxyReferenceRequest, proxyServiceChallenge } from "./app/reference-proxy.ts";
 import { isAllowedConsoleHostFor, isAllowedConsoleRequestHost } from "./lib/console-host.ts";
+import { markIfFromElsewhere } from "./lib/forward-incoming-request.ts";
 
 export { isAllowedConsoleHostFor };
 
@@ -137,6 +138,7 @@ export default function proxy(request: NextRequest) {
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set("x-forwarded-host", request.headers.get("host") ?? request.nextUrl.host);
     requestHeaders.set("x-forwarded-proto", request.nextUrl.protocol.replace(":", ""));
+    markIfFromElsewhere(requestHeaders, request.headers, request.method);
     return NextResponse.rewrite(new URL(`${request.nextUrl.pathname}${request.nextUrl.search}`, proxyTarget), {
       request: {
         headers: requestHeaders,
@@ -184,6 +186,7 @@ export const config = {
     // First-run setup must pass the same public Host allowlist as other routes.
     "/setup",
     "/invite",
+    "/sign-in-help",
     // Clean owner-console sections (redesign-owner-console-product-experience §10.B).
     "/settings",
     "/settings/:path*",

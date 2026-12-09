@@ -17,9 +17,11 @@ import { largeAccount, largeAccountRequest } from "./large-account.ts"
 import { redesignScenes } from "./redesign.ts"
 import { desktopWalkScenes } from "./desktop-walk.ts"
 import { unknownFailureScenes } from "./unknown-failure.ts"
+import { peopleInviteScenes } from "./people-invite.ts"
 
 import { importantViewScenes } from "./important-views.ts"
+import { peopleScenes } from "./people.ts"
 
-export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, ...importantViewScenes, ...desktopWalkScenes, largeAccount, largeAccountRequest] as const
+export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, ...importantViewScenes, ...desktopWalkScenes, ...peopleInviteScenes, ...peopleScenes, largeAccount, largeAccountRequest] as const
 
 export type SceneId = (typeof scenes)[number]["id"]

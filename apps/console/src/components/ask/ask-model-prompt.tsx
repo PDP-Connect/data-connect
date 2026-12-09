@@ -5,7 +5,7 @@ import { Button } from "../../app/(console)/components/button.tsx";
 import { useSyncExternalStore } from "react";
 import type { EngineModelProvider } from "../../lib/ask/engine/index.ts";
 import { ProgressBar } from "./progress-bar.tsx";
-import { gb } from "./size-words.ts";
+import { modelDownloadSize } from "./size-words.ts";
 
 const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
 
@@ -59,7 +59,7 @@ export function AskModelPrompt({
 				</p>
 				{checking ? null : (
 					<p className="text-muted-foreground">
-						{mb(status.loaded)} of {gb(entry.sizeBytes)} · Keep this page open
+						{mb(status.loaded)} of {modelDownloadSize(entry.sizeBytes)} · Keep this page open
 					</p>
 				)}
 				<ProgressBar
@@ -106,7 +106,7 @@ export function AskModelPrompt({
 					DataConnect.
 				</p>
 				<p className="font-medium">
-					Download for answers on this device · {gb(entry.sizeBytes)} · from{" "}
+					Download for answers on this device · {modelDownloadSize(entry.sizeBytes)} · from{" "}
 					{downloadHost(entry.engineModel)} · one time
 				</p>
 				{status.kind === "error" ? <p role="alert">{status.message}</p> : null}

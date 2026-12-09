@@ -25,6 +25,17 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
   return formatter;
 }
 
+/** Ordering key only. A written clock sorts by its written parts. */
+export function storedTimeSortKey(value: PersonTimeValue): number | null {
+  const time = readStoredTime(value);
+  switch (time.kind) {
+    case "unreadable": return null;
+    case "calendar-day": return time.dayMs;
+    case "wall-time": return time.wallMs;
+    case "instant": return time.ms;
+  }
+}
+
 /** A date with no time of day, e.g. "2026-12-01". */
 export function isCalendarDay(at: PersonTimeValue): at is string {
   return readStoredTime(at).kind === "calendar-day";
@@ -42,7 +53,7 @@ export function isCivilDateTime(at: PersonTimeValue): boolean {
 }
 
 export function isValidPersonZone(zone: PersonZone): boolean {
-  if (typeof zone === "number") return zone >= -12 * 60 && zone <= 14 * 60;
+  if (typeof zone === "number") return Number.isInteger(zone) && zone >= -12 * 60 && zone <= 14 * 60;
   try {
     dateFormatter("en-CA", zone, dayParts);
     return true;
@@ -52,9 +63,83 @@ export function isValidPersonZone(zone: PersonZone): boolean {
   }
 }
 
+/** Whole-minute offsets outside UTC−12 through UTC+14 are unknown. Display and history queries use UTC for them. */
+export function fixedOffsetOrUtc(offset: number): number {
+  return isValidPersonZone(offset) ? offset : 0;
+}
+
+export const DAY_COOKIE = "dc-day-offset";
+export const TIME_ZONE_COOKIE = "dc-time-zone";
+
+export type PersonClock = { offset: number; timeZone?: string };
+
+export function personTimeZone(value: string | undefined): string | undefined {
+  if (!value || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value) || value.length > 128) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: value }).resolvedOptions().timeZone;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return undefined;
+  }
+}
+
+function offsetFromCookie(value: string | undefined): number {
+  return value === undefined || value.trim() === "" ? NaN : Number(value);
+}
+export function reportedPersonOffset(value: string | undefined): number | null {
+  const offset = offsetFromCookie(value);
+  return isValidPersonZone(offset) ? offset : null;
+}
+export function reportedPersonClock(offsetValue?: string, zoneValue?: string): PersonClock | null {
+  const offset = reportedPersonOffset(offsetValue);
+  const timeZone = personTimeZone(zoneValue);
+  if (offset === null && !timeZone) return null;
+  return timeZone ? { offset: offset ?? 0, timeZone } : { offset: offset ?? 0 };
+}
+
+export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
+  const offset = offsetFromCookie(value);
+  return fixedOffsetOrUtc(Number.isNaN(offset) ? serverOffset : offset);
+}
+
+/** The zone to hand to `personDay`: the named zone when the browser reported one, else its offset. */
+export function zoneOfClock(clock: PersonClock): PersonZone {
+  return clock.timeZone ?? clock.offset;
+}
+// Both People rosters and the other date readers use the person's language and zone, so a page never mixes
+// date styles. The language is the browser's own (Accept-Language on the server, handed to client components by
+// the layout, never read again from the browser), so the server and the client write the same text.
+
+export const DEFAULT_LANGUAGE = "en-US";
+
+/** The first language in an Accept-Language value that this runtime can write dates in; en-US when none is. */
+export function personLanguage(header: string | null | undefined): string {
+  if (!header || header.length > 400) { return DEFAULT_LANGUAGE; }
+  const ranked = header.split(",").map((part, index) => {
+    const [tag = "", ...params] = part.trim().split(";");
+    const weight = params.map(param => /^\s*q=([0-9.]+)\s*$/.exec(param)?.[1]).find(value => value !== undefined);
+    return { index, tag: tag.trim(), weight: weight === undefined ? 1 : Number(weight) };
+  }).filter(entry => entry.tag !== "" && entry.tag !== "*" && entry.weight > 0).sort((a, b) => b.weight - a.weight || a.index - b.index);
+  for (const { tag } of ranked) {
+    try {
+      const [canonical] = Intl.getCanonicalLocales(tag);
+      if (canonical && Intl.DateTimeFormat.supportedLocalesOf(canonical).length > 0) { return canonical; }
+    } catch (error) {
+      if (!(error instanceof RangeError)) { throw error; }
+    }
+  }
+  return DEFAULT_LANGUAGE;
+}
+
+/** The language and zone one request writes every date in: Accept-Language, and the same two cookies the day cut reads. */
+export function personDateSettings(acceptLanguage: string | null | undefined, offsetCookie: string | undefined, zoneCookie: string | undefined): { language: string; zone: PersonZone } {
+  const clock = reportedPersonClock(offsetCookie, zoneCookie) ?? { offset: personOffset(offsetCookie) };
+  return { language: personLanguage(acceptLanguage), zone: zoneOfClock(clock) };
+}
+
 function instantFrame(ms: number, zone: PersonZone): { ms: number; timeZone: string } | null {
-  if (!isValidPersonZone(zone)) return null;
-  const date = new Date(typeof zone === "number" ? ms + zone * MINUTE_MS : ms).getTime();
+  if (typeof zone === "string" && !isValidPersonZone(zone)) return null;
+  const date = new Date(typeof zone === "number" ? ms + fixedOffsetOrUtc(zone) * MINUTE_MS : ms).getTime();
   if (!Number.isFinite(date)) return null;
   return { ms: date, timeZone: typeof zone === "number" ? "UTC" : zone };
 }
@@ -77,12 +162,12 @@ export function dayOfReadTime(read: ReadTime, zone: PersonZone): string | undefi
 /** A civil day key and its half-open instant range, in the same viewer zone. */
 export function personDayWindow(at: PersonTimeValue, zone: PersonZone): { day: string; bounds: () => [startMs: number, endMs: number] } | null {
   const day = dayOfReadTime(readStoredTime(at), zone);
-  if (!day || !isValidPersonZone(zone)) return null;
+  if (!day || (typeof zone === "string" && !isValidPersonZone(zone))) return null;
   return {
     day,
     bounds: () => {
       if (typeof zone === "string") return [startOfZoneDayMs(day, zone), startOfNextZoneDayMs(day, zone)];
-      const start = Date.parse(day) - zone * MINUTE_MS;
+      const start = Date.parse(day) - fixedOffsetOrUtc(zone) * MINUTE_MS;
       return [start, start + DAY_MS];
     },
   };
@@ -173,4 +258,24 @@ export function formatReadDateTime(read: ReadTime, zone: PersonZone, language: s
   return dateFormatter(language, frame.timeZone, {
     day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year,
   }).format(frame.ms);
+}
+
+/** A fixed-offset zone's name, e.g. “UTC-8” or “UTC+5:30”. A named zone gets its own short name from the formatter. */
+function fixedOffsetName(zone: number): string {
+  const offset = fixedOffsetOrUtc(zone);
+  if (offset === 0) return "UTC";
+  const minutes = Math.abs(offset);
+  return `UTC${offset < 0 ? "-" : "+"}${Math.floor(minutes / 60)}${minutes % 60 ? `:${String(minutes % 60).padStart(2, "0")}` : ""}`;
+}
+
+/**
+ * The hover text of a recorded instant: weekday, full date, clock with seconds, and the zone's short name.
+ * A written wall time has no zone, so it has no hover of this kind (its hover is its date and clock).
+ */
+export function personInstantTitle(ms: number, zone: PersonZone, language: string): string {
+  const frame = instantFrame(ms, zone);
+  if (!frame) return TIME_NOT_AVAILABLE;
+  const parts = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", second: "2-digit", weekday: "short", year: "numeric" } as const;
+  if (typeof zone === "string") return dateFormatter(language, zone, { ...parts, timeZoneName: "short" }).format(ms);
+  return `${dateFormatter(language, "UTC", parts).format(frame.ms)} ${fixedOffsetName(zone)}`;
 }

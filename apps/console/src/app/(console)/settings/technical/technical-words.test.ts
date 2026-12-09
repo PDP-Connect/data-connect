@@ -5,7 +5,7 @@ import test from "node:test";
 import { technicalCapabilityLabel, technicalPasswordNote, technicalPasswordState } from "./technical-words.ts";
 
 test("desktop: the password note points at DataConnect's own Settings", () => {
-  assert.match(technicalPasswordNote(true), /Settings, Password and sign-in/);
+  assert.match(technicalPasswordNote(true), /Settings, My sign-in/);
 });
 
 test("self-hosted: the password note says whoever runs the server sets it", () => {

@@ -3,8 +3,8 @@
 import { getRunStatus, getRunTimeline, listSyncHistory, getConnectionSetupStatus } from "../../lib/ref-client.ts";
 import { getCurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { classifyKnownGaps, extractKnownGapsFromEventData, setAsideGaps } from "../../lib/run-gaps.ts";
-import { readPersonLanguage, readPersonOffset } from "../../history/server-day.ts";
-import { historyRange } from "../../history/day-cut.ts";
+import { readPersonClock, readPersonLanguage } from "../../history/server-day.ts";
+import { historyRange, zoneOfClock, type PersonZone } from "../../history/day-cut.ts";
 import { loadHistorySources, sourceName } from "../../history/load-sources.ts";
 import { historyKindName } from "../../history/source-names.ts";
 import { syncDayPractice,historyPracticeSources,practiceNow,practiceEnabled } from "../../history/practice.ts";
@@ -12,10 +12,12 @@ import { setupHref } from "../../connect/status/[connectionId]/connect-status-li
 import { resolveRunConnectionId } from "./run-detail-labels.ts";
 import { getCollectedKinds, getCollectionTerminalEvent } from "./collected-kinds.ts";
 import { isRunHandleActive } from "./run-terminal-status.ts";
-import { oneSyncKindNames, oneSyncPractice, recordKindName, type OneSyncModel } from "./one-sync-model.ts";
-export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number; language: string }> {
-  const offset = await readPersonOffset();
-  const language = await readPersonLanguage();
+import { oneSyncKindNames, oneSyncPractice, type OneSyncModel } from "./one-sync-model.ts";
+export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number; zone: PersonZone; language: string; now: number }> {
+  const now = Date.now();
+  const [clock, language] = await Promise.all([readPersonClock(), readPersonLanguage()]);
+  const { offset } = clock;
+  const zone = zoneOfClock(clock);
   if (practiceEnabled(params.demo)) {
     const model=oneSyncPractice(params.demo as string);
     if(params.demo==="history-sync") {
@@ -23,15 +25,15 @@ export async function loadOneSync(id: string, params: Record<string,string | und
       const row=history.mode==="syncs" ? history.data.find(row=>row.id===id) : null;
       if(row){const sources=historyPracticeSources();Object.assign(model,{id,name:sourceName(sources,row.connection_id,row.connector_id),connector:row.connector_id,connection:row.connection_id,at:row.at,started:row.started_at,completed:row.completed_at,outcome:row.outcome,trigger:row.trigger,total:row.records,kinds:null,cause:row.cause,evidence:row.evidence,missing:row.missing?.map(gap=>({stream:gap.stream,name:historyKindName(sources,row.connection_id,gap.stream),canRetry:gap.retryable})) ?? []});}
     }
-    return {model,offset,language};
+    return {model,offset,zone,language,now};
   }
   const [status,timeline,history,sources] = await Promise.all([
     getRunStatus(id), getRunTimeline(id),
-    listSyncHistory({ ...historyRange(offset), run_id: id, ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
-    loadHistorySources(true,offset,language),
+    listSyncHistory({ ...historyRange(offset, now, zone), run_id: id, ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
+    loadHistorySources(true, offset, language),
   ]);
   const persisted = history.mode === "syncs" ? history.data[0] : null;
-  if (!((status || timeline ) || persisted)) { return { model: null, offset, language }; }
+  if (!((status || timeline ) || persisted)) { return { model: null, offset, zone, language, now }; }
   const events = timeline?.events ?? [];
   const connection = status?.connector_instance_id ?? persisted?.connection_id ?? resolveRunConnectionId(status, events);
   const connector = status?.connector_id ?? persisted?.connector_id ?? events.find(event => event.source?.connector_id)?.source?.connector_id ?? "";
@@ -49,7 +51,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const setAside = setAsideGaps(gaps).map(gap => (gap.stream ? currentSource?.kinds?.find(kind => kind.name === gap.stream)?.display?.label ?? null : null));
   const viewerIsRunOwner = persisted?.viewer_is_run_owner ?? false;
   const setup = connection && outcome === "failed" ? await getConnectionSetupStatus(connection) : null;
-  return { offset, language, model: { currentSource, id, name: sourceName(sources,connection,connector), connector, connection,
+  return { offset, zone, language, now, model: { currentSource, id, name: sourceName(sources,connection,connector), connector, connection,
     at: status?.started_at ?? persisted?.started_at ?? events[0]?.occurred_at ?? null,
     started: status?.started_at ?? persisted?.started_at ?? null, completed: status?.completed_at ?? persisted?.completed_at ?? null,
     outcome, cause: status?.failure?.reason ?? status?.terminal_reason ?? persisted?.cause ?? null,
@@ -57,6 +59,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {}),...knownGaps.flatMap(gap => gap.stream ? [gap.stream] : [])]),
     rawError: status?.failure?.connector_error_message ?? status?.failure?.message ?? null,
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,
+    permanentlyRejected: status?.record_outcomes?.permanently_rejected ?? null,
     knownGaps, retryArmed: currentSource?.lastRunId === id && currentSource.retryArmed === true,
     // Old saved rows do not prove that a retry is armed. Prefer the richer evidence for the same raw stream.
     missing: (persisted?.missing ?? []).map(gap => ({ stream: gap.stream, name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })), setAside, assistance,

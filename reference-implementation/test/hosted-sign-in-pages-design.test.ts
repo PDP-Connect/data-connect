@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { FORGOT_PASSWORD_WORDS } from "../server/forgot-password-words.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
@@ -113,14 +114,10 @@ test("sign-in, forgot password and approval share one look", async () => {
     assert.equal(recover.status, 200);
     const recoverHtml = await recover.text();
     assertSharedLook(recoverHtml, "forgot password");
-    assert.match(
-      recoverHtml,
-      /<p class="pdpp-body-lg">Enter your recovery code and choose a new password\. You will need to sign in again on every device\.<\/p>/,
-    );
-    // Same form, same fields, same target.
-    assert.match(recoverHtml, /<form class="hosted-ui-surface" method="POST" action="\/owner\/recover">/);
-    for (const name of ["recoveryCode", "newPassword", "_csrf"]) assert.match(recoverHtml, new RegExp(`name="${name}"`));
-    assert.match(recoverHtml, /<button type="submit" class="hosted-ui-button" data-variant="primary">Set new password<\/button>/);
+    assert.ok(recoverHtml.includes(`<p class="pdpp-body-lg">${FORGOT_PASSWORD_WORDS.stillSignedIn}</p>`), "forgot password: its lede");
+    // This server's password comes from its environment, so the page offers no recovery code form, only the way
+    // that works (people-sign-in and owner-recovery tests cover the form).
+    assert.ok(recoverHtml.includes(`<p class="pdpp-body">${FORGOT_PASSWORD_WORDS.environment}</p>`), "forgot password: the way back in");
 
     const cookie = await ownerCookie(asUrl);
     const requestUri = await pendingConsentUri(asUrl);

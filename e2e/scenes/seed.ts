@@ -17,6 +17,8 @@ import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
+import { sceneGrantReturnUri, setupFormDestination } from "./fixture-navigation.ts"
+import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
 import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
@@ -31,6 +33,8 @@ export interface Seeded {
   readonly requests: Record<string, string>
   readonly approvals: Record<string, string>
   readonly pickerQueries: Record<string, string>
+  /** Invite tokens by the `as` of an invite step. */
+  readonly invites: Record<string, string>
   readonly approveRequest: (as: string) => Promise<string>
   readonly readAsApp: (token: string, stream: string) => Promise<void>
   /** Trace ids of the last run of each connection. */
@@ -64,15 +68,17 @@ export async function signIn(context: BrowserContext, stack: Stack): Promise<voi
   await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)
   // Still signed in: the login page sends the owner on.
   if (new URL(page.url()).pathname.startsWith("/owner/login")) {
+    // Once several people exist the form asks for a sign-in name first; the owner's is `admin` (an invite step sets it).
+    if (await page.locator("input[name=signInName]").count()) await page.locator("input[name=signInName]").fill("admin")
     await page.locator("input[type=password]").fill(stack.password)
     await Promise.all([page.waitForURL(url => !url.pathname.startsWith("/owner/login")), page.keyboard.press("Enter")])
   }
   await page.close()
 }
 
-async function call(request: APIRequestContext, method: string, url: string, data?: unknown) {
+async function call(request: APIRequestContext, method: string, url: string, data?: unknown, options: { maxRedirects?: number } = {}) {
   // The consent routes answer a page unless JSON is asked for; the others ignore it.
-  const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method })
+  const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method, ...options })
   const text = await response.text()
   let body: any = null
   try {
@@ -362,11 +368,10 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
         page.getByRole("button", { name: step.button }).click(),
       ])
       await page.waitForLoadState("networkidle").catch(() => null)
-      const onStatus = /\/connect\/status\/([^/?]+)/.exec(page.url())
-      const onRun = /\/syncs\/([^/?]+)/.exec(page.url())
-      if (!(onStatus || onRun)) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
-      let connectionId = onStatus ? decodeURIComponent(onStatus[1]!) : ""
-      let runId = onRun ? decodeURIComponent(onRun[1]!) : ""
+      const destination = setupFormDestination(page.url(), stack.baseUrl)
+      if (!destination) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
+      let connectionId = destination.kind === "connection" ? destination.id : ""
+      let runId = destination.kind === "run" ? destination.id : ""
       for (let attempt = 0; attempt < 100 && !(connectionId && runId); attempt++) {
         const row = (runId
           ? db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE run_id = ?").get(runId)
@@ -385,15 +390,17 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     }
   }
 
-  async function approve(requestUri: string) {
+  async function approve(requestUri: string, webReturn = false) {
     const origin = stack.baseUrl
+    // A web-return fixture is metadata only. A surprising redirect must fail the fixture, not be followed.
+    const options = webReturn ? { maxRedirects: 0 } : undefined
     const review = must(
-      await call(request, "POST", `${origin}/consent/review`, { request_uri: requestUri }),
+      await call(request, "POST", `${origin}/consent/review`, { request_uri: requestUri }, options),
       "The owner's review of the request",
       "Is the owner signed in?"
     )
     const approved = must(
-      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
+      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: requestUri }, options),
       "The owner's approval",
       "The review revision must match"
     )
@@ -416,6 +423,8 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     const sourceId = manifestFor(stack, step.source).source?.id
     if (!sourceId) throw new SceneError("scene", `The manifest for ${step.source} has no source id`, "Use a shipped manifest with a `source`")
     const origin = stack.baseUrl
+    const webReturn = step.returnTarget === "web"
+    const options = webReturn ? { maxRedirects: 0 } : undefined
     // A real app that asks again keeps its client registration; `sameClient` reuses the one this scene made for the name
     // and fails when there is not exactly one (client-registry.ts).
     let client: { client_id?: unknown }
@@ -423,7 +432,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       client = registeredClient(registeredByName, step.client)
     } else {
       client = must(
-        await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+        await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: [sceneGrantReturnUri(step.returnTarget)], token_endpoint_auth_method: "none" }, options),
         `Registering the app ${step.client}`,
         "The scripted client uses dynamic registration"
       )
@@ -436,11 +445,11 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       await call(request, "POST", `${origin}/oauth/par`, {
         authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
-      }),
+      }, options),
       `The app's request for ${step.source}`,
       "The source id is the manifest's `source.id`; the streams must exist in the manifest"
     )
-    const approved = await approve(String(pushed.request_uri))
+    const approved = await approve(String(pushed.request_uri), webReturn)
     grants[step.as] = String(approved.grant?.grant_id ?? "")
     clients[step.as] = String(client.client_id)
     if (!grants[step.as]) throw new SceneError("scene", "The approval returned no grant", "Check the consent response")
@@ -450,6 +459,8 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   const requests: Record<string, string> = {}
   const approvals: Record<string, string> = {}
   const pickerQueries: Record<string, string> = {}
+  const invites: Record<string, string> = {}
+  let firstInvitePassed = false
   async function registerApprovalApp(clientName: string) {
     return must(
       await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
@@ -515,6 +526,26 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
   }
 
+  /** The owner's invite through the real route; a joined person accepts it from a browser of their own. */
+  async function invite(entry: Extract<SceneStep, { invite: unknown }>["invite"]) {
+    if (!firstInvitePassed) {
+      must(await call(request, "POST", `${stack.baseUrl}/owner/people/first-invite`, { name: "Ada", signInName: "admin" }), "The first-invite check", "Seed a source only through the owner's own routes so the owner holds everything")
+      firstInvitePassed = true
+    }
+    const created = must(await call(request, "POST", `${stack.baseUrl}/owner/people/invites`, { name: entry.name }), "Inviting", "The first-invite check must have passed")
+    const token = new URLSearchParams(new URL(String(created.link)).hash.slice(1)).get("token")
+    if (!token) throw new SceneError("scene", "The invite link has no token", "Check POST /owner/people/invites")
+    invites[entry.as] = token
+    if (!entry.joined) return
+    const accepted = await fetch(`${stack.baseUrl}/owner/invite/accept`, {
+      body: JSON.stringify({ name: entry.name, password: entry.joined.password, signInName: entry.joined.signInName, token }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    })
+    if (accepted.status !== 201) throw new SceneError("scene", `The invited person could not join (${accepted.status})`, "Check POST /owner/invite/accept")
+    delete invites[entry.as]
+  }
+
   async function setOffset(next: number) {
     offset = next
     await writeFile(stack.clockFile, JSON.stringify({ offsetMs: offset }))
@@ -522,7 +553,8 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   }
 
   for (const step of scene.steps) {
-    if ("connect" in step) await connect(step)
+    if (isPeopleStep(step)) await runPeopleStep(step, request, stack)
+    else if ("connect" in step) await connect(step)
     else if ("draft" in step) await draft(step)
     else if ("register" in step) for (const key of step.register) await register(key)
     else if ("uninstall" in step) {
@@ -588,6 +620,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       } else writeDials(stack.worldDir, next)
     }
     else if ("clock" in step) await setOffset(offset + parseOffset(step.clock))
+    else if ("invite" in step) await invite(step.invite)
     else if ("owner" in step) {
       const id = connections[step.on]
       if (!id) throw new SceneError("scene", `Unknown connection "${step.on}"`, "Add it with a connect step first")
@@ -622,7 +655,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     const result = await approve(requestUri)
     return String(result.token)
   }
-  return { approvals, approveRequest, readAsApp, connections, grants, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
+  return { approvals, approveRequest, readAsApp, connections, grants, invites, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
 }
 
 /** Let held runs finish so shutdown does not leave a connector waiting. */

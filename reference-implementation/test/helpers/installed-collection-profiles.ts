@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -22,15 +23,17 @@ export function readCollectionProfileFixture(connectorKey: string): Record<strin
 }
 
 /**
- * Installs each manifest through the real install service into a
- * file-backed store under `dataDir`, so every record carries real byte
+ * Installs each manifest through the real install service, with its
+ * artifacts under `dataDir`, into `store` (by default a file-backed store
+ * under `dataDir`), so every record carries real byte
  * digests and passes the same verification production reads apply. Only
  * the OCI fetch is replaced: the artifact is written locally, with a
  * placeholder entrypoint.
  */
 export async function installCollectionProfiles(
   dataDir: string,
-  manifests: readonly Record<string, unknown>[]
+  manifests: readonly Record<string, unknown>[],
+  store: ConnectorInstallStore = createFileConnectorInstallStore(dataDir)
 ): Promise<{ records: ConnectorInstallRecord[]; store: ConnectorInstallStore }> {
   const bytesByKey = new Map<string, string>();
   const entries: ConnectorCatalogEntry[] = manifests.map((manifest) => {
@@ -49,7 +52,6 @@ export async function installCollectionProfiles(
       version: typeof manifest.version === "string" ? manifest.version : "0.0.0",
     };
   });
-  const store = createFileConnectorInstallStore(dataDir);
   const service = createConnectorInstallService({
     catalogLoader: async () => entries,
     dataDir,
@@ -69,4 +71,36 @@ export async function installCollectionProfiles(
     records.push(await service.install(entry.connector_id, entry.digest));
   }
   return { records, store };
+}
+
+/**
+ * Installs the manifests as verified releases in a fresh directory and points the server's install store at
+ * it (`PDPP_CONNECTOR_PRELOAD_DIR`, read whenever the server opens its store). Call before the server needs
+ * them; the returned function restores the variable and removes the directory.
+ */
+export async function installReleasesForServer(manifests: readonly Record<string, unknown>[]): Promise<() => void> {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-installed-releases-"));
+  const previous = process.env.PDPP_CONNECTOR_PRELOAD_DIR;
+  process.env.PDPP_CONNECTOR_PRELOAD_DIR = dir;
+  await installCollectionProfiles(dir, manifests);
+  return () => {
+    if (previous === undefined) {
+      delete process.env.PDPP_CONNECTOR_PRELOAD_DIR;
+    } else {
+      process.env.PDPP_CONNECTOR_PRELOAD_DIR = previous;
+    }
+    rmSync(dir, { force: true, recursive: true });
+  };
+}
+
+/**
+ * Installs the manifests into the install store `installReleasesForServer` set up, as a catalog update would:
+ * each becomes its connector's active release.
+ */
+export async function reinstallReleasesForServer(manifests: readonly Record<string, unknown>[]): Promise<void> {
+  const dir = process.env.PDPP_CONNECTOR_PRELOAD_DIR;
+  if (!dir) {
+    throw new Error("reinstallReleasesForServer needs installReleasesForServer first");
+  }
+  await installCollectionProfiles(dir, manifests);
 }

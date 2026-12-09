@@ -54,6 +54,8 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	oauth_authorization_codes: "written by the authorization-code flow (auth.ts); the world approves grants without a browser round trip",
 	oauth_refresh_tokens: "written when an app exchanges a code for a refresh token (auth.ts)",
 	people_oidc_identities: "written when a person signs in through an external identity provider and links it (stores/people-oidc-store.ts); the world signs people in by password",
+	people_oidc_last_groups: "written when a person signs in through the sign-in service and it sends their groups (stores/people-admission-store.ts recordLastGroups); the world signs people in by password",
+	people_oidc_rule_joins: "written when the sign-in service lets someone join by the admin's rule (stores/people-store.ts, the provider join); the world signs people in by password",
 	owner_device_code_guesses: "written when a code is checked against a device request and is wrong (auth.ts reserveOwnerDeviceCodeGuess); the world checks none, and the replay empties it before each device route so its own guesses do not fill the window",
 	presentation_screen_states: BROWSER,
 	provider_invalidation_proofs: "written when a provider revokes a connection (provider-invalidation-proof-store.ts)",

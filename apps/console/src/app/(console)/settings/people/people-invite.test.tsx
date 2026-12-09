@@ -6,6 +6,7 @@ import { mock, test } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import { renderToStaticMarkup } from "react-dom/server";
 
 // What the Invite someone box says about the address a link would carry. One window for the file, installed
 // before the dialog library loads: it reads the browser globals when it is first imported.
@@ -44,9 +45,10 @@ async function openInvite(props: { canInvite: boolean; outside: boolean; desktop
       <PeopleInvite
         canInvite={props.canInvite}
         desktop={props.desktop}
+        invitingAllowed
+        inviterId="per_admin"
         outside={props.outside}
-        passwordSet
-        state={{ invitingAllowed: true, hasOutsideAddress: props.outside, signInName: "sam" }}
+        startOpen={false}
       />
     )
   );
@@ -75,4 +77,42 @@ test("a private-network address makes a link with the same-network note; a publi
   const outside = await openInvite({ canInvite: true, outside: true, desktop: false });
   assert.ok(outside.includes("Make invite link"));
   assert.equal(outside.includes("from the same network"), false);
+});
+
+async function render(invitingAllowed: boolean) {
+  const { PeopleInvite } = await import("./people-invite.tsx");
+  const { document: page } = new JSDOM(
+    renderToStaticMarkup(<PeopleInvite
+        canInvite
+        desktop={false}
+        invitingAllowed={invitingAllowed}
+        inviterId="per_admin"
+        outside
+        startOpen={false}
+      />)
+  ).window;
+  return page;
+}
+
+test("Invite someone leads to the first-invite check until it has passed", async () => {
+  const document = await render(false);
+  const link = document.querySelector("a");
+  assert.equal(link?.textContent, "Invite someone");
+  assert.equal(link?.getAttribute("href"), "/settings/people/before-invite");
+});
+
+test("Invite someone opens the invitation dialog once the check has passed", async () => {
+  const document = await render(true);
+  assert.equal(document.querySelector("a"), null);
+  assert.equal(document.querySelector("button")?.textContent, "Invite someone");
+});
+
+test("closing from the check drops only invite=1: other keys, repeated keys, their order, encoded values and the hash stay", async () => {
+  const { withoutInviteParameter } = await import("./people-invite.tsx");
+  assert.equal(withoutInviteParameter("https://home.example/settings/people?invite=1"), "/settings/people");
+  assert.equal(
+    withoutInviteParameter("https://home.example/settings/people?a=1&invite=1&b=x%20y&a=2#tab"),
+    "/settings/people?a=1&b=x+y&a=2#tab"
+  );
+  assert.equal(withoutInviteParameter("https://home.example/settings/people?keep=1#only-hash"), "/settings/people?keep=1#only-hash");
 });

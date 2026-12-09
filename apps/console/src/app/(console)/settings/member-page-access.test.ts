@@ -3,7 +3,9 @@
 
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { recordFetches } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
@@ -21,8 +23,23 @@ mock.module("next/headers", {
   },
 });
 
+// The rendered pages below keep their real data reads and the caller's real session; only the shell and the
+// interactive widgets, which need the browser runtime, are replaced by markers.
+mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+});
+const widget = (path: string, exportName: string, marker: string) =>
+  mock.module(new URL(path, import.meta.url).href, { namedExports: { [exportName]: () => React.createElement("div", { "data-widget": marker }) } });
+widget("./remote-access-setting.tsx", "RemoteAccessSetting", "remote-access");
+widget("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairing");
+widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions");
+widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password");
+widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings");
+widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode");
+
 const pages = [
   ["/settings/people", () => import("./people/page.tsx")],
+  ["/settings/storage", () => import("./storage/page.tsx")],
   ["/settings/data-source-updates", () => import("./data-source-updates/page.tsx")],
   ["/settings/how-people-sign-in", () => import("./how-people-sign-in/page.tsx")],
   ["/settings/remote-access", () => import("./remote-access/page.tsx")],
@@ -69,11 +86,11 @@ test("each server management page opens for the admin and answers Page not found
       },
       redirect: "manual",
     });
-  const first = await post("/owner/people/first-invite", { signInName: "ada" }, admin);
+  const first = await post("/owner/people/first-invite", { name: "Ada", signInName: "ada" }, admin);
   assert.equal(first.status, 200);
   assert.equal((await first.json() as { invitingAllowed: boolean }).invitingAllowed, true);
   cookie = admin;
-  for (const [, load] of pages.slice(0, 3)) {
+  for (const [, load] of pages.slice(0, 4)) {
     assert.ok(React.isValidElement(await openPage(load)), "the sole signed-in admin can open this page");
   }
   const invite = await post("/owner/people/invites", { name: "Bea" }, admin);
@@ -88,6 +105,27 @@ test("each server management page opens for the admin and answers Page not found
   const member = accepted.headers.getSetCookie()
     .find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";", 1)[0];
   assert.ok(member);
+
+  await t.test("Add a data source offers sources set up on this computer to the admin only", async () => {
+    const { default: AddSource } = await import("../data-sources/add/page.tsx");
+    const { ADD_SOURCE_COPY } = await import("../sources/add/add-source-list-model.ts");
+    const draw = async () => {
+      const page = await AddSource({ searchParams: Promise.resolve({}) }) as React.ReactElement<{ children?: React.ReactNode }>;
+      return renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, page.props.children));
+    };
+    cookie = admin;
+    assert.ok((await draw()).includes(ADD_SOURCE_COPY.computerSetupNote), "the admin is offered this computer's sources");
+    cookie = member;
+    const fetches = recordFetches();
+    try {
+      const markup = await draw();
+      assert.match(markup, /Add a data source/);
+      assert.ok(!markup.includes(ADD_SOURCE_COPY.computerSetupNote), "the invited person is not");
+      assert.ok(fetches.calls.some((url) => new URL(url).pathname === "/owner/sessions"), "from the server's answer about the caller");
+    } finally {
+      fetches.restore();
+    }
+  });
 
   const signInRequired = (error: { digest?: string }) =>
     Boolean(error.digest?.startsWith("NEXT_REDIRECT;") && error.digest.includes("/owner/login"));
@@ -111,6 +149,75 @@ test("each server management page opens for the admin and answers Page not found
       assert.ok(React.isValidElement(await open()));
     });
   }
+
+  await t.test("Settings, For developers and Technical, read with the invited person's own session, hide the server rows", async () => {
+    const render = async (session: string, load: () => Promise<{ default: (props: { searchParams: Promise<object> }) => Promise<React.ReactElement> }>) => {
+      cookie = session;
+      const { default: Page } = await load();
+      return renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+    };
+    const settings = () => import("./page.tsx");
+    const developers = () => import("./for-developers/page.tsx") as never;
+    const technical = () => import("./technical/page.tsx") as never;
+
+    const memberSettings = await render(member, settings);
+    assert.doesNotMatch(memberSettings, /Data source updates/);
+    assert.doesNotMatch(memberSettings, /How people sign in/);
+    assert.match(memberSettings, /Tokens, webhooks and early features/);
+    assert.doesNotMatch(memberSettings, /server checks/);
+    const adminSettings = await render(admin, settings);
+    assert.match(adminSettings, /Data source updates/);
+    assert.match(adminSettings, /How people sign in/);
+    assert.match(adminSettings, /Tokens, webhooks, server checks and early features/);
+
+    const memberDevelopers = await render(member, developers);
+    assert.doesNotMatch(memberDevelopers, /Server checks/);
+    assert.doesNotMatch(memberDevelopers, /Sign-in apps for data sources/);
+    assert.match(memberDevelopers, /Webhooks/);
+    const adminDevelopers = await render(admin, developers);
+    assert.match(adminDevelopers, /Server checks/);
+    assert.match(adminDevelopers, /Sign-in apps for data sources/);
+
+    const memberTechnical = await render(member, technical);
+    assert.doesNotMatch(memberTechnical, /data-widget="remote-access"/);
+    assert.match(memberTechnical, /Versions/);
+    assert.match(await render(admin, technical), /data-widget="remote-access"/);
+  });
+
+  // Add a data source opens for both; only what it lists differs.
+  await t.test("/data-sources/add", async () => {
+    const { default: AddPage } = await import("../data-sources/add/page.tsx");
+    const { AddSourceList } = await import("../sources/add/add-source-list.tsx");
+    // The services the page hands its list, offered or not: the page's own catalog read and role read, against the
+    // real server. Offered and not offered together, because whether a service's package is confirmed can differ
+    // between two catalog reads (a bounded read that runs out of time keeps the service offered).
+    const rowsFor = async (session: string) => {
+      cookie = session;
+      const found: { group: string; connectorKey: string }[][] = [];
+      const visit = (node: unknown): void => {
+        if (Array.isArray(node)) { node.forEach(visit); return; }
+        if (!React.isValidElement(node)) return;
+        type Row = { group: string; connectorKey: string };
+        const props = node.props as { children?: unknown; model?: { blocked: Row[]; rows: Row[] } };
+        if (node.type === AddSourceList && props.model) found.push([...props.model.rows, ...props.model.blocked]);
+        visit(props.children);
+      };
+      visit(await AddPage({ searchParams: Promise.resolve({}) }));
+      const [rows, ...more] = found;
+      assert.ok(rows && more.length === 0, "the page renders one list");
+      return rows;
+    };
+    const adminRows = await rowsFor(admin);
+    const memberRows = await rowsFor(member);
+    assert.ok(adminRows.some((row) => row.group === "computer"), "the admin is offered a service set up on this computer");
+    assert.ok(memberRows.length > 0, "the invited person is offered services");
+    assert.deepEqual(memberRows.filter((row) => row.group === "computer"), [], "the invited person is offered none set up on this computer");
+    assert.deepEqual(
+      memberRows.map((row) => row.connectorKey).sort(),
+      adminRows.filter((row) => row.group !== "computer").map((row) => row.connectorKey).sort(),
+      "and every other service the admin is offered",
+    );
+  });
 
   const roster = await fetch(new URL("/owner/people?view=management", world.asUrl), {
     headers: { Accept: "application/json", Cookie: admin },

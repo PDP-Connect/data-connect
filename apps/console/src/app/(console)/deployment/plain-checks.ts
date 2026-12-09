@@ -205,6 +205,9 @@ export function plainServerChecks(
     },
   ]
 }
+export const CHECKING_DATACONNECT = "Checking DataConnect…";
+export const EVERYTHING_WORKING = "Everything is working.";
+
 export function checksHeadline(rows: PlainCheck[], language = DEFAULT_LANGUAGE): string {
   const blocked = rows.filter(row => row.status === "error").length
   const attention = rows.filter(row => row.status === "warn").length
@@ -212,10 +215,21 @@ export function checksHeadline(rows: PlainCheck[], language = DEFAULT_LANGUAGE):
     return `DataConnect can’t work until ${countWords(blocked, { one: "thing is", other: "things are" }, language)} fixed.`
   if (attention)
     return `${countWords(attention, { one: "check needs", other: "checks need" }, language)} attention.`
-  if (rows.some(row => row.status === "unknown")) return "Checking DataConnect…"
+  if (rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
   if (rows.some(row => row.status === "info"))
     return "Search by meaning is still getting ready."
-  return "Everything is working."
+  return EVERYTHING_WORKING
+}
+
+/**
+ * The server-checks headline from the checks the server itself can answer.
+ * Home reads it on the server, so the browser-side refresh-token probe that
+ * Server checks runs is left out rather than guessed: Home never claims that
+ * check passed, and an unknown address still reads as checking.
+ */
+export function serverReadinessHeadline(inputs: ServerInputs, address: string | null, language = DEFAULT_LANGUAGE): string {
+  const rows = plainServerChecks(inputs, address, { state: "loading" }, false, language)
+  return checksHeadline(rows.slice(0, -1), language)
 }
 export function buildServerPractice(state: string) {
   if (

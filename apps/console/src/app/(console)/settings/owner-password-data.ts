@@ -6,9 +6,10 @@ import "server-only"
 import { ownerPasswordOwnerSet } from "pdpp-reference-implementation/owner-password-owner-set"
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
-import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
 
-export type OwnerPasswordSource = "app" | "env" | "desktop"
+/** "provider": a person with no password of their own, who signs in only through the install's sign-in service. */
+export type OwnerPasswordSource = "app" | "env" | "desktop" | "provider"
 
 /**
  * The RI decides who manages the owner password (`credentialSource` in
@@ -25,12 +26,14 @@ export interface OwnerPasswordState {
    * install has several people: each person then signs in with their own password.
    */
   credentialRevealPeopleAllowed: boolean
+  /** Their own sign-in name; null for someone who joined through the sign-in service and has not chosen one. */
+  signInName: string | null
 }
 
 /** One read of GET /owner/password: who manages the password, and whether reveal is offered. */
 export async function loadOwnerPasswordState(): Promise<OwnerPasswordState> {
   await requireDashboardAccess("/settings")
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/owner/password`,
     await withOwnerSessionCookie({
       cache: "no-store",
@@ -39,11 +42,13 @@ export async function loadOwnerPasswordState(): Promise<OwnerPasswordState> {
   )
   if (response.status === 401) await redirectToOwnerLogin("/settings")
   if (!response.ok) throw new Error(`Could not load owner password settings (${response.status}).`)
-  const body = (await response.json()) as { source?: unknown; is_admin?: unknown; credential_reveal_people_allowed?: unknown }
+  const body = (await response.json()) as { source?: unknown; is_admin?: unknown; credential_reveal_people_allowed?: unknown; sign_in_name?: unknown }
   return {
-    source: body.source === "app" || body.source === "env" || body.source === "desktop" ? body.source : null,
+    source:
+      body.source === "app" || body.source === "env" || body.source === "desktop" || body.source === "provider" ? body.source : null,
     isAdmin: body.is_admin === true,
     credentialRevealPeopleAllowed: body.credential_reveal_people_allowed === true,
+    signInName: typeof body.sign_in_name === "string" ? body.sign_in_name : null,
   }
 }
 

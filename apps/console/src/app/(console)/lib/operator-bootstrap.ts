@@ -19,6 +19,7 @@ import {
   getOwnerSessionCookieHeader,
   getReferencePublicOrigin,
   readDashboardOwnerSession,
+  referenceFetch,
   ReferenceServerUnreachableError,
   withOwnerSessionCookie,
 } from "./owner-token.ts";
@@ -118,7 +119,7 @@ function saveFlow(ownerKey: string, flow: OwnerBootstrapFlow): OwnerBootstrapFlo
 
 async function fetchAs(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",

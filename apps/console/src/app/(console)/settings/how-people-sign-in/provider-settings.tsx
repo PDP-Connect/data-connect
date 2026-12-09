@@ -3,12 +3,17 @@
 
 "use client";
 
-import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
+import { type FormEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
+import { Row } from "../../components/row.tsx";
+import { addressReach } from "../../connect/remote-access.ts";
 import { SettingsDisclosure } from "../../components/page-kinds.tsx";
-import { type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
+import { WhoCanJoin } from "./who-can-join.tsx";
+import { dependentRefusals, type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
 
 function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) {
   if (typeof value === "string" || !value.configuredOrigin) {
@@ -26,8 +31,16 @@ function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) 
   );
 }
 
-export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boolean; testResult?: string }) {
-  const settings = useProviderSettings(testResult);
+export function ProviderSettings({
+  hasPassword,
+  testResult,
+  deadlineMs,
+}: {
+  hasPassword: boolean;
+  testResult?: string;
+  deadlineMs?: number;
+}) {
+  const settings = useProviderSettings(testResult, deadlineMs);
   const { fold, load } = settings;
   const disclosure = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -36,7 +49,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
     if (element && element.open !== fold.open) element.open = fold.open;
   }, [fold]);
   if (!load) {
-    return <p role="status">Loading sign-in settings…</p>;
+    return <BoundedLoading><p role="status">Loading sign-in settings…</p></BoundedLoading>;
   }
   if ("problem" in load) {
     return (
@@ -49,7 +62,37 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
     );
   }
 
-  const { active, callback, csrfToken, draft, providerOnlyPeople } = load.config;
+  const { csrfToken, draft } = load.config;
+  // A pending proof has its own screen; the setup form stays hidden while it is open.
+  return settings.proof && draft ? (
+    <TestSignIn
+      cancel={settings.cancelProof}
+      csrfToken={csrfToken}
+      hasPassword={hasPassword}
+      providerProofLabel={settings.providerProofLabel}
+      revision={draft.revision}
+    />
+  ) : (
+    <SetupScreen config={load.config} disclosure={disclosure} hasPassword={hasPassword} settings={settings} />
+  );
+}
+
+type Settings = ReturnType<typeof useProviderSettings>;
+type LoadedConfig = Extract<NonNullable<Settings["load"]>, { config: unknown }>["config"];
+
+/** Who can join, turning the service off, and the setup form (folded while the service is on). */
+function SetupScreen({
+  config,
+  disclosure,
+  hasPassword,
+  settings,
+}: {
+  config: LoadedConfig;
+  disclosure: RefObject<HTMLDetailsElement | null>;
+  hasPassword: boolean;
+  settings: Settings;
+}) {
+  const { active, callback, draft, providerOnlyPeople } = config;
   const { providerProofLabel } = settings;
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
@@ -61,124 +104,209 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
     settings.prepareTest(String(form.get("clientSecret") ?? ""));
   }
 
-  const providerLabel = fields.label.trim() || "your sign-in service";
-  // Confirming a test is a screen of its own: it replaces the settings while it is open.
-  return settings.proof && draft ? (
-    <TestSignIn
-      cancel={settings.cancelProof}
-      csrfToken={csrfToken}
-      hasPassword={hasPassword}
-      providerProofLabel={providerProofLabel}
-      revision={draft.revision}
-    />
-  ) : (
+  const buttonName = fields.label.trim();
+  const providerLabel = buttonName || "your sign-in service";
+  // A sign-in service elsewhere cannot send anyone back to an address that works only on this computer.
+  const reach = addressReach(callback).kind;
+  const returnAddress = reach === "this-computer" || reach === "unusable" ? null : callback;
+  const setup = (
+    <>
+      {returnAddress ? (
+        <Field label={`Return address · copy this into ${providerLabel}`}>
+          <CopyField label="Return address" value={returnAddress} />
+        </Field>
+      ) : (
+        <p role="status">
+          This server has no address people can reach it at yet, so there is no return address to copy. Set one first.
+        </p>
+      )}
+
+      <form className="rr-g-form" method="post" onSubmit={onTest}>
+        <Field id="provider-issuer" label="Provider address">
+          <input
+            autoCapitalize="none"
+            disabled={settings.busy}
+            id="provider-issuer"
+            onChange={(event) => settings.changeField("issuer", event.currentTarget.value)}
+            required
+            spellCheck={false}
+            type="url"
+            value={fields.issuer}
+          />
+          <p className="rr-g-prose">Works with Authentik, Authelia, Keycloak, Pocket ID and others that support OpenID Connect.</p>
+          <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
+          <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
+        </Field>
+        <Field id="provider-client-id" label="Client ID">
+          <input
+            autoCapitalize="none"
+            disabled={settings.busy}
+            id="provider-client-id"
+            maxLength={512}
+            onChange={(event) => settings.changeField("clientId", event.currentTarget.value)}
+            required
+            spellCheck={false}
+            value={fields.clientId}
+          />
+        </Field>
+        <Field
+          help={
+            settings.existingSecret
+              ? "A client secret is saved. Re-enter it when changing the settings."
+              : "No client secret? Leave this empty."
+          }
+          id="provider-client-secret"
+          label="Client secret"
+        >
+          <input
+            autoComplete="new-password"
+            disabled={settings.busy || settings.clearSecret}
+            id="provider-client-secret"
+            key={draft?.revision ?? active?.revision ?? ""}
+            maxLength={4096}
+            name="clientSecret"
+            onChange={(event) => settings.changeSecret(event.currentTarget.value !== "")}
+            type="password"
+          />
+        </Field>
+        {settings.existingSecret ? (
+          <label className="rr-g-check">
+            <input
+              checked={settings.clearSecret}
+              disabled={settings.busy}
+              onChange={(event) => settings.changeClearSecret(event.currentTarget.checked)}
+              type="checkbox"
+            />
+            Use a client without a secret
+          </label>
+        ) : null}
+        <Field id="provider-label" label="Name on the button" help={`People see this on the sign-in page, as "${continueWithService("<name>")}".`}>
+          <input
+            disabled={settings.busy}
+            id="provider-label"
+            maxLength={100}
+            onChange={(event) => settings.changeField("label", event.currentTarget.value)}
+            required
+            value={fields.label}
+          />
+        </Field>
+        {active && settings.changingRegistration ? (
+          <RegistrationWarning activeLabel={active.label} people={providerOnlyPeople} />
+        ) : null}
+        <ProviderFormActions
+          busy={settings.busy}
+          canSave={settings.tested && !registrationBlocked}
+          canTest={canTest}
+          save={settings.enable}
+          saveLabel={active ? "Save" : buttonName ? `Turn on ${buttonName}` : "Turn on the sign-in service"}
+        />
+        {feedback ? <ProviderProblem value={feedback} /> : null}
+        {feedback && dependentRefusals.has(typeof feedback === "string" ? feedback : feedback.message) ? <AddPasswordHint /> : null}
+        {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
+      </form>
+    </>
+  );
+  return (
     <div className="rr-g-stack">
       {active ? (
-        <section aria-label="Who gets in" className="rr-g-prose">
+        <>
           <p>{active.label} is on.</p>
-          <p>Only people you invite can join. Passwords remain available.</p>
-        </section>
+          <WhoCanJoin />
+          <section aria-label="Turn off" className="rr-g-prose">
+            <p>Passwords remain available.</p>
+            <TurnOff busy={settings.busy} label={active.label} people={providerOnlyPeople} turnOff={settings.turnOff} />
+          </section>
+        </>
       ) : null}
 
       {/* Closed on a plain visit; opened when a result or the next step (Save) arrives inside it. */}
       <SettingsDisclosure
         label={active ? `Change ${active.label} settings` : undefined}
         onToggle={settings.toggleFold}
-        open={fold.open}
+        open={settings.fold.open}
         ref={disclosure}
       >
-        <Field label={`Return address · copy this into ${providerLabel}`}>
-          <CopyField label="Return address" value={callback} />
-        </Field>
-
-        <form className="rr-g-form" method="post" onSubmit={onTest}>
-          {active ? <h2>Change the provider address</h2> : null}
-          <Field id="provider-issuer" label="Provider address">
-            <input
-              autoCapitalize="none"
-              disabled={settings.busy}
-              id="provider-issuer"
-              onChange={(event) => settings.changeField("issuer", event.currentTarget.value)}
-              required
-              spellCheck={false}
-              type="url"
-              value={fields.issuer}
-            />
-            <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
-            <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
-          </Field>
-          <Field id="provider-client-id" label="App ID">
-            <input
-              autoCapitalize="none"
-              disabled={settings.busy}
-              id="provider-client-id"
-              maxLength={512}
-              onChange={(event) => settings.changeField("clientId", event.currentTarget.value)}
-              required
-              spellCheck={false}
-              value={fields.clientId}
-            />
-          </Field>
-          <Field
-            help={
-              settings.existingSecret
-                ? "An app secret is saved. Re-enter it when changing the settings."
-                : "No app secret? Leave this empty."
-            }
-            id="provider-client-secret"
-            label="App secret"
-          >
-            <input
-              autoComplete="new-password"
-              disabled={settings.busy || settings.clearSecret}
-              id="provider-client-secret"
-              key={draft?.revision ?? active?.revision ?? ""}
-              maxLength={4096}
-              name="clientSecret"
-              onChange={(event) => settings.changeSecret(event.currentTarget.value !== "")}
-              type="password"
-            />
-          </Field>
-          {settings.existingSecret ? (
-            <label className="rr-g-check">
-              <input
-                checked={settings.clearSecret}
-                disabled={settings.busy}
-                onChange={(event) => settings.changeClearSecret(event.currentTarget.checked)}
-                type="checkbox"
-              />
-              Use an app without a secret
-            </label>
-          ) : null}
-          <Field id="provider-label" label="Name on the button">
-            <input
-              disabled={settings.busy}
-              id="provider-label"
-              maxLength={100}
-              onChange={(event) => settings.changeField("label", event.currentTarget.value)}
-              required
-              value={fields.label}
-            />
-          </Field>
-          {active && settings.changingRegistration ? (
-            <RegistrationWarning activeLabel={active.label} people={providerOnlyPeople} />
-          ) : null}
-          <ProviderFormActions
-            busy={settings.busy}
-            canSave={settings.tested && !registrationBlocked}
-            canTest={canTest}
-            save={settings.enable}
-            saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
-          />
-          {feedback ? <ProviderProblem value={feedback} /> : null}
-          {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
-        </form>
+        {setup}
       </SettingsDisclosure>
     </div>
   );
 }
 
 const noConfirmation = "Set a password before testing these sign-in settings.";
+
+/** Where a password is added: each person adds their own, on their own My sign-in page. */
+function AddPasswordHint() {
+  return (
+    <p>
+      A person adds their own password under <a href="/settings/sign-in#owner-password">My sign-in</a> in Settings. Or remove them
+      under <a href="/settings/people">People</a>.
+    </p>
+  );
+}
+
+function TurnOff({
+  busy,
+  label,
+  people,
+  turnOff,
+}: {
+  busy: boolean;
+  label: string;
+  people?: string[];
+  turnOff: (currentPassword: string) => Promise<ProviderProblemMessage | null>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [refusal, setRefusal] = useState<ProviderProblemMessage | null>(null);
+  const startAsking = () => setAsking(true);
+  const stopAsking = () => {
+    setAsking(false);
+    setRefusal(null);
+  };
+  const left = [...new Set(people)];
+  if (!asking) {
+    return (
+      <Button onClick={startAsking} tone="outlined">
+        Turn off {label}
+      </Button>
+    );
+  }
+  return (
+    <form
+      className="rr-g-stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && left.length === 0) {
+          setRefusal(null);
+          turnOff(String(new FormData(event.currentTarget).get("currentPassword") ?? "")).then(setRefusal);
+        }
+      }}
+    >
+      {left.length ? (
+        <>
+          <OnlyThroughService label={label} names={left} />
+          <p>Before you turn it off, each of these people needs to add a password or be removed.</p>
+          <AddPasswordHint />
+        </>
+      ) : (
+        <>
+          <p>Turn off {label}? People who use it will sign in with their passwords.</p>
+          <Field id="provider-off-password" label="Your password">
+            <input autoComplete="current-password" id="provider-off-password" name="currentPassword" required type="password" />
+          </Field>
+        </>
+      )}
+      {refusal ? <ProviderProblem value={refusal} /> : null}
+      <div className="rr-g-form__submit">
+        <Button disabled={busy || left.length > 0} tone="danger" type="submit">
+          Turn off {label}
+        </Button>
+        <Button onClick={stopAsking} tone="outlined">
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
 
 function ProviderFormActions({
   busy,
@@ -208,23 +336,29 @@ function ProviderFormActions({
   );
 }
 
+/** The people who would be left with no way in: one shared row each. */
+function OnlyThroughService({ label, names }: { label: string; names: readonly string[] }) {
+  return (
+    <div className="rr-g-group__body">
+      {names.map((name) => (
+        <Row key={name} name={<>{name} signs in only with {label}.</>} />
+      ))}
+    </div>
+  );
+}
+
 function RegistrationWarning({ activeLabel, people }: { activeLabel: string; people?: string[] }) {
   const dependentNames = [...new Set(people)];
   return (
     <div className="rr-g-stack">
       {dependentNames.length ? (
         <>
-          <ul>
-            {dependentNames.map((name) => (
-              <li key={name}>
-                {name} signs in only with {activeLabel}.
-              </li>
-            ))}
-          </ul>
+          <OnlyThroughService label={activeLabel} names={dependentNames} />
           <p>Before you change these settings, each of these people needs to add a password or be removed.</p>
+          <AddPasswordHint />
         </>
       ) : (
-        <p>Changing the provider address or App ID can affect how people sign in.</p>
+        <p>Changing the provider address or Client ID can affect how people sign in.</p>
       )}
       <p>Test sign-in with the new settings before saving.</p>
     </div>

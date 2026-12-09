@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
 import { useOwnerPreferencesScope } from "./owner-account-context.ts";
 import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
+import { OWNER_ACCOUNT_RECHECK_EVENT } from "./owner-account-recheck.ts";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -419,6 +420,22 @@ test("a verified account keeps the mounted page while tab return and focus reche
   assert.equal(host?.querySelector("h1"), heading);
 });
 
+test("a recheck asked for while a read is stalled still runs when that read times out", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const replies: Array<(response: Response) => void> = [];
+  const browser = mount(() => new Promise<Response>(resolve => replies.push(resolve)), undefined, undefined, mayaAnswer);
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  assert.equal(replies.length, 1, "set-up: a read is out and stalls");
+  // A page saves a new name and asks the menu to read the account again while that read is out.
+  act(() => browser.dispatchEvent(new browser.Event(OWNER_ACCOUNT_RECHECK_EVENT)));
+  assert.equal(replies.length, 1, "the recheck waits for the read that is out");
+  await act(async () => { t.mock.timers.tick(5_000); });
+  assert.equal(replies.length, 2, "when the stalled read times out, the recheck makes its own read");
+  await act(async () => replies[1]?.(Response.json({ ...mayaAnswer, name: "Maya Lee" })));
+  assert.match(host?.textContent ?? "", /Maya Lee/);
+});
+
 test("an unusable preference scope waits for retry instead of reloading", async () => {
   let changes = 0;
   mount(async () => Response.json({ ...mayaAnswer, preferencesScope: "" }), () => { changes += 1; });
@@ -495,4 +512,20 @@ test("without a server-rendered scope, account data cannot unlock page content",
   assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
   assert.ok(host?.querySelector('[role="status"]'));
   assert.ok(host?.querySelector('button[type="button"]'));
+});
+
+test("a new name asked for while a read is on its way is read again after that read", async () => {
+  const replies: Array<(response: Response) => void> = [];
+  const browser = mount(() => new Promise<Response>(resolve => replies.push(resolve)), undefined, undefined, mayaAnswer);
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  // A focus check starts before the name is saved, so its answer carries the old name.
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  assert.equal(replies.length, 1);
+  act(() => browser.dispatchEvent(new browser.Event(OWNER_ACCOUNT_RECHECK_EVENT)));
+  assert.equal(replies.length, 1, "one read at a time");
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  assert.equal(replies.length, 1, "the asked-for read starts once the earlier one ends");
+  await act(async () => replies.shift()?.(Response.json({ ...mayaAnswer, name: "Maya Lopez" })));
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya Lopez", "Maya Lopez"]);
+  assert.equal(replies.length, 0);
 });

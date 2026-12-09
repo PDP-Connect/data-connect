@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { isLocalPlaygroundRunId } from "./playground.ts";
 import { createHash, randomBytes } from "node:crypto";
 /**
@@ -503,8 +504,7 @@ function parseAllowedHosts(value: unknown): Set<string> {
 }
 
 function isLoopbackHost(hostname: unknown): boolean {
-  const host = String(hostname || "").toLowerCase();
-  return host === "localhost" || host === "::1" || host === "0:0:0:0:0:0:0:1" || host.startsWith("127.");
+  return isThisDeviceHost(String(hostname || ""));
 }
 
 function assertAllowedNekoOrigin(

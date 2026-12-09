@@ -103,9 +103,9 @@ test("setup passwords keep the current, new and confirmation form", async () => 
   assert.match(words, /This browser stays signed in\. Your other devices are signed out\./)
   assert.doesNotMatch(words, /other sessions are ended/)
 })
-test("a member's password form carries the same per-person sentence as the admin's closed state", async () => {
+test("a person's own password form does not repeat the per-person sentence; the admin's desktop state keeps it", async () => {
   const several = (await render({ credentialRevealPeopleAllowed: false, source: "app" })).replace(/\s+/g, " ")
-  assert.match(several, /Each person signs in with their own password\./)
+  assert.doesNotMatch(several, /Each person signs in/)
   const adminDesktop = (await render({ canReveal: false, credentialRevealPeopleAllowed: false, source: "desktop" })).replace(/\s+/g, " ")
   assert.match(adminDesktop, /Each person signs in with their own password\./)
   const alone = (await render({ credentialRevealPeopleAllowed: true, source: "app" })).replace(/\s+/g, " ")

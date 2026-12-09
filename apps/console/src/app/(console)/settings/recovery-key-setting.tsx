@@ -53,7 +53,7 @@ export function RecoveryKeySetting({
 }: {
   exportKit?: typeof exportRecoveryKitAction
   /** "desktop" means DataConnect made the password, so the owner may not know it. */
-  passwordSource?: "app" | "env" | "desktop" | null
+  passwordSource?: "app" | "env" | "desktop" | "provider" | null
   practice?: boolean
   practiceState?: RecoveryPracticeState
   /** Two or more people share the install: the key protects everyone's sign-ins and data, not only the admin's. */
@@ -139,7 +139,7 @@ export function RecoveryKeySetting({
             {notice === "not-set" ? (
               <>
                 {" "}
-                <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>
+                <a className="underline" href="/settings/password-and-sign-in">My sign-in</a>
               </>
             ) : null}
           </StateMark>
@@ -181,7 +181,7 @@ export function RecoveryKeySetting({
       {view === "asking" ? (
         <form className="rr-g-form" onSubmit={runExport}>
           <Field
-            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
+            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/password-and-sign-in">My sign-in</a>.</> : undefined}
             id="recovery-password"
             label="Enter your password to show your recovery code"
           >

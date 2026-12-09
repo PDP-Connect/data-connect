@@ -39,7 +39,10 @@ export const COLOCATED_TEST_DIRS = [
  * (the "Test the files that need a private network" step in reference-implementation.yml), with
  * `run-tests.ts --private-network-files`; `npm run test:private-network` runs the same files.
  */
-export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = ["test/people-provider-sign-in.test.ts"];
+export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = [
+  "test/people-provider-sign-in.test.ts",
+  "test/people-provider-contract.test.ts",
+];
 
 /** Independent directory-walk discovery used only for standalone (no-authority) runs. */
 export async function discoverTestFiles(repoRoot: string, testDir: string): Promise<string[]> {

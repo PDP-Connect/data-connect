@@ -93,9 +93,10 @@ export type SceneStep =
    * An app gets access to a source's streams through the server's real grant flow, with a scripted
    * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
    * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
-   * accounts of this service added earlier in the scene.
+   * accounts of this service added earlier in the scene. A new registration defaults to a local return;
+   * choose a web return to exercise an ordinary app. The fixture never visits the return address.
    */
-  | { readonly grant: { readonly allConnections?: true; readonly sameClient?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly sameClient?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string; readonly returnTarget?: "web" } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
@@ -128,8 +129,27 @@ export type SceneStep =
   | { readonly providerApp: { readonly group: string; readonly values: Readonly<Record<string, string>> } }
   /** The owner revokes an app's access (the grant's own revoke call). */
   | { readonly revokeGrant: string }
+  /**
+   * The admin runs the first-invite check (People, Before you invite someone) with this sign-in name,
+   * through the server's own route. The scene fails if the check does not pass.
+   */
+  | { readonly firstInvite: { readonly signInName: string; readonly name?: string } }
+  /**
+   * The admin invites a person and they accept the link with a password, through the server's own
+   * routes. `paused` then has the admin pause them. Needs a `firstInvite` step before it.
+   */
+  | { readonly person: { readonly name: string; readonly signInName: string; readonly paused?: true } }
+  /** The admin makes an invitation and nobody opens it: it stays under Invitations. Needs a `firstInvite` step before it. */
+  | { readonly invitation: { readonly name: string } }
   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
   | { readonly clock: string }
+  /**
+   * The owner invites someone through the real invite route, after the first-invite check passes
+   * (the owner's sign-in name is `admin`). `as` names the link's token for `{invite:<as>}` in a page path.
+   * With `joined`, that person then opens the link, sets a password and signs in elsewhere, so the
+   * server has more than one person; their session is not the browser's.
+   */
+  | { readonly invite: { readonly as: string; readonly name: string; readonly joined?: { readonly signInName: string; readonly password: string } } }
   /** A real owner action through the owner API. */
   | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
   /**
@@ -148,7 +168,7 @@ export const missingBackgroundReachability = {
 export interface ScenePage {
   /**
    * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
-   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}` and `{date}` (the scene's day, YYYY-MM-DD)
+   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}`, `{invite:<as>}` (an invite step's token) and `{date}` (the scene's day, YYYY-MM-DD)
    * placeholders.
    */
   readonly path: string
@@ -176,9 +196,30 @@ export interface ScenePage {
   /** Fail this reference-server read only once the page is ready to submit. */
   readonly failReadBeforePress?: string
   /** Expected fault states are photographed and still checked for their expected text. */
-  readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
+  readonly captureFault?: "error" | "loading-after-deadline" | "server-unavailable"
+  /** Visible progress to see before the same region offers Reload in a prolonged-loading capture. */
+  readonly beforeRecovery?: string
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
+  /**
+   * Open the page in a browser nobody is signed in on (the owner's session is left out), as a person
+   * who was sent a link meets it.
+   */
+  readonly signedOut?: true
+  /**
+   * From the invite intro the page opens on, press Continue, choose a password, fill the form and
+   * press Continue, ending on the recovery code. With `landOnHome`, then say the code is saved and
+   * press Continue, ending on where the person lands. Acceptance spends the invite, so each size
+   * and theme starts with a fresh world.
+   */
+  readonly acceptInvite?: { readonly signInName: string; readonly password: string; readonly landOnHome?: true }
+  /** The page's actions change what the server holds (they make an invitation, pass a check), so each size and theme starts with a fresh world. */
+  readonly changesWorld?: true
+  /**
+   * Load the page again after its actions, before the shot. The account menu reads who is signed in when a page
+   * loads, so a name the actions saved (the before-invite check's "Your name") shows in it only on the next load.
+   */
+  readonly reloadAfterActions?: true
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
   /** Fail a Next server action made by the press, to photograph the page's submit error. */
@@ -186,8 +227,10 @@ export interface ScenePage {
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
+  /** Open the closed disclosure whose summary has this text before the photograph. */
+  readonly open?: string
   /** Click through to a review, or change the selection before the photograph. */
-  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
+  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio" | "textbox"; readonly name: string; /** Type this into the control instead of clicking it. */ readonly fill?: string }[]
   /** Start an approval challenge and open its server-rendered picker. */
   readonly pickerForm?: boolean
   /** Copy the setup command and pair the collector, then optionally upload the practice records. */

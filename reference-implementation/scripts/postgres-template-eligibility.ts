@@ -32,6 +32,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/collection-profile-owner-journey.test.ts",
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
+  "test/connector-auto-update-state-postgres.test.ts",
   // Seeds connections and records as a fixture for the person filter on explore reads, not schema bootstrap.
   "test/person-scope.test.ts",
   // Reads the finished schema to check the person-scope table classification; the template is that same schema.
@@ -198,6 +199,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
   "test/people-read-open-mode.test.ts",
   "test/people-provider-sign-in.test.ts",
+  // Turning the sign-in service off over seeded people; does not observe schema bootstrap.
+  "test/people-provider-turn-off.test.ts",
+  "test/people-provider-contract.test.ts",
   // Authorization and effects over seeded people; does not test schema bootstrap.
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
@@ -206,6 +210,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
+  // EXPLAIN-plan index use of the removed-source probe, and the store refusing to activate a recovered fragment.
+  "test/people-first-invite-removed-source-probe.test.ts",
+  "test/recovered-fragment-never-collects.test.ts",
   "test/record-field-window-substrate.test.ts",
   "test/record-first-copied-time.test.ts",
   "test/record-live-counts.test.ts",
@@ -248,6 +255,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/explore-undated-count-cap.test.ts",
   // Drops one column from a booted schema to model an older database; the boot it checks starts from that.
   "test/records-placement-columns-boot-lock.test.ts",
+  // Uses PostgreSQL as a fixture for a forced ingest 503 and its event identity, not schema bootstrap.
+  "test/rs-ingest-systemic-failure-server-log.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",
@@ -364,6 +373,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/rename-collision-state-space.test.ts",
   // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
   "test/people-legacy-backfill-postgres.test.ts",
+  // Boots a server on a from-scratch database and checks the identity pin it records there.
+  "test/instance-identity-pin.test.ts",
   "test/people-retained-size-total.test.ts",
   // Drops the name_source column and re-runs the bootstrap migration over legacy names.
   "test/people-oidc-profile.test.ts",

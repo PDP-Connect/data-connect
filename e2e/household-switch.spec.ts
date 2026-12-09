@@ -338,7 +338,7 @@ test("one household browser switches from A to B without retaining A's data or a
   let result = await postJson(
     AS,
     "/owner/people/first-invite",
-    { signInName: "ada" },
+    { name: "Ada", signInName: "ada" },
     form.cookie,
     form.token
   )

@@ -9,7 +9,10 @@ import {
   createServerRecoveryKitExporter,
   mountOwnerRecoveryKit,
   recoveryKitAdminRefusal,
+  recoveryKitContents,
+  recoveryKitScope,
   type OwnerPasswordCheck,
+  type RecoveryKitScope,
   type ServerRecoveryKitExporter,
 } from "../server/routes/owner-recovery-kit.ts"
 import {
@@ -125,6 +128,36 @@ test("server recovery-kit exporter omits the database key for SQLite when it is 
     credentialEncryptionKey: "credential-vault-key",
     databaseEncryptionKey: null,
   })
+})
+
+test("one rule says what the kit holds, what it unlocks, and whether the exporter can run", () => {
+  const credential = { [CREDENTIAL_ENCRYPTION_KEY_ENV]: "credential-vault-key" }
+  const database = { [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" }
+  const cases: Array<{ backend: string; env: NodeJS.ProcessEnv; scope: RecoveryKitScope; exports: boolean; why: string }> = [
+    { backend: "sqlite", env: { ...credential, ...database }, exports: true, scope: "saved-sign-ins-and-data", why: "SQLite with both keys" },
+    { backend: "sqlite", env: { ...credential }, exports: true, scope: "saved-sign-ins", why: "SQLite with only the credential key" },
+    { backend: "sqlite", env: { ...database }, exports: false, scope: "none", why: "SQLite with only the database key: no kit can be exported" },
+    { backend: "sqlite", env: {}, exports: false, scope: "none", why: "SQLite with neither key" },
+    { backend: "postgres", env: { ...credential, ...database }, exports: true, scope: "saved-sign-ins", why: "PostgreSQL has no database key in the kit" },
+    { backend: "postgres", env: { ...credential }, exports: true, scope: "saved-sign-ins", why: "PostgreSQL with only the credential key" },
+    { backend: "postgres", env: { ...database }, exports: false, scope: "none", why: "PostgreSQL with only a database key" },
+    { backend: "postgres", env: {}, exports: false, scope: "none", why: "PostgreSQL with neither key" },
+  ]
+  for (const { backend, env, exports, scope, why } of cases) {
+    assert.equal(recoveryKitScope(env, () => backend), scope, why)
+    assert.equal(recoveryKitContents(env, () => backend) !== null, exports, why)
+    // The exporter and the answer cannot disagree: it runs exactly when the scope is not "none".
+    assert.equal(scope !== "none", exports, why)
+    const exporter = createServerRecoveryKitExporter({ env, getStorageBackend: () => backend })
+    if (exports) assert.doesNotThrow(() => exporter.exportCode(), why)
+    else assert.throws(() => exporter.exportCode(), /Credential encryption key/, why)
+  }
+})
+
+test("an unreadable credential key file is told apart from no key, and does not throw", () => {
+  const env = { [CREDENTIAL_ENCRYPTION_KEY_FILE_ENV]: "/definitely/missing/credential-key-file", ...{ [DATABASE_ENCRYPTION_KEY_ENV]: "sqlite-db-key" } }
+  assert.equal(recoveryKitScope(env, () => "sqlite"), "unreadable")
+  assert.throws(() => createServerRecoveryKitExporter({ env, getStorageBackend: () => "sqlite" }).exportCode())
 })
 
 test("POST recovery-kit export returns a display-ready code", async () => {

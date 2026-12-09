@@ -34,6 +34,19 @@ const people = new Map([
       preferred_username: "maya",
       groups: ["family"],
       email: "maya@household.invalid",
+      email_verified: true,
+    },
+  ],
+  [
+    // Same email as Maya, different subject: a different account at the provider.
+    "maya-other",
+    {
+      sub: "household-maya-other",
+      name: "Maya Other",
+      preferred_username: "maya.other",
+      groups: ["family"],
+      email: "maya@household.invalid",
+      email_verified: false,
     },
   ],
 ])
@@ -78,12 +91,12 @@ async function readForm(req) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"))
 }
 
-function authorizationRequest(params, callbackUrl) {
+function authorizationRequest(params, callbackUrl, clients) {
   const state = params.get("state")
   const nonce = params.get("nonce")
   const challenge = params.get("code_challenge") ?? ""
   if (
-    params.get("client_id") !== clientId ||
+    !clients.has(params.get("client_id")) ||
     params.get("redirect_uri") !== callbackUrl ||
     params.get("response_type") !== "code" ||
     !params.get("scope")?.split(" ").includes("openid") ||
@@ -93,7 +106,7 @@ function authorizationRequest(params, callbackUrl) {
     !nonce
   )
     return null
-  return { challenge, nonce, state, expires: nowSeconds() + lifetime }
+  return { challenge, clientId: params.get("client_id"), nonce, state, expires: nowSeconds() + lifetime }
 }
 
 function authorizationPage(attempt) {
@@ -108,18 +121,35 @@ function authorizationPage(attempt) {
 <input type="hidden" name="attempt" value="${attempt}">
 <button type="submit" name="person" value="sam">Sam Rivera</button>
 <button type="submit" name="person" value="maya">Maya Rivera</button>
+<button type="submit" name="person" value="maya-other">Maya Other</button>
 </form>
 </main>
 </html>`
 }
 
-function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes) {
+// What a misbehaving provider does to the next ID token. A test sets one with
+// setFault() and the token endpoint applies it; the default is an honest provider.
+const faults = new Set([
+  "none",
+  // Signed under a key id the provider never published.
+  "unknown-kid",
+  "wrong-issuer",
+  "wrong-audience",
+  "bad-signature",
+  "expired",
+  // A provider that reuses a sign-in from an hour ago although it was asked for a new one (prompt=login, max_age=0).
+  "stale-auth-time",
+])
+
+function fixtureHandler(callbackUrl, attempts, codes, state) {
   return async (req, res, issuer) => {
     const url = new URL(req.url ?? "/", issuer)
     const action = `${req.method} ${url.pathname}`
 
     switch (action) {
       case "GET /.well-known/openid-configuration":
+        state.discoveryArrived?.()
+        await state.discoveryHold
         return json(res, 200, {
           issuer,
           authorization_endpoint: `${issuer}/authorize`,
@@ -135,9 +165,12 @@ function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes) {
           code_challenge_methods_supported: ["S256"],
         })
       case "GET /jwks":
-        return json(res, 200, { keys: [publicJwk] })
+        state.jwksRequests += 1
+        state.keyArrived?.()
+        await state.keyHold
+        return json(res, 200, { keys: state.jwks })
       case "GET /authorize": {
-        const request = authorizationRequest(url.searchParams, callbackUrl)
+        const request = authorizationRequest(url.searchParams, callbackUrl, state.clients)
         if (!request) return json(res, 400, { error: "invalid_request" })
         const attempt = opaqueValue()
         attempts.set(attempt, request)
@@ -174,16 +207,20 @@ function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes) {
         return res.end()
       }
       case "POST /token": {
+        // A test can hold the token response to model a slow provider.
+        await state.tokenHold
         const form = await readForm(req)
         if (
           !form ||
           form.get("grant_type") !== "authorization_code" ||
-          form.get("client_id") !== clientId
+          !state.clients.has(form.get("client_id"))
         ) {
           return json(res, 400, { error: "invalid_request" })
         }
         const code = form.get("code")
         const issued = codes.get(code)
+        // The registration the code was issued to is the one that redeems it.
+        if (issued && issued.clientId !== form.get("client_id")) return json(res, 400, { error: "invalid_grant" })
         const verifier = form.get("code_verifier") ?? ""
         if (
           !issued ||
@@ -196,22 +233,26 @@ function fixtureHandler(callbackUrl, signingKey, publicJwk, attempts, codes) {
           return json(res, 400, { error: "invalid_grant" })
         codes.delete(code)
         const issuedAt = nowSeconds()
-        const header = encodeJson({ alg: "RS256", kid: keyId, typ: "JWT" })
+        const expired = state.fault === "expired"
+        const header = encodeJson({ alg: "RS256", kid: state.fault === "unknown-kid" ? "never-published" : state.kid, typ: "JWT" })
         const claims = encodeJson({
           ...issued.person,
-          iss: issuer,
-          aud: clientId,
-          auth_time: issued.authenticatedAt,
-          iat: issuedAt,
-          exp: issuedAt + lifetime,
+          // A client registered after the first sees its own subject for each person, as a provider with pairwise subjects gives.
+          sub: issued.clientId === clientId ? issued.person.sub : `${issued.person.sub}@${issued.clientId}`,
+          iss: state.fault === "wrong-issuer" ? "https://not-the-provider.invalid" : issuer,
+          aud: state.fault === "wrong-audience" ? "another-application" : issued.clientId,
+          auth_time: state.fault === "stale-auth-time" ? issued.authenticatedAt - 3600 : issued.authenticatedAt,
+          iat: expired ? issuedAt - 2 * lifetime : issuedAt,
+          exp: expired ? issuedAt - lifetime : issuedAt + lifetime,
           nonce: issued.nonce,
         })
         const input = `${header}.${claims}`
+        const key = state.fault === "bad-signature" || state.fault === "unknown-kid" ? state.otherKey : state.signingKey
         return json(res, 200, {
           access_token: opaqueValue(),
           token_type: "Bearer",
           expires_in: lifetime,
-          id_token: `${input}.${sign("RSA-SHA256", Buffer.from(input), signingKey).toString("base64url")}`,
+          id_token: `${input}.${sign("RSA-SHA256", Buffer.from(input), key).toString("base64url")}`,
         })
       }
       default:
@@ -270,18 +311,34 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
     ])
     await rm(keyPath)
 
-    const { privateKey, publicKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-    })
-    const jwk = {
-      ...publicKey.export({ format: "jwk" }),
-      alg: "RS256",
-      kid: keyId,
-      use: "sig",
+    function newSigningKey(kid) {
+      const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+      })
+      return {
+        privateKey,
+        jwk: { ...publicKey.export({ format: "jwk" }), alg: "RS256", kid, use: "sig" },
+      }
     }
+    const first = newSigningKey(keyId)
     const attempts = new Map()
     const codes = new Map()
-    const handle = fixtureHandler(callbackUrl, privateKey, jwk, attempts, codes)
+    const state = {
+      fault: "none",
+      clients: new Set([clientId]),
+      kid: keyId,
+      signingKey: first.privateKey,
+      jwks: [first.jwk],
+      jwksRequests: 0,
+      tokenHold: undefined,
+      discoveryHold: undefined,
+      discoveryArrived: undefined,
+      keyHold: undefined,
+      keyArrived: undefined,
+      // Signs under the published key id, so only the signature is wrong.
+      otherKey: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey,
+    }
+    const handle = fixtureHandler(callbackUrl, attempts, codes, state)
     let issuer
     const server = createServer({ cert, key }, (req, res) => {
       handle(req, res, issuer).catch(() => {
@@ -306,7 +363,55 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       return closing
     }
 
-    return { issuer, clientId, certificatePath, close }
+    function setFault(fault) {
+      if (!faults.has(fault)) throw new Error(`Unknown provider fault: ${fault}`)
+      state.fault = fault
+    }
+
+    /** The provider rotates: it signs with a new key id and publishes only that key. */
+    function rotateKey() {
+      const next = newSigningKey(`${keyId}-${state.jwks.length + 1}`)
+      state.kid = next.jwk.kid
+      state.signingKey = next.privateKey
+      state.jwks = [next.jwk]
+    }
+
+    /** Registers another client at the provider. It sees its own subject for each person (pairwise subjects). */
+    function registerClient(newClientId) {
+      state.clients.add(newClientId)
+    }
+
+    /** Holds every token response until the returned function is called. */
+    function holdTokens() {
+      let release
+      state.tokenHold = new Promise(resolve => { release = resolve })
+      return () => { state.tokenHold = undefined; release() }
+    }
+
+    /** Holds every discovery response; `arrived` settles once one is waiting, `release` lets them go. */
+    function holdDiscovery() {
+      let release
+      let arrive
+      const arrived = new Promise(resolve => { arrive = resolve })
+      state.discoveryHold = new Promise(resolve => { release = resolve })
+      state.discoveryArrived = arrive
+      return { arrived, release: () => { state.discoveryHold = undefined; state.discoveryArrived = undefined; release() } }
+    }
+
+    /** Holds every key-set response until the returned function is called; its `arrived` settles once one is waiting. */
+    function holdKeys() {
+      let release
+      let arrive
+      const arrived = new Promise(resolve => { arrive = resolve })
+      state.keyHold = new Promise(resolve => { release = resolve })
+      state.keyArrived = arrive
+      return Object.assign(() => { state.keyHold = undefined; state.keyArrived = undefined; release() }, { arrived })
+    }
+
+    return {
+      issuer, clientId, certificatePath, close, setFault, rotateKey, registerClient, holdTokens, holdKeys, holdDiscovery,
+      jwksRequests: () => state.jwksRequests,
+    }
   } catch (error) {
     await rm(directory, { force: true, recursive: true })
     throw error

@@ -340,7 +340,7 @@ test("hosted-ui: /consent/approve result page uses the shared hosted-UI layer", 
     const resp = await fetch(`${asUrl}/consent/approve`, {
       body: new URLSearchParams({
         approval_review_revision: reviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }).toString(),
       headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
@@ -371,6 +371,8 @@ test("hosted-ui: missing consent request uses one clear next step", async () => 
     assert.match(html, /Nothing was shared/);
     assert.match(html, /Go back to the app and start again\./);
     assert.equal((html.match(/no longer available/gi) ?? []).length, 1);
+    // A way on, as a control: the page is not a dead end.
+    assert.match(html, /<a class="hosted-ui-button" data-variant="primary" href="\/">Go to Home<\/a>/);
   });
 });
 

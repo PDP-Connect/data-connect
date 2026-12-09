@@ -37,15 +37,12 @@ import {
   postgresQuery,
   withPostgresTransaction,
 } from "../postgres-storage.ts";
+import { nowIso } from "../utc-timestamp.ts";
 
 const CONNECTION_WIDE_STREAM = "*";
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
 }
 
 export interface ConfirmCoverageHorizonInput {
@@ -170,8 +167,8 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
         );
         const inserted = execDynamicSqlAcknowledged(
           `INSERT INTO connector_coverage_horizons
-             (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${target.sql}`,
+             (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${target.sql}`,
           [
             horizonId,
             connectorInstanceId,
@@ -182,6 +179,7 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
             input.reason,
             confirmedBy,
             note,
+            nowIso(),
             connectorInstanceId,
             ...target.binds,
           ],
@@ -269,7 +267,7 @@ export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverage
 
       await withPostgresTransaction(async (client) => {
         const current = postgresPersonConnectionFilter(scope, 5);
-        const target = postgresPersonConnectionFilter(scope, 10, "$2");
+        const target = postgresPersonConnectionFilter(scope, 11, "$2");
         await client.query(
           `UPDATE connector_coverage_horizons
               SET superseded_at = $1, superseded_by_horizon_id = $2
@@ -278,8 +276,8 @@ export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverage
         );
         const inserted = await client.query(
           `INSERT INTO connector_coverage_horizons
-             (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note)
-           SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9 WHERE ${target.sql}`,
+             (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, created_at)
+           SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 WHERE ${target.sql}`,
           [
             horizonId,
             connectorInstanceId,
@@ -290,6 +288,7 @@ export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverage
             input.reason,
             confirmedBy,
             note,
+            nowIso(),
             target.param,
           ],
         );

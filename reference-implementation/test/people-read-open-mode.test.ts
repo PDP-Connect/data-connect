@@ -21,6 +21,7 @@ import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } f
 import { countGrantPackagesForOwner, registerConnector } from "../server/auth.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { LOCAL_REQUESTS_ONLY } from "../server/owner-auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import {
 	closePostgresStorage,
@@ -29,12 +30,13 @@ import {
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
 	closeTestServer,
 	type TestServer,
 } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
-import { gmailManifest } from "./helpers/people/world.ts";
+import { gmailManifest, signInAs } from "./helpers/people/world.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
@@ -221,10 +223,16 @@ test("owner auth off: the only person can use the admin-only install routes; two
 		const base = `http://localhost:${server.rsPort}/v1/owner/connector-install`;
 		const listing = () => fetch(`${base}/local-sources`, { headers: { Accept: "application/json" }, redirect: "manual" });
 		const uninstall = () => fetch(`${base}/uninstall`, { body: JSON.stringify({ connector_key: "not-installed" }), headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST", redirect: "manual" });
+		// An empty body: a guard that lets the caller through gets the handler's 400, and nothing is fetched or installed.
+		const write = (route: "install" | "update") => fetch(`${base}/${route}`, { body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST", redirect: "manual" });
 		assert.equal((await listing()).status, 200, "the only person reads the admin-only listing without signing in");
+		assert.ok((await createPeopleStore().findBySubject(FIRST))?.isAdmin, "control: the only person is an admin");
 		const alone = await uninstall();
 		assert.notEqual(alone.status, 401, "the only person is let through to an admin-only write without signing in");
 		assert.notEqual(alone.status, 403, "the only person is let through to an admin-only write without signing in");
+		for (const route of ["install", "update"] as const) {
+			assert.equal((await write(route)).status, 400, `the only person, an admin, is let through to ${route} without signing in`);
+		}
 		if (!(await createPeopleStore().findBySubject(SECOND))) {
 			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
 		} else {
@@ -232,6 +240,9 @@ test("owner auth off: the only person can use the admin-only install routes; two
 		}
 		assert.equal((await listing()).status, 401, "two people and no sign-in: nobody can be chosen for the listing");
 		assert.equal((await uninstall()).status, 401, "two people and no sign-in: nobody can be chosen for the write");
+		for (const route of ["install", "update"] as const) {
+			assert.equal((await write(route)).status, 401, `two people and no sign-in: nobody can be chosen for ${route}`);
+		}
 	} finally {
 		await closeTestServer(server);
 		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
@@ -289,7 +300,7 @@ async function acceptHostedPicker(server: TestServer, picker: Awaited<ReturnType
 	}
 	if (!model.sources.length) return null;
 	const decision_digest = computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId: picker.clientId, grantExpiry: model.grantExpiry.defaultId, sources: model.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) });
-	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
+	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", confirm_reviewed_decision: true, grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
 	return response.status;
 }
 
@@ -404,6 +415,226 @@ test("the decision handler refuses another person's challenge without the picker
 	} finally {
 		await closeTestServer(server);
 		if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [secondRemovedAt ?? null, SECOND]);
+	}
+});
+
+// With sign-in off, "Your name" belongs to the person the account view already shows: the install's only active
+// person. With none, or with two or more, nobody can be chosen, so the name is refused and nothing changes.
+peopleTest("with-sign-in-off-only-the-one-active-person-sets-their-name", async () => {
+	const server = await startWithSignInOff();
+	const base = `http://localhost:${server.asPort}`;
+	const stored = async (subjectId: string) => (await sqlAll<{ name: string; name_source: string }>(
+		"SELECT name, name_source FROM people WHERE subject_id = ?", [subjectId],
+	))[0];
+	const rename = async (body: Record<string, unknown>) => {
+		const response = await fetch(`${base}/owner/me/name`, {
+			body: JSON.stringify(body),
+			headers: { Accept: "application/json", "Content-Type": "application/json" },
+			method: "POST",
+			redirect: "manual",
+		});
+		const text = await response.text();
+		return { status: response.status, code: text ? (JSON.parse(text) as { error?: { code?: string } }).error?.code : undefined };
+	};
+	const account = async () => {
+		const response = await fetch(`${base}/owner/sessions?view=account`, { headers: { Accept: "application/json" }, redirect: "manual" });
+		return { status: response.status, body: await response.json() as { name?: unknown; object?: unknown } };
+	};
+	// The first look at who exists adopts the install owner as the only person.
+	assert.equal((await account()).status, 200, "control: the account view knows the only person");
+	const firstBefore = (await sqlAll<{ name: string; name_source: string; removed_at: string | number | null }>(
+		"SELECT name, name_source, removed_at FROM people WHERE subject_id = ?", [FIRST],
+	))[0];
+	assert.ok(firstBefore);
+	try {
+		// One active person: the account view names them, they set their name, and the account view shows it.
+		assert.equal((await rename({ name: "  Sam Rivera  ", subjectId: SECOND })).status, 204);
+		assert.deepEqual({ ...(await stored(FIRST)) }, { name: "Sam Rivera", name_source: "typed" });
+		const shown = await account();
+		assert.equal(shown.status, 200);
+		assert.equal(shown.body.object, "owner_account");
+		assert.equal(shown.body.name, "Sam Rivera", "the account view, which the menu and the page read, shows the new name");
+		assert.equal((await rename({ name: "   " })).code, "invalid_name", "the name rule still applies");
+		assert.equal((await stored(FIRST))?.name, "Sam Rivera");
+
+		// No active person: nobody is chosen, the name is refused and nothing changes.
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, FIRST]);
+		assert.deepEqual(await rename({ name: "Nobody" }), { status: 403, code: "person_unavailable" });
+		assert.equal((await stored(FIRST))?.name, "Sam Rivera");
+		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+
+		// The route chose FIRST while FIRST was the only active person; a second person becomes active before the
+		// write. The write itself requires that FIRST is still the only active person, so it changes nothing.
+		const chosen = personScopeFromCheckedSubject(FIRST, "read_authority");
+		const raced = async () => {
+			if (!(await createPeopleStore().findBySubject(SECOND))) {
+				await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+			} else {
+				await sqlAll("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE subject_id = ? RETURNING subject_id", [SECOND]);
+			}
+		};
+		assert.equal(await createPeopleStore().setOwnName(chosen, "Sam Rivera", { onlyWhileSoleActivePerson: true }), true, "control: alone, the bound write goes through");
+		await raced();
+		assert.equal(await createPeopleStore().setOwnName(chosen, "Raced", { onlyWhileSoleActivePerson: true }), false, "a second active person stops the write");
+		assert.equal((await stored(FIRST))?.name, "Sam Rivera");
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+
+		// Two active people: still nobody can be chosen, so neither name changes and the account view names no one.
+		if (!(await createPeopleStore().findBySubject(SECOND))) {
+			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+		} else {
+			await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [SECOND]);
+		}
+		const secondBefore = await stored(SECOND);
+		assert.deepEqual(await rename({ name: "Taken over" }), { status: 403, code: "person_unavailable" });
+		assert.deepEqual(await rename({ name: "Taken over", subjectId: SECOND, personId: SECOND }), { status: 403, code: "person_unavailable" });
+		assert.equal((await stored(FIRST))?.name, "Sam Rivera");
+		assert.deepEqual(await stored(SECOND), secondBefore);
+		assert.equal((await account()).status, 404, "the account view names no one either");
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET removed_at = ?, name = ?, name_source = ? WHERE subject_id = ? RETURNING subject_id", [firstBefore.removed_at, firstBefore.name, firstBefore.name_source, FIRST]);
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+	}
+});
+
+test("with sign-in off, the sign-in page shows how to turn sign-in on, and People does not say Just you when others exist", async () => {
+	const server = await startWithSignInOff();
+	const base = `http://localhost:${server.asPort}`;
+	const html = async (path: string) => {
+		const response = await fetch(`${base}${path}`, { headers: { Accept: "text/html" }, redirect: "manual" });
+		assert.equal(response.status, 200, path);
+		return response.text();
+	};
+	try {
+		// The console's Settings and How people sign in link to this anchor; the instruction there is not folded.
+		const login = await html("/owner/login");
+		const anchor = login.match(/<p id="turn-on-sign-in">([\s\S]*?)<\/p>/);
+		assert.ok(anchor, "the page has the instruction at the anchor the console links to");
+		assert.match(anchor[1] ?? "", /PDPP_OWNER_PASSWORD=&lt;password&gt;/);
+		assert.ok(login.indexOf('id="turn-on-sign-in"') < login.indexOf("<details"), "the instruction is outside Details");
+
+		// FIRST is the only active person, and an administrator, so the open People page answers.
+		await sqlAll("UPDATE people SET is_admin = 1 WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+		if (!(await createPeopleStore().findBySubject(SECOND))) {
+			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+		}
+		for (const state of ["paused_at", "removed_at"] as const) {
+			await sqlAll("UPDATE people SET paused_at = ?, removed_at = ? WHERE subject_id = ? RETURNING subject_id",
+				state === "paused_at" ? [1, null, SECOND] : [null, 1, SECOND]);
+			const people = await html("/owner/people");
+			assert.match(people, /<h1[^>]*>People<\/h1>/, "control: the open People page answers for the administrator");
+			assert.doesNotMatch(people, /Just you so far/, `a ${state === "paused_at" ? "paused" : "removed"} person still exists`);
+			assert.doesNotMatch(people, /Second/, "the other person stays hidden");
+		}
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET paused_at = NULL, removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+	}
+});
+
+/** A request a proxy or tunnel forwards from another device, as the server receives it on loopback. */
+const FROM_ANOTHER_DEVICE = { "X-Forwarded-For": "203.0.113.9", "X-Forwarded-Host": "abc-123.lhr.life" } as const;
+
+test("owner auth off: the People roster and setup reads answer only this device, and a request from another device gets nothing", async () => {
+	// PostgreSQL keeps one database for the whole file: retire a second person left active by an earlier test.
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	const server = await open();
+	try {
+		const read = async (path: string, headers: Record<string, string> = {}) => {
+			const response = await fetch(`http://localhost:${server.asPort}${path}`, {
+				headers: { Accept: "application/json", ...headers },
+				redirect: "manual",
+			});
+			return { status: response.status, text: await response.text() };
+		};
+		const [owner] = await sqlAll<{ person_id: string; subject_id: string }>(
+			"UPDATE people SET name = ?, name_source = 'typed', sign_in_name = ? WHERE subject_id = ? RETURNING person_id, subject_id",
+			["Open Roster Owner", "open-roster-owner", FIRST],
+		);
+		assert.ok(owner, "the open server's owner exists");
+		for (const path of ["/owner/people", "/owner/people/first-invite"]) {
+			const remote = await read(path, FROM_ANOTHER_DEVICE);
+			assert.equal(remote.status, 403, `${path} from another device: ${remote.text.slice(0, 200)}`);
+			assert.deepEqual(
+				(JSON.parse(remote.text) as { error?: { code?: string; message?: string } }).error,
+				{ code: LOCAL_REQUESTS_ONLY.code, message: LOCAL_REQUESTS_ONLY.message, type: "permission_error" },
+				`${path} from another device gets the shared refusal`,
+			);
+			assert.ok(!remote.text.includes("open-roster-owner"), `${path} from another device names the owner's sign-in`);
+			assert.ok(!remote.text.includes("Open Roster Owner"), `${path} from another device names the owner`);
+		}
+		const roster = await read("/owner/people");
+		assert.equal(roster.status, 200, roster.text.slice(0, 200));
+		const people = (JSON.parse(roster.text) as { people: { name: string; role: string; signInName: string | null }[] }).people;
+		assert.deepEqual(
+			people.map(({ name, role, signInName }) => ({ name, role, signInName })),
+			[{ name: "Open Roster Owner", role: "admin", signInName: "open-roster-owner" }],
+			"this device reads the owner's own row",
+		);
+		const setup = await read("/owner/people/first-invite");
+		assert.equal(setup.status, 200, setup.text.slice(0, 200));
+		assert.equal((JSON.parse(setup.text) as { signInName: string | null }).signInName, "open-roster-owner");
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET sign_in_name = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+	}
+});
+
+test("owner sign-in on: an administrator's session reads the People roster and setup from another device", async () => {
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	const password = "people-open-roster-password";
+	const server = await startServer({
+		asPort: 0, rsPort: 0, dbPath: ":memory:", quiet: true,
+		ownerAuthPassword: password,
+		ownerAuthSubjectId: FIRST,
+		autoEnrollEligibleSchedules: false, startClientEventDeliveryWorker: false,
+		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
+		storageBackend: postgresUrl ? "postgres" : "sqlite",
+	});
+	try {
+		const asUrl = `http://localhost:${server.asPort}`;
+		// Earlier tests leave other people with sign-in names, so sign in by name.
+		await sqlAll("UPDATE people SET sign_in_name = ? WHERE subject_id = ? RETURNING subject_id", ["open-roster-owner", FIRST]);
+		const cookie = await signInAs(asUrl, "open-roster-owner", password);
+		for (const path of ["/owner/people", "/owner/people/first-invite"]) {
+			const response = await fetch(`${asUrl}${path}`, {
+				headers: { Accept: "application/json", Cookie: cookie, ...FROM_ANOTHER_DEVICE },
+				redirect: "manual",
+			});
+			const text = await response.text();
+			assert.equal(response.status, 200, `${path}: ${text.slice(0, 200)}`);
+		}
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET sign_in_name = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+	}
+});
+
+test("owner auth off: a request from another device cannot set the open person's name, and gets the shared refusal", async () => {
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	const server = await startWithSignInOff();
+	const base = `http://localhost:${server.asPort}`;
+	const [before] = await sqlAll<{ name: string; name_source: string }>("SELECT name, name_source FROM people WHERE subject_id = ?", [FIRST]);
+	assert.ok(before, "the open server's only person exists");
+	const rename = (headers: Record<string, string>) => fetch(`${base}/owner/me/name`, {
+		body: JSON.stringify({ name: "Renamed From Afar" }),
+		headers: { Accept: "application/json", "Content-Type": "application/json", ...headers },
+		method: "POST",
+		redirect: "manual",
+	});
+	try {
+		const remote = await rename(FROM_ANOTHER_DEVICE);
+		const text = await remote.text();
+		assert.equal(remote.status, 403, text.slice(0, 200));
+		assert.equal((JSON.parse(text) as { error?: { code?: string } }).error?.code, LOCAL_REQUESTS_ONLY.code, "the shared refusal, not a People one");
+		const [after] = await sqlAll<{ name: string }>("SELECT name FROM people WHERE subject_id = ?", [FIRST]);
+		assert.equal(after?.name, before.name, "the name is unchanged");
+		// Control: the same request from this device sets the name.
+		assert.equal((await rename({})).status, 204);
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET name = ?, name_source = ? WHERE subject_id = ? RETURNING subject_id", [before.name, before.name_source, FIRST]);
 	}
 });
 

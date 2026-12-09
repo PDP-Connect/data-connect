@@ -934,11 +934,15 @@ interface SummaryEventFields {
   readonly needsInput: boolean;
 }
 
-function selectSummaryEventFields(events: SpineEventRecord[]): SummaryEventFields {
+function selectSummaryEventFields(events: SpineEventRecord[], runCorrelation: boolean): SummaryEventFields {
   const first = events[0] ?? null;
   const last = events.at(-1) ?? first;
   const kinds = [...new Set(events.map((event) => event.event_type).filter(Boolean))];
-  const failureEvent = events.find((event) => event.status === "failed" || event.status === "rejected");
+  // Preserve the request's failed trace without using it as the run's failure.
+  const failureEvent = events.find(
+    (event) => (!runCorrelation || event.event_type !== "mutation.rejected") &&
+      (event.status === "failed" || event.status === "rejected")
+  );
   const hasRunStarted = events.some((event) => event.event_type === "run.started");
   const needsInput = events.some((event) => event.status === "needs_input");
   return { failureEvent, first, hasRunStarted, kinds, last, needsInput };
@@ -1077,10 +1081,11 @@ async function summarizeRows(
   id: string,
   rows: SpineEventRow[],
   scope: RunLeaseScope,
-  aggregate: SummaryAggregate = {}
+  aggregate: SummaryAggregate = {},
+  runCorrelation = false
 ): Promise<Summary> {
   const events = rows.map(hydrate).filter(isPresent);
-  const eventFields = selectSummaryEventFields(events);
+  const eventFields = selectSummaryEventFields(events, runCorrelation);
   const sourceProjection = selectSummarySourceProjection(events);
   const browserSurfaceProjection = pickSummaryBrowserSurfaceProjection(events);
   const status = await projectSummaryStatus(id, events, scope);
@@ -1259,7 +1264,7 @@ export function postgresSummarizeRunForBackfill(
   rows: SpineEventRow[],
   connectorInstanceId: string | null
 ): Promise<Summary> {
-  return summarizeRows(runId, rows, { connectorInstanceId });
+  return summarizeRows(runId, rows, { connectorInstanceId }, {}, true);
 }
 
 /** Fold the person's visible events for an already-bounded set of run IDs. */
@@ -1271,7 +1276,7 @@ export async function postgresFoldRunSummariesByIds(
   const eventsById = await fetchRowsForSummaries("run", "run_id", ids, subjectId);
   const entries = await Promise.all(
     [...eventsById].filter(([, events]) => events.length > 0)
-      .map(async ([id, events]): Promise<[string, Summary]> => [id, await summarizeRows(id, events, { subjectId })])
+      .map(async ([id, events]): Promise<[string, Summary]> => [id, await summarizeRows(id, events, { subjectId }, {}, true)])
   );
   return new Map(entries);
 }
@@ -1821,7 +1826,7 @@ export async function postgresListSpineCorrelations(
     filters.subjectId
   );
   const scanned = await Promise.all(
-    scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId: filters.subjectId }, row))
+    scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId: filters.subjectId }, row, key === "run"))
   );
   const matches = wanted ? scanned.filter((s) => s && s.status === wanted) : scanned;
 
@@ -1898,7 +1903,7 @@ export async function postgresListRunSummariesByConnectorIds(
   const summaries = await Promise.all(
     aggregates.rows.map(async (row) => ({
       sourceId: row.source_id,
-      summary: await summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row),
+      summary: await summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row, true),
     }))
   );
   for (const { sourceId, summary } of summaries) {
@@ -1953,7 +1958,9 @@ async function searchSpineSummaries(kind: CorrelationKind, like: string, subject
     correlations.rows.map((row) => row.id),
     subjectId
   );
-  return Promise.all(correlations.rows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row)));
+  return Promise.all(
+    correlations.rows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row, kind === "run"))
+  );
 }
 
 export async function postgresSearchSpine(query: unknown, subjectId: string): Promise<{

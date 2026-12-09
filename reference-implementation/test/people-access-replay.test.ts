@@ -449,6 +449,8 @@ test("a site counts when its own request carried exactly the caller's own sessio
 		"Error",
 		`    at wrapper (${root}/../../../reference-implementation/test/helpers/people/console-reach.ts:10:3)`,
 		`    at sample (${root}/app/(console)/lib/x.harness.ts:5:1)`,
+		// The console's server fetch is the transport; the send is its caller.
+		`    at referenceFetch (${root}/app/(console)/lib/owner-token.ts:179:10)`,
 		`    at build (file://${root}/app/(console)/lib/builder.ts:42:7)`,
 		`    at async outer (${root}/app/(console)/lib/outer.ts:9:1)`,
 	].join("\n");
@@ -728,6 +730,7 @@ test("the owner settings, connector list and live revisions are green only for e
 		is_admin: false,
 		minimumLength: 15,
 		object: "owner_password",
+		sign_in_name: "bea",
 		source: "app",
 	});
 	assert.deepEqual(await verdict(settings, settingsA, settingsB), { wrong: null });

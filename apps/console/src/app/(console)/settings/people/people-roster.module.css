@@ -7,10 +7,8 @@
 .tableHead,
 .person {
   display: grid;
-  grid-template-columns: minmax(15rem, 1.2fr) minmax(9rem, 0.9fr) minmax(
-      7rem,
-      0.7fr
-    ) auto;
+  /* The last column is a fixed width so every row's columns line up, whatever its buttons are. */
+  grid-template-columns: minmax(15rem, 1.4fr) minmax(8rem, 0.8fr) 11rem;
   column-gap: 1rem;
   align-items: center;
 }
@@ -28,9 +26,13 @@
 }
 .person {
   min-height: 4.1rem;
+  /* The name block and the method line under it stay together, centred in the row. */
+  align-content: center;
   border-bottom: 1px solid var(--border);
 }
 .identity {
+  grid-row: 1;
+  grid-column: 1;
   display: flex;
   gap: 0.7rem;
   align-items: center;
@@ -68,6 +70,26 @@
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
+/* On a wide screen the method line sits under the name and the space used has its own column. */
+.ways {
+  display: contents;
+}
+.method {
+  grid-row: 2;
+  grid-column: 1;
+  margin: 0.15rem 0 0;
+  padding-left: 2.7rem;
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.method > p {
+  margin: 0;
+}
+/* The waiting words wrap like the rest of the sentence: with a service name up to 100 characters, they can be wider than a phone. */
+.waiting {
+  white-space: normal;
+}
 .badge {
   padding: 0.08rem 0.3rem;
   font-size: var(--text-copy-small);
@@ -76,16 +98,18 @@
   background: var(--muted);
   border-radius: 0.2rem;
 }
-.method,
 .space {
+  grid-row: 1 / span 2;
+  grid-column: 2;
   margin: 0;
   font-size: var(--text-second);
   color: var(--foreground);
-}
-.signInDetails {
-  display: contents;
+  /* One item, never broken across lines. */
+  white-space: nowrap;
 }
 .actions {
+  grid-row: 1 / span 2;
+  grid-column: 3;
   display: flex;
   gap: 0.5rem;
   align-items: center;
@@ -96,13 +120,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
   font-size: var(--text-heading);
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: 0.5rem;
 }
 .menuTrigger:focus-visible,
@@ -179,26 +203,30 @@
     grid-column: 1;
   }
   .actions {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: flex-end;
     grid-row: 1 / span 2;
     grid-column: 2;
   }
-  .signInDetails {
+  /* The method and the space used share a line when both fit; otherwise the space drops, whole, to its own line. */
+  .ways {
     display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.75rem;
+    align-items: baseline;
     grid-row: 2;
     grid-column: 1;
-    gap: 0.35rem;
     padding-left: 2.7rem;
   }
-  .method,
+  .method {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding-left: 0;
+    margin: 0;
+  }
   .space {
+    flex: none;
     color: var(--muted-foreground);
-  }
-  .space::before {
-    content: "· ";
-  }
-  .space:empty::before {
-    content: none;
   }
   .invitations {
     margin-top: 1.5rem;

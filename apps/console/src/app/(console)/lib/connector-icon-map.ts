@@ -5,11 +5,10 @@ import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { connectorLookupKey } from "./connector-install-presentation.ts";
 import {
   bundledIconIdentities,
-  hasConnectorIcon,
   indexConnectorIcon,
+  resolveConnectorIcon,
   validatedConnectorIcon,
 } from "./resolve-connector-icon.ts";
-import { resolveConnectorIconFromSimpleIcons } from "./resolve-connector-icon-simple-icons.ts";
 import { type DisplayMarkLayers, pickDisplayMark } from "./resolve-manifest-display-mark.ts";
 import type { ConnectorManifest, OwnerConnectorTemplate } from "./rs-client.ts";
 
@@ -20,10 +19,7 @@ function layerForSource(
   layers: Record<keyof DisplayMarkLayers, Map<string, ConnectorIconLike>>,
   source: ConnectorManifest["resolvedIconSource"]
 ): Map<string, ConnectorIconLike> {
-  if (source === "bundled") {
-    return layers.bundled;
-  }
-  return source === "simple-icons" ? layers.generic : layers.manifest;
+  return source === "bundled" ? layers.bundled : layers.manifest;
 }
 
 /**
@@ -32,13 +28,12 @@ function layerForSource(
  * `resolveManifestDisplayMark` uses) chooses per identity, so the map cannot
  * order marks differently from the setup pages.
  */
-export async function buildConnectorIconMap(
+export function buildConnectorIconMap(
   manifests: readonly ConnectorManifest[],
   templates: readonly OwnerConnectorTemplate[]
 ): Promise<ConnectorIconMap> {
   const layers = {
     bundled: bundledIconIdentities(),
-    generic: new Map<string, ConnectorIconLike>(),
     manifest: new Map<string, ConnectorIconLike>(),
     template: new Map<string, ConnectorIconLike>(),
   } satisfies Record<keyof DisplayMarkLayers, Map<string, ConnectorIconLike>>;
@@ -51,34 +46,33 @@ export async function buildConnectorIconMap(
       validatedConnectorIcon(manifest.icon)
     );
   }
+  // Only the explicit pair on a server-projected template can attach a bundled
+  // mark to another identity. Resolve against the original corpus, not another
+  // template's alias; an identity with its own bundled mark always keeps it.
+  const templateBundledAliases = new Map<string, ConnectorIconLike>();
   for (const template of templates) {
     indexConnectorIcon(
       layers.template,
       [template.connector_id, template.connector_key],
       validatedConnectorIcon(template.icon)
     );
+    const byId = template.connector_id ? resolveConnectorIcon(template.connector_id) : null;
+    const byKey = template.connector_key ? resolveConnectorIcon(template.connector_key) : null;
+    if (!byId && byKey) {
+      indexConnectorIcon(templateBundledAliases, [template.connector_id], byKey);
+    } else if (byId && !byKey) {
+      indexConnectorIcon(templateBundledAliases, [template.connector_key], byId);
+    }
   }
-  // Resolve only identities no layer covers yet, so the fallback cannot
-  // overwrite an approved mark through an alias.
-  const covered = (ids: readonly (string | null | undefined)[]) =>
-    Object.values(layers).some((layer) => hasConnectorIcon(layer, ids));
-  const missing = templates.filter(
-    (template) => template.connector_key && !covered([template.connector_id, template.connector_key])
-  );
-  const fallbacks = await Promise.all(
-    missing.map(async (template) => ({
-      identities: [template.connector_id, template.connector_key],
-      icon: await resolveConnectorIconFromSimpleIcons(template.connector_key ?? ""),
-    }))
-  );
-  for (const fallback of fallbacks) {
-    indexConnectorIcon(layers.generic, fallback.identities, fallback.icon);
+  for (const [key, icon] of templateBundledAliases) {
+    if (!layers.bundled.has(key)) {
+      layers.bundled.set(key, icon);
+    }
   }
   const icons = new Map<string, ConnectorIconLike>();
   for (const key of new Set(Object.values(layers).flatMap((layer) => [...layer.keys()]))) {
     const { icon } = pickDisplayMark({
       bundled: layers.bundled.get(key),
-      generic: layers.generic.get(key),
       manifest: layers.manifest.get(key),
       template: layers.template.get(key),
     });
@@ -86,7 +80,7 @@ export async function buildConnectorIconMap(
       icons.set(key, icon);
     }
   }
-  return Object.fromEntries(icons);
+  return Promise.resolve(Object.fromEntries(icons));
 }
 
 /**
