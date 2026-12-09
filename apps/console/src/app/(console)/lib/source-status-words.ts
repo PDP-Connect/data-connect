@@ -14,7 +14,8 @@ import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAI
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
+import { formatRelative } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
@@ -83,6 +84,8 @@ export interface SourceStateSentence {
 }
 
 export interface SourceStatusOptions {
+  /** The service presentation name when the caller already has the manifest. */
+  serviceName?: string;
   /** Set from a separate schedule read when attempted. Otherwise use the schedule in the current summary. */
   scheduleConfirmed?: boolean;
   now: Date;
@@ -273,7 +276,7 @@ function lifecycleRow(
   options: SourceStatusOptions
 ): MatchedStatus | null {
   const {signInRepairAvailable} = options;
-  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const name = serviceNameOf(source, options);
   const when = formatWhen(lastSuccessfulSync(source), options);
   if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: `Archived. It no longer syncs. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`, slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
@@ -436,7 +439,7 @@ function verdictCode(source: RefConnectorSummary): string | undefined {
 }
 
 function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus | null {
-  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const name = serviceNameOf(source, options);
   const code = verdictCode(source);
   if (!code) return null;
   const when = formatWhen(lastSuccessfulSync(source), options);
@@ -661,8 +664,8 @@ export function nonRetriedHistoryGap(missing: readonly { stream: string | null }
 
 export const FINISHED_PARTIAL_SYNC = "Finished · some records not copied";
 
-function serviceNameOf(source: RefConnectorSummary): string {
-  return stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+function serviceNameOf(source: RefConnectorSummary, options: SourceStatusOptions): string {
+  return options.serviceName ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id);
 }
 
 /**
@@ -672,7 +675,7 @@ function serviceNameOf(source: RefConnectorSummary): string {
  */
 function notCopiedSentences(source: RefConnectorSummary, options: SourceStatusOptions): string[] {
   const { whole, share } = mainLineKinds(source);
-  const service = { displayName: serviceNameOf(source) };
+  const service = { displayName: serviceNameOf(source, options) };
   const words = { streams: options.streams, serviceName: service.displayName };
   return [
     ...(whole.length > 0 ? [`Not copied: ${joinList(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service)), options.language ?? DEFAULT_LANGUAGE)}.`] : []),
@@ -700,7 +703,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   // A sign-in the person must redo names every kind that did not come, whatever its size. Otherwise only a kind
   // with none of it, or a real share missing, reaches the main line.
   const asksForPerson = known?.needsPerson === true && known.action === "Sign in again";
-  const service = { displayName: serviceNameOf(source) };
+  const service = { displayName: serviceNameOf(source, options) };
   const lines = asksForPerson
     ? allGapKinds(source).length > 0 ? [`Not copied: ${joinList(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service)), options.language ?? DEFAULT_LANGUAGE)}.`] : []
     : notCopiedSentences(source, options);
@@ -733,7 +736,7 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
     )) {
       return null;
     }
-    const service = { displayName: serviceNameOf(source) };
+    const service = { displayName: serviceNameOf(source, options) };
     const nouns = exhausted.map(({ stream }) => {
       const label = options.streams?.find(entry => entry.name === stream)?.display?.label;
       const noun = label?.trim().replace(POSSESSIVE_LABEL_PREFIX, "") ?? "";
@@ -778,7 +781,7 @@ function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOpti
 }
 
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
-  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const name = serviceNameOf(source, options);
   const projection = projectSourceActionability(source);
   const lifecycle = lifecycleRow(source, projection, options);
   if (lifecycle) {

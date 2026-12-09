@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, sentenceName, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
+import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
 
 export interface ExistingAccount {
   readonly connectionId: string;
@@ -164,9 +164,9 @@ export function CannotBeAddedHere({
     <ConnectTask
       connectorKey={connectorKey ?? name}
       icon={icon}
-      name={sentenceName(name)}
+      name={name}
       technicalFold={why.settings?.length ? <p className="break-words">{keyStorageSettings(why.settings)}</p> : undefined}
-      title={sentenceName(name)}
+      title={name}
     >
       <div className="rr-g-stack" data-testid="cannot-be-added-here">
         <p className="text-foreground" role={why.autoCheck ? "status" : undefined}>{why.message}</p>

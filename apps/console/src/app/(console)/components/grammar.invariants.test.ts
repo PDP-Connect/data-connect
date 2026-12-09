@@ -282,7 +282,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
   // Two folds, by design: the list of ways ends in "More ways" (three ways stay in view), and a way that is on offers "Use a different way".
-  "(console)/connect-an-app/page.tsx": [117, 23, 0, 2, 24],
+  "(console)/connect-an-app/page.tsx": [115, 23, 0, 2, 24],
   // The page now reaches the shared outage component as well as its own timeline panels.
   "(console)/activity/[traceId]/page.tsx": [18, 8, 1, 0, 0],
   "(console)/activity/day/page.tsx": [4, 0, 1, 0, 1],

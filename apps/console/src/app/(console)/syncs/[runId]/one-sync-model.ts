@@ -93,7 +93,7 @@ export function oneSyncSections(m: OneSyncModel) {
   const items = new Map<string | null, Row>();
   const names = new Map<string, string>();
   for (const item of m.kinds ?? []) {
-    if (!(item.count > 0 && isOwnerRecordKind(item.kind, m.connector))) continue;
+    if (!(item.count > 0 && isOwnerRecordKind(item.kind, m.currentSource?.kinds))) continue;
     const name = m.kindNames?.[item.kind] ?? recordKindName(item.kind);
     names.set(name, item.kind);
     const prior = items.get(item.kind);

@@ -56,7 +56,7 @@ import {
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { IcInput, Monogram } from "@pdpp/brand-react";
-import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
+import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
@@ -67,7 +67,7 @@ import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
-import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
+import { technicalListLabel, technicalLists } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
 import type {
@@ -528,15 +528,15 @@ function SourceRow({
             <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
-        <Button tone="quiet" className={styles.expandButton}
+        {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
           aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${grouped ? shownAccount || source.name : source.name}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
-        </Button>
+        </Button> : null}
       </div>
       <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded}>
-        {source.streams.map((stream) => (
+        {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
             key={stream.name}
             onRemoveLimits={() => onRemoveLimits(stream.id)}
@@ -599,7 +599,7 @@ function ReviewSourceRow({
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
-        {collapsible ? (
+        {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
           <Button tone="quiet" className={styles.expandButton}
             aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${label}`}
             disabled={Boolean(searchQuery)}
@@ -609,17 +609,23 @@ function ReviewSourceRow({
         ) : null}
       </div>
       <div className={styles.streamList} id={`kinds-${source.id}`} hidden={!expanded}>
-        {source.streams.map(stream => (
-          <div className={styles.streamRow} key={stream.id}>
-            <Check aria-hidden="true" className={styles.reviewCheck} />
-            <div className={styles.streamContent}>
-              <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
-              {limits[stream.id] ? <p className={styles.limitSummary}><bdi>{limits[stream.id]}</bdi></p> : null}
-            </div>
-          </div>
+        {source.streams.filter(stream => !stream.inventoryOnly).map(stream => (
+          <ReviewStreamRow key={stream.id} stream={stream} limit={limits[stream.id]} />
         ))}
       </div>
     </section>
+  );
+}
+
+function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
+  return (
+    <div className={styles.streamRow}>
+      <Check aria-hidden="true" className={styles.reviewCheck} />
+      <div className={styles.streamContent}>
+        <p className={styles.reviewKind}><bdi>{stream.label}</bdi></p>
+        {limit ? <p className={styles.limitSummary}><bdi>{limit}</bdi></p> : null}
+      </div>
+    </div>
   );
 }
 
@@ -713,10 +719,8 @@ function jumpToSources(event: { preventDefault(): void }) {
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
   const { language } = usePersonDate();
-  // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose.
-  const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
-    ...source, streams: source.streams.filter(stream => isOwnerRecordKind(stream.name, source.connectorId ?? "")),
-  })).filter(source => source.streams.length > 0) }, [inputModel, review]);
+  // The presentation split below never changes selection, limits or the scope sent back to the server.
+  const model = inputModel;
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
@@ -803,6 +807,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   const hiddenTickedCount = model.sources.filter(source => !visibleSources.includes(source) && source.streams.some(stream => selection[source.id]?.[stream.name])).length;
   const activeSource = visibleSources[activeIndex];
+  const technical = technicalLists(visibleSources);
   function clearSearch() {
     setSearch("");
     setActiveIndex(-1);
@@ -1220,6 +1225,31 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             })}</section>)}
           </>
         )}
+        {technical.length ? (
+          <TechnicalDisclosure label={technicalListLabel(technical.length)} open={Boolean(query)}>
+            {technical.map(({ source, stream }) => (
+              <div key={stream.id} className={styles.streamList}>
+                <p className="rr-g-second"><bdi>{source.name}</bdi>{accountLabels.get(source.connectionId || source.id) ? <> · <bdi>{accountLabels.get(source.connectionId || source.id)}</bdi></> : null}</p>
+                {review ? <ReviewStreamRow stream={stream} limit={review.facts.limits[stream.id]} /> : (
+                  <StreamRow
+                    onRemoveLimits={() => removeLimits([stream])}
+                    onSelectAll={() => selectFields(stream.id, true)}
+                    onSelectNone={() => selectFields(stream.id, false)}
+                    onToggle={() => toggleStream(source.id, stream.name)}
+                    onToggleField={(fieldName, checked) => toggleField(stream.id, fieldName, checked)}
+                    ranges={ranges}
+                    searchQuery={query}
+                    selected={Boolean(selection[source.id]?.[stream.name])}
+                    selectedFields={fieldSelection[stream.id] ?? {}}
+                    setRange={setRange}
+                    source={source}
+                    stream={stream}
+                  />
+                )}
+              </div>
+            ))}
+          </TechnicalDisclosure>
+        ) : null}
       </section>
     </RowGroup>
   );

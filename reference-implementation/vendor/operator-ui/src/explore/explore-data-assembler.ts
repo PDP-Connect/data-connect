@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { attachmentFields, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -2604,6 +2605,7 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
+  serviceNames: Map<string, string>;
   /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
   parentKeys: Map<string, readonly string[]>;
   /**
@@ -2888,6 +2890,7 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
 
 async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
+    serviceNames: new Map<string, string>(),
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
     attachments: new Map<string, readonly DeclaredAttachment[]>(),
@@ -2904,6 +2907,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
   };
   for (const manifest of await dataSource.listConnectorManifests()) {
     const connectorKey = manifestConnectorKey(manifest);
+    maps.serviceNames.set(connectorKey, dataSourceServiceName(manifest, connectorKey));
     const summary = (manifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}}).mobile?.pageshim?.summary;
     if (summary?.stream && summary.singular?.trim()) {
       maps.recordLabels.set(searchTimestampMetadataKey(connectorKey, summary.stream), humanizeFieldLabel(summary.singular));
@@ -2957,6 +2961,7 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
     recordTitleLabel: meta.recordTitleLabels.get(key),
+    sourceName: meta.serviceNames.get(manifestConnectorKey({ connector_id: entry.connectorId })) ?? entry.sourceName,
   };
 }
 

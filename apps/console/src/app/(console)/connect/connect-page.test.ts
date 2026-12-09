@@ -28,6 +28,22 @@ test("chooser puts assistant selection in the URL and does not offer an address"
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
 
+test("the chooser renders each named assistant's owned SVG and keeps the generic row", () => {
+  const html = render({ apps: [], origin: "https://data.example" });
+  const owned = assistants.filter((assistant) => assistant.icon !== null);
+  assert.equal(owned.length, 3);
+  assert.equal(new Set(owned.map((assistant) => assistant.icon?.svg)).size, 3);
+  for (const assistant of owned) {
+    const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
+    assert.ok(row?.includes("<svg"));
+    const color = assistant.icon?.backgroundColor;
+    assert.ok(color && row.toLowerCase().includes(color.toLowerCase()));
+  }
+  const generic = html.match(/<a[^>]+href="\/connect-an-app\?app=other"[^>]*>[\s\S]+?<\/a>/)?.[0];
+  assert.ok(generic);
+  assert.match(generic, /pdpp-connector-icon/);
+});
+
 test("a published server can connect an internet assistant through a forwarded localhost browser", () => {
   const html = render({
     apps: [],

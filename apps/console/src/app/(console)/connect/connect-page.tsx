@@ -20,7 +20,7 @@ import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
-import { claudeCodeCommand } from "./assistant-instructions.ts";
+
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, localAssistantNamesFor, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
@@ -333,8 +333,8 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
-        {assistant.id === "claude-code"
-          ? <CopyField value={claudeCodeCommand(mcpUrl)} label="Command" />
+        {assistant.commandForAddress
+          ? <CopyField value={assistant.commandForAddress(mcpUrl)} label="Command" />
           : <CopyField value={mcpUrl} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}

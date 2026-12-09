@@ -1153,7 +1153,7 @@ test("the Details sentence names a kind as its heading does, keeping the service
   model.source.connector_display_name = "USAA";
   // The vendored shipped USAA manifest, as installed.
   const usaa = JSON.parse(readFileSync(new URL("../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/usaa/manifest.json", import.meta.url), "utf8"));
-  model.manifest = { ...model.manifest, streams: usaa.streams };
+  model.manifest = usaa;
   for (const [count, noun] of [[1, "transaction"], [2, "transactions"]] as const) {
     model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
     model.source.stream_records = [{ stream: "transactions", record_count: 4_800, count_state: "known", last_updated: null }];

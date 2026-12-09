@@ -30,12 +30,11 @@ import { RunDetailPoller } from "../../syncs/[runId]/run-detail-poller.tsx";
 import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
-  formatConnectorNameForDisplay,
-  stripConnectorPackageSuffix,
   formatRelative,
   isFallbackConnectionLabel,
   isSetupFailedSource,
 } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
@@ -140,6 +139,7 @@ import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
+import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
@@ -147,17 +147,6 @@ import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 function addSourceHrefForConnector(connectorId: string): string {
   return `/data-sources/add?source_q=${encodeURIComponent(connectorId)}`;
-}
-
-function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
-  return {
-    confirmed: true,
-    connectorKey: "claude-code",
-    currentVersion: "1.4.0",
-    otherSources: shared ? ["Claude Code personal", "Claude Code work"] : [],
-    targetDigest: `sha256:${"b".repeat(64)}`,
-    targetVersion: "1.5.0",
-  };
 }
 
 function canStartSyncFromSummary(source: RefConnectorSummary): boolean {
@@ -592,8 +581,7 @@ export async function loadConnectorPageModel(
     findManifestForConnectorId(manifests, connectorId) ??
     ({
       connector_id: connectorId,
-      display_name: summary.connector_display_name ?? summary.display_name,
-      name: summary.connector_display_name ?? summary.display_name,
+      ...(summary.connector_display_name ? { display_name: summary.connector_display_name } : {}),
       streams: summary.streams.map((name) => ({ name })),
     } satisfies ConnectorManifest);
   // The scoped connector summary already carries the retained-size read-model
@@ -649,11 +637,7 @@ export async function loadConnectorPageModel(
   }
   const actionability = projectSourceActionability(summary);
   const collectionOwnerActionByStream = actionability.ownerActionByStream;
-  const displayName = formatConnectorNameForDisplay({
-    connectorId,
-    displayName: manifest.display_name,
-    name: manifest.name,
-  });
+  const displayName = dataSourceServiceName(manifest, connectorId);
   // Source instances surface the device(s) that fed this connection. For
   // filesystem-class collectors (claude-code, codex), the same connector
   // type can be active on multiple devices; without these labels, two
@@ -836,8 +820,8 @@ export function ConnectorPageView({
     sourceInstances,
     source,
   } = model;
-  const displayName = connectionDisplayName(source.display_name, source.connector_display_name, source.connector_id);
-  const serviceName = canonicalConnectorKey(connectorId) === "google-maps" ? "Google Maps" : stripConnectorPackageSuffix(source.connector_display_name ?? manifest.display_name ?? manifest.name ?? formatConnectorKeyForDisplay(connectorId));
+  const serviceName = dataSourceServiceName(manifest, connectorId);
+  const displayName = connectionDisplayName(source.display_name, serviceName, source.connector_id);
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
   const paused = !revoked && overview.connectionStatus === "paused";
@@ -899,7 +883,7 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { language, now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { language, now: renderedAt, offset, serviceName, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
@@ -1001,7 +985,7 @@ export function ConnectorPageView({
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
               currentLabel={connectionLabelSeed}
-              typeName={formatConnectorKeyForDisplay(connectorId)}
+              typeName={serviceName}
             /> : null}
             {revoked && !neverConnected ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
             {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}

@@ -35,9 +35,9 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
-  formatConnectorNameForDisplay,
   isSetupInProgressSource,
   isFallbackConnectionLabel,
   streamDisplayLabel,
@@ -679,18 +679,16 @@ export function toSourceInstanceView(
   const streamRecordsByStream = new Map((summary.stream_records ?? []).map((entry) => [entry.stream, entry]));
   const sourceStreamNames = streamNamesForSource(summary, collectionFactsByStream, streamRecordsByStream);
 
+  const manifest = options.manifests?.find((candidate) => manifestMatchesConnectorId(candidate, connectorId));
+  const service = dataSourceServiceName(manifest ?? { display_name: summary.connector_display_name }, connectorId);
   const hasFallbackLabel = isFallbackConnectionLabel({
     connectorId,
     displayName: summary.display_name,
-    name: summary.connector_display_name,
+    name: service,
   });
-  const kind = formatConnectorNameForDisplay({
-    connectorId,
-    displayName: summary.connector_display_name,
-    name: summary.connector_display_name,
-  });
+  const kind = service;
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
-  const displayName = sourceConnectionDisplayName(summary, accountLabel);
+  const displayName = sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -698,17 +696,14 @@ export function toSourceInstanceView(
     const fallbackName = deriveSourceDisplayNameFallback({
       connectorId,
       displayName: summary.display_name,
-      name: summary.connector_display_name,
+      name: service,
     });
     accountLine = `${fallbackName} · ${formatSourceListFacts(summary, language, summary.streams.length)}`;
   } else {
     accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const manifest = options.manifests
-    ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
-    : undefined;
-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
