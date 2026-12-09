@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { DAY_COOKIE, personTimeZone, TIME_ZONE_COOKIE } from "./day-cut.ts";
+import { DAY_COOKIE, isTimeZoneName, TIME_ZONE_COOKIE } from "./day-cut.ts";
 /**
  * The browser reports its zone only when nothing is saved yet, as a calendar app does: a zone already saved in the
- * cookie wins, so a browser set to another zone never moves the person's days. The day offset follows the same rule,
+ * cookie wins, whether or not this browser knows its name (only its shape is checked here; the server checks the rest), so a browser set to another zone never moves the person's days. The day offset follows the same rule,
  * because the saved zone, not the browser, says what it is.
  */
 export function useDayCut() {
@@ -19,7 +19,7 @@ export function useDayCut() {
     let changed = false;
     const cookies = document.cookie.split("; ");
     const savedZone = cookies.find((cookie) => cookie.startsWith(`${TIME_ZONE_COOKIE}=`))?.slice(TIME_ZONE_COOKIE.length + 1);
-    if (savedZone !== undefined && personTimeZone(safeDecode(savedZone))) return;
+    if (savedZone !== undefined && isTimeZoneName(safeDecode(savedZone))) return;
     for (const [name, value] of readings) {
       if (!value) continue;
       const encoded = encodeURIComponent(value);

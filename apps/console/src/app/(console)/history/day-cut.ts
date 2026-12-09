@@ -27,8 +27,13 @@ export const TIME_ZONE_COOKIE = "dc-time-zone";
 
 export type PersonClock = { offset: number; timeZone?: string };
 
+/** A zone name's shape only: no runtime is asked, so a name this browser's tables lack still counts as written. */
+export function isTimeZoneName(value: string | undefined): value is string {
+  return Boolean(value) && /^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value!) && value!.length <= 128;
+}
+
 export function personTimeZone(value: string | undefined): string | undefined {
-  if (!value || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value) || value.length > 128) return undefined;
+  if (!isTimeZoneName(value)) return undefined;
   try {
     return new Intl.DateTimeFormat("en-GB", { timeZone: value }).resolvedOptions().timeZone;
   } catch (error) {
