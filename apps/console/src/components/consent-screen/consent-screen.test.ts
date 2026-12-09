@@ -317,11 +317,6 @@ test("the screen takes its initial selection from the server, never defaulting a
   assert.doesNotMatch(CLIENT_SOURCE, /=\s*true;?\s*\/\/ default/i, "no client-side default-on");
 });
 
-test("Allow is disabled until the owner has chosen something", () => {
-  assert.match(CLIENT_SOURCE, /const nothingChosen = chosenSources\.length === 0/);
-  assert.match(CLIENT_SOURCE, /disabled=\{busy \|\| nothingChosen \|\| invalidRange \|\| invalidExpiry\}/, "Allow must be disabled with an empty selection");
-});
-
 test("a source with no chosen streams is not submitted as a grant", () => {
   // Submitting a checked-but-empty source would make the AS reject the whole
   // approval for an empty stream set — a confusing failure for a decision the
@@ -381,7 +376,7 @@ test("the owner's per-stream date range is submitted, not just collected", () =>
 
 test("streams without a declared time field explain the missing date range", () => {
   // Consent brief: use “kinds of records” in place of technical record-group terms.
-  assert.match(CLIENT_SOURCE, /No date range for this kind of data\./);
+  assert.match(CLIENT_SOURCE, /No date range for this type of data\./);
   assert.match(CLIENT_SOURCE, /stream\.timePhrase \?/);
 });
 
@@ -459,10 +454,4 @@ test("the plain-words pass keeps an app's own name, even when it holds a word it
   );
   assert.equal(plainCopy("Walk test client did not say"), "Walk test app did not say", "without the name guard the word is rewritten");
   assert.equal(plainCopyKeepingName("The client may keep it.", name), "The app may keep it.", "other uses of the words are still rewritten");
-});
-
-test("with nothing ticked the hint beside Allow is a link to the source list", () => {
-  assert.match(CLIENT_SOURCE, /nothingChosen && model\.sources\.length && !review \? <a [^>]*href=\{`#\$\{SOURCE_LIST_ID\}`\} onClick=\{jumpToSources\}>\{summary\}<\/a> : summary/);
-  assert.match(CLIENT_SOURCE, /className=\{styles\.recordsSection\} id=\{SOURCE_LIST_ID\}/, "the list carries the id the link points to");
-  assert.match(CLIENT_SOURCE, /const SOURCE_LIST_ID = "consent-sources"/);
 });

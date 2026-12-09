@@ -87,7 +87,7 @@ export function StreamCollectionFactsLine({
         <span
           className="pdpp-caption text-muted-foreground"
           data-testid="stream-skip-label"
-          title="The system reported this kind of record as skipped on the last sync."
+          title="The system reported this type of data as skipped on the last sync."
         >
           {skipLabel}
         </span>

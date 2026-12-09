@@ -252,7 +252,7 @@ export default async function StreamPage({
           <ThingPage title={streamLabel} trail={navTrail("/data-sources", { href: `/data-sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
-              This kind of record is not available for {sourceLabel}.
+              This type of data is not available for {sourceLabel}.
             </p>
             <p className="pdpp-caption mt-2 text-muted-foreground">
               The data source no longer provides {humanizeFieldLabel(streamName)}. Open{" "}

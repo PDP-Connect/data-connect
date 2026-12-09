@@ -26,6 +26,7 @@ export {
   approvalRefused,
   approvalBreadth,
   approvalConfirmation,
+  approvalConfirmFirst,
   approvalCopies,
   approvalDuration,
   approvalDurationChoiceLabels,

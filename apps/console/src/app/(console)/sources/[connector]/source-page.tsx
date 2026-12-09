@@ -1112,8 +1112,8 @@ function OlderSourceRecords({ kinds = [] }: { kinds?: RefConnectorSummary["older
   return (
     <RowGroup label="Older records">
       <p>{count === 1
-        ? "1 older record of a kind this source no longer provides is kept and is not shown."
-        : `${count.toLocaleString()} older records of kinds this source no longer provides are kept and are not shown.`}</p>
+        ? "1 older record of a type this source no longer provides is kept and is not shown."
+        : `${count.toLocaleString()} older records of types this source no longer provides are kept and are not shown.`}</p>
       {kinds.map(({ stream }) => <Row key={stream} name={stream} />)}
     </RowGroup>
   );

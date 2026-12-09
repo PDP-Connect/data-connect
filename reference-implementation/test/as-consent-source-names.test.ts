@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalCopies, approvalDuration, approvalLabels, approvalPurpose, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalDuration, approvalLabels, approvalPurpose, unverifiedAppWarning } from "@pdpp/display";
 
 import { escapeHtml, renderKeyValueList } from "../server/hosted-ui.ts";
 import type { MountAsConsentContext } from "../server/routes/as-consent.ts";
@@ -782,6 +782,36 @@ test("single final approve requires browser confirmation while deny stays indepe
 });
 
 
+test("Allow is greyed with its reason directly above the buttons until the confirmation is ticked", async () => {
+ const {createRequire}=await import("node:module");
+ type El = {disabled:boolean;hidden:boolean;checked:boolean;textContent:string|null;nextElementSibling:El|null;tagName:string;querySelector(selector:string):El|null;dispatchEvent(event:unknown):boolean};
+ type Win = {document:{readyState:string;querySelector(selector:string):El|null};addEventListener(type:string,listener:()=>void):void;Event:new(type:string,options:{bubbles:boolean})=>unknown;close():void};
+ const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string,options:{runScripts:string})=>{window:Win}};
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>"href" in a?`<a href="${a.href}">${a.label}</a>`:`<form action="${a.action}"><button>${a.label}</button></form>`).join("")};
+ const {window}=new JSDOM(renderPendingGrantConsentHtml(PENDING,"request-uri",null,"csrf","DataConnect",realUi,["Spotify"]),{runScripts:"dangerously"});
+ try {
+  const doc=window.document;
+  // The page wires Allow once it has been read in full.
+  if (doc.readyState!=="complete") await new Promise<void>(resolve=>window.addEventListener("load",resolve));
+  const allow=doc.querySelector('#hosted-ui-final-review button[type="submit"]')!;
+  const tick=doc.querySelector('[name="confirm_reviewed_decision"]')!;
+  const reason=doc.querySelector("[data-approval-confirm-reason]")!;
+  assert.equal(allow.disabled,true,"unticked: Allow cannot be pressed");
+  assert.equal(reason.hidden,false);
+  assert.equal(reason.textContent,approvalConfirmFirst);
+  assert.equal(reason.tagName,"P");
+  assert.equal(reason.querySelector("a"),null,"the reason is not a link");
+  assert.equal(reason.nextElementSibling?.querySelector('button[type="submit"]'),allow,"the reason sits directly above the buttons");
+  tick.checked=true;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+  assert.equal(allow.disabled,false,"ticked: Allow can be pressed");
+  assert.equal(reason.hidden,true);
+  tick.checked=false;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+  assert.equal(allow.disabled,true,"unticked again: Allow is greyed again");
+  assert.equal(reason.hidden,false);
+ } finally {window.close();}
+});
+
 test("legacy stored training affirmation loads without offering or claiming training authority", async () => {
   const pending = structuredClone(PENDING);
   assert.ok(pending.review);
@@ -975,9 +1005,9 @@ test("the server page states the app's purpose as the console does, falling back
     return html.slice(html.indexOf("hosted-ui-consent-identity"), html.indexOf("hosted-ui-consent-kinds"));
   };
   // Inside "Who is asking", after the trust line and the warning, as on the console screen.
-  assert.ok(facts(coded).includes(`<p class="pdpp-caption">${app} says this is for: to personalize what it shows you.</p>`), facts(coded));
+  assert.ok(facts(coded).includes(`<p class="pdpp-caption">${app} says it wants your data to personalize what it shows you.</p>`), facts(coded));
   assert.doesNotMatch(facts(coded), /https:\/\/pdpp\.dev\/purpose/);
-  assert.doesNotMatch(facts(PENDING), /says this is for:|data_access/);
+  assert.doesNotMatch(facts(PENDING), /says it wants your data|says: |data_access/);
   assert.ok(facts(described).includes(`<p class="pdpp-caption">${approvalPurpose(app, "Plan your week.")}</p>`), facts(described));
   assert.doesNotMatch(facts(described), /data_access|It says it will/);
 });
