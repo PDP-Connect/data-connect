@@ -20,6 +20,7 @@ import test from "node:test";
 
 import { type ProviderAuthAdapter, registerProviderAuthAdapter } from "@pdpp/polyfill-connectors/provider-auth-adapter";
 import { createGenericProviderAuthDispatch } from "../server/provider-auth/generic-dispatch.ts";
+import type { ProviderSignInRelease } from "../server/routes/ref-provider-auth.ts";
 
 const TEST_KIND = "generic_dispatch_test_kind__unit_only";
 
@@ -64,10 +65,16 @@ function buildDispatch() {
         capturedSecrets.push({ connectorInstanceId: args.connectorInstanceId, secret: args.secret });
       },
     }),
-    deploymentConfigResolver: async () => "configured-value",
-    resolveManifest: (connectorId) => Promise.resolve(fixtureManifest(connectorId)),
   });
 }
+
+// The release every call carries (ref-provider-auth.ts resolves it once per sign-in).
+const RELEASE: ProviderSignInRelease = {
+  deploymentConfigResolver: async () => "configured-value",
+  deploymentEnv: {},
+  fence: "fence-1",
+  manifest: fixtureManifest("c1") as unknown as ProviderSignInRelease["manifest"],
+};
 
 test("storeTokens receives exactly the persistenceContext for its own account, threaded via sourceBinding — not a shared/global value", async () => {
   capturedSecrets.length = 0;
@@ -75,10 +82,12 @@ test("storeTokens receives exactly the persistenceContext for its own account, t
 
   const accountsA = await dispatch.runInventoryOrTest({
     connectorId: "c1",
+    release: RELEASE,
     tokens: { accessToken: "token-A", tokenKind: "Bearer" },
   });
   const accountsB = await dispatch.runInventoryOrTest({
     connectorId: "c1",
+    release: RELEASE,
     tokens: { accessToken: "token-B", tokenKind: "Bearer" },
   });
 
@@ -86,6 +95,7 @@ test("storeTokens receives exactly the persistenceContext for its own account, t
   // doesn't matter because nothing is retained between the two calls.
   await dispatch.storeTokens({
     connectorId: "c1",
+    release: RELEASE,
     connectorInstanceId: "inst-B",
     now: "2026-08-09T00:00:00.000Z",
     ownerSubjectId: "owner-1",
@@ -94,6 +104,7 @@ test("storeTokens receives exactly the persistenceContext for its own account, t
   });
   await dispatch.storeTokens({
     connectorId: "c1",
+    release: RELEASE,
     connectorInstanceId: "inst-A",
     now: "2026-08-09T00:00:00.000Z",
     ownerSubjectId: "owner-1",
@@ -115,6 +126,7 @@ test("an abandoned flow (runInventoryOrTest called, storeTokens never called) le
   // (e.g. the owner closed the tab, or a later step in the callback threw).
   await dispatch.runInventoryOrTest({
     connectorId: "c1",
+    release: RELEASE,
     tokens: { accessToken: "abandoned-token", tokenKind: "Bearer" },
   });
 
@@ -122,10 +134,12 @@ test("an abandoned flow (runInventoryOrTest called, storeTokens never called) le
   // never a leftover from the abandoned flow above.
   const laterAccounts = await dispatch.runInventoryOrTest({
     connectorId: "c1",
+    release: RELEASE,
     tokens: { accessToken: "later-token", tokenKind: "Bearer" },
   });
   await dispatch.storeTokens({
     connectorId: "c1",
+    release: RELEASE,
     connectorInstanceId: "inst-later",
     now: "2026-08-09T00:00:00.000Z",
     ownerSubjectId: "owner-1",
@@ -155,10 +169,12 @@ test("N concurrent runInventoryOrTest+storeTokens flows, run via Promise.all wit
       const token = tokenFor(i);
       const accounts = await dispatch.runInventoryOrTest({
         connectorId: "c1",
+        release: RELEASE,
         tokens: { accessToken: token, tokenKind: "Bearer" },
       });
       await dispatch.storeTokens({
         connectorId: "c1",
+        release: RELEASE,
         connectorInstanceId: instanceFor(i),
         now: "2026-08-09T00:00:00.000Z",
         ownerSubjectId: `owner-${i}`,
@@ -185,6 +201,7 @@ test("storeTokens with no sourceBinding (e.g. a hand-rolled test exchanger call)
   const dispatch = buildDispatch();
   await dispatch.storeTokens({
     connectorId: "c1",
+    release: RELEASE,
     connectorInstanceId: "inst-no-binding",
     now: "2026-08-09T00:00:00.000Z",
     ownerSubjectId: "owner-1",
