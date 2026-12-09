@@ -1547,6 +1547,33 @@ async function inspectConnectionInstall(store: ConnectorInstallStore, connectorI
     : exact;
 }
 
+/**
+ * The connector release this server would run for `connectorId`: the owner's selected developer-local source,
+ * else the active install whose bytes verify. Its manifest is the release's own copy, not the registered one.
+ * `none` when there is neither; a source or install that fails verification throws. Run admission and provider
+ * sign-in both read a connector's release here, so a sign-in uses the same release a run executes.
+ */
+export async function inspectConnectorRelease(
+  connectorId: string,
+  localStore: LocalConnectorSourceStore = localConnectorSourceStore,
+  installStore: ConnectorInstallStore = activeConnectorInstallStore
+): Promise<{ readonly manifest: ConnectorManifest; readonly path: string; readonly status: "active" } | { readonly status: "none" }> {
+  const local = await inspectActiveLocalConnectorSource(localStore, connectorId);
+  if (local.status === "invalid") {
+    throw new Error("Active developer-local connector source is invalid for " + connectorId + ": " + local.reason);
+  }
+  if (local.status === "active") {
+    return { manifest: local.record.manifest as ConnectorManifest, path: local.path, status: "active" };
+  }
+  const active = await inspectConnectionInstall(installStore, connectorId);
+  if (active.status === "invalid") {
+    throw new Error(`Active connector install is invalid for ${connectorId}: ${active.reason}`);
+  }
+  return active.status === "active"
+    ? { manifest: active.record.manifest as ConnectorManifest, path: active.path, status: "active" }
+    : { status: "none" };
+}
+
 export async function resolveActiveInstallFirstConnectorPath(
   connectorId: string,
   manifest?: ConnectorManifest,
@@ -1554,20 +1581,8 @@ export async function resolveActiveInstallFirstConnectorPath(
   localStore: LocalConnectorSourceStore = localConnectorSourceStore,
   installStore: ConnectorInstallStore = activeConnectorInstallStore
 ): Promise<string | null> {
-  const local = await inspectActiveLocalConnectorSource(localStore, connectorId);
-  if (local.status === "invalid") {
-    throw new Error("Active developer-local connector source is invalid for " + connectorId + ": " + local.reason);
-  }
-  if (local.status === "active") {
-    return local.path;
-  }
-  const active = await inspectConnectionInstall(installStore, connectorId);
-  if (active.status === "invalid") {
-    throw new Error(`Active connector install is invalid for ${connectorId}: ${active.reason}`);
-  }
-  return active.status === "active"
-    ? active.path
-    : resolveDefaultConnectorPath(connectorId, manifest);
+  const release = await inspectConnectorRelease(connectorId, localStore, installStore);
+  return release.status === "active" ? release.path : resolveDefaultConnectorPath(connectorId, manifest);
 }
 
 // Reset cached manifest/path discovery. Tests rewrite manifest files on
