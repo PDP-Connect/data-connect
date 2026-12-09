@@ -18,13 +18,22 @@ import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.ts
 import { resolveSyncCause, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
 import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
-import { CUT_OFF_BY_CLOSE, firstSyncWords } from "../../lib/source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, firstSyncWords, syncingSentence, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 import { currentStateBeyond, durationWords, missingRowReason, oneSyncHeading, oneSyncSections, oneSyncSentence, runCountFact, runCountPhrase, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
-export function OneSyncView({ model, offset, zone = offset, language, now = new Date().getTime(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
+/** Keep the default clock read out of the render body. */
+function clockNow(): number { return Date.now(); }
+export function OneSyncView({ model, offset, zone = offset, language, now = clockNow(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed,language);
   const heading = oneSyncHeading(m, zone, language, now);
-  // The one sentence and tone the source page uses for this state, from the shared status words.
-  const answer = m.currentSource?.currentAnswer;
+  const runActive = m.outcome === "syncing" || m.outcome === "needs_you";
+  const sameRun = m.currentSource?.lastRunId === m.id;
+  // A different run's current answer is not evidence that this run is saving or needs an action.
+  const current = runActive && !sameRun ? undefined : m.currentSource;
+  const answer = current?.currentAnswer;
+  const waitingForSave = answer?.sentence.text === WAITING_FOR_SAVE;
+  const running = m.outcome === "syncing"
+    ? { sentence: syncingSentence(m.started, { now: new Date(now), offset, zone, language }, waitingForSave), waitingForSave }
+    : undefined;
   const sourceHref = practice && m.connection
     ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
@@ -44,6 +53,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
     rejectionWarning: rejectionIsHeadline ? rejectionWarning : null,
     cause: { sentence: cause.sentence, known: cause.known, ...(cause.stoppedByYou ? { stoppedByYou: true as const } : {}), stopHead: cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? null },
     waiting, startedAgo: m.started ? relativeTime(m.started, { now, zone, language }) : null, genericStop: STOPPED_SYNC,
+    ...(running ? { running } : {}),
   };
   const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
   const sentence = unexpectedSignIn ? `${oneSyncSentence({ ...sentenceFacts, outcome: "needs_you", waiting: SIGN_IN_PAGE_UNEXPECTED_HEADING })}`
@@ -51,18 +61,18 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
     : oneSyncSentence(sentenceFacts);
   const storedCount = storedSourceCountSentence(m, language);
   // The cause the sentence above carries, as typed facts: what the current line need not say again.
-  const said = m.outcome === "failed" ? cause.sentence : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE : m.outcome === "stopped" && !cause.stoppedByYou && sentenceFacts.cause.stopHead && sentenceFacts.cause.stopHead !== STOPPED_SYNC ? sentenceFacts.cause.stopHead : null;
+  const said = m.outcome === "syncing" ? running?.sentence ?? null : m.outcome === "failed" ? cause.sentence : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE : m.outcome === "stopped" && !cause.stoppedByYou && sentenceFacts.cause.stopHead && sentenceFacts.cause.stopHead !== STOPPED_SYNC ? sentenceFacts.cause.stopHead : null;
   // What the source says now, in its own words and without the history prefix; shown only when it adds to the sentence above.
-  const nowLine = m.currentSource?.currentState?.replace(/^Now: /, "") ?? null;
-  const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, m.currentSource?.lastRunId === m.id) : null;
+  const nowLine = current?.currentState?.replace(/^Now: /, "") ?? null;
+  const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, sameRun) : null;
   const copiedFact = runCountFact(m.outcome, m.total, language);
   // A failed sync's total is its own line unless the rows above already add up to it: the rows that copied and the rows that need the person.
   const totalIsShown = m.total !== null && m.total > 0 && [...sections.brought, ...sections.needsYou].reduce((sum, row) => sum + row.count, 0) === m.total;
-  const tone = ownerGap || (rejectionWarning && rejectionIsHeadline) || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
+  const tone = ownerGap || (rejectionWarning && rejectionIsHeadline) || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
     state={<div className="rr-g-stack" data-testid="sync-state">
-      <p><LiveRunStatus active={m.outcome === "syncing" || m.outcome === "needs_you"}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
+      <p><LiveRunStatus active={runActive}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
       {storedCount ? <p>{storedCount}</p> : null}
       {rejectionWarning && !rejectionIsHeadline ? <p>{rejectionWarning}</p> : null}
       {unexpectedSignIn ? <p>{cause.sentence}</p> : null}
@@ -70,9 +80,9 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
       {unexpectedSignIn && viewerIsRunOwner && m.updateSignInHref ? <p>Changed your {m.name} password? <Link href={m.updateSignInHref}>Update sign-in</Link></p> : null}
       {setAsideSentence && m.knownGaps === undefined && m.outcome === "finished" ? <p data-testid="set-aside-items">{setAsideSentence}</p> : null}
       {!unexpectedSignIn && nowBeyond && m.outcome !== "needs_you" && !(m.outcome === "finished" && (ownerGap || sections.incomplete || sections.stillToCome.length > 0 || sections.brought.some(row => row.gap === "automatic_retry"))) ? <p>{nowBeyond}</p> : null}
-      {!unexpectedSignIn && m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} retryOlderItems={m.currentSource.currentAnswer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
+      {!unexpectedSignIn && answer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{answer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={answer.action.label} retryOlderItems={answer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{answer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
-      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
+      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{answer?.action?.label ?? "Continue"}</Link></div> : null}
       {!unexpectedSignIn && m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
     </div>}
     technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}

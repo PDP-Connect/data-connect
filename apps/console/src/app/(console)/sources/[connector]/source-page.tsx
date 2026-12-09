@@ -19,7 +19,7 @@ import { readPersonLanguage, readPersonOffset, readPersonZone } from "../../hist
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { buttonClass } from "../../components/button.tsx";
-import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
+import { emptyKindsLine, kindPlacement, sourceHasNoRecords, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { presentSourceApps, readSourceApps, SourceAppRows, SourceApps, sourceRemovalAppNames } from "./source-apps.tsx";
@@ -960,34 +960,34 @@ export function ConnectorPageView({
     ? countWords(recordTotal.count, { one: "record", other: "records" }, language)
     : sourceStaleRecordCountLabel(source);
 
-  // A ready update is its own control (SourceUpdateSlot); the ordinary Sync now beside it is the server's answer alone.
-  const syncBesideUpdate = pageStatusAction?.kind === "update_connector" && !archived && sourceCanStartSync(source) && primaryAction.kind === "sync";
-  const recoveryAction = interruptedExportHref !== null || (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || syncBesideUpdate || scheduleSyncAvailable || hasDeviceLocalRemediation;
+  const runningSyncs = recentRuns.filter(isRunningSync);
+  const noRecordsAnywhere = !hasBrowseableRecords && sourceHasNoRecords(source, model.streams.map((stream) => stream.name));
+  // A ready update has its own control (SourceUpdateSlot). The status action beside it still uses the server's answer.
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   // The header draws the button only when nothing above it takes the place: a run going hides it, so the Manage list keeps its own.
   const headerDrawsSetUpAgain = pageStatusAction?.kind === "set_up_again" && interruptedExportHref === null && !hasDeviceLocalRemediation && !running;
-  const headerActions = interruptedExportHref ? (
+  const headerAction = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
             <ConnectionDeviceRecoverySteps language={language} connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
-          </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : <ConnectorHeaderActions
-            browserSessionRepairHref={browserSessionRepairHref}
-            canStartSync={!archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true)}
-            connectionId={connectorInstanceId}
-            connectorId={connectorId}
-            credentialUpdateHref={credentialUpdateHref}
-            displayName={serviceName}
-            installPromptShown={installPromptShown}
-            primaryAction={primaryAction}
-            renderedAction={connectionPrimaryAction}
-            running={running}
-            installKey={installKey}
-            routeConnectionId={connectionId}
-            sourceInstances={sourceInstances}
-            storedCredentialUpdateHref={storedCredentialUpdateHref}
-            statusAction={pageStatusAction}
-          />
+          </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
+            browserSessionRepairHref,
+            canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true),
+            connectionId: connectorInstanceId,
+            connectorId,
+            credentialUpdateHref,
+            displayName: serviceName,
+            installPromptShown,
+            primaryAction,
+            renderedAction: connectionPrimaryAction,
+            running,
+            installKey,
+            routeConnectionId: connectionId,
+            sourceInstances,
+            storedCredentialUpdateHref,
+            statusAction: pageStatusAction,
+          })
   );
 
   // The title is the source's name; the account goes under it only when two connections of this source exist.
@@ -1000,7 +1000,7 @@ export function ConnectorPageView({
         state={
           <>
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
-            {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {headerAction || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
@@ -1021,10 +1021,10 @@ export function ConnectorPageView({
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
       </SourceRecords> : null}
-      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records.</StateMark> <TryAgain /></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow language={language} key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={renderedAt.getTime()} zone={zone} hideMark />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} language={language} entry={item.entry} now={renderedAt.getTime()} zone={zone} hideMark />) : <p>No records yet.</p>}</RowGroup> : null}
+      {!neverConnected && (model.newestRecordsFailed || (model.newestRecords !== undefined && (model.newestRecords.length > 0 || noRecordsAnywhere))) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records.</StateMark> <TryAgain /></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow language={language} key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={renderedAt.getTime()} zone={zone} hideMark />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} language={language} entry={item.entry} now={renderedAt.getTime()} zone={zone} hideMark />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
-      {!archived && !neverConnected ? <RecentRunsSection language={language} now={renderedAt.getTime()} recentRuns={recentRuns.filter(isRunningSync)} zone={zone} /> : null}
+      {!archived && !neverConnected ? <RecentRunsSection language={language} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
           {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
@@ -1036,8 +1036,7 @@ export function ConnectorPageView({
           ) : null}
           <SourceManage neverConnected={neverConnected}>
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
-            {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
-            {!recoveryAction ? headerActions : null}
+            {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
               currentLabel={connectionLabelSeed}
@@ -1330,63 +1329,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
   </>;
 }
 
-function ConnectorHeaderActions({
-  browserSessionRepairHref,
-  canStartSync,
-  connectionId,
-  connectorId,
-  credentialUpdateHref,
-  displayName,
-  installPromptShown,
-  installKey,
-  primaryAction,
-  renderedAction,
-  running,
-  storedCredentialUpdateHref,
-  routeConnectionId,
-  sourceInstances,
-  statusAction,
-}: {
-  browserSessionRepairHref: string | null;
-  canStartSync: boolean;
-  connectionId: string | null;
-  connectorId: string;
-  credentialUpdateHref: string | null;
-  displayName: string;
-  installPromptShown: boolean;
-  installKey: string;
-  primaryAction: PrimaryRowAction;
-  renderedAction: RefRequiredAction | null;
-  running: boolean;
-  storedCredentialUpdateHref: string | null;
-  routeConnectionId: string;
-  sourceInstances: DeviceSourceInstance[];
-  statusAction: SourceStatusAction | null;
-}) {
-  return (
-    <div className="flex flex-wrap items-start gap-2">
-      <ConnectorPrimaryHeaderAction
-        browserSessionRepairHref={browserSessionRepairHref}
-        canStartSync={canStartSync}
-        connectionId={connectionId}
-        connectorId={connectorId}
-        credentialUpdateHref={credentialUpdateHref}
-        displayName={displayName}
-        installPromptShown={installPromptShown}
-        installKey={installKey}
-        primaryAction={primaryAction}
-        renderedAction={renderedAction}
-        running={running}
-        storedCredentialUpdateHref={storedCredentialUpdateHref}
-        routeConnectionId={routeConnectionId}
-        sourceInstances={sourceInstances}
-        statusAction={statusAction}
-      />
-    </div>
-  );
-}
-
-function ConnectorPrimaryHeaderAction({
+function renderConnectorHeaderAction({
   browserSessionRepairHref,
   canStartSync,
   connectionId,
