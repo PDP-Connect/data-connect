@@ -18,6 +18,9 @@ import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
 
+/** The relay library's documented maximum session lifetime (2147483647 ms, about 24.8 days). */
+const MAX_SESSION_LIFETIME_MS = 2_147_483_647;
+
 function known<T>(value: T) {
   return { known: true as const, value };
 }
@@ -197,7 +200,8 @@ export async function startDesktopReachability(input: {
     passwordSet: passwordReady,
     usage(kind) {
       if (kind === "attached") return { kind };
-      if (kind === "session") return { kind, lifetimeMs: 3_600_000 };
+      // No timer ends an address: the largest lifetime the relay library accepts (its documented maximum).
+      if (kind === "session") return { kind, lifetimeMs: MAX_SESSION_LIFETIME_MS };
       throw new ReachabilityError("host_runtime_unavailable");
     },
   };

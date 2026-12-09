@@ -802,7 +802,7 @@ test("for an assistant on the internet the page selects a ready way that keeps i
     assert.ok(other, "an Other ways fold");
     const rows = [...other.querySelectorAll("label")].map((node) => node.textContent ?? "");
     assert.match(rows.at(-1) ?? "", /Temporary address/);
-    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes, and you then have to add a new one to ChatGPT\./);
+    assert.match(rows.at(-1) ?? "", /For a quick test only\. This address changes each time DataConnect restarts\. You will need to give your assistant the new one\./);
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
 
@@ -870,7 +870,7 @@ test("an inventory without new facts renders the integration way list", async ()
       ["Your own address", "Needs a web address you already use.", true, false],
       ["Cloudflare", "Needs a domain you own.", false, false],
       ["ngrok", "Free. Needs an ngrok account.", false, false],
-      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Example Assistant.", false, false],
+      ["Temporary address", "Free. No account. For a quick test only. This address changes each time DataConnect restarts. You will need to give your assistant the new one.", false, false],
     ]);
     assert.equal(choices.querySelector("summary")?.textContent, "Other ways");
     assert.equal(choices.querySelector("details label input")?.getAttribute("aria-label"), "Temporary address");
@@ -887,11 +887,13 @@ test("the assistant step adds \", with a free account\" when the named way's dat
   }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
 });
 
-test("in Settings, with no assistant, the temporary address keeps its place and gets the short line", async () => {
+test("in Settings, with no assistant, the temporary address keeps its place with its label, and a way that keeps its address is selected", async () => {
   await withScreen(host(() => noTailscale), async ({ container, settle }) => {
     await settle();
-    assert.match(checkedWay(container) ?? "", /Temporary address/);
-    assert.match(container.textContent ?? "", /Free\. No account\. For a quick test only: the address can stop working within minutes\./);
-    assert.doesNotMatch(container.textContent ?? "", /DataConnect restarts|needs an address that stays the same/);
+    assert.match(checkedWay(container) ?? "", /Your own address/);
+    const temporary = [...container.querySelectorAll("label")].find((node) => /Temporary address/.test(node.textContent ?? ""));
+    assert.ok(temporary, "the temporary address is still listed");
+    assert.match(temporary.textContent ?? "", /Free\. No account\. For a quick test only\. This address changes each time DataConnect restarts\. You will need to give your assistant the new one\./);
+    assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same|turns off by itself/i);
   });
 });

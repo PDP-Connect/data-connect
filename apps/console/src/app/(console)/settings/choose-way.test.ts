@@ -98,8 +98,33 @@ test("the console skips a session lifetime the server cannot run", () => {
   assert.equal(pickUsage(provider, { "runtime.session": { known: true, value: false } }), "attached");
 });
 
-test("without Tailscale the temporary address is recommended", () => {
-  assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "localhost-run");
+const LABEL = "This address changes each time DataConnect restarts. You will need to give your assistant the new one.";
+
+test("with a way that keeps its address ready, it is recommended; with none ready, the temporary address is, with its label", () => {
+  assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "own-address");
+  const onlyTemporary = inv({ ...noTailscale, providers: [way("localhost-run"), way("tailscale-funnel", { prerequisites: tailscale("missing") })] });
+  assert.equal(recommendedWay(onlyTemporary, caps)?.providerId, "localhost-run");
+  const row = allRows(onlyTemporary).find((item) => item.providerId === "localhost-run")!;
+  assert.equal(row.line, `Free. No account. For a quick test only. ${LABEL}`);
+  assert.doesNotMatch(row.line, /turns off by itself/i);
+});
+
+test("the label comes from the way's own data: a way declared to keep its address has none, one declared to change has it", () => {
+  const line = (id: string, over: Record<string, unknown>) => wayRow(way(id, over) as never, caps).line;
+  assert.doesNotMatch(line("localhost-run", stable), /restarts/);
+  assert.match(line("own-address", { addressStability: known("ephemeral") }), new RegExp(LABEL.replaceAll(".", "\\.")));
+  assert.match(line("tunnl-gg", { addressStability: known("ephemeral") }), new RegExp(`^Free\\. Needs a tunnl\\.gg account\\. ${LABEL.replaceAll(".", "\\.")}$`));
+  assert.doesNotMatch(line("tunnl-gg", stable), /restarts/);
+});
+
+test("a ready way that keeps its address is the default even when a way that changes it is listed first and ready", () => {
+  const catalog = inv({ ...noTailscale, providers: [way("localhost-run", { addressStability: known("ephemeral") }), way("cloudflare-named", stable)] });
+  assert.equal(recommendedWay(catalog, caps)?.providerId, "cloudflare-named");
+  const typed = { ...prerequisite("domain", "missing"), remedy: { id: "domain", kind: "provide-value", label: "Domain" } };
+  const typedDuringSetup = inv({ ...noTailscale, providers: [way("localhost-run", { addressStability: known("ephemeral") }), way("cloudflare-named", { ...stable, prerequisites: [typed] })] });
+  assert.equal(recommendedWay(typedDuringSetup, caps)?.providerId, "cloudflare-named", "a value typed during setup does not block");
+  const blockedLasting = inv({ ...noTailscale, providers: [way("localhost-run", { addressStability: known("ephemeral") }), way("tailscale-funnel", { ...stable, prerequisites: tailscale("missing") })] });
+  assert.equal(recommendedWay(blockedLasting, caps)?.providerId, "localhost-run", "a lasting way this computer cannot finish is not the default");
 });
 
 test("the stable hosted address names its account requirement", () => {
@@ -107,9 +132,9 @@ test("the stable hosted address names its account requirement", () => {
   assert.equal(row?.line, "Free. Needs a tunnl.gg account.");
 });
 
-test("Tailscale being ready never moves it or selects it: the temporary address stays first and selected", () => {
-  for (const catalog of [noTailscale, tailscaleReady, funnelBlocked]) {
-    assert.equal(recommendedWay(inv(catalog), caps)?.providerId, "localhost-run");
+test("Tailscale being ready never moves it, only selects it: the list keeps its order", () => {
+  for (const [catalog, selected] of [[noTailscale, "own-address"], [tailscaleReady, "tailscale-funnel"], [funnelBlocked, "own-address"]] as const) {
+    assert.equal(recommendedWay(inv(catalog), caps)?.providerId, selected);
     assert.deepEqual(wayList(inv(catalog), caps).featured.map((row) => row.providerId), ["localhost-run", "tailscale-funnel", "own-address"]);
   }
 });
@@ -125,17 +150,17 @@ test("with real Tailscale facts, a way that needs a sign-in is not recommended o
     ["not installed", tailscaleFacts.notInstalled],
     ["running, signed out", tailscaleFacts.signedOut],
   ] as const) {
-    assert.equal(recommendedWay(withTailscaleFacts([...facts]), caps)?.providerId, "localhost-run", name);
+    assert.equal(recommendedWay(withTailscaleFacts([...facts]), caps)?.providerId, "own-address", name);
   }
 });
 
-test("with real Tailscale facts, signed in, the temporary address is still the one selected", () => {
+test("with real Tailscale facts, signed in, Tailscale is the one selected", () => {
   const signedIn = withTailscaleFacts([...tailscaleFacts.signedIn]);
-  assert.equal(recommendedWay(signedIn, caps)?.providerId, "localhost-run");
+  assert.equal(recommendedWay(signedIn, caps)?.providerId, "tailscale-funnel");
 });
 
 test("Tailscale with Funnel blocked is not recommended and its row shows the missing step", () => {
-  assert.equal(recommendedWay(inv(funnelBlocked), caps)?.providerId, "localhost-run");
+  assert.equal(recommendedWay(inv(funnelBlocked), caps)?.providerId, "own-address");
   const rows = allRows(inv(funnelBlocked));
   const row = rows.find((item) => item.providerId === "tailscale-funnel")!;
   assert.equal(row.usable, false);
@@ -167,8 +192,7 @@ test("three ways up front in a fixed order, the rest under More ways, no develop
 test("the first three ways read as the design says", () => {
   const [temporary, kept, own] = wayList(inv(tailscaleReady), caps, { assistant: "ChatGPT" }).featured;
   assert.equal(temporary!.title, "Temporary address");
-  assert.equal(temporary!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
-  assert.doesNotMatch(temporary!.line, /restarts/);
+  assert.equal(temporary!.line, `Free. No account. For a quick test only. ${LABEL}`);
   assert.equal(kept!.line, "Free account. Keeps the same address.");
   assert.equal(own!.title, "Your own address");
 });
@@ -600,7 +624,7 @@ const forAssistant = { assistantReach: "internet" } as const;
 test("for an internet assistant the temporary address is never recommended while a way that keeps its address is ready", () => {
   const ready = withTailscaleFacts([...tailscaleFacts.signedIn]);
   assert.equal(recommendedWay(ready, caps, {}, forAssistant)?.providerId, "tailscale-funnel");
-  assert.equal(recommendedWay(ready, caps)?.providerId, "localhost-run", "outside an assistant step nothing changes");
+  assert.equal(recommendedWay(ready, caps)?.providerId, "tailscale-funnel", "outside an assistant step the same way is chosen");
 });
 
 test("for an internet assistant with no ready way that keeps its address, nothing is recommended, not the temporary address", () => {
@@ -618,15 +642,15 @@ test("for an internet assistant the temporary address sits last under Other ways
   assert.ok(!featured.some((row) => row.providerId === "localhost-run"), "never up front");
   assert.equal(featured.length, 3);
   assert.equal(more.at(-1)!.providerId, "localhost-run");
-  assert.equal(more.at(-1)!.line, "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Claude.");
+  assert.equal(more.at(-1)!.line, `Free. No account. For a quick test only. ${LABEL}`);
   const unnamed = wayList(inv(tailscaleReady), caps, forAssistant).more.at(-1)!;
-  assert.match(unnamed.line, /add a new one to your assistant\.$/);
+  assert.equal(unnamed.line, more.at(-1)!.line, "the label says your assistant whoever it is");
 });
 
 test("in Settings the temporary address stays in the list with the short line", () => {
   const { featured } = wayList(inv(tailscaleReady), caps, { assistant: "Claude" });
   assert.equal(featured[0]!.providerId, "localhost-run");
-  assert.equal(featured[0]!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
+  assert.equal(featured[0]!.line, `Free. No account. For a quick test only. ${LABEL}`);
 });
 
 // R23 and R22a: facts a way states about itself. Absent means not known, and nothing is shown or reordered for it.
