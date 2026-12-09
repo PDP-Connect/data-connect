@@ -372,7 +372,7 @@ test("once a way is on, its route says whether the address has a port; without t
   const unknown = projectRouteFixture();
   assert.deepEqual(unknown.properties, { address: { portInAddress: null, portNote: null } });
   assert.equal(routePortNote(unknown), undefined, "the way has not determined whether the address has a port");
-  const legacy: Partial<typeof unknown> = { ...unknown };
+  const legacy: Omit<typeof unknown, "properties"> & Partial<Pick<typeof unknown, "properties">> = { ...unknown };
   delete legacy.properties;
   assert.equal(routePortNote(legacy), undefined, "no facts on an older server response");
 });
