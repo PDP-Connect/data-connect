@@ -2081,6 +2081,11 @@ export function createOwnerAuthPlaceholder({
       ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
+      // The two roster-page reads can use the sole local owner. Writes and
+      // invite acceptance still use the signed-in session reader.
+      readPageSession: !enabled && allowUnauthenticatedWhenDisabled
+        ? () => openInstanceSession(people, () => {})
+        : session.readSession,
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,

@@ -14,7 +14,7 @@ const hermetic = new URL("../scripts/hermetic/preload.ts", import.meta.url).href
 // database. Each process loads the console once with the server it started.
 for (const file of ["admin-page-access.open.test.ts", "member-page-access.test.ts"]) {
   test(`console page access: ${file}`, async (t) => {
-    const env = { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.json" };
+    const env: NodeJS.ProcessEnv = { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.json" };
     // Node otherwise treats this as a recursive run and exits without tests.
     delete env.NODE_TEST_CONTEXT;
     try {

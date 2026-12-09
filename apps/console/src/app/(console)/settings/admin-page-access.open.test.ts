@@ -40,6 +40,15 @@ test("the only owner with sign-in off can open People, Data source updates, and 
   const sessions = await fetch(`${reference.asUrl}/owner/sessions`, { headers: { Accept: "application/json" } });
   assert.equal(sessions.status, 404);
   assert.equal((await sessions.json()).error.code, "owner_sessions_disabled");
+  const roster = await fetch(`${reference.asUrl}/owner/people`, { headers: { Accept: "application/json" } });
+  assert.equal(roster.status, 200);
+  assert.equal((await roster.json()).people.length, 1);
+  const invite = await fetch(`${reference.asUrl}/owner/people/invites`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Someone" }),
+  });
+  assert.equal(invite.status, 401, "opening People without sign-in does not permit inviting");
   const { isPostgresStorageBackend } = await import(`${referenceDir}/server/postgres-storage.ts`) as {
     isPostgresStorageBackend(): boolean;
   };

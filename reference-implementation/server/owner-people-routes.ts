@@ -101,6 +101,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
+	readonly readPageSession: (req: R) => Promise<{ readonly sub: string } | null>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -341,13 +342,16 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		showNewCode(req, res, code);
 	});
 
-	const requireAdmin = readAuthorityMiddleware<R, S>(
-		{ people: deps.people, readSession: (req) => deps.readSession(req as R) },
-		{ purpose: "server_page", refuse: (res, refusal) => {
-			if (refusal.code === "not_admin") res.sendNotFound();
-			else error(res, refusal.status, refusal.code, refusal.message);
-		} },
-	);
+	const adminGuard = (readSession: PeopleRouteDeps<R, S>["readPageSession"]) =>
+		readAuthorityMiddleware<R, S>(
+			{ people: deps.people, readSession: (req) => readSession(req as R) },
+			{ purpose: "server_page", refuse: (res, refusal) => {
+				if (refusal.code === "not_admin") res.sendNotFound();
+				else error(res, refusal.status, refusal.code, refusal.message);
+			} },
+		);
+	const requireAdmin = adminGuard(deps.readSession);
+	const requirePageAdmin = adminGuard(deps.readPageSession);
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -355,7 +359,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people", requireAdmin, async (req, res) => {
+	get("/owner/people", requirePageAdmin, async (req, res) => {
 		const [people, totals, invites, activeProvider] = await Promise.all([
 			deps.people.list(),
 			listPeopleRetainedBytes(),
@@ -538,7 +542,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
-	get("/owner/people/first-invite", requireAdmin, async (req, res: S) => {
+	get("/owner/people/first-invite", requirePageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)
