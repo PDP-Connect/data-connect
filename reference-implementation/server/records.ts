@@ -3870,7 +3870,8 @@ function sqliteTopLevelJsonExpr(field: string): string {
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
 ): void {
   const constraint = effective.timeConstraint;
   if (!constraint) {
@@ -3883,12 +3884,23 @@ function appendSqliteGrantTimeConstraint(
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${julianExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(?)`);
-    whereBinds.push(constraint.since);
+    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(?)`);
-    whereBinds.push(constraint.until);
+    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
+  }
+}
+
+export function appendSqliteGrantVisibilityClauses(
+  whereParts: string[],
+  whereBinds: BindValue[],
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
+): void {
+  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective, placeholder);
+  if (effective.resources && effective.resources.length > 0) {
+    const placeholders = effective.resources.map((resource) => placeholder(whereBinds.push(resource)));
+    whereParts.push(`record_key IN (${placeholders.join(", ")})`);
   }
 }
 
@@ -4085,12 +4097,7 @@ function fetchVisibleRecordRowsInMemory({
   // without ORDER BY / LIMIT / cursor-seek.
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
@@ -4150,12 +4157,7 @@ function buildPaginatedSqlParts(
 
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds: BindValue[] = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
 
   let seekSql = "";
   const seekBinds: BindValue[] = [];

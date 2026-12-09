@@ -22,8 +22,6 @@ const initial: ConnectModel = {
   serverAddress: { kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" },
   apps: [],
   readFailed: false,
-  heldKinds: [],
-  heldSources: [],
   sourceNames: { account: "Spotify at home" },
   waited: [],
 };
@@ -132,8 +130,12 @@ test("approval and the first positive read update the open page without a refres
   }
   Object.assign(globalThis, { EventSource: TestEventSource });
   t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
-    urls.push(String(input));
-    return Promise.resolve(Response.json(String(input).startsWith("/api/connect-read?") ? latest : answers.shift()));
+    const url = String(input);
+    urls.push(url);
+    if (url.startsWith("/api/connect-questions?")) {
+      return Promise.resolve(Response.json({ questions: ["What’s new in my saved tracks?"] }));
+    }
+    return Promise.resolve(Response.json(url.startsWith("/api/connect-read?") ? latest : answers.shift()));
   });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
   try {
@@ -160,6 +162,8 @@ test("approval and the first positive read update the open page without a refres
     assert.ok(dom.window.document.body.textContent?.includes("can read your data now"));
     assert.ok(dom.window.document.body.textContent?.includes("Spotify at home"));
     assert.ok(urls.includes("/api/connect-read?grant=grant-1"));
+    assert.ok(urls.includes("/api/connect-questions?client=client-1"));
+    assert.match(dom.window.document.body.textContent ?? "", /Try asking.*What’s new in my saved tracks/);
     latest = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.now() };
     assert.ok(channel);
     await act(async () => {
@@ -258,12 +262,11 @@ test("a verified same-name grant of another app does not stop the wait", async (
   } finally { await act(async () => root.unmount()); t.mock.timers.reset(); dom.window.close(); }
 });
 
-test("only an app approved from this page's wait supplies starter questions", async () => {
-  const { approvedFromWait, connectionApps, connectedRecordKinds } = await import("./connect-status.ts");
-  const sources = [{ connection_id: "account", connector_id: "spotify", stream_records: [{ stream: "saved_tracks", record_count: 1, last_updated: null }] }];
+test("only an app approved from this page's wait enters the completion state", async () => {
+  const { approvedFromWait, connectionApps } = await import("./connect-status.ts");
   const apps = connectionApps(connected);
-  assert.deepEqual(connectedRecordKinds(approvedFromWait(apps, []), sources), []);
-  assert.deepEqual(connectedRecordKinds(approvedFromWait(apps, ["client-1"]), sources), ["saved_tracks"]);
+  assert.deepEqual(approvedFromWait(apps, []), []);
+  assert.deepEqual(approvedFromWait(apps, ["client-1"]), apps);
   const stillWaiting = connectionApps({ ...connected, approvals: pending.approvals });
   assert.deepEqual(approvedFromWait(stillWaiting, ["client-1"]), []);
 });
@@ -354,7 +357,7 @@ test("a waiting request refreshes its outcome after the existing status refresh"
   }
 });
 
-test("an approved outcome reads only grants on the app bound to its client id", async (t) => {
+test("an approved outcome requests questions for its exact registration and reads the matching app", async (t) => {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
   const { buildAppPractice } = await import("../apps/app-practice.ts");
@@ -374,6 +377,7 @@ test("an approved outcome reads only grants on the app bound to its client id", 
     const url = String(input);
     urls.push(url);
     if (url.startsWith("/api/connect-outcome?")) return Promise.resolve(Response.json({ state: "approved", name: "Example", address: null, clientId: "client-match" }));
+    if (url.startsWith("/api/connect-questions?")) return Promise.resolve(Response.json({ questions: [] }));
     if (url.startsWith("/api/connect-read?")) return Promise.resolve(Response.json({ count: 1, sourceNames: [], records: [], recordsFailed: false, now: Date.now() }));
     return Promise.resolve(Response.json(pending));
   });
@@ -387,6 +391,7 @@ test("an approved outcome reads only grants on the app bound to its client id", 
     });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     assert.ok(urls.includes("/api/connect-read?grant=grant-match"));
+    assert.deepEqual(urls.filter((url) => url.startsWith("/api/connect-questions?")), ["/api/connect-questions?client=client-match"]);
     assert.ok(!urls.some((url) => url.includes("grant-other")));
     assert.match(dom.window.document.body.textContent ?? "", /It read 1 record/);
   } finally {

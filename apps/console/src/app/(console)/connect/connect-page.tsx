@@ -26,7 +26,6 @@ import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
-import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import type { PasswordStatus } from "../settings/password-gate.ts";
@@ -53,7 +52,7 @@ function AddressUnread({ href }: { href: string }) {
 export function ConnectView({
   apps,
   appId,
-  heldKinds = [],
+  questions = [],
   latestRead,
   latestReadFailed = false,
   moreApprovals = 0,
@@ -69,7 +68,7 @@ export function ConnectView({
 }: {
   apps: AppAccess[];
   appId?: string;
-  heldKinds?: string[];
+  questions?: string[];
   latestRead?: LatestAppRead | undefined;
   latestReadFailed?: boolean;
   moreApprovals?: number;
@@ -224,7 +223,6 @@ export function ConnectView({
     );
   }
   if (approvedApp || outcome?.state === "approved") {
-    const questions = questionsForKinds(heldKinds);
     // A fresh load after approval has no wait list, so the outcome's client selects the app.
     // An approved outcome that names no client lists no app, never one approved earlier.
     const outcomeApps = outcomeClientId
@@ -236,14 +234,14 @@ export function ConnectView({
       <TaskPage
         title={`${approvedName} can read your data now`}
         intro={readIsBound
-          ? questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."
+          ? "This page will show what it reads."
           : "Your data remains under your control."}
       >
         {connectedSteps}
         {questions.length ? (
-          <RowGroup>
-            {questions.map((row) => (
-              <QuestionRow key={row.kind} question={row.question} />
+          <RowGroup label="Try asking">
+            {questions.map((question, index) => (
+              <QuestionRow key={JSON.stringify([question, index])} question={question} />
             ))}
           </RowGroup>
         ) : null}

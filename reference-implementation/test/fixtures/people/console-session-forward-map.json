@@ -1352,6 +1352,10 @@
 			"AS GET /_ref/approvals/:approvalId/outcome",
 			"AS GET /owner/session"
 		],
+		"console route GET /api/connect-questions": [
+			"AS GET /_ref/app-access/connect-questions",
+			"AS GET /owner/session"
+		],
 		"console route GET /api/connect-read": [
 			"AS GET /_ref/app-history/records",
 			"AS GET /owner/session",
@@ -2106,6 +2110,9 @@
 			"a dynamic import() the walk does not follow (lib/ask/mcp/console-mcp-handler.ts#respond)"
 		],
 		"console route GET /api/connect-outcome": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console route GET /api/connect-questions": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console route GET /api/connect-read": [
@@ -2990,6 +2997,10 @@
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console route GET /api/connect-outcome": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
+		],
+		"console route GET /api/connect-questions": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],

@@ -5783,6 +5783,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     ownerSubjectId: getOwnerSubjectId,
     ownerScope: ownerPersonScope,
     list: listAppAccess,

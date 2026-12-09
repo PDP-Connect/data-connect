@@ -10,9 +10,11 @@ import { scopeFor } from "./helpers/scope-for.ts";
 function mount(apps: AppAccess[] = []) {
   const routes = new Map<string, unknown[]>();
   const gate = () => undefined;
+  const readAuthority = () => undefined;
   const errors: { status: number; code: string }[] = [];
   const ctx: AppAccessRouteContext = {
     requireOwnerSession: gate,
+    requireReadAuthority: readAuthority,
     ownerSubjectId: () => "owner",
     ownerScope: () => scopeFor("owner"),
     list: async () => apps,
@@ -35,7 +37,7 @@ function mount(apps: AppAccess[] = []) {
     },
     ctx,
   );
-  return { routes, gate, errors, ctx };
+  return { routes, gate, readAuthority, errors, ctx };
 }
 
 type Handler = (
@@ -43,8 +45,9 @@ type Handler = (
   res: { json: (body: unknown) => unknown },
 ) => Promise<unknown>;
 
-test("both app access routes use the existing owner session gate and complete list envelope", async () => {
-  const { routes, gate } = mount();
+test("the app access routes use the owner session gate, and questions also require read authority", async () => {
+  const { routes, gate, readAuthority } = mount();
+  assert.deepEqual(routes.get("GET /_ref/app-access/connect-questions")?.slice(0, 2), [gate, readAuthority]);
   assert.equal(routes.get("GET /_ref/app-access")?.[0], gate);
   assert.equal(routes.get("POST /_ref/app-access/remove")?.[0], gate);
   const handler = routes.get("GET /_ref/app-access")?.[1] as Handler;
