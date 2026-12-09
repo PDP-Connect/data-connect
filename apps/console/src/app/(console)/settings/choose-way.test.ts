@@ -305,9 +305,9 @@ test("only this computer is named as the reader only with its question, and only
   assert.equal(short.shown.find((line) => line.kind === "traffic")?.text, "Tailscale can't read what passes through.");
   assert.ok(short.rest.some((line) => line.text === answer));
 
-  // The private way says the same reader, but its facts do not say the service can't read: no claim, the way is named.
+  // The private way says the same reader, but its facts make no claim about who can read: no line about it at all.
   const tailnet = texts(review("tailscale-private", traffic("tailscale-private")));
-  assert.ok(tailnet.includes("Tailscale may be able to read what passes through. DataConnect can't check."), tailnet.join("\n"));
+  assert.ok(!tailnet.some((line) => /read what passes through|can see what passes through/u.test(line)), tailnet.join("\n"));
   assert.ok(!tailnet.includes(answer), tailnet.join("\n"));
 
   // Facts that do not back the claim never show it.
@@ -324,6 +324,49 @@ test("only this computer is named as the reader only with its question, and only
   }
   assert.equal(readerName(wayWords(libraryWayFacts("tailscale-funnel"))), "Tailscale");
   assert.equal(readerName(wayWords(libraryWayFacts("ngrok-https-edge"))), "ngrok");
+});
+
+// Design lead ruling 6 on remote access: where a way makes no claim about who can read what passes through, the
+// review shows no line about it. A claim is the library's own (forward-policy): whether the service can read the
+// traffic, yes or no, with the secure connection ending at the service or at this computer. "unknown" is never
+// listed as if it were a reader.
+test("the review says who can read only where the way claims it, names the service, and never lists unknown", () => {
+  const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+  const facts = (providerId: string) =>
+    JSON.parse(readFileSync(join(library, "adapters", "providers", providerId, "definition.json"), "utf8")).adapter.capabilities.traffic;
+  const review = (providerId: string) => {
+    const words = wayWords(libraryWayFacts(providerId));
+    assert.ok(words, providerId);
+    const candidate = { consent: { disclosures: { traffic: facts(providerId) } }, facts: [] } as never;
+    return formatDisclosures(candidate, words).lines;
+  };
+  const traffic = (providerId: string) => review(providerId).filter((line) => line.kind === "traffic").map((line) => line.text);
+
+  // No claim: the local network (where the connection ends is unknown), Tailscale's own network (the service's
+  // reading is not said), a hand-set address and ngrok's network address show no traffic line at all.
+  for (const providerId of ["lan", "tailscale-private", "own-address", "ngrok-tcp-passthrough"]) {
+    assert.deepEqual(traffic(providerId), [], providerId);
+  }
+  // In particular, nobody on the local network is said to be unable to read an unencrypted connection.
+  assert.ok(!review("lan").some((line) => /local network can't read/u.test(line.text)));
+
+  // A claim: the service is the subject, and its readers are listed; an "unknown" entry is not.
+  const funnel = traffic("tailscale-funnel");
+  assert.ok(funnel.includes("Tailscale can't read what passes through."), funnel.join("\n"));
+  assert.ok(funnel.includes("These can read your traffic: this device (local tailscaled)."), funnel.join("\n"));
+  const cloudflare = traffic("cloudflare-named");
+  assert.ok(cloudflare.includes("Cloudflare can see what passes through."), cloudflare.join("\n"));
+  assert.ok(cloudflare.includes("The secure connection ends at the service, not at your device."), cloudflare.join("\n"));
+  for (const providerId of ["tailscale-funnel", "ngrok-tls-passthrough", "cloudflare-named", "localhost-run", "ngrok-https-edge", "tunnl-gg"]) {
+    for (const text of traffic(providerId)) assert.ok(!/\bunknown\b/u.test(text), `${providerId}: ${text}`);
+  }
+
+  // The short list above the button still sums up a way that makes no claim, with no traffic line in it.
+  for (const providerId of ["tailscale-private", "own-address"]) {
+    const short = shortFactLines(review(providerId));
+    assert.ok(short, providerId);
+    assert.ok(!short.shown.some((line) => line.kind === "traffic"), providerId);
+  }
 });
 
 test("a way whose words or offer the library leaves unknown is listed under no name", () => {

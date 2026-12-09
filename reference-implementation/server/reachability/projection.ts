@@ -94,8 +94,8 @@ function projectObtainSource(value: string | null | undefined) {
     : { hasRejectedObtainUrl: true };
 }
 
-// These are typed library disclosures, not private configuration or stored inputs.
-function projectSetupAuthority(action: SetupAction | ApprovedSetupAction) {
+// These are typed library disclosures, not private configuration or stored inputs. Every setup action carries them.
+function projectSetupIdentity(action: SetupAction | ApprovedSetupAction) {
   return {
     artifact: action.artifact
       ? {
@@ -105,11 +105,6 @@ function projectSetupAuthority(action: SetupAction | ApprovedSetupAction) {
           url: action.artifact.url,
         }
       : undefined,
-    command: action.command,
-    connect: action.connect ? {
-      host: action.connect.host, port: action.connect.port, transport: action.connect.transport,
-      hostKeyTrust: action.connect.hostKeyTrust, identity: action.connect.identity,
-    } : undefined,
     digest: action.digest,
     disclosure: disclosure(action.disclosure),
     effects: action.effects
@@ -124,19 +119,34 @@ function projectSetupAuthority(action: SetupAction | ApprovedSetupAction) {
     id: action.id,
     inputId: action.inputId,
     kind: action.kind,
+    required: action.required,
+    valueFormat: action.valueFormat,
+  };
+}
+
+/**
+ * What the action would run and reach: its command, the host it connects to, the port it listens on, and the
+ * records, requests and subject it acts on. The approval binds these values, so they reach the page only inside
+ * that approval's disclosure (projectApprovedSetupAction), never beside an action that carries none.
+ */
+function projectOperationalValues(action: SetupAction | ApprovedSetupAction) {
+  return {
+    command: action.command,
+    connect: action.connect ? {
+      host: action.connect.host, port: action.connect.port, transport: action.connect.transport,
+      hostKeyTrust: action.connect.hostKeyTrust, identity: action.connect.identity,
+    } : undefined,
     listen: action.listen ? {
       protocol: action.listen.protocol, transport: action.listen.transport,
       address: action.listen.address, port: action.listen.port,
     } : undefined,
     record: action.record,
-    required: action.required,
     requires: action.requires,
     subject: action.subject,
     uses: action.uses ? {
       permissions: action.uses.permissions, actions: action.uses.actions,
       requests: action.uses.requests?.map(({ method, url }) => ({ method, url })),
     } : undefined,
-    valueFormat: action.valueFormat,
     valueRange: action.valueRange ? { min: action.valueRange.min, max: action.valueRange.max } : undefined,
   };
 }
@@ -156,7 +166,8 @@ function projectSetupStep(step: NonNullable<ApprovedSetupAction["step"]>) {
 
 export function projectApprovedSetupAction(action: ApprovedSetupAction) {
   return {
-    ...projectSetupAuthority(action),
+    ...projectSetupIdentity(action),
+    ...projectOperationalValues(action),
     step: action.step ? projectSetupStep(action.step) : undefined,
   };
 }
@@ -165,7 +176,7 @@ export function projectAction(action: SetupAction) {
   const snapshot = action.consent;
   const scope = snapshot?.scope;
   return {
-    ...projectSetupAuthority(action),
+    ...projectSetupIdentity(action),
     consent:
       snapshot && scope?.kind === "setup" && hasOperationalScope(scope)
         ? {

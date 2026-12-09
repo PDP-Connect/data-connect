@@ -960,6 +960,9 @@ describe("reference stack staging contract", () => {
         "linkWorkspacePackages: deep",
         "overrides:",
         "  qs: ^6.16.1",
+        "minimumReleaseAge: 2880",
+        "minimumReleaseAgeExclude:",
+        "  - fresh-package@1.0.0",
         "",
       ].join("\n")
     )
@@ -1043,6 +1046,12 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     expect(stageWorkspace.overrides["@pdpp/mcp-server"]).toBe(
       "file:vendor-packages/mcp-server"
     )
+    // The stage installs from the workspace's lock, so it keeps the workspace's
+    // release-age policy: the same minimum age and the same named exclusions.
+    expect(stageWorkspace.minimumReleaseAge).toBe(2880)
+    expect(stageWorkspace.minimumReleaseAgeExclude).toEqual([
+      "fresh-package@1.0.0",
+    ])
     // The rebuild runs the install scripts of the native packages on purpose.
     const rebuild = invocations.find(
       invocation => invocation.args[0] === "rebuild"

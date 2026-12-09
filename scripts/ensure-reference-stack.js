@@ -563,11 +563,25 @@ function copyRebuiltPackages(fromModules, toModules) {
 //    them, pnpm would fetch the published copy of the same name instead.
 //  - the install scripts the rebuild step runs on purpose (REBUILT_PACKAGES); the
 //    install itself runs with --ignore-scripts.
+//  - the workspace's release-age policy. The stage installs from the
+//    workspace's lock, so it must accept and refuse the same packages; without
+//    the named exclusions a package the workspace allows on purpose is refused.
+const RELEASE_AGE_SETTINGS = [
+  "minimumReleaseAge",
+  "minimumReleaseAgeExclude",
+  "minimumReleaseAgeStrict",
+]
+
 export function createStagedWorkspaceYaml(projectRoot) {
   const workspace = load(
     readFileSync(join(projectRoot, "pnpm-workspace.yaml"), "utf8")
   )
   return dump({
+    ...Object.fromEntries(
+      RELEASE_AGE_SETTINGS.filter(key => workspace[key] !== undefined).map(
+        key => [key, workspace[key]]
+      )
+    ),
     packages: ["."],
     nodeLinker: "hoisted",
     overrides: {

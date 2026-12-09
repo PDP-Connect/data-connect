@@ -8,7 +8,7 @@ import { readConfigurationDraft } from "../server/reachability/draft-read.ts";
 import { ConfigurationDraftSession, configurationFromSetup } from "../server/reachability/drafts.ts";
 import { hostCapability, observationText, routePresentation } from "../server/reachability/presentation.ts";
 import { createHostSecretBackend } from "../server/reachability/secret-backend.ts";
-import { projectCandidate, projectDraft, projectRoute } from "../server/reachability/projection.ts";
+import { projectApprovedSetupAction, projectCandidate, projectDraft, projectRoute } from "../server/reachability/projection.ts";
 import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import fixture from "./fixtures/reachability/configuration.json" with { type: "json" };
 
@@ -50,6 +50,35 @@ test("the setup response sends only credential-free HTTPS source URLs", () => {
     assert.equal(JSON.stringify(projected).split('"obtainUrl":').length - 1, expected ? 2 : 0);
     assert.doesNotMatch(JSON.stringify(projected.configuration.actions[0]!.consent?.disclosures), /obtainUrl|Configure residence/);
   }
+});
+
+test("a setup action's operational values reach the page only inside the approval that binds them", () => {
+  // What the action would run and reach: the approval binds these, so they are sent only with it.
+  const operational = {
+    command: ["tailscale", "serve", "--https=9444"],
+    connect: { host: "relay.example.test", port: 22, transport: "ssh", hostKeyTrust: "pinned", identity: "fixture-key" },
+    listen: { protocol: "https", transport: "tcp", address: "127.0.0.1", port: 9444 },
+    record: { type: "TXT", name: "_fixture.example.test" },
+    requires: ["fixture-prerequisite"],
+    subject: "fixture-subject",
+    uses: { permissions: ["fixture-permission"], actions: ["fixture-action"], requests: [{ method: "GET", url: "https://example.test/api" }] },
+    valueRange: { min: 1024, max: 65535 },
+  };
+  const projected = projectDraft({
+    ...draft,
+    configuration: { ...draft.configuration, actions: [{ ...action, consent: undefined, ...operational } as never] },
+  });
+  const sent = projected.configuration.actions[0] as Record<string, unknown>;
+  for (const key of Object.keys(operational)) {
+    assert.equal(sent[key], undefined, `${key} is not sent beside an action with no approval`);
+  }
+  assert.equal(sent.id, action.id, "the action itself is still sent");
+  // Inside the approval, the action keeps every value the approval binds.
+  const approved = projectApprovedSetupAction({ ...action, ...operational } as never) as Record<string, unknown>;
+  assert.deepEqual(approved.command, operational.command);
+  assert.deepEqual(approved.listen, operational.listen);
+  assert.deepEqual(approved.connect, operational.connect);
+  assert.equal(approved.subject, operational.subject);
 });
 
 test("host rejects route approval at setup before any effect", () => {

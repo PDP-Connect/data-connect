@@ -433,7 +433,8 @@ const readyCandidate = {
     },
     facts: [{ id: "cost", group: "cost", label: "Cost", known: true, value: "free", source: "provider", asOf: null }],
     disclosures: {
-      traffic: { providerCanReadPayload: true },
+      // The temporary address's claim, as the library makes it: the service reads the traffic, ending the secure connection.
+      traffic: { tlsTermination: "provider", providerCanReadPayload: true },
       cost: { kind: "free", summary: "Free" },
       address: { stability: "ephemeral" },
     },

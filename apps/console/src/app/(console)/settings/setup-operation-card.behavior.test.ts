@@ -342,7 +342,8 @@ test("the turn-on card shows unreadable route and step disclosures, open, above 
     kind: "route",
     candidate: { providerId: "workshop", display: { label: "Workshop" }, consentFactsDigest: "consent-v1:route", consent: routeConsent(disclosures) },
   })
-  const readableRoute = { traffic: { providerCanReadPayload: false }, cost: { kind: "free" }, address: { stability: "stable" } }
+  // A claim about who can read, as the library makes one: the service's reading and where the secure connection ends.
+  const readableRoute = { traffic: { tlsTermination: "endpoint", providerCanReadPayload: false }, cost: { kind: "free" }, address: { stability: "stable" } }
   const { typedRouteDisclosures } = await import("./real-gozar-shapes.fixture.ts")
   const step = action("run-it") as never as Record<string, any>
   step.consent.disclosures = { retentionDays: 30, recurring: true }

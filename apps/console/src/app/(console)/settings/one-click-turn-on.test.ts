@@ -47,7 +47,8 @@ const candidate = (digest: string, facts = [fact("Cost", "free")], expiresAt = "
     },
     facts,
     disclosures: {
-      traffic: { providerCanReadPayload: true },
+      // The temporary address's claim, as the library makes it: the service reads the traffic, ending the secure connection.
+      traffic: { tlsTermination: "provider", providerCanReadPayload: true },
       cost: { kind: "free", summary: "Free" },
       address: { stability: "ephemeral" },
     },
@@ -396,7 +397,7 @@ test("a finished operation reads as Off only when it failed before any effect", 
 
 // ---------- one line per kind ----------
 
-test("one line per kind: the sign-in line, the payload reading, the deal fragments joined; a missing kind fails closed", () => {
+test("one line per kind: the sign-in line, the payload reading, the deal fragments joined; a missing access or deal line fails closed", () => {
   const lines: FactLine[] = [
     { kind: "access", text: "People who open the address must sign in with your password. Apps also need your permission." },
     { kind: "access", text: "People can reach the sign-in page over the internet." },
@@ -417,10 +418,15 @@ test("one line per kind: the sign-in line, the payload reading, the deal fragmen
     "People can reach the sign-in page over the internet.",
     "These can read your traffic: localhost relay.",
   ]);
-  // Every other line stays above the button when a kind has no line: fail closed.
-  for (const kind of ["access", "traffic", "deal"] as const) {
+  // Every other line stays above the button when access or deal has no line: fail closed.
+  for (const kind of ["access", "deal"] as const) {
     assert.equal(shortFactLines(lines.filter((line) => line.kind !== kind)), null, `no ${kind} line`);
   }
+  // A way that makes no claim about who can read has no traffic line; the short set simply has none.
+  const noClaim = shortFactLines(lines.filter((line) => line.kind !== "traffic"));
+  assert.ok(noClaim, "no traffic line");
+  assert.deepEqual(noClaim.shown.map((line) => line.kind), ["access", "deal"]);
+  assert.deepEqual(noClaim.rest.map((line) => line.text), ["People can reach the sign-in page over the internet."]);
   const withLimit = shortFactLines([...lines, { kind: "deal", text: "Has a time limit." }]);
   assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address stays the same, stays on while DataConnect runs, and has a time limit.");
   // Two deal fragments stay two sentences; a lone fragment keeps its own sentence.
@@ -1203,10 +1209,13 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     assert.ok(button, "the Turn on button is on screen");
     // One line per kind above the button, under the caption naming the way.
     assert.match(text(), /For Temporary address:/);
-    const factLines = [...card.querySelectorAll("ul > li")].map((node) => node.textContent ?? "");
+    // The lines above the button; the ones the short set replaced sit in Details ([data-disclosure]).
+    const above = [...card.querySelectorAll("ul > li")].filter((node) => !node.closest("[data-disclosure]"));
+    const factLines = above.map((node) => node.textContent ?? "");
     assert.equal(factLines.length, 3, `exactly one line per kind: ${factLines.join("|")}`);
+    assert.match(card.querySelector("[data-disclosure]")?.textContent ?? "", /The secure connection ends at the service, not at your device\./);
     // GRAMMAR.md 9: each line's icon is a line icon from the bundled set, not an emoji.
-    const icon = (index: number, name: string) => assert.ok(card.querySelectorAll("ul > li")[index]?.querySelector(`[data-icon="${name}"]`), `${name} icon on line ${index}`);
+    const icon = (index: number, name: string) => assert.ok(above[index]?.querySelector(`[data-icon="${name}"]`), `${name} icon on line ${index}`);
     icon(0, "lock");
     assert.match(factLines[0] ?? "", /must sign in with your password\. Apps also need your permission\./);
     icon(1, "eye");
