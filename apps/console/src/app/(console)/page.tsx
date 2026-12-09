@@ -51,7 +51,7 @@ import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
 import { extractReadinessInputs } from "./components/deployment-readiness-rows.ts";
-import { serverReadinessHeadline } from "./deployment/plain-checks.ts";
+import { observedServerAddress, serverReadinessHeadline } from "./deployment/plain-checks.ts";
 import { todayHomeInputs, type HiddenTodayKind } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
@@ -338,8 +338,8 @@ async function readServerChecksHeadline(language: string): Promise<string | null
   if (result.issue !== null || result.value === null) return null;
   const requestHeaders = await headers();
   const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
-  const proto = requestHeaders.get("x-forwarded-proto") ?? "http";
-  return serverReadinessHeadline(extractReadinessInputs(result.value), host ? `${proto}://${host}` : null, language);
+  const address = observedServerAddress(requestHeaders.get("x-forwarded-proto"), host);
+  return serverReadinessHeadline(extractReadinessInputs(result.value), address, language);
 }
 
 async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
