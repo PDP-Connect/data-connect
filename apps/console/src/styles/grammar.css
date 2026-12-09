@@ -1260,3 +1260,10 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
 html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .rr-g-bounded-loading__expired {
   display: none;
 }
+
+.rr-source-name {
+  overflow: visible;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  white-space: normal;
+}

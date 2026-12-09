@@ -4,12 +4,11 @@
 import "server-only";
 
 import { notFound } from "next/navigation";
-import type { projectRoute } from "pdpp-reference-implementation/reachability-projection";
 import { addressReach } from "../../connect/remote-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { forwardReachability } from "../reachability-forward.ts";
-import { hasCurrentRouteProof } from "../route-display.ts";
+import { provenAddress } from "../remote-access-view.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { firstInviteState, PEOPLE_PATH, peopleRoster, peopleStorage, STORAGE_PATH } from "./people-model.ts";
 
@@ -148,20 +147,9 @@ async function linkAddresses({ all }: { all: boolean }): Promise<LinkAddress[]> 
   }
   const { result } = await forwardReachability("/state");
   if (result.ok) {
-    const routes = (result.data as { routes?: ReturnType<typeof projectRoute>[] } | undefined)?.routes ?? [];
-    for (const candidate of routes) {
-      if (
-        candidate.origin &&
-        candidate.presentation?.label === "Verified" &&
-        hasCurrentRouteProof(candidate) &&
-        candidate.verification.vantage === "public" &&
-        addressReach(candidate.origin).kind === "public"
-      ) {
-        found.push({ origin: candidate.origin, outside: true });
-        if (!all) {
-          break;
-        }
-      }
+    const address = provenAddress(result.data);
+    if (address && address.reach === "internet" && address.check.vantage === "public" && addressReach(address.url).kind === "public") {
+      found.push({ origin: new URL(address.url).origin, outside: true });
     }
   }
   return found;

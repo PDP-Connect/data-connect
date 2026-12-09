@@ -202,6 +202,8 @@ export interface ConnectorPageModel {
   activeRunId: string | null;
   initialDialog?: "reset" | "disconnect" | "delete";
   otherAccounts?: { connectionId: string; displayName: string }[];
+  /** Present only when the model can prove the full live account count. */
+  completeAccountCount?: number;
   /**
    * Per-stream collection facts derived from the connection summary's
    * `collection_report`, keyed by stream name. Empty when the reference did not
@@ -841,7 +843,6 @@ export function ConnectorPageView({
 }) {
   const {
     activeRunId: scheduleActiveRunId,
-    collectionFactsByStream,
     configRevisions,
     configuration,
     connectionHealth,
@@ -990,11 +991,10 @@ export function ConnectorPageView({
           })
   );
 
-  // The title is the source's name; the account goes under it only when two connections of this source exist. An
-  // archived entry's account, when it had one, is always under it: it is what names the entry apart from the service.
+  // A device membership list does not prove how many accounts exist. Keep the saved account under the service title.
   const header = archived
     ? { account: sourceAccountLabels([source]).get(source.connection_id) || null, title: serviceName }
-    : sourceHeaderLines({ displayName, serviceName, sameSourceConnections: sourceInstances.length });
+    : sourceHeaderLines({ displayName, serviceName, sameSourceConnections: model.completeAccountCount });
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}

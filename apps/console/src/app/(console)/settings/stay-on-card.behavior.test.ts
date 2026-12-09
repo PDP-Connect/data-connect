@@ -10,6 +10,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { onAt, snapshot, way } from "./remote-access-snapshots.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -27,41 +28,6 @@ type Call = { url: string; body?: Record<string, unknown> };
 const ok = (data: unknown): Result => ({ ok: true, data });
 const fail = (code: string): Result => ({ ok: false, ...publicError(code, "server words") });
 
-
-const iso = (ms: number) => new Date(ms).toISOString();
-function route(origin: string | null, over: Record<string, unknown> = {}) {
-  const now = Date.now();
-  return {
-    handle: { id: "route-1", generation: 1, kind: "session" },
-    origin,
-    binding: { authority: "host", remedy: null, target: { known: false, reason: "x" } },
-    cleanup: { state: "none", nextAction: null },
-    expiresAt: { known: true, value: iso(now + 3_600_000) },
-    facts: [],
-    hostConfiguration: { target: { known: true, value: "127.0.0.1:37807" } },
-    published: origin,
-    routeState: "verified",
-    state: "usable",
-    verification: {
-      status: "verified",
-      vantage: "public",
-      observedAt: iso(now),
-      validUntil: { known: true, value: iso(now + 600_000) },
-    },
-    ...over,
-  };
-}
-const provider = {
-  providerId: "localhost-run",
-  label: "Tunnel service",
-  reach: "internet",
-  transport: "https",
-  availability: { session: { state: "available", reason: "" } },
-  configuration: { revision: "r1", actions: [], inputRequirements: [], values: {}, credentials: {} },
-  facts: [],
-  prerequisites: [],
-};
-const catalog = { catalogRevision: "c1", observedAt: "x", schemaVersion: 1, providers: [provider] };
 
 type Entry = Result | ((call: Call) => Result | Promise<Result>);
 async function withScreen<T>(
@@ -83,7 +49,7 @@ async function withScreen<T>(
   const root = createRoot(container);
   const calls: Call[] = [];
   const all: Record<string, Entry> = {
-    "/catalog": ok(catalog),
+    "/ways": ok({ ways: [way("localhost-run:session", "Temporary address")], absent: [] }),
     "/host-settings": ok({ known: false, reason: "unavailable" }),
     "/host-capabilities": ok({ "host.platform": { known: true, value: "linux" } }),
     ...table,
@@ -129,40 +95,45 @@ async function withScreen<T>(
 const LOCAL = "http://127.0.0.1:37807/settings/remote-access";
 const OLD = "https://old-name.example.test";
 const NEW = "https://new-name.example.test";
-const withStayOn = (routes: unknown[], stayOn: unknown) =>
-  ok({ routes, reasons: {}, starting: false, services: [], lifecycle: null, operations: [], stayOn });
+const withStayOn = (route: unknown, stayOn: unknown) => ok({ passwordSet: true, route, stayOn });
 
 test("a stopped address: Off since and the stopped sentence, the old address as plain text, no Copy, Turn on", async () => {
   const since = new Date().toISOString();
-  // The server still lists the carried route with its last address; the card must not.
-  const stale = route(OLD, { state: "unverified", routeState: "unverified" });
   const stayOn = { state: "off-since", since, cause: "address_stopped", oldAddress: OLD, routeId: "route-1", exposure: "unknown" };
-  await withScreen(LOCAL, { "/state": withStayOn([stale], stayOn) }, async ({ text, has }) => {
+  await withScreen(LOCAL, { "/state": withStayOn(snapshot({ intent: "on" }), stayOn) }, async ({ text, has }) => {
     const shown = text();
     assert.match(shown, /Off since [^.]+\. This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./u);
     assert.ok(shown.includes(`Old address, no longer works: ${OLD}`));
     assert.equal(shown.split(OLD).length - 1, 1, "the old address appears once, under the sentence, not as a listed address");
     assert.ok(!document.querySelector(".rr-g-copy"), "no Copy control on the page for the old address");
     assert.ok(shown.includes("Choose a way"), "the page's own way to turn on is there");
-    assert.ok(!has(/^Turn on again$/u), "the card adds no second button of its own");
+    assert.ok(!has(/^Turn on again$/u), "the notice adds no second button of its own");
   });
 });
 
 test("a carried address whose close is unconfirmed says so once and is not listed as an address", async () => {
-  const stuck = route(OLD, { state: "uncertain", routeState: "cleanup-unconfirmed", cleanup: { state: "unconfirmed", nextAction: null } });
+  const stuck = snapshot({ status: "cleanup-unconfirmed", exposure: "unknown", cleanup: { state: "unconfirmed", next: null } });
   const stayOn = { state: "cleanup-unconfirmed", routeId: "route-1", exposure: "unknown" };
-  await withScreen(LOCAL, { "/state": withStayOn([stuck], stayOn) }, async ({ text }) => {
+  await withScreen(LOCAL, { "/state": withStayOn(stuck, stayOn) }, async ({ text, has }) => {
     assert.equal(text().split("We couldn't confirm your address closed.").length - 1, 1);
     assert.ok(!text().includes(OLD));
+    assert.ok(has(/^Turn off$/u));
   });
 });
 
-test("back at a new address: the card lists the new one with Copy and tells apps to use it", async () => {
-  const back = route(NEW);
+test("back at a new address: the page lists the new one with Copy and tells apps to use it", async () => {
   const stayOn = { state: "on", address: NEW, changedFrom: OLD, routeId: "route-1", exposure: "published" };
-  await withScreen(LOCAL, { "/state": withStayOn([back], stayOn) }, async ({ text }) => {
+  await withScreen(LOCAL, { "/state": withStayOn(onAt(NEW), stayOn) }, async ({ text }) => {
     assert.ok(text().includes("Apps that use the old address can't reach this server. Give them the new one:"));
-    assert.ok(document.querySelector(".rr-g-copy"), "the new address has its Copy");
+    assert.equal(document.querySelectorAll(".rr-g-copy").length, 1, "the new address has one Copy");
     assert.ok(!text().includes(OLD), "the old address is not shown once it is back");
+  });
+});
+
+test("an address that needs a step from the owner says so in the stay-on words, beside the step", async () => {
+  const stayOn = { state: "needs-you", reason: "approval-changed", routeId: "route-1", exposure: "none" };
+  await withScreen(LOCAL, { "/state": withStayOn(snapshot({ intent: "on" }), stayOn) }, async ({ text }) => {
+    assert.match(text(), /Remote access: Needs you/u);
+    assert.match(text(), /The way you chose changed what it tells you\. Review it to turn the address on again\./u);
   });
 });

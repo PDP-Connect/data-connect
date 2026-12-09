@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { humanRecordTitle, humanizeFieldLabel, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
+import { humanRecordTitle, humanizeFieldLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
+import { NO_NAME_FALLBACK } from "../lib/connection-display-name.ts";
 import { midSentenceKind } from "../lib/source-record-label.ts";
-import { recordCalendarDay, type ViewerTimeZone } from "./record-calendar-day.ts";
+import { declaredRecordDateTime, recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
@@ -18,6 +19,29 @@ export const EXPLORE_EMPTY_MESSAGE = "No records match this view.";
 export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 /** Shown once at the top of Explore after the loader restarted it because the page position no longer applied. */
 export const EXPLORE_RESTARTED_MESSAGE = "Explore restarted from the top because it was updated.";
+
+export function presentRecordRowDate({
+  displayAt, placement, legacyEventAt, fallbackLabel, language, zone, showInstant,
+}: {
+  displayAt: string;
+  placement: RecordPlacement | null | undefined;
+  legacyEventAt: string | undefined;
+  fallbackLabel: string | null;
+  language: string;
+  zone: ViewerTimeZone;
+  showInstant: boolean;
+}) {
+  const sortValue = placement === undefined ? displayAt : placement?.at ?? "";
+  const eventAt = placement === undefined
+    ? legacyEventAt
+    : placement?.kind === "event" && !writtenRecordDay(sortValue) ? sortValue : undefined;
+  const instant = showInstant ? declaredRecordDateTime(eventAt, zone, language) : null;
+  if (instant) return { sortValue, dateTime: instant.dateTime, label: instant.label };
+  const label = fallbackLabel && (placement?.kind === "added" || placement?.kind === "saved")
+    ? `${placement.kind} ${fallbackLabel}`
+    : fallbackLabel;
+  return { sortValue, dateTime: placement?.at ?? null, label };
+}
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
@@ -365,6 +389,11 @@ export function groupDateFallbackRuns<T extends FallbackSource>(
 /**
  * The shared source display name, omitted when it would repeat the connector name.
  */
+export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>): string {
+  const connection = entry.connectionDisplayName?.trim();
+  return connection && connection !== NO_NAME_FALLBACK ? connection : entry.sourceName?.trim() || "Data source";
+}
+
 export function exploreAccountLabel(connectionDisplayName: string | null | undefined, connectorId: string): string | undefined {
   const name = connectionDisplayName?.replace(/\s+/g, " ").trim();
   if (!name) return undefined;

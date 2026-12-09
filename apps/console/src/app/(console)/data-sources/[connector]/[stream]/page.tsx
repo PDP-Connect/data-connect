@@ -30,7 +30,7 @@ import { ThingPage } from "../../../components/page-kinds.tsx";
 import { type ExplorerFieldCapability, isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { Fragment } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -64,6 +64,7 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
+import { isStaleExploreCursorError } from "../../../explore/explore-cursor-restart.ts";
 import { recordLead } from "../../../explore/explore-presentation.ts";
 import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
@@ -129,7 +130,7 @@ function readExactFilters(searchParams: Record<string, string | string[] | undef
     if (!match) {
       continue;
     }
-    const [_, field] = match;
+    const [, field] = match;
     const raw = Array.isArray(value) ? value[0] : value;
     if (field && typeof raw === "string" && raw.length > 0) {
       filters[field] = raw;
@@ -164,22 +165,22 @@ export default async function StreamPage({
   let connectionId = routeId;
   let sourceLabel = routeId;
   let streamLabel = sourceRecordLabel(streamName);
-  let connectorInstanceId: string | null = null;
+  let connectorInstanceId: string | null;
 
   let page: RecordsPage;
   let streamManifest: StreamManifest | null = null;
-  let manifestUnavailable = false;
-  let streamRecordTotal: number | null = null;
-  let latestSourceRun: RefConnectorRunSummary | null = null;
-  let streamCollectionFacts: StreamCollectionFacts | null = null;
+  let manifestUnavailable: boolean;
+  let streamRecordTotal: number | null;
+  let latestSourceRun: RefConnectorRunSummary | null;
+  let streamCollectionFacts: StreamCollectionFacts | null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
   let fieldSchemas: Record<string, unknown> = {};
   let attachments: readonly DeclaredAttachment[] = [];
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
   // Declared field roles drive the row's honest title and money preview.
-  let fieldCapabilities: ExplorerFieldCapability[] = [];
+  let fieldCapabilities: ExplorerFieldCapability[];
   let listStreamMetadata: ListStreamMetadata = null;
-  let connectorIcon: ConnectorManifest["icon"] = null;
+  let connectorIcon: ConnectorManifest["icon"];
   try {
     const connection = await resolveConnectionForRecordsRoute(routeId);
     if (!connection) {
@@ -195,6 +196,7 @@ export default async function StreamPage({
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
     const [pageResult, manifestRead, streamMetadata] = await Promise.all([
       queryRecords(connectorId, streamName, {
+        browsePlacement: true,
         browseText: true,
         connectionId,
         connectorInstanceId,
@@ -239,6 +241,11 @@ export default async function StreamPage({
         ? Math.max(0, Math.floor(streamMetadata.record_count))
         : sourceStreamRecordTotal;
   } catch (err) {
+    if (trail.length && isStaleExploreCursorError(err)) {
+      redirect(hrefFor(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`, [], {
+        columnsParam, exactFilters, order, view: tableView ? "table" : undefined,
+      }));
+    }
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
@@ -416,21 +423,24 @@ export default async function StreamPage({
         (() => {
           const listed = page.data.map((record) => {
             const preview = recordPreviewFor(record);
-            const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
-            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
+            const displayAt = record.placement === undefined
+              ? primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at).value
+              : record.placement?.at ?? "";
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName };
           });
           // This page already chooses one source and kind. Keep every record
           // directly visible in both views, even when their titles repeat.
-          const renderRecord = ({ lead, record: r, preview, timestamp }: (typeof listed)[number]) => {
+          const renderRecord = ({ displayAt, lead, record: r, preview }: (typeof listed)[number]) => {
             return (
               <li className="py-2" key={r.id}>
                 <StreamRecordRow
                   connectionDisplayName={sourceLabel}
-                  displayAt={timestamp.value}
+                  displayAt={displayAt}
                   href={recordHref(r.id)}
                   language={language}
                   lead={lead}
                   now={Date.now()}
+                  placement={r.placement}
                   preview={preview ?? undefined}
                   stream={streamName}
                   zone={zone}

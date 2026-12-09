@@ -13,6 +13,7 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
  *
  * Server-only: do not import from client components.
  */
+import type { RecordPlacement } from "@pdpp/display";
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
@@ -1870,6 +1871,7 @@ export interface ExploreTimelineRecord {
   data: unknown;
   emitted_at: string;
   object: "timeline_record";
+  placement?: RecordPlacement | null;
   record_key: string;
   stream: string;
 }

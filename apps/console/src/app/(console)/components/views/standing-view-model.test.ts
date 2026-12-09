@@ -1478,6 +1478,23 @@ test("Home names the first two sources in a group, then how many more", () => {
   assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
 });
 
+test("Home omits a saved caption only when its inventory proves a single live account", () => {
+  const office = statusSource(20, "Parcel service - Office", {
+    connection_id: "parcel-office",
+    connector_id: "parcel",
+    connector_display_name: "Parcel service",
+    status: "active",
+  });
+  const other = { ...office, connection_id: "parcel-home", display_name: "Parcel service - Home" };
+  const model = (sources: RefConnectorSummary[], hasMore: boolean) => buildHomeViewModel(
+    { ...base({ sourcePage: { hasMore, kind: "ok", sources } }), language: "en-US" },
+  );
+  assert.equal(model([office], false).dataSources[0]?.name, "Parcel service");
+  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service - Office");
+  assert.deepEqual(new Set(model([office, other], false).dataSources.map(row => row.name)),
+    new Set(["Parcel service - Home", "Parcel service - Office"]));
+});
+
 test("Home distinguishes collector accounts in the same Needs you group", () => {
   const sources = ["Parcel service - Laptop", "Parcel service - Office"].map((name, index) =>
     statusSource(8, name, {

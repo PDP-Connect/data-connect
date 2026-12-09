@@ -33,7 +33,6 @@ import { StateMark } from "../components/state-mark.tsx";
  * ceremony without a live server. The live path never imports the fixtures
  * when `demo` is absent.
  */
-import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
@@ -124,7 +123,7 @@ export default async function RecordsIndexPage({
       "../sources/sources-demo-data.ts"
     );
     const scenario = isSourcesDemoScenario(demoParam) ? demoParam : "mixed";
-    const instances = toSourcesView(buildSourcesDemoSummaries(scenario));
+    const instances = toSourcesView(buildSourcesDemoSummaries(scenario), { inventoryComplete: true });
     const updatesReadyDemo = isUpdatesReadyDemoScenario(demoParam) ? buildUpdatesReadyDemo(demoParam) : undefined;
     return (
       <RecordroomShellWithPalette host={host}>
@@ -191,7 +190,7 @@ export default async function RecordsIndexPage({
   const viewerCanUpdateConnectors = await personMayChangeInstall();
   const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }));
   const definitions = connectorDefinitionsByKey(await definitionRead ?? []);
-  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors })
+  const instances = toSourcesView(summaries, { connectorIcons, manifests, inventoryComplete: !isPagedRequest(pageState) && !page.hasMore,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors })
     .map((instance) => ({ ...instance, definitionOrigin: definitions.get(connectorDefinitionKey(instance.connectorId))?.origin }));
   const updatesReady = !viewerCanUpdateConnectors ? undefined : readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active

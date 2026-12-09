@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
@@ -14,6 +15,7 @@ import { requestIdentityUnreadable } from "../../request-identity.ts";
 (globalThis as { React?: typeof React }).React = React;
 
 const APPROVAL_BUTTON_RE = /Allow<\/button>/;
+const TICK_RE = /<input[^>]*name="confirm_reviewed_decision"[^>]*type="checkbox"|<input[^>]*type="checkbox"[^>]*name="confirm_reviewed_decision"/;
 const APPROVAL_CONFIRMATION_RE = /name="approval_confirmation"[^>]*value="approve"/;
 const APPROVAL_REVISION_RE =
   /name="approval_review_revision"[^>]*value="reference\.approval-review\.v1:sha256:reviewDigest"/;
@@ -134,11 +136,21 @@ test("single consent review links authority evidence and offers Allow in one ste
   assert.doesNotMatch(html, NO_DEVICE_SECRET_RE);
 });
 
+/** The one checkbox a review has is the person's confirmation; the choices themselves are fixed. */
+function withoutConfirmationTick(html: string): string {
+  return html.replace(/<input[^>]*name="confirm_reviewed_decision"[^>]*>/g, "");
+}
+
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
   assert.match(html, /An app wants to read Spotify/, "an app that proved nothing is not named in the headline");
-  assert.match(html, APPROVAL_CONFIRMATION_RE);
+  // The confirmation is the person's own tick, unticked as drawn; no hidden field stands in for it.
+  assert.match(html, TICK_RE);
+  assert.doesNotMatch(html, /name="confirm_reviewed_decision"[^>]*checked|checked[^>]*name="confirm_reviewed_decision"/);
+  assert.doesNotMatch(html, APPROVAL_CONFIRMATION_RE);
+  assert.doesNotMatch(html, /type="hidden"[^>]*name="confirm_reviewed_decision"|name="confirm_reviewed_decision"[^>]*type="hidden"/);
+  assert.match(html, /This is what I want to share\./);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
   assert.doesNotMatch(html, NO_APPROVAL_ID_RE);
@@ -426,7 +438,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
 });
 
 test("review mode shows the choices as made: no ticks, no select-all, no filter box for a small request", () => {
-  const html = visibleMarkup(render(consent()));
+  const html = withoutConfirmationTick(visibleMarkup(render(consent())));
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
   // The terms come before the sources, so the pinned Allow never comes before them.
@@ -443,7 +455,7 @@ test("a review of more than 12 data sources gets a filter box and still no ticks
   const detail = consent({
     approval_review: artifact({ resolved_streams: [{ ...base.resolved_streams[0]!, instance_ids: ids }] }),
   });
-  const html = visibleMarkup(render(detail));
+  const html = withoutConfirmationTick(visibleMarkup(render(detail)));
   assert.match(html, /Find a data source/);
   assert.match(html, /13 data sources/);
   assert.doesNotMatch(html, /type="checkbox"|Select all/);
@@ -456,7 +468,17 @@ test("a request for one named account shows that account under the source name",
     consent_display: { accounts: ["Spotify · work@example.com"], sourceName: "Spotify", streamLabels: {} },
   });
   const html = visibleMarkup(render(detail));
-  assert.match(html, /work@example\.com/);
+  const dom = new JSDOM(html);
+  try {
+    const doc = dom.window.document;
+    const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
+    assert.ok(label, "the visible account name remains intact with word-break hints");
+    assert.equal(label.querySelectorAll("wbr").length, 2);
+    assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);
+    assert.equal(doc.querySelector('a[href^="javascript:"], a[href^="data:"]'), null);
+  } finally {
+    dom.window.close();
+  }
 });
 
 // Risk: the registered time on the technical page was worded in UTC and en-US whatever the viewer's clock said.

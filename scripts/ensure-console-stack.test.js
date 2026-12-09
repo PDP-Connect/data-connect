@@ -221,48 +221,31 @@ describe("ensure console stack", () => {
     }
   })
 
-  it("stages the simple-icons package when installed, for the layer-2 vendored icon lookup", () => {
+  it("does not copy the retired icon package into a Console stage even when installed", () => {
     const root = createConsoleBuildFixture()
     try {
-      const simpleIconsDirectory = join(root, "node_modules", "simple-icons")
-      mkdirSync(join(simpleIconsDirectory, "icons"), { recursive: true })
-      mkdirSync(join(simpleIconsDirectory, "data"), { recursive: true })
-      writeFileSync(join(simpleIconsDirectory, "package.json"), "{}\n")
-      writeFileSync(
-        join(simpleIconsDirectory, "data", "simple-icons.json"),
-        '[{"title":"GitHub","slug":"github"}]'
-      )
-      writeFileSync(
-        join(simpleIconsDirectory, "icons", "github.svg"),
-        "<svg><title>GitHub</title></svg>"
-      )
+      const retiredDirectory = join(root, "node_modules", "simple-icons")
+      mkdirSync(join(retiredDirectory, "icons"), { recursive: true })
+      mkdirSync(join(retiredDirectory, "data"), { recursive: true })
+      writeFileSync(join(retiredDirectory, "package.json"), "{}\n")
+      writeFileSync(join(retiredDirectory, "data", "simple-icons.json"), "[]\n")
+      writeFileSync(join(retiredDirectory, "icons", "fixture.svg"), "<svg/>")
       const result = stageConsoleStack({
         build: false,
         profile: "release",
         projectRoot: root,
       })
-      const stagedSimpleIconsDirectory = join(
-        result.stageDirectory,
-        "apps",
-        "console",
-        "node_modules",
-        "simple-icons"
-      )
+      const stagedModules = join(result.stageDirectory, "apps/console/node_modules")
+      expect(existsSync(join(stagedModules, "simple-icons"))).toBe(false)
       expect(
-        readFileSync(join(stagedSimpleIconsDirectory, "icons", "github.svg"), "utf8")
-      ).toBe("<svg><title>GitHub</title></svg>")
-      expect(
-        readFileSync(
-          join(stagedSimpleIconsDirectory, "data", "simple-icons.json"),
-          "utf8"
-        )
-      ).toContain("github")
+        existsSync(join(stagedModules, "@pdpp/polyfill-connectors/manifests/ynab.json"))
+      ).toBe(true)
     } finally {
       rmSync(root, { force: true, recursive: true })
     }
   })
 
-  it("degrades quietly (no throw) when simple-icons is not installed", () => {
+  it("stages the Console when the retired icon package is not installed", () => {
     const root = createConsoleBuildFixture()
     try {
       expect(() =>

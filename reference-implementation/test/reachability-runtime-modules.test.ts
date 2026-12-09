@@ -7,7 +7,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { createTestingGozar } from "@tnunamak/gozar/testing";
 import { bundledRuntimeModules } from "../server/reachability/runtime-modules.ts";
-import { projectInventory } from "../server/reachability/projection.ts";
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 
 test("bundled ngrok resolves the installed package directory; missing ngrok stays host-managed", () => {
@@ -23,7 +22,7 @@ test("an absent ngrok bundle reports a reason and never offers installation", { 
   const home = await mkdtemp(join(tmpdir(), "reachability-ngrok-"));
   const harness = await createTestingGozar({ effects: [], runtimeModules: bundledRuntimeModules(() => join(home, "absent/package.json")) });
   t.after(async () => { await harness.close(); await rm(home, { recursive: true }); });
-  const inventory = projectInventory(await harness.gozar.listProviders({ home, owner: "fixture-owner", refresh: true }));
+  const inventory = await harness.gozar.listProviders({ home, owner: "fixture-owner", refresh: true });
   const providers = inventory.providers.filter(p => p.providerId.startsWith("ngrok"));
   assert.ok(providers.length > 0);
   for (const provider of providers) {

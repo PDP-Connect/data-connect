@@ -29,7 +29,10 @@ for (const hosted of [false, true]) {
 				const bar = page.locator(hosted ? ".hosted-ui-decision-actions" : ".rr-g-page__submit[data-sticky]");
 				await expect(allow).toBeVisible();
 				await expect(deny).toBeVisible();
-				if (!hosted) await page.getByRole("checkbox", { name: /^Share data from / }).first().check();
+				if (!hosted) {
+					await page.getByRole("checkbox", { name: /^Share data from / }).first().check();
+					await page.getByRole("checkbox", { name: "This is what I want to share." }).check();
+				}
 				await expect(allow).toBeEnabled();
 
 				const scrollport = await inputs.last().evaluateHandle((field) => {
