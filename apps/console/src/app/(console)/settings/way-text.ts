@@ -40,8 +40,8 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
   "ngrok-https-edge": { title: "ngrok", line: "Free. Needs an ngrok account.", service: "ngrok" },
   "tunnl-gg": { title: "Temporary hosted address", line: "Free. Needs a tunnl.gg account.", service: "tunnl.gg" },
   "tailscale-private": {
-    title: "Tailscale · my devices only",
-    line: "Free. Needs the Tailscale app on your phone and computer.",
+    title: "Tailscale · your Tailscale network",
+    line: "Free. Needs the Tailscale app on your phone and computer. Anyone your Tailscale network's access rules allow can connect. On a shared network, that can include other people.",
     service: "Tailscale",
   },
   lan: { title: "Same Wi-Fi only", line: "Free. Your phone and computer need the same Wi-Fi.", service: "Your Wi-Fi" },

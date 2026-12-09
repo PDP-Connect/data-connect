@@ -112,6 +112,16 @@ test("the label comes from the way's own data: a way declared to keep its addres
   assert.doesNotMatch(line("tunnl-gg", stable), /temporary/);
 });
 
+test("the private Tailscale way names its network and says who can connect, never \"my devices only\"", () => {
+  const row = allRows(inv(tailscaleReady)).find((item) => item.providerId === "tailscale-private")!;
+  assert.equal(row.title, "Tailscale · your Tailscale network");
+  assert.equal(
+    row.line,
+    "Free. Needs the Tailscale app on your phone and computer. Anyone your Tailscale network's access rules allow can connect. On a shared network, that can include other people."
+  );
+  assert.doesNotMatch(`${row.title} ${row.line}`, /devices only/i);
+});
+
 test("the stable hosted address names its account requirement", () => {
   const row = allRows(inv(noTailscale)).find((item) => item.providerId === "tunnl-gg");
   assert.equal(row?.line, "Free. Needs a tunnl.gg account.");

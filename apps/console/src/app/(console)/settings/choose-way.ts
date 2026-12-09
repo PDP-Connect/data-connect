@@ -27,7 +27,7 @@ export type WayRow = {
   portNote: string | null;
 };
 
-/** What the list is for. An assistant that runs on the internet cannot use an address that works only on your own devices. */
+/** What the list is for. An assistant that runs on the internet cannot use an address that works only inside a private network. */
 export type WayScope = { assistantReach?: "internet" };
 /** Declared reaches that give an address the internet can open. An own address is a way the person already runs: its reach is not known. */
 const INTERNET_REACHES: ReadonlySet<string> = new Set(["internet", "unknown"]);
@@ -219,7 +219,7 @@ export function wayRow(
 /**
  * The ways to show: three up front, then the rest under "More ways" ("Other ways" for an assistant). Both
  * keep the list's order. A way that cannot run on this computer is not listed, and for an internet
- * assistant neither is a way that reaches only your own devices. For an internet assistant the
+ * assistant neither is a way that reaches only a private network. For an internet assistant the
  * temporary address is never up front: it is the last of the other ways.
  */
 export function wayList(
