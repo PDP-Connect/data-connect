@@ -883,22 +883,24 @@ class Caller {
 		listener: "AS" | "RS",
 		path: string,
 		init: { body?: unknown; headers?: Record<string, string>; method: string; signal?: AbortSignal },
-		credential: "session" | "collector" | "app" = "session",
+		credential: "session" | "collector" | "app" | "owner_bearer" = "session",
 	): Promise<ActorResponse> {
 		const p = this.world.people[this.name];
 		const once = async (withCsrf = false) => {
 			const headers: Record<string, string> = withCsrf
 				? await this.csrfHeaders()
-				: credential === "collector"
-					? {
-							Authorization: `Bearer ${p.collector.deviceToken}`,
-							"X-PDPP-Collector-Protocol": p.collector.protocolVersion,
-						}
-					: credential === "app"
-						? { Authorization: `Bearer ${p.app.accessToken}` }
-						: listener === "RS"
-							? { Authorization: `Bearer ${this.creds.rsToken}` }
-							: { Cookie: this.creds.asCookie };
+				: credential === "owner_bearer"
+					? { Authorization: `Bearer ${p.ownerToken}` }
+					: credential === "collector"
+						? {
+								Authorization: `Bearer ${p.collector.deviceToken}`,
+								"X-PDPP-Collector-Protocol": p.collector.protocolVersion,
+							}
+						: credential === "app"
+							? { Authorization: `Bearer ${p.app.accessToken}` }
+							: listener === "RS"
+								? { Authorization: `Bearer ${this.creds.rsToken}` }
+								: { Cookie: this.creds.asCookie };
 			return sendActorRequest(
 				listener === "RS" ? this.world.rsUrl : this.world.asUrl,
 				path,
@@ -1582,6 +1584,12 @@ export interface DriveOptions {
 	readonly targets?: Targets;
 	/** Called once the world is seeded and marked, with what was watched for and what could not be. */
 	readonly onSeeded?: (targets: Targets) => void;
+	/**
+	 * Send every request, and A's own control for it, with the caller's owner-kind bearer (the token a command-line
+	 * sign-in issues), whatever credential the route's request would otherwise carry. A's session cookie still reads A's
+	 * pages before and after, so a change is seen. Left out, each route gets the credential its request names.
+	 */
+	readonly ownerBearer?: true;
 }
 
 function callersOf(world: PeopleWorld): { callerA: Caller; callerB: Caller } {
@@ -1640,6 +1648,8 @@ export async function driveRoutes(
 			key.split(" ")[1] as string
 		] ?? 2);
 	const ordered = [...keys].sort((x, y) => rank(x) - rank(y));
+	const credentialOf = (request: BuiltRequest): Parameters<Caller["send"]>[3] =>
+		options.ownerBearer ? "owner_bearer" : request.credential;
 	const out = new Map<string, Observation>();
 	const guardMs = options.requestGuardMs ?? REQUEST_GUARD_MS;
 	// Set when a request timed out. What that request did to the server is not known (a write
@@ -1695,7 +1705,7 @@ export async function driveRoutes(
 					method: request.method,
 					signal,
 				},
-				request.credential,
+				credentialOf(request),
 			),
 		);
 		if (halted !== undefined) {
@@ -1741,7 +1751,7 @@ export async function driveRoutes(
 						method: request.method,
 						signal,
 					},
-					request.credential,
+					credentialOf(request),
 				),
 			);
 			if (unknownResponse) {
@@ -1803,7 +1813,7 @@ export async function driveRoutes(
 					request.listener,
 					request.path,
 					{ headers: request.headers, method: "GET", signal },
-					request.credential,
+					credentialOf(request),
 				),
 			);
 			if (own) {

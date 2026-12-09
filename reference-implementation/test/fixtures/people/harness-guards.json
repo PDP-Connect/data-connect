@@ -44,6 +44,17 @@
 			"why": "Every route not marked cannot_drive is replayed on the run's database; a route that stops leaking or starts leaking fails until its entry changes."
 		},
 		{
+			"file": "test/people-owner-bearer-replay.test.ts",
+			"mustContain": [
+				"ownerBearer: true",
+				"the bearers sent are real",
+				"every server route is either sent with the owner bearer or skipped with a named reason",
+				"exactly the routes of the red list",
+				"redDrift(Object.keys(red).sort()"
+			],
+			"why": "Every route that is not public and not cannot_drive is also sent with a member's command-line owner bearer; the bearer must be proven live before and after, and the observed findings must equal fixtures/people/owner-bearer-replay-red.json, so a new leak fails and a fixed route fails until its row is deleted."
+		},
+		{
 			"file": "test/real-wait-ratchet.test.ts",
 			"mustContain": [
 				"const THRESHOLD_MS = 50",
