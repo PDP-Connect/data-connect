@@ -3698,9 +3698,9 @@ export function ExploreCanvas({
       {/* ── Record inspector (shared) ── */}
       <RecordInspector
         record={feedStateOnly ? null : data.peek}
-        recordHref={!feedStateOnly && data.peek ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
+        recordHref={!feedStateOnly && data.peek?.readUrl ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
         relationships={peekRelationships}
-        streamRecordsHref={!feedStateOnly && data.peek ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
+        streamRecordsHref={!feedStateOnly && data.peek?.readUrl ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
       />
     </div>
   );

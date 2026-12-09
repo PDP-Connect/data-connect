@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PdppUsageError } from "./errors.ts";
+
 export interface EnvelopeWarning {
   code: string;
   dropped_parameter?: string;
@@ -8,8 +10,25 @@ export interface EnvelopeWarning {
   [key: string]: unknown;
 }
 
-export function resolveFormat(flags: { format?: string }, defaultWhenTty = "json", defaultWhenPipe = "json"): string {
-  return flags.format || (process.stdout.isTTY ? defaultWhenTty : defaultWhenPipe);
+export type OutputFormat = "json" | "jsonl" | "table";
+
+export function requireOutputFormat(format: string): OutputFormat {
+  if (format === "json" || format === "jsonl" || format === "table") {
+    return format;
+  }
+  throw new PdppUsageError(`Unsupported format: ${format}`);
+}
+
+export function resolveFormat(
+  flags: { format?: string | boolean },
+  defaultWhenTty: OutputFormat = "json",
+  defaultWhenPipe: OutputFormat = "json"
+): OutputFormat {
+  const requested = flags.format;
+  if (requested !== undefined) {
+    return requireOutputFormat(typeof requested === "string" ? requested : "");
+  }
+  return process.stdout.isTTY ? defaultWhenTty : defaultWhenPipe;
 }
 
 /**
@@ -61,7 +80,11 @@ export function writeEnvelopeWarnings(body: unknown, err: NodeJS.WritableStream 
   }
 }
 
-export function writeData(data: unknown, format = "json", out: NodeJS.WritableStream = process.stdout): void {
+export function writeData(
+  data: unknown,
+  format: OutputFormat = "json",
+  out: NodeJS.WritableStream = process.stdout
+): void {
   if (format === "json") {
     out.write(`${JSON.stringify(data, null, 2)}\n`);
     return;
@@ -83,7 +106,7 @@ export function writeData(data: unknown, format = "json", out: NodeJS.WritableSt
     return;
   }
 
-  throw new Error(`Unsupported format: ${format}`);
+  throw new PdppUsageError(`Unsupported format: ${format satisfies never}`);
 }
 
 function writeTable(data: unknown, out: NodeJS.WritableStream = process.stdout): void {
