@@ -1056,16 +1056,21 @@ export function cutOffWords(offersStep: boolean, manual: boolean): string {
   return offersStep ? "Sync again to copy the rest." : CUT_OFF_BY_CLOSE;
 }
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
-  const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
-  // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
-  // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
-  const matched = newestSyncFinished(source) && matchedStatus.stop ? finishedAnswer(source, options, matchedStatus) : matchedStatus;
+  const settled = (value: RefConnectorSummary): MatchedStatus => {
+    const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...value, schedule: null } : value, options);
+    // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
+    // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
+    return newestSyncFinished(value) && matchedStatus.stop ? finishedAnswer(value, options, matchedStatus) : matchedStatus;
+  };
+  const matched = settled(source);
   const { needsOwner, stop, keepsOwnerStep, ...rest } = matched;
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it
   // refuses no control that starts a sync is shown (a "Sync now" or a first-sync retry the server would turn down is worse than none); a repair is not a sync and stays.
   const action = manualStartWithheld(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
-  const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner, action }) };
+  // No answer from the server withholds the button, not the fact that the step is the person's: whether the person is needed is read as if a start were admitted.
+  const needs = manualStartUnknown(source) ? settled({ ...source, manual_start: { admitted: true } }) : { needsOwner, action };
+  const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner: needs.needsOwner, action: needs.action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
