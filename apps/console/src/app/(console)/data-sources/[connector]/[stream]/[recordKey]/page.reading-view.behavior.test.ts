@@ -75,8 +75,8 @@ for (let n = 0; n < 3; n++) {
   messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
 }
 // Gmail as shipped plus the thread relation the connector repo is proposing (#770): a message belongs to a thread.
-const gmailStreams = (JSON.parse(readFileSync(new URL("../../../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8")) as { streams: typeof manifest.streams }).streams
-  .map((stream) => stream.name === "messages" ? { ...stream, relationships: [...(stream.relationships ?? []), { name: "thread", stream: "threads", foreign_key: "thread_id", cardinality: "has_one" }] } : stream) as typeof manifest.streams;
+const gmailStreams = (JSON.parse(readFileSync(new URL("../../../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8")) as { streams: { name: string; relationships?: unknown[] }[] }).streams
+  .map((stream) => stream.name === "messages" ? { ...stream, relationships: [...(stream.relationships ?? []), { name: "thread", stream: "threads", foreign_key: "thread_id", cardinality: "has_one" }] } : stream) as unknown as typeof manifest.streams;
 const gmailRecord = (id: string, stream: string, data: Record<string, unknown>) => ({ data: { id, ...data }, emitted_at: at(TOTAL), id, object: "record", stream, warnings: [] });
 messages.push(
   gmailRecord("gt-1", "threads", { subject: "Dinner on Friday?", last_message_date: at(50) }) as never,
