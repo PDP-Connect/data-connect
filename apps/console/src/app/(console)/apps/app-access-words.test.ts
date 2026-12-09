@@ -64,7 +64,7 @@ test("a request from an app with no name says where approval leads and asks for 
   for (const host of ["127.0.0.2:3000", "[::1]:8080", "localhost"]) {
     assert.match(pendingClientLine({ display_name: null, registered_at: null, return_host: host, verified_domain: null }), /^After you approve, you come back to this computer\./, host);
   }
-  for (const [host, said] of [["tools.example:443", "tools.example"], ["tools.example:8443", "tools.example:8443"], ["127.evil.example", "127.evil.example"]]) {
+  for (const [host, said] of [["tools.example:443", "tools.example"], ["tools.example:8443", "tools.example:8443"], ["127.evil.example", "127.evil.example"]] as const) {
     assert.match(pendingClientLine({ display_name: null, registered_at: null, return_host: host, verified_domain: null }), new RegExp(`^After you approve, you go back to ${said.replace(/\./g, "\\.")}\\.`), host);
   }
   assert.equal(
