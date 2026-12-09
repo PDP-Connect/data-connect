@@ -124,11 +124,11 @@ export function personalDatasetReads(
   deps: Pick<RefDatasetReads, "createRequestAbortSignal" | "createRequestConnectorInstanceStore">
 ): PersonalDatasetReads {
   const { personId: subjectId } = requirePersonScope(scope);
-  const retained = () => getPersonalRetainedSize(scope);
+  const retained = () => getPersonalRetainedSize(subjectId);
   const listConnections = (filters: Parameters<typeof listPersonalRetainedSizeConnections>[1]) =>
-    listPersonalRetainedSizeConnections(scope, filters);
+    listPersonalRetainedSizeConnections(subjectId, filters);
   const listStreams = (filters: Parameters<typeof listPersonalRetainedSizeStreams>[1]) =>
-    listPersonalRetainedSizeStreams(scope, filters);
+    listPersonalRetainedSizeStreams(subjectId, filters);
 
   function refreshStoredFigures(options: ReconcileOptions = {}): Promise<ReconcileResult> {
     const running = refreshing.get(subjectId);
@@ -217,11 +217,11 @@ export function personalDatasetReads(
     isPostgresStorageBackend,
     listRetainedSizeConnections: listConnections,
     listRetainedSizeStreams: listStreams,
-    listRetainedSizeTop: (filters) => listPersonalRetainedSizeTop(scope, filters),
+    listRetainedSizeTop: (filters) => listPersonalRetainedSizeTop(subjectId, filters),
     listStreamProjections: async ({ connectorId }) =>
       (await stored()).streams.filter((row) => !connectorId || row.connector_id === connectorId),
     rebuildRetainedSize: async () => {
-      const total = await rebuildPersonalRetainedSize(scope);
+      const total = await rebuildPersonalRetainedSize(subjectId);
       // The rebuild recounts; the time bounds are then brought up to date by the same job as any other refresh.
       await refreshStoredFigures();
       return total;

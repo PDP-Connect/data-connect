@@ -826,20 +826,39 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
          BEFORE UPDATE OF stream_facts_event_seq ON connector_summary_evidence
          FOR EACH ROW EXECUTE FUNCTION ${functionName}()`
     );
-    const startedAt = Date.now();
-    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ids, { deadline: startedAt + 20, maxEvents: 500 });
-    const elapsedMs = Date.now() - startedAt;
+    // The fold's own clock is frozen before its deadline until the first write
+    // is in flight, then jumps past it. Setup queries, the event read and
+    // scheduling delays cannot expire the deadline early.
+    let virtualNow = 0;
+    Date.now = () => virtualNow;
+    fold = foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ids, { deadline: 20, maxEvents: 500 });
+    const pollLimit = originalNow() + 30_000;
+    for (;;) {
+      const held = await postgresQuery(
+        "SELECT COUNT(*)::int AS count FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND granted",
+        [startedWriteLockKey]
+      );
+      if (Number((held.rows[0] as { count: number }).count) > 0) {
+        break;
+      }
+      assert.ok(originalNow() < pollLimit, "the first checkpoint write never started");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    virtualNow = 1000;
+    await postgresQuery(`UPDATE ${gateTable} SET open = true`);
+    const result = await fold;
+    Date.now = originalNow;
     assert.equal(result.eventsRead, 1);
     assert.equal(result.incomplete, true, "checkpoint-write expiry remains a resumable incomplete fold");
     assert.equal(result.resumeAfterSeq, 0, "the incomplete participant set retains its minimum durable checkpoint");
-    assert.ok(elapsedMs < 750, "only one already-started 80ms checkpoint write may overshoot the deadline");
     const checkpointWrites = await postgresQuery(
       "SELECT COUNT(*)::int AS count FROM connector_summary_evidence WHERE connector_id = $1 AND stream_facts_event_seq = $2",
       ["c1_pg_budget", targetSeq]
     );
-    assert.ok(
-      Number((checkpointWrites.rows[0] as { count: number }).count) <= 1,
-      "expiry prevents the remaining 24 independent checkpoint writes from starting"
+    assert.equal(
+      Number((checkpointWrites.rows[0] as { count: number }).count),
+      1,
+      "the started write finishes and expiry prevents the remaining 24 independent checkpoint writes from starting"
     );
     await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON connector_summary_evidence`);
     await postgresQuery(`DROP FUNCTION IF EXISTS ${functionName}()`);

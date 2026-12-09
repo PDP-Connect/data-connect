@@ -588,34 +588,33 @@ function ownerConnectionsSql(binding: string): string {
 
 async function personalProjectionRows(
   table: "retained_size_connection" | "retained_size_stream",
-  scope: PersonScope,
+  subjectId: string,
   filters: readonly SqlFilter[] = []
 ): Promise<RetainedSizeRow[]> {
-  const { personId } = requirePersonScope(scope);
   const postgres = isPostgresStorageBackend();
   const owner = ownerConnectionsSql(postgres ? "$1" : "?");
   const where = filters.map(([column], index) => `AND ${column} = ${postgres ? `$${index + 2}` : "?"}`).join(" ");
   const hideMarker = table === "retained_size_connection" ? ` AND NOT ${EMPTY_MEASURED_CONNECTION_SQL}` : "";
   const sql = `SELECT * FROM ${table} WHERE connector_instance_id IN (${owner}) ${where}${hideMarker}`;
-  const parameters = [personId, ...filterValues(filters)];
+  const parameters = [subjectId, ...filterValues(filters)];
   if (postgres) {
     return (await postgresQuery<RetainedSizeRow>(sql, parameters)).rows;
   }
   return getDb().prepare(sql).all(...parameters) as RetainedSizeRow[];
 }
 
-export async function listPersonalRetainedSizeConnections(scope: PersonScope, filters: ConnectionFilter = {}) {
+export async function listPersonalRetainedSizeConnections(subjectId: string, filters: ConnectionFilter = {}) {
   const conditions: SqlFilter[] = filters.connectorInstanceId ? [["connector_instance_id", filters.connectorInstanceId]] : [];
-  return (await personalProjectionRows("retained_size_connection", scope, conditions)).map(shapeConnectionRow);
+  return (await personalProjectionRows("retained_size_connection", subjectId, conditions)).map(shapeConnectionRow);
 }
 
-export async function listPersonalRetainedSizeStreams(scope: PersonScope, filters: StreamFilter = {}) {
+export async function listPersonalRetainedSizeStreams(subjectId: string, filters: StreamFilter = {}) {
   const conditions = collectOptionalFilters({ ...filters }, STREAM_FILTER_FIELDS);
-  return (await personalProjectionRows("retained_size_stream", scope, conditions)).map(shapeStreamRow);
+  return (await personalProjectionRows("retained_size_stream", subjectId, conditions)).map(shapeStreamRow);
 }
 
-export async function getPersonalRetainedSize(scope: PersonScope) {
-  const rows = await personalProjectionRows("retained_size_connection", scope);
+export async function getPersonalRetainedSize(subjectId: string) {
+  const rows = await personalProjectionRows("retained_size_connection", subjectId);
   const computedAt = rows.reduce<string | null>(
     (latest, row) => row.computed_at && (latest === null || row.computed_at > latest) ? row.computed_at : latest,
     null
@@ -632,14 +631,13 @@ export async function getPersonalRetainedSize(scope: PersonScope) {
   });
 }
 
-export async function rebuildPersonalRetainedSize(scope: PersonScope) {
-  const { personId: subjectId } = requirePersonScope(scope);
+export async function rebuildPersonalRetainedSize(subjectId: string) {
   if (isPostgresStorageBackend()) {
     await rebuildPostgres(subjectId);
   } else {
     rebuildSqlite(subjectId);
   }
-  return getPersonalRetainedSize(scope);
+  return getPersonalRetainedSize(subjectId);
 }
 
 function shapeTotalsRow(row: RetainedSizeRow) {
@@ -672,20 +670,22 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
  * that holds nothing and a person with no connection store nothing: a known 0, not "never measured", so adding an
  * empty source keeps the person's size without a pass.
  */
-export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
-  requireSystemScope(scope);
+export async function listPeopleRetainedBytes(scope: StorageScope): Promise<Map<string, number | null>> {
+  const rosterScope = requireStorageScope(scope);
+  const personOnly = rosterScope.kind === "person";
   const rows = await sqlAll<{ subject_id: string; measured_bytes: number | string | null }>(
     `SELECT ci.owner_subject_id AS subject_id,
             CASE WHEN COUNT(*) = SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END)
                  THEN COALESCE(SUM(r.measured_bytes), 0) END AS measured_bytes
        FROM connector_instances ci
        LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
-       WHERE ci.owner_subject_id IS NOT NULL
+       WHERE ci.owner_subject_id IS NOT NULL${personOnly ? " AND ci.owner_subject_id = ?" : ""}
        GROUP BY ci.owner_subject_id
      UNION ALL
      SELECT p.subject_id AS subject_id, 0 AS measured_bytes
        FROM people p
-      WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)`
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)${personOnly ? " AND p.subject_id = ?" : ""}`,
+    personOnly ? [rosterScope.personId, rosterScope.personId] : [],
   );
   return new Map(rows.map((row) => [
     row.subject_id, row.measured_bytes == null ? null : Number(row.measured_bytes),

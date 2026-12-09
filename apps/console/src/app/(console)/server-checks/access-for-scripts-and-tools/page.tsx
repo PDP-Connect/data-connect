@@ -20,6 +20,7 @@ import {
   type TokenGroup,
 } from "../../deployment/tokens/token-model.ts"
 import { developersTrail } from "../../settings/settings-trail.ts"
+import { readIsInvitedPerson } from "../../settings/admin-page-guard.ts"
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic"
 export default async function TokensPage({
@@ -47,6 +48,12 @@ export default async function TokensPage({
     try { groups = await loadTokenGroups(); }
     catch (cause) { unstable_rethrow(cause); groups = []; inventoryFailed = true; }
   }
+  // The technical page is about the whole server, so an invited person is not sent there.
+  const showTechnical =
+    practice !== null || !(await readIsInvitedPerson("/server-checks/access-for-scripts-and-tools").catch((cause) => {
+      unstable_rethrow(cause)
+      return true
+    }))
   const created = practice?.created ?? flow?.token
   return (
     <RecordroomShellWithPalette>
@@ -62,7 +69,11 @@ export default async function TokensPage({
             instead.
           </>
         }
-        technical={`/server-checks/access-for-scripts-and-tools/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}`}
+        technical={
+          showTechnical
+            ? `/server-checks/access-for-scripts-and-tools/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}`
+            : undefined
+        }
         title={SCRIPT_ACCESS_LABEL}
         trail={developersTrail({ label: SCRIPT_ACCESS_LABEL })}
       >
