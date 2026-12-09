@@ -713,11 +713,11 @@ test("a request whose identity could not be read is not named from an earlier st
     domain_control_verified: false, reads_last_7_days: 0, sources: [],
   };
   const rows = buildHomeViewModel({ ...(base({ approvals: [unread], appRegistrations: [reg] })), language: "en-US" }).needs;
-  const row = rows.find((need) => need.kind === "approval" && need.id === "approval:a4");
-  assert.ok(row && row.kind === "approval");
+  const row = rows.filter((need) => need.kind !== "group").find((need) => need.id === "approval:a4");
   assert.equal(row?.name, "An app that gave no name");
   assert.equal(row?.identity?.title, "Could not check who is asking.");
-  assert.doesNotMatch(row?.identity?.summary ?? "", /Says it is notes\.example/);
+  assert.equal(row?.identity?.address, "");
+  assert.doesNotMatch(row?.identity?.summary ?? "", /Says it is|notes\.example/);
 });
 
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
