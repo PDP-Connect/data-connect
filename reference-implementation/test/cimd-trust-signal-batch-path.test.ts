@@ -225,6 +225,13 @@ async function assertBatchChildGrantRetainsTrustSignal(backend: "postgres" | "sq
       request_uri: par.body.request_uri,
     })
     assert.equal(review.status, 200, `batch consent review for a CIMD client: ${JSON.stringify(review.body)}`)
+    const consentUrl = new URL("/consent", asUrl)
+    consentUrl.searchParams.set("request_uri", String(par.body.request_uri))
+    const reviewedPage = await fetch(consentUrl, { headers: { Accept: "text/html" } })
+    const reviewedHtml = await reviewedPage.text()
+    assert.equal(reviewedPage.status, 200, reviewedHtml)
+    assert.match(reviewedHtml, /CIMD Batch Client · set up on this server/)
+
     const reviewClient = (review.body.approval_review as Record<string, unknown> | undefined)?.client
     assert.deepEqual(
       Object.keys(reviewClient as Record<string, unknown>).sort(),

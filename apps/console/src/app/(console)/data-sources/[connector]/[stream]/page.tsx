@@ -175,6 +175,7 @@ export default async function StreamPage({
   let latestSourceRun: RefConnectorRunSummary | null = null;
   let streamCollectionFacts: StreamCollectionFacts | null = null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
+  let fieldSchemas: Record<string, unknown> = {};
   let attachments: readonly DeclaredAttachment[] = [];
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
   // Declared field roles drive the row's honest title and money preview.
@@ -231,6 +232,10 @@ export default async function StreamPage({
     streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
+    fieldSchemas = {
+      ...Object.fromEntries(Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
+      ...(streamManifest?.schema as { properties?: Record<string, unknown> } | undefined)?.properties,
+    };
     streamRecordTotal =
       typeof streamMetadata?.record_count === "number" && Number.isFinite(streamMetadata.record_count)
         ? Math.max(0, Math.floor(streamMetadata.record_count))
@@ -319,7 +324,7 @@ export default async function StreamPage({
   const recordPreviewFor = (record: StreamRecord) => {
     const data = record.data ?? {};
     const { kind } = classifyRecordKind(streamName, data, declaredFieldTypes, undefined, declaredRoles);
-    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language);
+    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language, fieldSchemas);
   };
 
   // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.

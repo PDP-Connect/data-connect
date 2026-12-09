@@ -5,7 +5,7 @@ import { recordCountLabel } from "./record-count-label.ts";
 
 import type { RefConnectorStreamRecord, RefConnectorSummary } from "./ref-client.ts";
 import { knownStreamRecordCount } from "./stream-evidence-state.ts";
-import { isTotalRecordsAuthoritative } from "./total-records-label.ts";
+import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "./total-records-label.ts";
 
 /** Canonical positive counts win; a conflicting positive tally prevents a false empty claim. */
 export function sourceStreamRecordCount(record: Pick<RefConnectorStreamRecord, "record_count" | "retained_record_count" | "count_state">): number | null {
@@ -29,4 +29,10 @@ export function sourceRecordCount(source: Pick<RefConnectorSummary, "total_recor
 export function sourceRecordCountLabel(source: Parameters<typeof sourceRecordCount>[0]): string | undefined {
   const { count } = sourceRecordCount(source);
   return count === null ? undefined : recordCountLabel(count);
+}
+
+/** The last measured count while its recount is pending, zero included: the shared words say it is being recounted. */
+export function sourceStaleRecordCountLabel(source: Parameters<typeof sourceRecordCount>[0]): string | undefined {
+  const last = source.total_records_state === "stale" && Number.isFinite(source.total_records) ? source.total_records : null;
+  return last === null ? undefined : formatTotalRecordsLabel(last, source.total_records_state, { one: "record", other: "records" });
 }

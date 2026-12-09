@@ -48,11 +48,10 @@ import {
   approvalDurationChoiceLength,
   approvalDurationChoiceLabels,
   approvalPickerNote,
-  approvalReturnTo,
+  approvalIdentity,
   approvalReviewNote,
   approvalSummaryLine,
   recordIdentifierDisclosure,
-  unverifiedAppWarning,
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { IcInput, Monogram } from "@pdpp/brand-react";
@@ -67,7 +66,8 @@ import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
-import { technicalListLabel, technicalLists } from "./consent-stream-presentation.ts";
+import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
+import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
 import type {
@@ -206,23 +206,20 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   );
 }
 
-/** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
+/** The app identity and return address backed by this approval request. */
 function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
-  const verified = client.trust === "domain" || client.trust === "verified";
-  const trustLabel = client.trust === "verified" ? "Verified by this server" : client.trust === "domain" ? "Verified domain" : null;
-  // An unverified app already has the orange sentence below, so its grey line never says "not verified" a
-  // second time: only its website (so a name that does not match it stands out) and when it registered.
-  const standing = [
-    client.trust !== "verified" && client.domain ? <bdi key="domain">{client.domain}</bdi> : null,
-    trustLabel ? `${trustLabel}${note ? ` · ${note}` : ""}` : note ? note.replace(/^./u, letter => letter.toUpperCase()) : null,
-  ].filter(Boolean);
+  const identity = approvalIdentity({
+    name: client.nameNotice ? null : client.name,
+    verifiedHost: client.trust === "domain" ? client.domain : null,
+    setUpOnServer: client.trust === "verified",
+    returnHost: client.returnTo,
+  });
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
-        <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
-        {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
-        {standing.length ? <p className="rr-g-second">{standing.flatMap((part, index) => (index ? [" · ", part] : [part]))}</p> : null}
-        {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
+        <Row name={<bdi>{identity.title}</bdi>} second={identity.address ? <bdi>{identity.address}</bdi> : undefined} />
+        {note ? <p className="rr-g-second">{note}</p> : null}
+        {identity.warning ? <p><StateMark tone="attention" className="rr-g-state--sentence">{identity.warning}</StateMark></p> : null}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
     </RowGroup>
@@ -483,7 +480,7 @@ function SourceRow({
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
   const limited = source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id]));
-  const allSelected = selected.length === total && total > 0;
+  const allSelected = ordinaryListsChosen(source, selection[source.id]);
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
   // doesn't jump it open, unchecking doesn't collapse it. Reuses the same
@@ -516,10 +513,11 @@ function SourceRow({
             <input
               aria-label={rowLabel}
               checked={allSelected}
+              disabled={!source.streams.some(stream => !stream.inventoryOnly)}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
                 if (el) {
-                  el.indeterminate = selected.length > 0 && !allSelected;
+                  el.indeterminate = source.streams.some(stream => !stream.inventoryOnly && selection[source.id]?.[stream.name]) && !allSelected;
                 }
               }}
               type="checkbox"
@@ -719,8 +717,11 @@ function jumpToSources(event: { preventDefault(): void }) {
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
   const { language } = usePersonDate();
-  // The presentation split below never changes selection, limits or the scope sent back to the server.
-  const model = inputModel;
+  // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
+  // unchanged: the technical-list fold below only moves lists, it never adds to or removes from what can be chosen.
+  const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
+    ...source, streams: source.streams.filter(stream => isPickerOfferedKind(stream.name, source.connectorId ?? "")),
+  })).filter(source => source.streams.length > 0) }, [inputModel, review]);
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
@@ -828,13 +829,13 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     }
     setSelection((prev) => ({
       ...prev,
-      [sourceId]: Object.fromEntries(source.streams.map((s) => [s.name, checked])),
+      [sourceId]: withBulkChoice(source, checked, prev[sourceId]),
     }));
   }
 
   function selectShown(checked: boolean) {
     setSelection(previous => ({ ...previous, ...Object.fromEntries(visibleSources.map(source => [
-      source.id, Object.fromEntries(source.streams.map(stream => [stream.name, checked])),
+      source.id, withBulkChoice(source, checked, previous[source.id]),
     ])) }));
   }
 
@@ -886,7 +887,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } else if (e.key === "Enter" && activeIndex >= 0 && visibleSources[activeIndex]) {
       e.preventDefault();
       const source = visibleSources[activeIndex];
-      const allSelected = source.streams.every((s) => selection[source.id]?.[s.name]);
+      const allSelected = ordinaryListsChosen(source, selection[source.id]);
       toggleSource(source.id, !allSelected);
     } else if (e.key === "Escape") {
       setSearch("");
@@ -1122,7 +1123,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         )}
       </div>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
+        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${ordinaryListsChosen(activeSource, selection[activeSource.id]) ? "unticks" : "ticks"} it.` : ""}
       </span>
       {query ? <div className={styles.searchCount}>
         {formatCount(visibleSources.length, language)} of {formatCount(model.sources.length, language)} data sources match

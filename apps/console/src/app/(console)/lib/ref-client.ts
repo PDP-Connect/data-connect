@@ -1885,6 +1885,11 @@ export async function listExploreTimeline(
     /** Page-1 head size for the bounded Upcoming set, independent of `limit`. */
     upcomingLimit?: number;
     /**
+     * The first cursor of the Upcoming trail the page-1 Upcoming head is shown with. The server refuses the page
+     * (`invalid_cursor`) when that trail was read in another order, so the head and the trail never mix two orders.
+     */
+    upcomingTrailHead?: string | null;
+    /**
      * Sort DIRECTION for the merged feed. "desc" (default) = newest-first browse;
      * "asc" = the `order=oldest` re-page (earliest record first). Sent as
      * `direction=asc` only when non-default so the newest-first URL stays clean.
@@ -1912,6 +1917,7 @@ export async function listExploreTimeline(
     rewind: opts.rewindToFirstPage ? 1 : undefined,
     stream: stream || undefined,
     upcoming_limit: opts.upcomingLimit,
+    upcoming_trail_head: opts.upcomingTrailHead ?? undefined,
     xconnection: xconnection || undefined,
     xstream: xstream || undefined,
   }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
@@ -3135,6 +3141,8 @@ export interface PendingApprovalClient {
   return_host: string | null;
   /** Set only when this server verified the app's domain. */
   verified_domain: string | null;
+  /** Set only for an app configured on this server. */
+  set_up_on_server?: boolean;
 }
 
 export interface PendingConsentApproval {

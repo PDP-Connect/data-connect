@@ -11,13 +11,13 @@ import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
 import { appSourceName } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
+import { pendingClientIdentity } from "./app-access-words.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
 /** Queue row only. It can route to review or deny; grant issuance is absent. */
 export function PendingApprovalRow({
   approval,
   appName,
-  place,
   reviewHref,
   sourceName,
   denyAction,
@@ -26,7 +26,6 @@ export function PendingApprovalRow({
   approval: PendingApproval;
   requests?: PendingApproval[];
   appName: string;
-  place?: string;
   reviewHref?: string;
   sourceName?: string;
   connectorIcons?: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
@@ -37,14 +36,16 @@ export function PendingApprovalRow({
   if (approval.kind === "consent" && approval.damaged) {
     return <DamagedRequestRow approval={approval} denyAction={denyAction} />;
   }
+  const identity = pendingClientIdentity(appName, approval.client);
   return (
     <div className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
       <div className="min-w-0">
         <p className="rr-g-text-body text-foreground">
-          {appName}
-          {requests.length > 1 && ` is waiting for your answer · ${formatCount(requests.length, language)} requests`}
+          <bdi>{identity.title}</bdi>
+          {requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}
         </p>
-        {place ? <p className="rr-g-text-small text-muted-foreground">{place}</p> : null}
+        {identity.address ? <p className="rr-g-text-small text-muted-foreground"><bdi>{identity.address}</bdi></p> : null}
+        {identity.warning ? <p className="rr-g-text-small text-muted-foreground">{identity.warning}</p> : null}
         <p className="rr-g-text-small mt-1 text-muted-foreground">
           {approval.grant_preview?.source
             ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`

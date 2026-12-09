@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -52,13 +52,6 @@ export function singleArtifact(detail: ConsentApprovalReview): SingleConsentAppr
   return detail.approval_review.version === SINGLE_ARTIFACT_VERSION ? detail.approval_review : null;
 }
 
-/** Who a request that gave no name comes from, after the parts the screen already says elsewhere. */
-function askingNote(client: PendingApprovalClient | null | undefined, unreadable: boolean, now: number): string {
-  const registered = client?.registered_at ? new Date(client.registered_at) : null;
-  const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
-  return [when, unreadable && !client ? "Could not check who is asking." : ""].filter(Boolean).join(" · ");
-}
-
 function streamModel(
   sourceKey: string,
   stream: ReviewedStreamArtifact,
@@ -89,11 +82,8 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     return null;
   }
   const display = detail.consent_display;
-  const now = input.now ?? Date.now();
-  const appName = pendingApprovalAppName(
-    input.client?.display_name ?? artifact.client.client_display?.name,
-    "This app"
-  );
+  const givenName = input.client?.display_name ?? artifact.client.client_display?.name;
+  const appName = pendingApprovalAppName(givenName, "This app");
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
   const groups = accountIds.length > 1 ? accountIds : [null];
@@ -139,21 +129,26 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     { href: safeHref(clientDisplay?.policy_uri), label: "Privacy policy" },
     { href: safeHref(clientDisplay?.tos_uri), label: "Terms" },
   ].flatMap((link) => (link.href ? [{ href: link.href, label: link.label }] : []));
-  // A verified domain the approvals list claims is not shown as verified here: this view has no
-  // fetched-and-matched result for the app's client id, and a displayed URL cannot establish one.
-  const checked = input.client ? { ...input.client, verified_domain: null } : input.client;
+  // The list supplies proof. The reviewed request must identify the same metadata document host.
+  const clientUrl = URL.parse(artifact.client.client_id);
+  const registeredHost = artifact.client.registration_mode === "client_id_metadata_document" && clientUrl?.protocol === "https:"
+    ? clientUrl.hostname.replace(/^www\./u, "")
+    : null;
+  const verifiedHost = registeredHost && registeredHost === input.client?.verified_domain ? registeredHost : null;
+  const trust = verifiedHost ? (input.client?.set_up_on_server === true ? "verified" : "domain") : "unverified";
   const model: ConsentScreenModel = {
     accessMode: { supported: [artifact.access_mode], value: artifact.access_mode },
     challenge: detail.approval_id,
     client: {
-      domain: null,
+      domain: verifiedHost,
       id: artifact.client.client_id,
       logo: null,
       monogram: Array.from(appName)[0]?.toUpperCase() ?? "?",
       name: appName,
+      nameNotice: givenName?.trim() ? null : unknownAppName,
       policyLinks,
-      returnTo: checked?.return_host ?? null,
-      trust: "unverified",
+      returnTo: input.client?.return_host ?? null,
+      trust,
     },
     grantExpiry: { defaultId: "fixed", options: [] },
     purpose: {
@@ -170,7 +165,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       accessMode: artifact.access_mode,
       approvalId: detail.approval_id,
       breadth: display?.allStreamsCount ? approvalBreadth(display.allStreamsCount) : "",
-      askingNote: askingNote(checked, input.clientUnreadable ?? false, now),
+      askingNote: input.clientUnreadable && !input.client ? "Could not check who is asking." : "",
       expiresAt: artifact.expires_at,
       limits,
       requestUri: detail.request_uri,

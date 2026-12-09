@@ -6,6 +6,8 @@ import { mock, test } from "node:test";
 
 let desktop = false;
 const local = "http://127.0.0.1:1421";
+// The address this console is reached at, which a server's invite link uses.
+let reachedAt = local;
 const lan = "http://192.168.1.3";
 const publicAddress = "https://home.example.test";
 let route:
@@ -22,7 +24,7 @@ mock.module("../settings-host.ts", { exports: { isManagedDesktopHost: () => desk
 mock.module("../../lib/owner-token.ts", {
   exports: {
     getAsInternalUrl: () => local,
-    getReferencePublicOrigin: () => local,
+    getReferencePublicOrigin: () => reachedAt,
     withOwnerSessionCookie: (init: RequestInit) => init,
   },
 });
@@ -30,7 +32,7 @@ mock.module("../reachability-forward.ts", {
   exports: { forwardReachability: () => ({ result: { ok: true, data: { routes: route ? [route] : [] } } }) },
 });
 
-test("desktop invitations use a shareable address while self-hosted keeps its server link", async (t) => {
+test("desktop and server invitations use only an address another person can open", async (t) => {
   const { peopleInviteTarget } = await import("./people-data.ts");
   const configured = process.env.PDPP_REFERENCE_ORIGIN;
   const port = process.env.PORT;
@@ -48,7 +50,14 @@ test("desktop invitations use a shareable address while self-hosted keeps its se
   });
 
   delete process.env.PDPP_REFERENCE_ORIGIN;
-  assert.deepEqual(await peopleInviteTarget(), { kind: "server" });
+  // A server reached only at this computer's own address makes no link; a private-network one is marked.
+  assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
+  reachedAt = "http://[::1]:3000";
+  assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
+  reachedAt = lan;
+  assert.deepEqual(await peopleInviteTarget(), { kind: "server", outside: false });
+  reachedAt = publicAddress;
+  assert.deepEqual(await peopleInviteTarget(), { kind: "server", outside: true });
 
   desktop = true;
   assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
@@ -73,4 +82,19 @@ test("desktop invitations use a shareable address while self-hosted keeps its se
   route.presentation.label = "Verified";
   route.verification.validUntil.value = "2000-01-01T00:00:00Z";
   assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
+});
+
+test("a people request to a server that never answers gives up with a 503 instead of waiting", async () => {
+  const { requestPeople } = await import("./people-data.ts");
+  const original = globalThis.fetch;
+  globalThis.fetch = ((_url: unknown, init?: RequestInit) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    })) as typeof fetch;
+  try {
+    const response = await requestPeople("/owner/people/first-invite", { signInName: "ada" }, 20);
+    assert.equal(response.status, 503);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
