@@ -714,8 +714,9 @@ for (const [row, declaration, providerId, ranksLast, offeredId, suggestedName] o
   [4, { addressStability: known("ephemeral") }, ownId, true, undefined, null],
   [5, { addressStability: notKnown("not-observed") }, trialId, false, undefined, null],
   [6, { addressStability: notKnown("not-observed") }, ownId, false, undefined, null],
-  [7, {}, trialId, false, undefined, null],
-  [8, {}, ownId, false, undefined, null],
+  // Nothing stated in the row: the library fixture's own declaration for the way applies.
+  [7, {}, trialId, true, undefined, null],
+  [8, {}, ownId, false, ownId, "your own address"],
 ] as const) {
   test(`address stability row ${row} agrees across ranking, offer, suggestion and stopped copy`, () => {
     const inventory = projected(way(providerId, declaration), way(otherId, stable));
