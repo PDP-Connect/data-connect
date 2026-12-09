@@ -196,10 +196,12 @@ test("when the sources end at different times, each source row says its own end,
     const ends = ["2026-12-09T23:59:59.999Z", "2027-06-01T12:00:00Z"];
     const differing = {
       ...app,
-      sourceAccess: ends.map((expires_at, index) => ({
-        ...structuredClone(row), expires_at, in_force: true, name: `Data source ${index + 1}`, short_lived: false,
-        source: { ...row.source, connection_id: `ends-${index}` },
-      })),
+      // Not short-lived access, whose rows always say their end: these rows say it because the ends differ.
+      sourceAccess: ends.map((expires_at, index) => {
+        const longLived = { ...structuredClone(row), expires_at, in_force: true, name: `Data source ${index + 1}`, source: { ...row.source, connection_id: `ends-${index}` } };
+        delete longLived.short_lived;
+        return longLived;
+      }),
     };
     const html = (await renderApp({ app: differing, recent: { language: "en-US", offset: 540, now, rows: [], sources: [], timeZone: "Asia/Tokyo" } })).replace(/\s/gu, " ");
     assert.doesNotMatch(html, /Can read your data until/, "no single end to say at the top");

@@ -369,7 +369,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
 
       // The zone is digested: the same day under another zone, or with none, is refused and stores nothing.
       const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
-      const { zone: _sent, ...unzoned } = zoned;
+      const unzoned = { digestTerms: zoned.digestTerms, endDate: zoned.endDate, value: zoned.value };
       for (const [tag, grantDuration] of [
         ["paris", { ...zoned, zone: "Europe/Paris" }],
         ["none", unzoned],
