@@ -63,10 +63,10 @@ test("a person with no name yet types one, saves it, and the account menu is ask
     sent.push(name)
     return { ok: true }
   }, async (root, dom, rechecks) => {
-    const input = root.querySelector<HTMLInputElement>("input#your-name")
+    const input = root.querySelector<HTMLInputElement>("input#your-name-field")
     assert.ok(input)
     assert.equal(input.value, "", "no placeholder name is offered as theirs")
-    assert.equal(root.querySelector('label[for="your-name"]')?.textContent, "Your name")
+    assert.equal(root.querySelector('label[for="your-name-field"]')?.textContent, "Your name")
     await type(dom, input, "  Sam Rivera  ")
     const form = root.querySelector("form")
     assert.ok(form)
@@ -80,7 +80,7 @@ test("a person with no name yet types one, saves it, and the account menu is ask
 
 test("a refused name shows the server's reason, keeps what was typed, and leaves the menu alone", async () => {
   await withSetting("Sam Rivera", async () => ({ ok: false, message: "Enter a name of 1 to 100 characters." }), async (root, dom, rechecks) => {
-    const input = root.querySelector<HTMLInputElement>("input#your-name")
+    const input = root.querySelector<HTMLInputElement>("input#your-name-field")
     assert.ok(input)
     assert.equal(input.value, "Sam Rivera")
     await type(dom, input, "   ")
@@ -100,7 +100,7 @@ test("the name cannot be edited or sent again while a save is on its way", async
     sent.push(name)
     return new Promise<SaveYourNameResult>(resolve => { finish = resolve })
   }, async (root, dom) => {
-    const input = root.querySelector<HTMLInputElement>("input#your-name")
+    const input = root.querySelector<HTMLInputElement>("input#your-name-field")
     const form = root.querySelector("form")
     assert.ok(input && form)
     await type(dom, input, "Sam Rivera")

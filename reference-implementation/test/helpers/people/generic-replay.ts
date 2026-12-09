@@ -1421,6 +1421,8 @@ function build(
 	if (template === "/_ref/provider-app-config")
 		body = { connector_id: "gmail", client_id: "b-client", client_secret: "b-secret" };
 	if (template === "/owner/recovery-code") body = { current_password: B_PASSWORD };
+	// B names themself with the name B already has, while the body also names A: only B's own row may change.
+	if (template === "/owner/me/name") body = { name: "B", personId: A.subject, subjectId: A.subject };
 	if (template === "/owner/password/change")
 		body = { current_password: B_PASSWORD, new_password: NEW_B_PASSWORD };
 	if (template === "/mcp") headers.Accept = "application/json, text/event-stream";

@@ -29,6 +29,7 @@ import {
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
 	closeTestServer,
 	type TestServer,
@@ -444,7 +445,6 @@ peopleTest("with-sign-in-off-only-the-one-active-person-sets-their-name", async 
 		"SELECT name, name_source, removed_at FROM people WHERE subject_id = ?", [FIRST],
 	))[0];
 	assert.ok(firstBefore);
-	const secondRow = await sqlAll<{ removed_at: string | number | null }>("SELECT removed_at FROM people WHERE subject_id = ?", [SECOND]);
 	try {
 		// One active person: the account view names them, they set their name, and the account view shows it.
 		assert.equal((await rename({ name: "  Sam Rivera  ", subjectId: SECOND })).status, 204);
@@ -462,8 +462,24 @@ peopleTest("with-sign-in-off-only-the-one-active-person-sets-their-name", async 
 		assert.equal((await stored(FIRST))?.name, "Sam Rivera");
 		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
 
+		// The route chose FIRST while FIRST was the only active person; a second person becomes active before the
+		// write. The write itself requires that FIRST is still the only active person, so it changes nothing.
+		const chosen = personScopeFromCheckedSubject(FIRST, "read_authority");
+		const raced = async () => {
+			if (!(await createPeopleStore().findBySubject(SECOND))) {
+				await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+			} else {
+				await sqlAll("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE subject_id = ? RETURNING subject_id", [SECOND]);
+			}
+		};
+		assert.equal(await createPeopleStore().setOwnName(chosen, "Sam Rivera", { onlyWhileSoleActivePerson: true }), true, "control: alone, the bound write goes through");
+		await raced();
+		assert.equal(await createPeopleStore().setOwnName(chosen, "Raced", { onlyWhileSoleActivePerson: true }), false, "a second active person stops the write");
+		assert.equal((await stored(FIRST))?.name, "Sam Rivera");
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+
 		// Two active people: still nobody can be chosen, so neither name changes and the account view names no one.
-		if (secondRow.length === 0) {
+		if (!(await createPeopleStore().findBySubject(SECOND))) {
 			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
 		} else {
 			await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [SECOND]);

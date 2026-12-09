@@ -10,7 +10,7 @@ import { DATABASE_ENCRYPTION_KEY_ENV } from "../server/sqlite-encryption.ts";
 import { getStorageBackendKind } from "../server/postgres-storage.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import {
   OWNER_PASSWORD,
   type SoloOwnerWorld,
@@ -347,12 +347,12 @@ test("each person changes only their own name, and every reader shows it", async
   const pausedForm = await loadForm(jordanAgain);
   assert.equal((await access(jordan.personId, "pause")).status, 204);
   assert.equal((await pausedForm("While paused")).status, 401, "a form sent after the pause is refused");
-  assert.equal(await people.setOwnName(jordan.subjectId, "While paused"), false, "the store refuses a paused person, for a request already on its way");
+  assert.equal(await people.setOwnName(personScopeFromCheckedSubject(jordan.subjectId, "owner_session"), "While paused"), false, "the store refuses a paused person, for a request already on its way");
   assert.equal((await access(jordan.personId, "restore")).status, 204);
   const jordanRestored = await signInAs(world.asUrl, "jordan-own", password);
   const removedForm = await loadForm(jordanRestored);
   assert.equal((await access(jordan.personId, "remove")).status, 204);
   assert.equal((await removedForm("While gone")).status, 401, "a form sent after the person was taken off is refused");
-  assert.equal(await people.setOwnName(jordan.subjectId, "While gone"), false, "the store refuses a person who was taken off");
+  assert.equal(await people.setOwnName(personScopeFromCheckedSubject(jordan.subjectId, "owner_session"), "While gone"), false, "the store refuses a person who was taken off");
   assert.deepEqual(await stored(jordan.subjectId), { name: "Taken over", name_source: "typed" });
 });

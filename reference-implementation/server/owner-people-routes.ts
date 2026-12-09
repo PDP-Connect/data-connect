@@ -475,7 +475,8 @@ ${elsewhere}
 			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
 			return;
 		}
-		if (!(await deps.people.setOwnName(current.sub, name))) {
+		const scope = personScopeFromCheckedSubject(current.sub, deps.readOpenPerson ? "read_authority" : "owner_session");
+		if (!(await deps.people.setOwnName(scope, name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) }))) {
 			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
 			return;
 		}

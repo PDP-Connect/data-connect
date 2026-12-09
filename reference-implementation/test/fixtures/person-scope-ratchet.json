@@ -465,6 +465,7 @@
     "server/issuance-cutover.ts#migratePostgresIssuanceCutover": 1,
     "server/issuance-cutover.ts#migrateSqliteIssuanceCutover.db.transaction(callback)": 1,
     "server/owner-people-routes.ts#attachPeopleRoutes.get(callback)": 2,
+    "server/owner-people-routes.ts#attachPeopleRoutes.post(callback)": 1,
     "server/pairwise-as-context.ts#bootstrapPairwiseAsIdentityContext": 1,
     "server/pairwise-identity.ts#assertConfiguredIssuerSqlite": 1,
     "server/pairwise-identity.ts#initializePairwiseIdentityRootKey": 1,

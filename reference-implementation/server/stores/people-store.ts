@@ -15,6 +15,7 @@ import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import { type FenceBudget, FenceDeadlineReached, runFenceAttempts } from "../people-fence-retry.ts";
 import { runFenceOnClient } from "../people-fence-transaction.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
@@ -383,9 +384,11 @@ export interface PeopleStore {
 	/**
 	 * A person's own choice of name ("Your name"): stored as typed, so it is shown everywhere and a sign-in service
 	 * never replaces it. False when no live person has that subject (removed, paused, purged or unknown).
-	 * `name` must already pass `personNameFromInput`.
+	 * `name` must already pass `personNameFromInput`. With `onlyWhileSoleActivePerson` (sign-in off, where the
+	 * person is the install's only active one) the same statement also requires that nobody else is active, so a
+	 * second person who became active after the route chose this one stops the write.
 	 */
-	setOwnName: (subjectId: string, name: string) => Promise<boolean>;
+	setOwnName: (scope: PersonScope, name: string, options?: { readonly onlyWhileSoleActivePerson?: boolean }) => Promise<boolean>;
 	/**
 	 * Spend the recovery code and set a new password in one step. Returns false
 	 * when the code does not match (including a code already spent). Ends the
@@ -1381,12 +1384,17 @@ export function createPeopleStore(): PeopleStore {
 			);
 			if (changed !== 1) throw new Error("No person has that subject.");
 		},
-		async setOwnName(subjectId, name) {
+		async setOwnName(scope, name, options = {}) {
+			const { personId: subjectId } = requirePersonScope(scope);
 			if (personNameFromInput(name) !== name) throw new Error("A name must pass the name rule before it is stored.");
+			// The open-install rule (read-authority.ts openInstancePerson): active means neither removed nor paused.
+			const soleActive = options.onlyWhileSoleActivePerson
+				? " AND (SELECT COUNT(*) FROM people WHERE removed_at IS NULL AND paused_at IS NULL) = 1"
+				: "";
 			return (
 				(await run(
 					`UPDATE people SET name = ?, name_source = 'typed'
-					WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL`,
+					WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL${soleActive}`,
 					[name, subjectId],
 				)) === 1
 			);

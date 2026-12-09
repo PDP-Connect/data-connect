@@ -8,6 +8,10 @@ import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
 import { requestOwnerAccountRecheck } from "../components/owner-account-recheck.ts"
 import type { SaveYourNameResult } from "./your-name-actions.ts"
+import { YOUR_NAME_SAVE_FAILED } from "./your-name-words.ts"
+
+/** The textbox's own id. The page's "Your name" group has a different id, so the label points at the textbox. */
+export const YOUR_NAME_FIELD_ID = "your-name-field"
 
 /**
  * "Your name": the signed-in person names themself. The server keeps it as their own choice and shows it in the
@@ -39,7 +43,7 @@ export function YourNameSetting({
         setMessage({ text: result.message, role: "alert" })
       }
     } catch {
-      setMessage({ text: "Could not save your name. Try again.", role: "alert" })
+      setMessage({ text: YOUR_NAME_SAVE_FAILED, role: "alert" })
     } finally {
       setBusy(false)
     }
@@ -47,10 +51,10 @@ export function YourNameSetting({
 
   return (
     <form aria-label="Your name" className="rr-g-form" onSubmit={event => void submit(event)}>
-      <Field help="Shown in your account menu, to the people here, and on invitations you send." id="your-name" label="Your name">
+      <Field help="Shown in your account menu, to the people here, and on invitations you send." id={YOUR_NAME_FIELD_ID} label="Your name">
         <input
           autoComplete="name"
-          id="your-name"
+          id={YOUR_NAME_FIELD_ID}
           maxLength={100}
           onChange={event => setValue(event.target.value)}
           readOnly={busy}
@@ -61,7 +65,7 @@ export function YourNameSetting({
       </Field>
       {message ? <p role={message.role}>{message.text}</p> : null}
       <div className="rr-g-form__submit">
-        <Button disabled={busy} type="submit">
+        <Button disabled={busy} tone="outlined" type="submit">
           {busy ? "Saving…" : "Save"}
         </Button>
       </div>
