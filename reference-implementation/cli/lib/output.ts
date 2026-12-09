@@ -2,8 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { CliFlags } from "./args.ts";
+import { PdppUsageError } from "./errors.ts";
 
 export type OutputFormat = "json" | "jsonl" | "table";
+
+export function requireOutputFormat(format: string): OutputFormat {
+  if (format === "json" || format === "jsonl" || format === "table") {
+    return format;
+  }
+  throw new PdppUsageError(`Unsupported format: ${format}`);
+}
 
 export function resolveFormat(
   flags: CliFlags,
@@ -12,7 +20,7 @@ export function resolveFormat(
 ): OutputFormat {
   const requested = flags.format;
   if (requested && requested !== true) {
-    return requested as OutputFormat;
+    return requireOutputFormat(requested);
   }
   return process.stdout.isTTY ? defaultWhenTty : defaultWhenPipe;
 }
@@ -39,7 +47,7 @@ export function writeData(data: unknown, format: OutputFormat = "json"): void {
     return;
   }
 
-  throw new Error(`Unsupported format: ${format satisfies never}`);
+  throw new PdppUsageError(`Unsupported format: ${format satisfies never}`);
 }
 
 // A table row's cell values are display data of unknown shape (record

@@ -25,16 +25,19 @@ export async function fetchJson(url: string, opts: RequestInit = {}): Promise<Fe
   try {
     resp = await fetch(url, opts);
   } catch (error) {
-    // PdppCliError's constructor carries context via `details` (see errors.ts),
-    // not the native Error `cause` chain; the message already folds in the
-    // underlying error, and CLI errors are rendered to a human terminal
-    // (handleError in index.ts prints `.message`), not re-thrown for
-    // programmatic unwrapping.
-    // biome-ignore lint/style/useErrorCause: see comment above
-    throw new PdppCliError(`Network request failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw networkReadError(error);
   }
 
-  const text = await resp.text();
+  let text: string;
+  try {
+    text = await resp.text();
+  } catch (error) {
+    if (resp.ok) {
+      throw networkReadError(error);
+    }
+    // An unreadable body does not erase an already received HTTP failure or its IDs.
+    text = "";
+  }
   let body: unknown = null;
   if (text) {
     try {
@@ -55,6 +58,12 @@ export async function fetchJson(url: string, opts: RequestInit = {}): Promise<Fe
   }
 
   return { body, headers: resp.headers, status: resp.status };
+}
+
+// Keep the existing user-facing network error for both phases of a request.
+function networkReadError(error: unknown): PdppCliError {
+  // biome-ignore lint/style/useErrorCause: CLI displays the plain message, including the cause text
+  return new PdppCliError(`Network request failed: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 // Accepts `true` because callers pass a resolveOwnerToken/resolveClientToken
