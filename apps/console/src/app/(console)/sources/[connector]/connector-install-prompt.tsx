@@ -46,9 +46,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, inst
     startTransition(async () => {
       const result = await installConnectorForSourceAction(connectorKey, routeId);
       if (!result.ok) {
-        setFeedback(result.notAllowed
-          ? { message: result.message, tone: "error" }
-          : { message: ACTION_ERROR_COPY, rawDetails: result.message, tone: "error" });
+        setFeedback({ message: ACTION_ERROR_COPY, rawDetails: result.message, tone: "error" });
         return;
       }
       setFeedback({ message: "Ready. Refreshing…", tone: "success" });

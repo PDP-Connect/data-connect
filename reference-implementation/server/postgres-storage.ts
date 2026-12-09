@@ -2129,6 +2129,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS connector_auto_update_state (
+        state_key TEXT PRIMARY KEY,
+        state_json TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS connector_lifecycle_locks (
         connector_id TEXT PRIMARY KEY,
         owner_token TEXT NOT NULL,

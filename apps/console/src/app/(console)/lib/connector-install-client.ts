@@ -13,7 +13,7 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
  */
 
 import { cookies } from "next/headers";
-import { ADD_RELEASE_CHANGED, UPDATE_NOT_ADMIN, UPDATE_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, UPDATE_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
   ConnectorInstallContractError,
@@ -21,16 +21,20 @@ import {
   type ConnectorLocalSource,
   type ConnectorInstallSnapshot,
   type ConnectorInstallStatus,
+  type ConnectorUpdateBatch,
+  type ConnectorUpdateBatchTarget,
   parseConnectorInstallCatalogResponse,
   parseConnectorInstallResponse,
   parseConnectorLocalSourcesResponse,
   parseConnectorInstallStatusResponse,
+  parseConnectorUpdateBatch,
 } from "./connector-install-contract.ts";
 import {
   type ConnectorReadiness,
   parseConnectorReadinessResponse,
   selectConnectorReadiness,
 } from "./connector-readiness-contract.ts";
+import { type ConnectorAutoUpdateView, parseConnectorAutoUpdate } from "./connector-auto-update-contract.ts";
 import { describeErrorText } from "./describe-error.ts";
 import {
   isConnectorInstallRouteUnavailableError,
@@ -57,18 +61,18 @@ export class ConnectorUpdateReleaseChangedError extends ResourceServerHttpError 
 export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
 /** The server refused the update: its identity conflicts with a current one. A retry gets the same answer. */
 export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError {}
-/** The server refused: this person may install a missing connector, but changing an installed version is not theirs. */
-export class ConnectorUpdateNotAllowedError extends ResourceServerHttpError {}
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 const UPDATE_PATH = "/v1/owner/connector-install/update";
+
+const UPDATE_BATCH_PATH = "/v1/owner/connector-install/update-batch";
 
 const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
-  // Writes, and the local sources listing (it names server folders), need an admin's own session
-  // and CSRF pair. Every other read takes the owner token.
-  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH;
+  // Writes and sensitive reads need the caller's admin session and CSRF pair.
+  // Batch results are caller-specific, so never read them with the install's owner bearer.
+  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH || path === UPDATE_BATCH_PATH;
   const token = mutation ? null : await getOwnerToken();
   const session = mutation ? await getOwnerSessionCookieHeader() : null;
   let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
@@ -113,10 +117,6 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       if (code === UPDATE_RELEASE_CHANGED) throw new ConnectorUpdateReleaseChangedError(path, response.status, message);
       if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
       if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
-    }
-    // Update, Reinstall and Add: the server refuses a person who is not an admin a change to the installed version.
-    if ((path === UPDATE_PATH || path === ADD_INSTALL_PATH) && response.status === 403 && refErrorCode(body) === UPDATE_NOT_ADMIN) {
-      throw new ConnectorUpdateNotAllowedError(path, response.status, message);
     }
     throw new ResourceServerHttpError(path, response.status, message);
   }
@@ -320,6 +320,32 @@ export async function updateConnector(connectorId: string, expectDigest?: string
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);
+}
+
+export async function getConnectorUpdateBatch(): Promise<ConnectorUpdateBatch | null> {
+  return parseConnectorUpdateBatch(await connectorInstallFetch(UPDATE_BATCH_PATH));
+}
+
+export async function startConnectorUpdateBatch(connectors: readonly ConnectorUpdateBatchTarget[]): Promise<ConnectorUpdateBatch> {
+  const batch = parseConnectorUpdateBatch(await connectorInstallFetch(UPDATE_BATCH_PATH, {
+    body: JSON.stringify({ connectors }),
+    method: "POST",
+  }));
+  if (!batch) throw new ConnectorInstallContractError("Batch start did not return a batch.");
+  return batch;
+}
+
+const AUTO_UPDATE_PATH = "/v1/owner/connector-install/auto-update";
+
+/** The owner's automatic-update switch and each connector's held, skipped and dated updates. Null when the server cannot say. */
+export async function getConnectorAutoUpdate(): Promise<ConnectorAutoUpdateView | null> {
+  return parseConnectorAutoUpdate(await connectorInstallFetch(AUTO_UPDATE_PATH));
+}
+
+export async function setConnectorAutoUpdate(enabled: boolean): Promise<ConnectorAutoUpdateView | null> {
+  return parseConnectorAutoUpdate(
+    await connectorInstallFetch(`${AUTO_UPDATE_PATH}/settings`, { body: JSON.stringify({ enabled }), method: "POST" })
+  );
 }
 
 export async function uninstallConnector(connectorKey: string): Promise<void> {

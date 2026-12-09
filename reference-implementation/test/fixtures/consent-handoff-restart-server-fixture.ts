@@ -128,7 +128,7 @@ async function mint(asUrl: string, spotifyManifestPath: string): Promise<string>
   const approveResp = await fetch(`${asUrl}/consent/approve`, {
     body: new URLSearchParams({
       approval_review_revision: revisionMatch[1],
-      request_uri: initBody.request_uri,
+      confirm_reviewed_decision: "1", request_uri: initBody.request_uri,
     }).toString(),
     headers: {
       Accept: "text/html",

@@ -144,24 +144,3 @@ test("a release that was refused and is then confirmed current again by a newer 
     await done();
   }
 });
-
-test("an update the server will not let this person make says who can, and offers no button to press again", async () => {
-  asked.length = 0;
-  answers = [{ ok: false, message: "Ask the person who runs this server to update it.", reason: "not_allowed" }];
-  const { SourceUpdateSlot } = await component;
-  const { createRoot } = await import("react-dom/client");
-  const container = dom.window.document.createElement("div");
-  dom.window.document.body.append(container);
-  const root = createRoot(container);
-  try {
-    await act(async () => root.render(createElement(SourceUpdateSlot, { demoModel: offer("1.5.0", "b"), displayName: "Northwind", version: "1.4.0" })));
-    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!.click());
-    assert.equal(asked.length, 1);
-    assert.equal(container.querySelector('[role="alert"]')?.textContent, "Ask the person who runs this server to update it.");
-    assert.equal(container.querySelector("button"), null, "no Update button to press again");
-    assert.doesNotMatch(container.textContent ?? "", /could not be done|admin/i);
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-  }
-});

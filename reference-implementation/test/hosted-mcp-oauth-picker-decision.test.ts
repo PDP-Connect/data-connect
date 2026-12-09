@@ -727,6 +727,7 @@ test("POST /oauth/authorize/mcp-package rejects a submission carrying NO decisio
     });
     params.delete("decision_digest");
 
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -777,6 +778,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest that does not 
       })
     );
 
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -815,6 +817,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
     // Reviewed as single_use; submitted as continuous.
     params.set("access_mode", "continuous");
 
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -847,6 +850,7 @@ test("POST /oauth/authorize/mcp-package mints when the decision_digest matches t
     });
 
     await bindHostedMcpConsentChallenge(asUrl, params);
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },

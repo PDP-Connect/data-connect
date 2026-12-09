@@ -123,10 +123,13 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
-  // A person who is not an admin asked to change a connector's installed version (an update, or a reinstall over it).
-  connector_update_not_admin: 403,
   // A person who is not an admin asked to install a catalog version other than the current one.
   connector_version_not_current: 403,
+  // A person who is not an admin asked to install over an active version of that connector.
+  connector_replace_needs_admin: 403,
+  // An update named a data source that was removed after the offer or the batch was made.
+  connector_update_not_installed: 409,
+  connector_update_sync_running: 409,
   connection_tombstoned: 409,
   connector_instance_busy: 503,
   // A write held the gate past its hold limit and has not finished; waiting does not end on its own.

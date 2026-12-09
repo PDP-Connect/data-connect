@@ -105,6 +105,7 @@ import {
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
   connectorLifecycleDataDir,
@@ -7678,6 +7679,8 @@ function createOwnerConnectorInstallService(
   return createConnectorInstallService({
     ...installedConnectorManifestRegistration,
     ...registryDependencies,
+    hasActiveRun: connectorHasActiveRun,
+    previousSyncs: previousSyncsOfConnector,
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
@@ -8821,16 +8824,18 @@ function buildRsApp(opts: ServerOpts = {}) {
     { people: createPeopleStore(), readSession: async () => null },
     { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
   );
-  // Add and update are open to any signed-in person: the install service lets a person who is not an admin put in
-  // only a missing connector the catalog offers, never change an installed one. Choosing a version, uninstall and
-  // local sources stay with requireInstallAdmin.
+  // Install takes only verified catalog artifacts (server/connector-install/index.ts: the digest must be in the
+  // verified catalog), so any signed-in person may add one at its current version. Update, update batches, the
+  // automatic-update setting, uninstall and local sources change the install for everyone and stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
-  // `person_data` carries no admin flag, so add and update ask the people store about the person who signed in.
+  // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  const callerInstallSubject = (req: unknown): string | null =>
+    // The cookie routes carry a read authority; the bearer routes (readiness, auto-update) carry the person's own owner token.
+    (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
+    (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id ??
+    null;
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
-    // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
-    const subject =
-      (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
-      (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id;
+    const subject = callerInstallSubject(req);
     return subject ? isLiveAdmin(await createPeopleStore().findBySubject(subject)) : false;
   };
 
@@ -8844,6 +8849,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    callerSubject: callerInstallSubject,
+    canContinueManualUpdate: async (person: string) => {
+      // A batch started by an admin stops continuing when that person stops being a live admin.
+      return isLiveAdmin(await createPeopleStore().findBySubject(person));
+    },
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
@@ -9723,6 +9733,9 @@ async function startServerOwned(
     ownerSubjectId: ownerAuthSubjectId,
     ...(connectorInstallService.isConnectorRestorePending
       ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
+      : {}),
+    ...(connectorInstallService.hasPendingSwap
+      ? { hasPendingConnectorSwap: connectorInstallService.hasPendingSwap }
       : {}),
     ...(connectorInstallService.peekVerifiedCatalog
       ? { peekVerifiedConnectorCatalog: connectorInstallService.peekVerifiedCatalog }
@@ -10850,6 +10863,18 @@ async function startServerOwned(
           }
         }
       })();
+  if (!nativeConfig?.nativeManifest) {
+    const stopAutoUpdates = startConnectorAutoUpdates(connectorInstallService, {
+      onChanged: () => {
+        invalidateConnectorSummariesCache();
+        void schedulerManager?.refresh().catch((err) => {
+          logger.warn({ err }, "could not refresh schedules after an automatic connector update");
+        });
+      },
+      onError: (err) => logger.warn({ err }, "automatic connector update round failed"),
+    });
+    rsServer.once("close", stopAutoUpdates);
+  }
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.postListenerStartup);
   const startupTotalMs = startupProfileEnabled
     ? Number((performance.now() - startupTimingStartedAt).toFixed(3))

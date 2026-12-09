@@ -4,12 +4,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
-import { ConnectorUpdateNotAllowedError, updateConnector } from "../../lib/connector-install-client.ts";
+import { updateConnector } from "../../lib/connector-install-client.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
-import { UPDATE_NOT_ALLOWED_COPY } from "./source-detail-copy.ts";
 
-/** `notAllowed`: the server will not let this person change the installed version; `message` says what to do. */
-export type InstallConnectorForSourceResult = { ok: true } | { ok: false; message: string; notAllowed?: true };
+export type InstallConnectorForSourceResult = { ok: true } | { ok: false; message: string };
 
 /**
  * Install the catalog's latest signed artifact for a source whose connector is
@@ -32,7 +30,6 @@ export async function installConnectorForSourceAction(
   try {
     await updateConnector(key);
   } catch (err) {
-    if (err instanceof ConnectorUpdateNotAllowedError) return { message: UPDATE_NOT_ALLOWED_COPY, notAllowed: true, ok: false };
     return { message: err instanceof Error ? err.message : String(err), ok: false };
   }
   revalidatePath("/data-sources");
