@@ -994,7 +994,8 @@ test("the staged batch summary updates mixed durations and retention after exclu
 
 test("the server page states the app's purpose as the console does, falling back to its purpose code", async () => {
   const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
-  const app = "example-client";
+  // The client is not verified, so the purpose sentence says "This app", as the headline says "An app".
+  const app = "This app";
   const coded = structuredClone(PENDING);
   const described = structuredClone(PENDING);
   assert.ok(coded.review?.version === "reference.approval-review.v1" && described.review?.version === "reference.approval-review.v1");
@@ -1010,4 +1011,5 @@ test("the server page states the app's purpose as the console does, falling back
   assert.doesNotMatch(facts(PENDING), /says it wants your data|says: |data_access/);
   assert.ok(facts(described).includes(`<p class="pdpp-caption">${approvalPurpose(app, "Plan your week.")}</p>`), facts(described));
   assert.doesNotMatch(facts(described), /data_access|It says it will/);
+  assert.doesNotMatch(facts(described), /example-client says/, "the claimed name is not the subject of the purpose sentence");
 });
