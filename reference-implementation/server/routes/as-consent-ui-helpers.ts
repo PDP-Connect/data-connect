@@ -16,7 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { knownRedirectHost } from "../../lib/app-access.ts";
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
@@ -48,6 +48,15 @@ import {
   recordIdentifierDisclosure,
 } from "@pdpp/display";
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
+import {
+  approvalSourceCount,
+  approvalSourceMatches,
+  approvalSourceSearchFrom,
+  approvalSourceWords,
+  approvalTypeCount,
+  compareApprovalSources,
+  groupApprovalSources,
+} from "../../vendor/display/src/identity/approval-sources.ts";
 import { createHash } from "node:crypto";
 import {
   HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
@@ -198,7 +207,6 @@ export interface HostedMcpPickerRow {
   connectorTypeLabel: string;
   formValue: string;
   icon?: HostedMcpConsentChallengeModel["sources"][number]["icon"];
-  meta: string;
   sourceKey: string;
   /** Resolved public source identity kind (source-kinds:731-743), or null if the manifest has no valid source declaration. */
   sourceKind: string | null;
@@ -955,10 +963,6 @@ export async function buildHostedMcpConsentChallengeModel(
     afterGrant: buildHostedMcpHeldDataDisclosure(clientName),
     reviewDigest: computeHostedMcpPickerSnapshotDigest(rows, clientDisplay),
     sources: rows.map((row) => ({
-      // `meta` is the count of streams that currently have records, not an
-      // account label. The console already shows the grantable stream count
-      // separately, so using it as a fallback would display two conflicting
-      // "data types" facts on the same collapsed row.
       account: row.connectionName ?? "",
       accountLabel: row.connectionName ?? "",
       connectionId: row.connectionId,
@@ -1033,8 +1037,8 @@ async function buildConnectorPickerRows(
   // The manifest list stays the full grantable catalog for the checkbox rows
   // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a
   // stream that has no data yet, and hiding it here would silently shrink
-  // what a continuous grant can ever cover. Only the owner-facing "available"
-  // COUNT must reflect real holdings — see `listStreamsWithRecords` below.
+  // what a continuous grant can ever cover. The count on a row is ticked of
+  // this offered list, on both approval pages.
   const streamSummaries = manifestStreams.map((stream) => ({
     description: typeof stream.description === "string" ? stream.description : null,
     ...(stream.display ? { display: stream.display } : {}),
@@ -1075,18 +1079,6 @@ async function buildConnectorPickerRows(
       const projected = caps.projectBindingForWire(conn);
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
       const connectionName = connectionId ? labels.get(connectionId) || null : null;
-      // Real holdings for THIS connection: count manifest-declared streams
-      // that actually have at least one record, never the manifest's full
-      // offering. A read failure degrades to "0 held" (honest: we don't know
-      // of any held data), never to the manifest count (which would silently
-      // resurrect the bug this fixes).
-      const heldStreamNames = new Set(
-        await caps.listStreamsWithRecords({ connectorId, connectorInstanceId: connectionId ?? null }).catch(() => [])
-      );
-      const heldStreamCount = manifestStreams.reduce(
-        (count, stream) => (heldStreamNames.has(stream.name) ? count + 1 : count),
-        0
-      );
       return {
         connectionId: connectionId ?? null,
         connectionName,
@@ -1099,7 +1091,6 @@ async function buildConnectorPickerRows(
           svg: manifest.icon.svg,
         } : null,
         formValue: caps.encodeHostedMcpSelection({ connectionId: connectionId ?? null, connectorId }),
-        meta: buildPickerRowMeta({ streamCount: heldStreamCount }),
         sourceKey: caps.hostedMcpSourceKey({ connectionId: connectionId ?? null, connectorId }),
         sourceKind,
         streams: streamSummaries,
@@ -1196,42 +1187,6 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
     const name = accountLabel ? `${connectorLabel} · ${accountLabel}` : connectorLabel || null;
     return iconSvg || accountLabel !== undefined ? { name, accountLabel, ...(iconSvg ? { iconSvg } : {}) } : name;
   };
-}
-
-function buildPickerRowMeta({
-  streamCount,
-  suffix,
-}: {
-  streamCount: number;
-  suffix?: string;
-}): string {
-  const parts: string[] = [];
-  // `streamCount` here is real holdings (streams with at least one record),
-  // never manifest cardinality — see `buildConnectorPickerRows`. Every row
-  // reaching this function is for a connection the owner actually holds (a
-  // connector with zero active bindings renders no row at all), so a
-  // connected-but-not-yet-synced source has no available holdings to count.
-  // "Data types", not "streams": `stream` is a protocol noun the owner never
-  // agreed to learn, and it means nothing on a screen about sharing data.
-  if (streamCount > 0) {
-    parts.push(countWords(streamCount, { one: "type of data", other: "types of data" }, "en-US"));
-  }
-  // The connector key used to be appended here whenever it differed from the
-  // display label — so a row read "5 data types · chase-bank". That is a
-  // registry identifier, and its audience is a protocol engineer inspecting a
-  // registration, not the person deciding whether to share their bank
-  // transactions. It is the same defect as the metadata-document URL and the
-  // `connector` badge, both already removed from this surface for exactly
-  // this reason, just wearing a shorter string.
-  //
-  // The label alone identifies the source; where two connections of one
-  // source need telling apart, `connectionName` does that in the owner's own
-  // words. The key stays in the form value (the enforced scope) and the
-  // audit record.
-  if (suffix) {
-    parts.push(suffix);
-  }
-  return parts.join(" · ");
 }
 
 // ─── Owner-facing stream copy ────────────────────────────────────────────────
@@ -1349,14 +1304,12 @@ export async function listHostedMcpPickerRows(
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
     rows.push(...(await buildConnectorPickerRows(connectorId, ownerSubjectId, caps)));
   }
-  rows.sort((a, b) => {
-    const typeOrder = a.connectorTypeLabel.localeCompare(b.connectorTypeLabel);
-    if (typeOrder !== 0) {
-      return typeOrder;
-    }
-    return (a.connectionName || "").localeCompare(b.connectionName || "");
-  });
-  return rows;
+  rows.sort((a, b) => compareApprovalSources(
+    { accountName: a.connectionName, serviceName: a.connectorTypeLabel },
+    { accountName: b.connectionName, serviceName: b.connectorTypeLabel },
+  ));
+  // One service's accounts sit together, as the console groups them.
+  return groupApprovalSources(rows, row => row.connectorId).flat();
 }
 
 // Consent page renderers.
@@ -3585,10 +3538,25 @@ export async function renderHostedMcpSourceSelection(
       ? resolvedSourceKinds[0]
       : null;
 
+  const accountsPerService = new Map<string, number>();
+  for (const row of rows) {
+    accountsPerService.set(row.connectorId, (accountsPerService.get(row.connectorId) ?? 0) + 1);
+  }
   const options = rows.length
     ? rows
         .map((row, index) => {
           const summaryId = `hosted-mcp-source-summary-${index}`;
+          const serviceAccounts = accountsPerService.get(row.connectorId) ?? 1;
+          // A service with several data sources is named once, above them; each row then names its account.
+          const grouped = serviceAccounts > 1;
+          const startsService = grouped && rows[index - 1]?.connectorId !== row.connectorId;
+          const serviceHead = startsService
+            ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.connectorTypeLabel, row.icon?.svg, ui)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
+            : "";
+          const offered = Array.isArray(row.streams) ? row.streams.length : 0;
+          const countBlock = offered > 0
+            ? `<span class="hosted-ui-option-meta" id="${summaryId}" data-hosted-mcp-type-count><bdi>${ui.escapeHtml(approvalTypeCount(0, offered))}</bdi></span>`
+            : "";
           const sourceKey = ui.escapeHtml(row.sourceKey);
           const sourceDisabled = !Array.isArray(row.streams) || row.streams.length === 0;
           const sourceDisabledAttrs = sourceDisabled ? ' disabled aria-disabled="true"' : "";
@@ -3629,18 +3597,19 @@ export async function renderHostedMcpSourceSelection(
             .join(" ")
             .toLowerCase();
           const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
-          return `
-          <details class="hosted-ui-option-source" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
+          return `${serviceHead}
+          <details class="hosted-ui-option-source" data-grouped="${grouped}" data-service="${ui.escapeHtml(row.connectorId)}" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">
               <label class="hosted-ui-option">
-                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${row.meta ? `aria-describedby="${summaryId}"` : ""}${sourceDisabledAttrs} />
+                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${countBlock ? `aria-describedby="${summaryId}"` : ""}${sourceDisabledAttrs} />
                 <span class="hosted-ui-option-body">
                   <span class="hosted-ui-option-title">
-                    ${renderConsentSourceMark(row.connectorTypeLabel, row.icon?.svg, ui)}
-                    <span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}
+                    ${grouped
+                      ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName || "Account")}</bdi></span>`
+                      : `${renderConsentSourceMark(row.connectorTypeLabel, row.icon?.svg, ui)}<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`}
                   </span>
                   ${previewBlock}
-                  ${row.meta ? `<span class="hosted-ui-option-meta" id="${summaryId}"><bdi>${ui.escapeHtml(row.meta)}</bdi></span>` : ""}
+                  ${countBlock}
                   ${sourceKindBlock}
                 </span>
               </label>
@@ -3753,14 +3722,14 @@ export async function renderHostedMcpSourceSelection(
   // and giving up. It deliberately carries no `name`: this form's field set
   // IS the grant, and a named input would post the owner's search string
   // into the authorization request.
-  const SOURCE_FILTER_THRESHOLD = 8;
   const sourceFilter =
-    rows.length > SOURCE_FILTER_THRESHOLD
+    rows.length > approvalSourceSearchFrom(false)
       ? `
         <div class="hosted-ui-picker-filter">
-          <label class="hosted-ui-picker-filter-label" for="hosted-mcp-filter">Filter sources</label>
-          <input id="hosted-mcp-filter" type="search" class="hosted-ui-picker-filter-input" placeholder="Search ${rows.length} sources" autocomplete="off" data-hosted-mcp-filter />
-          <p class="hosted-ui-picker-filter-empty" data-hosted-mcp-filter-empty hidden>No sources match that search.</p>
+          <label class="hosted-ui-picker-filter-label" for="hosted-mcp-filter">${approvalSourceWords.find}</label>
+          <input id="hosted-mcp-filter" type="search" class="hosted-ui-picker-filter-input" placeholder="${approvalSourceWords.find}" autocomplete="off" data-hosted-mcp-filter />
+          <div class="pdpp-caption" data-hosted-mcp-filter-count role="status" aria-live="polite" hidden></div>
+          <p class="hosted-ui-picker-filter-empty" data-hosted-mcp-filter-empty hidden></p>
         </div>
       `
       : "";
@@ -3956,6 +3925,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     sourceBox.indeterminate = partiallySelected;
     sourceBox.setAttribute("aria-checked", partiallySelected ? "mixed" : selected ? "true" : "false");
     source.dataset.sourceSelected = selected ? "true" : "false";
+    const typeCountText = source.querySelector("[data-hosted-mcp-type-count] bdi");
+    if (typeCountText) typeCountText.textContent = approvalTypeCount(checkedCount, streamBoxes.length);
     const streamGroup = source.querySelector("[data-hosted-mcp-streams]");
     if (streamGroup) {
       streamGroup.dataset.streamsEnabled = "true";
@@ -4059,15 +4030,33 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   // decision, and un-selecting on filter would do exactly that.
   const filterInput = form.querySelector("[data-hosted-mcp-filter]");
   const filterEmpty = form.querySelector("[data-hosted-mcp-filter-empty]");
+  const filterCount = form.querySelector("[data-hosted-mcp-filter-count]");
+  const noMatchWords = ${JSON.stringify(approvalSourceWords.noMatch)};
   filterInput?.addEventListener("input", () => {
-    const needle = filterInput.value.trim().toLowerCase();
+    const query = filterInput.value.trim();
+    const needle = query.toLowerCase();
     let shown = 0;
     for (const source of sources) {
       const match = !needle || (source.dataset.filterText || "").includes(needle);
       source.hidden = !match;
       if (match) shown += 1;
     }
-    if (filterEmpty) filterEmpty.hidden = shown > 0;
+    // A service head stays only while one of its data sources does.
+    for (const head of form.querySelectorAll("[data-hosted-mcp-service-head]")) {
+      let any = false;
+      for (let next = head.nextElementSibling; next && next.dataset.service === head.dataset.service && next.hasAttribute("data-hosted-mcp-source"); next = next.nextElementSibling) {
+        if (!next.hidden) any = true;
+      }
+      head.hidden = !any;
+    }
+    if (filterEmpty) {
+      filterEmpty.hidden = shown > 0;
+      filterEmpty.textContent = shown > 0 ? "" : noMatchWords.before + query + noMatchWords.after;
+    }
+    if (filterCount) {
+      filterCount.hidden = !needle;
+      filterCount.textContent = needle ? approvalSourceMatches(shown, sources.length) : "";
+    }
     if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
   });
   // ── The approval artifact: live summary + decision digest ──────────────
@@ -4096,6 +4085,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const checkDates = ${JSON.stringify(approvalCheckDates)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatSourceCount = ${formatCount.toString()};
+  ${approvalTypeCount.toString()}
+  ${approvalSourceMatches.toString()}
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {
@@ -4429,9 +4420,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const pickerSections = approvalSections({
     identity: (rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : "") + validationBanner,
     duration,
-    after: rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : "",
+    after: rows.length
+      ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)]), renderHostedMcpHeldDataDisclosure(clientName, ui))
+      : "",
     read: `<section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
-    <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
+    <h2 class="pdpp-title" tabindex="-1">${approvalLabels.read}</h2>
     <p class="pdpp-caption">${approvalPickerNote}</p>
     ${sourceSelection}
     </section>`,
@@ -4454,7 +4447,6 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
               ${pickerSections}
 
               ${reviewPanel}
-              ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
               ${rows.length ? `${requestDetails}${policyLinks}${confirmTick}</div>` : ""}
               ${submit}
             </form>

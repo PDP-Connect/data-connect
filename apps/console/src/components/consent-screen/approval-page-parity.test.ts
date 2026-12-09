@@ -1,0 +1,159 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The two approval pages — the one the server draws and the one the console draws — for the same request.
+// They must say the same words, in the same order, over the same choices.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { approvalCopies, approvalLabels, approvalSourceCount, approvalSourceSearchFrom, approvalSourceWords, approvalTypeCount } from "@pdpp/display";
+import { canonicalConnectorKey } from "../../../../../reference-implementation/server/connector-key.ts";
+import { encodeHostedMcpSelection, encodeHostedMcpStreamSelection, hostedMcpSourceKey } from "../../../../../reference-implementation/server/hosted-mcp-selection.ts";
+import { escapeHtml, renderActionRow, renderHostedDocument, renderKeyValueList, renderResultState, renderSurface } from "../../../../../reference-implementation/server/hosted-ui.ts";
+import { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } from "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts";
+import { ConsentScreen } from "./consent-screen-client.tsx";
+
+Object.assign(globalThis, { React });
+
+const STEAM = "https://registry.pdpp.dev/connectors/steam";
+const STREAMS = ["profile", "owned_games", "recent_games", "wishlist", "friends"];
+const QUERY = {
+  client_id: "client_demo",
+  code_challenge: "a".repeat(43),
+  code_challenge_method: "S256",
+  redirect_uri: "https://client.example/callback",
+  response_type: "code",
+  scope: "mcp",
+  state: "s",
+};
+const CLIENT = { client_display: { name: "Scene Assistant" }, client_id: "client_demo", registration_mode: "pre_registered_public" };
+
+// The server renderer takes a small set of drawing helpers; the page body is all this test reads.
+const ui = {
+  escapeHtml,
+  renderActionRow,
+  renderHostedDocument: ({ body }: { body: string }) => body,
+  renderKeyValueList,
+  renderPageIntro: ({ title }: { title: string }) => `<h1>${escapeHtml(title)}</h1>`,
+  renderResultState,
+  renderSurface: ({ children }: { children: string }) => children,
+};
+
+function capsFor(accounts: readonly string[]) {
+  const bindings = accounts.map((name, index) => ({ _display: name, connectorInstanceId: `cin_steam_${index + 1}` }));
+  return {
+    canonicalConnectorKey,
+    encodeHostedMcpSelection,
+    encodeHostedMcpStreamSelection,
+    getConnectorManifest: async () => ({
+      display_name: "Steam",
+      source_declaration: { source: { id: STEAM, kind: "connector" } },
+      streams: STREAMS.map(name => ({ description: name, name })),
+    }),
+    hostedMcpSourceKey,
+    isInternalConnectorId: () => false,
+    listActiveBindingsForGrant: async () => bindings,
+    listRegisteredConnectorIds: async () => [STEAM],
+    listStreamsWithRecords: async () => ["profile", "owned_games"],
+    projectBindingForWire: (binding: { _display: string; connectorInstanceId: string }) => ({
+      connection_id: binding.connectorInstanceId,
+      display_name: binding._display,
+    }),
+  };
+}
+
+/** What a person reads: no markup, no scripts, one line per block. */
+function readableLines(html: string): string[] {
+  return html
+    .replace(/<(script|style|svg)[\s\S]*?<\/\1>/g, " ")
+    .replace(/<(br|\/p|\/div|\/h[1-6]|\/li|\/label|\/button|\/summary|\/section)[^>]*>/g, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .split("\n")
+    .map(line => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+/** The technical details repeat the request as data; the person's reading ends where they begin. */
+function untilTechnicalDetails(lines: string[]): string[] {
+  const at = lines.indexOf(approvalLabels.technical);
+  return at < 0 ? lines : lines.slice(0, at);
+}
+
+async function bothPages(accounts: readonly string[]) {
+  const caps = capsFor(accounts);
+  const hosted = await renderHostedMcpSourceSelection("owner_local", QUERY as never, "csrf", "DataConnect", caps as never, ui as never, {
+    client: CLIENT as never,
+    registeredRedirectUris: [QUERY.redirect_uri],
+  });
+  const model = await buildHostedMcpConsentChallengeModel("c", "owner_local", caps as never, ui as never, CLIENT as never, QUERY.redirect_uri);
+  const noop = async () => ({ ok: true as const, redirectUrl: "" });
+  const console_ = renderToStaticMarkup(React.createElement(ConsentScreen as never, { acceptAction: noop, model, rejectAction: noop }));
+  return {
+    console: untilTechnicalDetails(readableLines(console_)),
+    hosted: untilTechnicalDetails(readableLines(hosted)),
+    markup: { console: console_, hosted },
+  };
+}
+
+const accountsOf = (count: number) => Array.from({ length: count }, (_, index) => `Library ${index + 1}`);
+
+/** The rows both pages offer, in the order they offer them. */
+function rowsOf(lines: readonly string[]) {
+  const text = lines.join("\n");
+  return {
+    accounts: text.match(/Library \d+/g) ?? [],
+    counts: text.match(/\d+ of \d+ types? of data/g) ?? [],
+    serviceHeads: text.match(/Steam\s+\d[\d,]* data sources?/g)?.map(head => head.replace(/\s+/g, " ")) ?? [],
+  };
+}
+
+for (const count of [1, 2, 10, 34]) {
+  test(`both approval pages offer ${count} data source${count === 1 ? "" : "s"} in the same words and order`, async () => {
+    const pages = await bothPages(accountsOf(count));
+    const hosted = rowsOf(pages.hosted);
+    const console_ = rowsOf(pages.console);
+
+    // Numbers sort as numbers: Library 2 comes before Library 10, on both pages.
+    const expected = accountsOf(count);
+    assert.deepEqual(hosted.accounts, expected, "the server's page orders accounts by number");
+    assert.deepEqual(console_.accounts, expected, "the console's page orders accounts by number");
+
+    // Each row says ticked of offered, from the one function.
+    const ticks = Array.from({ length: count }, () => approvalTypeCount(0, STREAMS.length));
+    assert.deepEqual(hosted.counts, ticks);
+    assert.deepEqual(console_.counts, ticks);
+
+    // A service with several accounts is named once, with its count.
+    const heads = count > 1 ? [`Steam ${approvalSourceCount(count)}`] : [];
+    assert.deepEqual(hosted.serviceHeads, heads);
+    assert.deepEqual(console_.serviceHeads, heads);
+
+    // The search box appears on both pages at the same length of list, with the same words.
+    const searchable = count > approvalSourceSearchFrom(false);
+    assert.equal(pages.markup.hosted.includes(`placeholder="${approvalSourceWords.find}"`), searchable, "server page search");
+    assert.equal(pages.markup.console.includes(`placeholder="${approvalSourceWords.find}"`), searchable, "console page search");
+  });
+}
+
+test("both approval pages keep the same sections in the same order, with the same sentences under After you allow", async () => {
+  const pages = await bothPages(accountsOf(3));
+  const sectionOrder = (lines: readonly string[]) =>
+    [approvalLabels.identity, approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(label => lines.indexOf(label));
+  for (const [name, lines] of [["hosted", pages.hosted], ["console", pages.console]] as const) {
+    const order = sectionOrder(lines);
+    assert.ok(order.every(position => position >= 0), `${name} page shows every section`);
+    assert.deepEqual([...order].sort((a, b) => a - b), order, `${name} page keeps identity, duration, after, read in order`);
+  }
+
+  const between = (lines: readonly string[]) =>
+    lines.slice(lines.indexOf(approvalLabels.after) + 1, lines.indexOf(approvalLabels.read));
+  const hostedAfter = between(pages.hosted);
+  const consoleAfter = between(pages.console);
+  assert.ok(hostedAfter.includes(approvalCopies("Scene Assistant")));
+  assert.deepEqual(hostedAfter, consoleAfter, "everything said under After you allow, including the held-data fold, matches");
+});

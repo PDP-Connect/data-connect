@@ -1345,7 +1345,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
  assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
- assert.ok(v.getByText("2 of 2 types · some limited"));
+ assert.ok(v.getByText("2 of 2 types of data · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
   action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }

@@ -27,8 +27,9 @@
  */
 
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
-import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, approvalSourceMatches, approvalSourceWords, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
@@ -368,9 +369,11 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   );
 
   // The connector type label itself stays clean (no scheme leak in the row title).
-  const typeLabels = [...html.matchAll(/<span class="hosted-ui-connector-type"><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
-    mustExist(m[1], "capture group must exist")
-  );
+  // A service with several data sources (GitHub here) is named once, in its heading.
+  const typeLabels = [
+    ...[...html.matchAll(/<span class="hosted-ui-connector-type"><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) => mustExist(m[1], "capture group must exist")),
+    ...[...html.matchAll(/data-hosted-mcp-service-head[^>]*>[\s\S]*?<span><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) => mustExist(m[1], "capture group must exist")),
+  ];
   assert.ok(typeLabels.includes("Spotify") && typeLabels.includes("GitHub"), "connector type labels are human names");
   for (const label of typeLabels) {
     assert.equal(label.includes("https"), false, "connector type label must not leak a URL scheme");
@@ -391,7 +394,8 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   });
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
-  assert.deepEqual(names, ["added 3 Mar", "practice@example.test"]);
+  // The third GitHub data source has no name to tell it apart; under its service heading it is still an account.
+  assert.deepEqual(names, ["Account", "added 3 Mar", "practice@example.test"]);
 });
 
 test("a filtered review keeps the account label it had in the picker", async () => {
@@ -526,9 +530,8 @@ test("a connected source with no held types omits its count and retains selectab
   });
   const [row] = await listHostedMcpPickerRows(caps, "owner_local");
   assert.ok(row);
-  assert.equal(row.meta, "");
   const html = await renderPicker(caps);
-  assert.doesNotMatch(html, />0 types of data</);
+  assert.match(html, />0 of \d+ types of data</, "a connected source with nothing synced yet still says what it offers");
   assert.ok(inputsWith(html, "data-hosted-mcp-stream-checkbox").some(input => !/\sdisabled/.test(input)));
 });
 
@@ -536,12 +539,9 @@ test("a connected source with no held types omits its count and retains selectab
 //
 // The fix must not degrade a connector the owner genuinely holds. GitHub's
 // manifest declares 3 streams (repositories, starred_repos, issues); this
-// connection has actually synced records for only 2 of them (starred_repos
-// has none yet). The picker must report the true held count (2), matching
-// the `/sources` console idiom of counting streams that hold data, not the
-// manifest's full catalog (3) and not zero (which would wrongly say the
-// connector holds nothing at all).
-test("a held connector's 'streams available' count reflects real per-connection holdings, not the manifest catalog", async () => {
+// connection has synced records for only 2 of them. All 3 stay offered, and
+// the row counts ticked of those offered, as the console's does.
+test("a held connector offers its whole catalog and counts ticked of what it offers", async () => {
   const heldByConnection: Record<string, string[]> = {
     cin_github_echo: ["repositories", "issues"],
   };
@@ -556,10 +556,8 @@ test("a held connector's 'streams available' count reflects real per-connection 
   assert.equal(rows.length, 1, "GitHub's single connected binding yields one row");
   const row = mustExist(rows[0], "the GitHub connection row must exist");
 
-  // Real holdings (2), not the manifest's full offering (3) and not 0.
-  // server-consent.md item 2: the count keeps the same value in plain words.
-  assert.match(row.meta, /\b2 types of data\b/, `expected the real held count of 2, got meta: ${row.meta}`);
-  assert.equal(row.meta.includes("3 types of data"), false, "must not fall back to the manifest catalog count");
+  const html = await renderPicker(caps);
+  assert.match(html, />0 of 3 types of data</, "the count is ticked of the 3 types the row offers");
 
   // The full manifest catalog must still be present in the grantable stream
   // list — including `starred_repos`, which has no data yet — so the owner
@@ -924,7 +922,7 @@ test("the approval surface follows the console wording and order", async () => {
   });
   const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
   const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
-  const sourceIndex = html.indexOf(">Choose data sources</h2>");
+  const sourceIndex = html.indexOf(`>${approvalLabels.read}</h2>`);
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');
   const privacyIndex = html.indexOf("Privacy policy");
@@ -1152,7 +1150,7 @@ test("an owner with nothing connected gets a way out, with or without a console 
 
 // ── The connector key is a protocol identifier, not owner copy ───────────────
 
-test("a source row's meta line states holdings, never the connector key", async () => {
+test("a source row's count line says ticked of offered, never the connector key", async () => {
   // The row meta printed "2 data types · spotify" — the registry connector
   // key, appended whenever it differed from the display label. It is a
   // protocol identifier: it answers nothing the owner asked, and on a screen
@@ -1170,7 +1168,7 @@ test("a source row's meta line states holdings, never the connector key", async 
   assert.ok(metas.length >= 2, "fixture must render source meta lines");
   for (const meta of metas) {
     // server-consent.md item 2: labels count types of data in plain words.
-    assert.match(meta, /^\d+ types? of data$/, `meta must state holdings alone, got: ${meta}`);
+    assert.match(meta, /^\d+ of \d+ types? of data$/, `the count must say ticked of offered alone, got: ${meta}`);
   }
   assert.equal(/·\s*src\d/.test(html), false, "the registry connector key must not reach the owner surface");
 });
@@ -1275,7 +1273,7 @@ test("the filter names what it searches, and is not a form field", async () => {
   // It must never post: this form's field set IS the grant. A stray `name`
   // would put the owner's search string into the authorization request.
   assert.equal(/\sname=/.test(tag[0]), false, "the filter must carry no name — it is not part of the decision");
-  assert.match(html, /Filter sources/, "the filter is labelled for screen readers and sighted users alike");
+  assert.match(html, new RegExp(`for="hosted-mcp-filter">${approvalSourceWords.find}<`), "the filter is labelled for screen readers and sighted users alike");
 });
 
 test("the picker renders one live decision summary, starting at nothing selected", async () => {
@@ -1558,4 +1556,68 @@ test("missing names are explained without attributing fallback IDs to the app", 
   });
   assert.equal(resolved.nameNotice, null);
   assert.equal(resolved.displayName, "Operator-resolved app");
+});
+
+test("the page script keeps each row's count and the search words in step with what the person does", async () => {
+  const wide = makeWideCaps(12);
+  const caps = {
+    ...wide,
+    listActiveBindingsForGrant: async (args: { connectorId: string; ownerSubjectId?: string }) =>
+      args.connectorId.endsWith("/src0")
+        ? ["a", "b", "c"].map((name) => ({ _display: `Shared ${name}`, connectorInstanceId: `cin_shared_${name}` }))
+        : wide.listActiveBindingsForGrant(args as never),
+  } as ConsentPickerCapabilities;
+  const html = await renderPicker(caps);
+  assert.match(html, /data-hosted-mcp-service-head[^>]*>[\s\S]*?<span class="pdpp-caption">3 data sources<\/span>/, "a service with three data sources is named once");
+
+  type El = {
+    checked: boolean;
+    dataset: Record<string, string | undefined>;
+    hidden: boolean;
+    querySelector(selector: string): El | null;
+    querySelectorAll(selector: string): El[];
+    textContent: string | null;
+    value: string;
+    dispatchEvent(event: unknown): boolean;
+  };
+  type Win = { document: { querySelector(selector: string): El | null; querySelectorAll(selector: string): El[]; readyState: string }; Event: new (type: string, options: { bubbles: boolean }) => unknown; addEventListener(type: string, listener: () => void): void; close(): void };
+  const { JSDOM } = createRequire(import.meta.url)("jsdom") as { JSDOM: new (html: string, options: { pretendToBeVisual?: boolean; runScripts: string }) => { window: Win } };
+  const { window } = new JSDOM(html, { pretendToBeVisual: true, runScripts: "dangerously" });
+  try {
+    const doc = window.document;
+    if (doc.readyState !== "complete") {
+      await new Promise<void>((resolve) => window.addEventListener("load", resolve));
+    }
+    const fire = (el: El, type: string) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
+    const countOf = (source: El) => source.querySelector("[data-hosted-mcp-type-count]")?.textContent;
+    const [first] = doc.querySelectorAll("[data-hosted-mcp-source]");
+    assert.ok(first);
+    assert.equal(countOf(first), approvalTypeCount(0, 2));
+    const stream = first.querySelectorAll("[data-hosted-mcp-stream-checkbox]")[0];
+    assert.ok(stream);
+    stream.checked = true;
+    fire(stream, "change");
+    assert.equal(countOf(first), approvalTypeCount(1, 2), "one ticked of the two offered");
+    stream.checked = false;
+    fire(stream, "change");
+    assert.equal(countOf(first), approvalTypeCount(0, 2));
+
+    const filter = doc.querySelector("[data-hosted-mcp-filter]");
+    const matches = doc.querySelector("[data-hosted-mcp-filter-count]");
+    const empty = doc.querySelector("[data-hosted-mcp-filter-empty]");
+    assert.ok(filter && matches && empty);
+    filter.value = "account 5";
+    fire(filter, "input");
+    assert.equal(matches.textContent, approvalSourceMatches(1, 14));
+    assert.equal(doc.querySelector("[data-hosted-mcp-service-head]")?.hidden, true, "a service whose data sources are all filtered out loses its heading");
+    filter.value = "zzz";
+    fire(filter, "input");
+    assert.equal(empty.textContent, `${approvalSourceWords.noMatch.before}zzz${approvalSourceWords.noMatch.after}`);
+    filter.value = "";
+    fire(filter, "input");
+    assert.equal(matches.hidden, true);
+    assert.equal(doc.querySelector("[data-hosted-mcp-service-head]")?.hidden, false);
+  } finally {
+    window.close();
+  }
 });

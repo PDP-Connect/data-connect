@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalConfirmFirst, approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -708,11 +708,15 @@ test("picker runtime: a single stream can be selected without selecting the whol
       "a partial stream selection leaves the parent indeterminate, not fully checked"
     );
     assert.equal(source.dataset.sourceSelected, "true", "the source must report selected once a stream is checked");
+    // The row's count follows the ticks, in the words the console's row uses.
+    const rowCount = () => source.querySelector("[data-hosted-mcp-type-count]")?.textContent;
+    assert.equal(rowCount(), approvalTypeCount(1, streams.length), "one ticked of those offered");
     // The same selection that lets Allow be pressed replaces its reason.
     assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, false, "one type of data ticked: Allow can be pressed");
     assert.notEqual(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
     firstStream.checked = false;
     p.fire(firstStream, "change");
+    assert.equal(rowCount(), approvalTypeCount(0, streams.length), "nothing ticked again: the count goes back to none");
     assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, true, "nothing ticked again: Allow is greyed again");
     assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
   } finally {

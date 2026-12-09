@@ -53,6 +53,12 @@ import {
   approvalReviewNote,
   approvalSummaryLine,
   recordIdentifierDisclosure,
+  approvalSourceCount,
+  approvalSourceMatches,
+  approvalSourceSearchFrom,
+  approvalSourceWords,
+  approvalTypeCount,
+  groupApprovalSources,
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { IcInput, Monogram } from "@pdpp/brand-react";
@@ -61,7 +67,7 @@ import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { formatCount } from "@pdpp/display/plain-words";
 import { personInstant, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
@@ -523,7 +529,8 @@ function SourceRow({
               type="checkbox"
             />
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
-            <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} types{limited ? " · some limited" : ""}</span>
+            {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>
           </label>
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
@@ -1009,7 +1016,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     : durationChoice === "custom" ? customEnd ? exactCutoffSentence(customEnd, clock?.timeZone || undefined) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
-  const searchFrom = reviewing ? 12 : 8;
+  const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
   const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
   let summary = "";
@@ -1092,19 +1099,20 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       </div> : null}
     </RowGroup>
   ) : null;
-  const services = Array.from(Map.groupBy(model.sources, source => source.connectorId || source.name));
+  const services = groupApprovalSources(model.sources, source => source.connectorId || source.name)
+    .map(accounts => [accounts[0]!.connectorId || accounts[0]!.name, accounts] as const);
   const search_ = model.sources.length > searchFrom ? (
     <>
       <div className={styles.searchRow}>
         <IcInput
-          aria-label="Find a data source"
+          aria-label={approvalSourceWords.find}
           ref={searchRef}
           onChange={(e) => {
             setSearch(e.target.value);
             setActiveIndex(-1);
           }}
           onKeyDown={onSearchKeyDown}
-          placeholder="Find a data source"
+          placeholder={approvalSourceWords.find}
           type="search"
           value={search}
         />
@@ -1123,19 +1131,19 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${ordinaryListsChosen(activeSource, selection[activeSource.id]) ? "unticks" : "ticks"} it.` : ""}
       </span>
       {query ? <div className={styles.searchCount}>
-        {formatCount(visibleSources.length, language)} of {formatCount(model.sources.length, language)} data sources match
+        {approvalSourceMatches(visibleSources.length, model.sources.length, language)}
       </div> : null}
     </>
   ) : null;
   // One service with several data sources already says its count beside its name; a second line would repeat it.
   const singleService = services.length === 1 && services[0]![1].length > 1;
-  const dataSourceCount = singleService ? null : countWords(model.sources.length, { one: "data source", other: "data sources" }, language);
+  const dataSourceCount = singleService ? null : approvalSourceCount(model.sources.length, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{formatCount(accounts.length, language)} data sources</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>
-      No data sources match &ldquo;{search}&rdquo;. Clear the search to see everything.
+      {approvalSourceWords.noMatch.before}{search}{approvalSourceWords.noMatch.after}
     </div>
   ) : null;
 
@@ -1147,7 +1155,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       <section aria-label="Data sources" className={styles.recordsSection}>
         {model.sources.length === 0 ? (
           <div className={styles.searchEmpty}>
-            <p>You have no data sources yet, so there is nothing to share.</p>
+            <p>{approvalSourceWords.empty}</p>
             <div className="rr-g-buttons">
               <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
                 Add a data source

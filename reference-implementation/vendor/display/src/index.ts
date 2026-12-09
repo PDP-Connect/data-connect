@@ -61,6 +61,18 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
+export {
+  APPROVAL_REVIEW_SOURCE_SEARCH_FROM,
+  APPROVAL_SOURCE_SEARCH_FROM,
+  approvalSourceCount,
+  approvalSourceMatches,
+  approvalSourceSearchFrom,
+  approvalSourceWords,
+  approvalTypeCount,
+  compareApprovalNames,
+  compareApprovalSources,
+  groupApprovalSources,
+} from "./identity/approval-sources.ts";
 export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";

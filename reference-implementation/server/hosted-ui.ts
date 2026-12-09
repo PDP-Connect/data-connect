@@ -552,6 +552,25 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
 }
 
+/* Under a service head the row names only its account, so the name is the row's title. */
+.hosted-ui-option-source[data-grouped="true"] .hosted-ui-connection-name {
+  font-weight: 600;
+  font-size: inherit;
+  color: var(--foreground);
+}
+
+.hosted-ui-option-source[data-grouped="true"] .hosted-ui-connection-name::before {
+  content: none;
+}
+
+.hosted-ui-service-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0.25rem;
+  font-weight: 600;
+}
+
 .hosted-ui-option-meta {
   font-size: 0.75rem;
   line-height: 1.45;
