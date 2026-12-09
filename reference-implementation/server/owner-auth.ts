@@ -1423,11 +1423,14 @@ async function handleDesktopPairingRedeem(
     });
 }
 
-/** The refusal for an owner request that does not come from this device while the server has no owner password. */
+/**
+ * The refusal for an owner request that is not proven to come from this device while the server has no owner
+ * password. It also reaches a person at this computer while remote access is on, so it says what fixes both.
+ */
 export const LOCAL_REQUESTS_ONLY = {
   code: "local_requests_only",
   message:
-    "This server has no owner password, so it answers owner requests only from the device it runs on. Set an owner password to reach it from anywhere else.",
+    "This server has no owner password, so it answers owner requests only from the device it runs on, and only while remote access is off. Set an owner password to reach it from anywhere else.",
 } as const;
 
 function handleDisabledOwnerSession(

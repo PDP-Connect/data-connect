@@ -464,7 +464,9 @@ test("owner sign-in on: an administrator's session reads the People roster and s
 	});
 	try {
 		const asUrl = `http://localhost:${server.asPort}`;
-		const cookie = await signInAs(asUrl, "", password);
+		// Earlier tests leave other people with sign-in names, so sign in by name.
+		await sqlAll("UPDATE people SET sign_in_name = ? WHERE subject_id = ? RETURNING subject_id", ["open-roster-owner", FIRST]);
+		const cookie = await signInAs(asUrl, "open-roster-owner", password);
 		for (const path of ["/owner/people", "/owner/people/first-invite"]) {
 			const response = await fetch(`${asUrl}${path}`, {
 				headers: { Accept: "application/json", Cookie: cookie, ...FROM_ANOTHER_DEVICE },
@@ -475,6 +477,7 @@ test("owner sign-in on: an administrator's session reads the People roster and s
 		}
 	} finally {
 		await closeTestServer(server);
+		await sqlAll("UPDATE people SET sign_in_name = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
 	}
 });
 
