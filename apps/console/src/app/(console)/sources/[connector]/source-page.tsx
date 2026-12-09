@@ -920,6 +920,8 @@ export function ConnectorPageView({
   const syncBesideUpdate = pageStatusAction?.kind === "update_connector" && !archived && sourceCanStartSync(source) && primaryAction.kind === "sync";
   const recoveryAction = interruptedExportHref !== null || (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || syncBesideUpdate || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
+  // The header draws the button only when nothing above it takes the place: a run going hides it, so the Manage list keeps its own.
+  const headerDrawsSetUpAgain = pageStatusAction?.kind === "set_up_again" && interruptedExportHref === null && !hasDeviceLocalRemediation && !running;
   const headerActions = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
@@ -997,7 +999,7 @@ export function ConnectorPageView({
               currentLabel={connectionLabelSeed}
               typeName={serviceName}
             /> : null}
-            {revoked && !neverConnected && sourceStatus.action?.kind !== "set_up_again" ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
+            {revoked && !neverConnected && !headerDrawsSetUpAgain ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
             {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} language={language} /> : null}
             <CredentialRepairLinks

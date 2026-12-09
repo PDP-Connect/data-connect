@@ -51,6 +51,8 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
   const nowLine = m.currentSource?.currentState?.replace(/^Now: /, "") ?? null;
   const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, m.currentSource?.lastRunId === m.id) : null;
   const copiedFact = runCountFact(m.outcome, m.total, language);
+  // A failed sync's total is its own line unless the rows above already add up to it: the rows that copied and the rows that need the person.
+  const totalIsShown = m.total !== null && m.total > 0 && [...sections.brought, ...sections.needsYou].reduce((sum, row) => sum + row.count, 0) === m.total;
   const tone = ownerGap || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
@@ -73,9 +75,9 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
     intro={heading.time}
     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >
-    {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={row.reason} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
+    {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} time={row.count > 0 ? runCountPhrase(m.outcome, row.count, language) : undefined} second={row.reason} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
     {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`} key={row.kind} name={row.name} time={runCountPhrase(m.outcome,row.count,language)} second={row.gap === "automatic_retry" ? m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it." : row.gap === "not_retried" ? (setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? "Some could not be copied.") : undefined} />)}</RowGroup> : null}
-    {copiedFact && !sections.brought.length && (m.outcome === "failed" || !(sections.needsYou.length || sections.stillToCome.length || sections.notCopied.length)) ? <p>{copiedFact}</p> : null}
+    {copiedFact && (m.outcome === "failed" ? !totalIsShown : !sections.brought.length && !(sections.needsYou.length || sections.stillToCome.length || sections.notCopied.length)) ? <p>{copiedFact}</p> : null}
     {sections.stillToCome.length ? <RowGroup label="Still to come">{sections.stillToCome.map(row => <Row key={row.kind ?? "records"} name={row.name} second={m.retryArmed ? "DataConnect will keep trying on its own." : "Sync again to get it."} />)}</RowGroup> : null}
     {sections.notCopied.length ? <RowGroup label="Not copied this time">{sections.notCopied.map(row => <Row key={row.kind ?? "records"} name={row.kind === null ? "Some records" : row.name} second={setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? missingRowReason(m.outcome, row.reason)} action={m.retryHref && row.canRetry ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>Try again</Link> : undefined} />)}</RowGroup> : null}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`Open ${m.name}`} /></RowGroup> : null}
