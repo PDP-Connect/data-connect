@@ -40,6 +40,7 @@ import type { AttentionLifecycle, AttentionRecord } from "../runtime/attention.t
 import {
   AttentionConnectionRequiredError,
   type AttentionWriterOptions,
+  attentionIdFor,
   createAttentionWriter,
 } from "../runtime/attention-writer.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
@@ -786,3 +787,48 @@ test("writer.attentionIdForRequest exposes the deterministic id for the push sea
   assert.equal(writer.attentionIdForRequest("int_lookup"), attentionId);
   assert.equal(writer.attentionIdForRequest("missing"), null);
 });
+
+test("attentionIdFor names the row the writer upserts, and differs per connection", async () => {
+  const store = createFakeStore();
+  const writer = createAttentionWriter({
+    connectorId: "codex",
+    connectorInstanceId: "cin_codex_a",
+    runId: "run_same",
+    store,
+  });
+  const attentionId = await writer.recordInteractionRequest({
+    kind: "manual_action",
+    request_id: "int_same",
+    stream: "conversations",
+  });
+  assert.equal(attentionId, attentionIdFor("cin_codex_a", "run_same", "int_same"));
+  assert.notEqual(attentionIdFor("cin_codex_b", "run_same", "int_same"), attentionId);
+});
+
+test(
+  "real store path: a push outcome addressed with attentionIdFor lands on the writer's row",
+  withTempDb(async () => {
+    const store = getDefaultConnectorAttentionStore();
+    const connectorInstanceId = "cin_codex_outcome";
+    const writer = createAttentionWriter({
+      connectorId: "codex",
+      connectorInstanceId,
+      runId: "run_outcome",
+      store,
+    });
+    await writer.recordInteractionRequest({
+      kind: "manual_action",
+      request_id: "int_outcome",
+      stream: "conversations",
+    });
+    const updated = await store.recordNotificationOutcomeById({
+      attentionId: attentionIdFor(connectorInstanceId, "run_outcome", "int_outcome"),
+      now: "2026-05-19T12:00:00.000Z",
+      outcome: "delivered",
+      reason: null,
+    });
+    assert.equal(updated?.notification_state, "delivered");
+    const [row] = await store.listOpenAttentionForConnection({ connectorId: "codex", connectorInstanceId });
+    assert.equal(row?.notification_state, "delivered");
+  })
+);

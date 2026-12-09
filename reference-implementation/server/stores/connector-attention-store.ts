@@ -995,7 +995,7 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       // a caller-side check and the write are two statements with a gap.
       const lifecycleGuard = onlyIfLifecycleIn?.length
         ? ` AND connector_attention_records.lifecycle IN (${onlyIfLifecycleIn
-            .map((_unused, index) => `${14 + index}`)
+            .map((_unused, index) => `$${14 + index}`)
             .join(", ")})`
         : "";
       const guardParams = onlyIfLifecycleIn?.length ? [...onlyIfLifecycleIn] : [];

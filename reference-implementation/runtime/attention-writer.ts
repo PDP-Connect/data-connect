@@ -104,6 +104,15 @@ export interface AttentionWriterOptions {
   store: AttentionStore;
 }
 
+/**
+ * The id the writer gives an attention row for one request of one run of one
+ * connection. Anything that addresses that row later (a push outcome, for
+ * example) must call this, not rebuild the id.
+ */
+export function attentionIdFor(connectorInstanceId: string, runId: string, requestId: string): string {
+  return `att_${createHash("sha256").update(JSON.stringify([connectorInstanceId, runId, requestId])).digest("hex")}`;
+}
+
 export class AttentionConnectionRequiredError extends Error {
   readonly code = "attention_connection_required";
 
@@ -315,8 +324,7 @@ export function createAttentionWriter(opts: AttentionWriterOptions) {
   const makeAttentionId =
     typeof opts.makeAttentionId === "function"
       ? opts.makeAttentionId
-      : (requestId: string) =>
-          `att_${createHash("sha256").update(JSON.stringify([connectorInstanceId, runId, requestId])).digest("hex")}`;
+      : (requestId: string) => attentionIdFor(connectorInstanceId, runId, requestId);
 
   // Track outstanding attention rows by their primary key. Dedupe keys are
   // persisted for projection/dedupe semantics, but they are not unique in the

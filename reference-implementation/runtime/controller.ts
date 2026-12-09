@@ -74,6 +74,7 @@ import {
   getDefaultBrowserSurfaceReplacementReceiptStore,
 } from "../server/stores/browser-surface-replacement-ledger-store.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
+import { attentionIdFor } from "./attention-writer.ts";
 import { getDefaultProviderInvalidationProofStore } from "../server/stores/provider-invalidation-proof-store.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import {
@@ -2061,7 +2062,11 @@ async function fireNtfy(args: {
   }
 }
 
-async function buildAttentionOutcomeRecorder(args: { runId: string; requestId: string | null }) {
+async function buildAttentionOutcomeRecorder(args: {
+  connectorInstanceId: string;
+  runId: string;
+  requestId: string | null;
+}) {
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const requestId = args.requestId;
   if (!requestId) {
@@ -2069,6 +2074,8 @@ async function buildAttentionOutcomeRecorder(args: { runId: string; requestId: s
   }
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const runId = args.runId;
+  // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
+  const connectorInstanceId = args.connectorInstanceId;
   // Lazy import keeps the runtime startup graph small; this module is only
   // loaded when an interaction actually fires push delivery.
   // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
@@ -2088,7 +2095,7 @@ async function buildAttentionOutcomeRecorder(args: { runId: string; requestId: s
   const recordNotificationOutcomeById = store.recordNotificationOutcomeById;
   return async ({ state, reason }: { state: string; reason: string | null }) => {
     await recordNotificationOutcomeById({
-      attentionId: `att_${runId}_${requestId}`,
+      attentionId: attentionIdFor(connectorInstanceId, runId, requestId),
       now: new Date().toISOString(),
       outcome: state,
       reason: reason || null,
@@ -2099,6 +2106,7 @@ async function buildAttentionOutcomeRecorder(args: { runId: string; requestId: s
 async function fireWebPush(args: {
   interaction: RuntimeInteraction;
   connectorDisplayName: string;
+  connectorInstanceId: string;
   ownerSubjectId: string;
   runId: string;
   log: ControllerLogger;
@@ -2106,7 +2114,11 @@ async function fireWebPush(args: {
   try {
     const { fanoutPendingInteractionWebPush } = await import("../server/web-push-notifications.ts");
     const requestId = args.interaction.request_id;
-    const recordOutcome = await buildAttentionOutcomeRecorder({ requestId, runId: args.runId });
+    const recordOutcome = await buildAttentionOutcomeRecorder({
+      connectorInstanceId: args.connectorInstanceId,
+      requestId,
+      runId: args.runId,
+    });
     await fanoutPendingInteractionWebPush({
       connectorDisplayName: args.connectorDisplayName,
       interaction: { kind: args.interaction.kind, request_id: args.interaction.request_id },
@@ -2124,6 +2136,7 @@ async function fireWebPush(args: {
 async function fireAssistanceWebPush(args: {
   assistance: Record<string, unknown>;
   connectorDisplayName: string;
+  connectorInstanceId: string;
   ownerSubjectId: string;
   runId: string;
   log: ControllerLogger;
@@ -2134,7 +2147,11 @@ async function fireAssistanceWebPush(args: {
       typeof args.assistance.assistance_request_id === "string"
         ? (args.assistance.assistance_request_id as string)
         : null;
-    const recordOutcome = await buildAttentionOutcomeRecorder({ requestId, runId: args.runId });
+    const recordOutcome = await buildAttentionOutcomeRecorder({
+      connectorInstanceId: args.connectorInstanceId,
+      requestId,
+      runId: args.runId,
+    });
     await fanoutAssistanceWebPush({
       assistance: args.assistance,
       connectorDisplayName: args.connectorDisplayName,
@@ -2180,7 +2197,12 @@ function brokerInteraction(
   runId: string,
   connectorId: string,
   interaction: RuntimeInteraction,
-  notifyArgs?: { connectorDisplayName: string; log: ControllerLogger; ownerSubjectId: string },
+  notifyArgs?: {
+    connectorDisplayName: string;
+    connectorInstanceId: string;
+    log: ControllerLogger;
+    ownerSubjectId: string;
+  },
   onInteractionPending?: ControllerOptions["onInteractionPending"]
 ): Promise<InteractionResponse> {
   return new Promise((resolve) => {
@@ -2230,6 +2252,7 @@ function brokerInteraction(
       detachControllerTask(
         fireWebPush({
           connectorDisplayName: notifyArgs.connectorDisplayName,
+          connectorInstanceId: notifyArgs.connectorInstanceId,
           interaction,
           log: notifyArgs.log,
           ownerSubjectId: notifyArgs.ownerSubjectId,
@@ -5009,6 +5032,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     const baseInteractionHandler = (interaction: unknown) =>
       brokerInteraction(runId, connectorId, readRuntimeInteraction(interaction), {
         connectorDisplayName,
+        connectorInstanceId,
         log,
         ownerSubjectId: runOwnerSubjectId,
       }, opts.onInteractionPending);
@@ -5042,6 +5066,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           fireAssistanceWebPush({
             assistance: msg as Record<string, unknown>,
             connectorDisplayName,
+            connectorInstanceId,
             log,
             ownerSubjectId: runOwnerSubjectId,
             runId,
