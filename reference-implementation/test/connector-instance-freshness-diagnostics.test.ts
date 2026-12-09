@@ -33,7 +33,7 @@ test(
     store.upsertLastRunTime(OWNER_SCOPE, "cin_gmail_work", 1_776_000_001_000, "2026-05-01T00:00:01.000Z", "gmail");
     store.upsertLastRunTime(OWNER_SCOPE, "cin_gmail_personal", 1_776_000_002_000, "2026-05-01T00:00:02.000Z", "gmail");
 
-    const rows = await store.listLastRunTimes();
+    const rows = await store.listLastRunTimes(OWNER_SCOPE);
     assert.deepEqual(
       rows.map((row) => [row.connector_instance_id, row.connector_id, row.last_run_time_ms]),
       [
@@ -82,7 +82,7 @@ test(
       traceId: "trace_personal",
     });
 
-    const history = await store.listRunHistory(10);
+    const history = await store.listRunHistory(OWNER_SCOPE, 10);
     const byInstance = new Map(history.map((row) => [row.connectorInstanceId, row]));
     const workRow = byInstance.get("cin_gmail_work");
     const personalRow = byInstance.get("cin_gmail_personal");

@@ -33,7 +33,9 @@ import {
   getMany,
   getOne,
   iterateDynamicSqlAcknowledged,
+  MAX_PAGE_LIMIT,
   referenceQueries,
+  UnboundedReadError,
   writeTransaction,
 } from "../../lib/db.ts";
 import {
@@ -291,6 +293,7 @@ export interface SchedulerStore {
    * `listLatestRunHistoryForProductByConnectionIds`. R9.2.
    */
   getLatestRunHistoryForProductByConnectionId?: (
+    scope: PersonScope,
     connectorInstanceId: string,
     status?: string | null
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
@@ -312,6 +315,7 @@ export interface SchedulerStore {
    * temporarily stale) answer, never a fabricated one.
    */
   getLatestSettledRunHistoryForProductByConnectionId?: (
+    scope: PersonScope,
     connectorInstanceId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   /** Exact product run-history lookup fenced by the addressed connection. */
@@ -332,7 +336,8 @@ export interface SchedulerStore {
     reasonClass: string,
     sinceCompletedAt: string | null
   ) => Promise<boolean> | boolean;
-  listActiveRuns: () => Promise<readonly ActiveRunRecord[]> | readonly ActiveRunRecord[];
+  /** The active runs of the connections the person may see. */
+  listActiveRuns: (scope: PersonScope) => Promise<readonly ActiveRunRecord[]> | readonly ActiveRunRecord[];
   /** Every active-run claim on the install, for the sweeps at boot and for expired setup shells. */
   listAllActiveRuns: (system: SystemScope) => Promise<readonly ActiveRunRecord[]> | readonly ActiveRunRecord[];
   /**
@@ -341,7 +346,8 @@ export interface SchedulerStore {
    * person; it only says a run is in flight.
    */
   releaseActiveRunClaim: (system: SystemScope, connectorInstanceId: string, runId: string) => Promise<void> | void;
-  listLastRunTimes: () => Promise<readonly SchedulerLastRunTimeRecord[]> | readonly SchedulerLastRunTimeRecord[];
+  /** The last scheduled run times of the connections the person may see. */
+  listLastRunTimes: (scope: PersonScope) => Promise<readonly SchedulerLastRunTimeRecord[]> | readonly SchedulerLastRunTimeRecord[];
   /** Every connection's last scheduled run time, for the scheduler's start. */
   listAllLastRunTimes: (
     system: SystemScope
@@ -365,6 +371,7 @@ export interface SchedulerStore {
    * `ConnectorRunSummary`. terminal-read-architecture-fable-0730.md §9/R9.2.
    */
   listLatestRunHistoryForProductByConnectionIds?: (
+    scope: PersonScope,
     connectorInstanceIds: readonly string[],
     status?: string | null
   ) => Promise<readonly ProductRunHistoryRecord[]> | readonly ProductRunHistoryRecord[];
@@ -376,10 +383,16 @@ export interface SchedulerStore {
    * failure classification authority for the whole page render.
    */
   listLatestSettledRunHistoryForProductByConnectionIds?: (
+    scope: PersonScope,
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ProductRunHistoryRecord[]> | readonly ProductRunHistoryRecord[];
-  listScheduledFailureStreaks?: (ids: readonly string[]) => Promise<readonly ScheduledFailureStreak[]> | readonly ScheduledFailureStreak[];
+  listScheduledFailureStreaks?: (
+    scope: PersonScope,
+    ids: readonly string[]
+  ) => Promise<readonly ScheduledFailureStreak[]> | readonly ScheduledFailureStreak[];
+  /** The newest scheduled run history of the connections the person may see. */
   listRunHistory: (
+    scope: PersonScope,
     limit: number
   ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
   /** The newest scheduled run history across the install, for the scheduler's start. */
@@ -392,6 +405,7 @@ export interface SchedulerStore {
   /** Every schedule on the install with its connection's owner, for the scheduler and the boot sweeps. */
   listAllSchedules: (system: SystemScope) => Promise<readonly ScheduleOwnerRecord[]> | readonly ScheduleOwnerRecord[];
   listSchedulesByConnectionIds?: (
+    scope: PersonScope,
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ScheduleRecord[]> | readonly ScheduleRecord[];
   /** Gives each listed schedule of the person a fresh generation, invalidating the automatic runs admitted under the old one. */
@@ -492,19 +506,30 @@ const PRODUCT_RUN_HISTORY_COLUMNS = `${SCHEDULER_RUN_HISTORY_COLUMNS},
  * the Sources and Home lists ran it three times per load. A lateral probe reads one row per
  * connection from `idx_pg_run_history_instance_latest`, whose key is the ordering used here.
  * `filter` is a trusted SQL fragment over `run_history`'s own columns, never caller input.
+ * Only connections the person may see are read: `$1` holds the connection ids and `$personParameterIndex`
+ * holds the value `personParam` returns, the person's id.
  */
-export function newestRunHistoryPerConnectionSql(filter: string): string {
-  return `SELECT history.*
+export function newestRunHistoryPerConnectionSql(
+  scope: PersonScope,
+  personParameterIndex: number,
+  filter: string
+): { readonly personParam: string; readonly sql: string } {
+  const person = postgresPersonConnectionFilter(scope, personParameterIndex, "run_history.connector_instance_id");
+  return {
+    personParam: person.param,
+    sql: `SELECT history.*
          FROM unnest($1::text[]) AS input(connector_instance_id)
          CROSS JOIN LATERAL (
            SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
            FROM run_history
            WHERE connector_instance_id = input.connector_instance_id
+             AND ${person.sql}
              ${filter}
            ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
            LIMIT 1
          ) AS history
-         ORDER BY history.connector_id ASC, history.connector_instance_id ASC`;
+         ORDER BY history.connector_id ASC, history.connector_instance_id ASC`,
+  };
 }
 
 // ─── SQLite implementation ──────────────────────────────────────────────────
@@ -1045,7 +1070,8 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return row ? rowToRunHistoryRecord(row) : null;
     },
 
-    getLatestRunHistoryForProductByConnectionId(connectorInstanceId, status = null) {
+    getLatestRunHistoryForProductByConnectionId(scope, connectorInstanceId, status = null) {
+      const person = sqlitePersonConnectionFilter(scope);
       // REVIEWED-DYNAMIC: single-connection fallback for the product
       // reader — no scheduler_managed scope, every run kind. Mirrors
       // get-latest-run-history-for-connection.sql minus that scope.
@@ -1055,15 +1081,17 @@ export function createSqliteSchedulerStore(): SchedulerStore {
            FROM run_history
            WHERE connector_instance_id = ?
              AND (? IS NULL OR status = ?)
+             AND ${person.sql}
            ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
            LIMIT 1`,
-          [connectorInstanceId, status, status]
+          [connectorInstanceId, status, status, ...person.binds]
         ),
       ].at(0);
       return row ? rowToProductRunHistoryRecord(row) : null;
     },
 
-    getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId) {
+    getLatestSettledRunHistoryForProductByConnectionId(scope, connectorInstanceId) {
+      const person = sqlitePersonConnectionFilter(scope);
       // REVIEWED-DYNAMIC: single-connection settled/terminal read for the
       // product reader — no scheduler_managed scope, `status <> 'running'`
       // excludes only the live in-progress placeholder.
@@ -1073,9 +1101,10 @@ export function createSqliteSchedulerStore(): SchedulerStore {
            FROM run_history
            WHERE connector_instance_id = ?
              AND status <> 'running'
+             AND ${person.sql}
            ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
            LIMIT 1`,
-          [connectorInstanceId]
+          [connectorInstanceId, ...person.binds]
         ),
       ].at(0);
       return row ? rowToProductRunHistoryRecord(row) : null;
@@ -1137,9 +1166,18 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    listActiveRuns() {
+    listActiveRuns(scope) {
+      const person = sqlitePersonConnectionFilter(scope);
       // REVIEWED-BOUNDED: at most one row per configured connector instance.
-      return allowUnboundedReadAcknowledged<ActiveRunRecord>(referenceQueries.controllerListActiveRuns);
+      return [
+        ...iterateDynamicSqlAcknowledged<ActiveRunRecord>(
+          `SELECT connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation
+           FROM controller_active_runs
+           WHERE ${person.sql}
+           ORDER BY started_at ASC, connector_id ASC, connector_instance_id ASC`,
+          person.binds
+        ),
+      ];
     },
 
     listAllActiveRuns(system: SystemScope) {
@@ -1148,10 +1186,18 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return allowUnboundedReadAcknowledged<ActiveRunRecord>(referenceQueries.controllerListActiveRuns);
     },
 
-    listLastRunTimes() {
-      return allowUnboundedReadAcknowledged<SchedulerLastRunTimeRecord>(
-        referenceQueries.controllerListSchedulerLastRunTimes
-      );
+    listLastRunTimes(scope) {
+      const person = sqlitePersonConnectionFilter(scope);
+      // REVIEWED-BOUNDED: one row per scheduled connection; bounded by connection count.
+      return [
+        ...iterateDynamicSqlAcknowledged<SchedulerLastRunTimeRecord>(
+          `SELECT connector_instance_id, connector_id, last_run_time_ms, updated_at
+           FROM scheduler_last_run_times
+           WHERE ${person.sql}
+           ORDER BY connector_id ASC, connector_instance_id ASC`,
+          person.binds
+        ),
+      ];
     },
 
     listAllLastRunTimes(system: SystemScope) {
@@ -1238,11 +1284,12 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    listLatestRunHistoryForProductByConnectionIds(connectorInstanceIds, status = null) {
+    listLatestRunHistoryForProductByConnectionIds(scope, connectorInstanceIds, status = null) {
       const chunks = connectionIdChunks(connectorInstanceIds);
       if (chunks.length === 0) {
         return [];
       }
+      const person = sqlitePersonConnectionFilter(scope, "run_history.connector_instance_id");
       const rows: ProductRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // REVIEWED-DYNAMIC: SQLite has no bound array type; this ranks one
@@ -1266,10 +1313,11 @@ export function createSqliteSchedulerStore(): SchedulerStore {
                FROM run_history
                WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
                  AND (? IS NULL OR status = ?)
+                 AND ${person.sql}
             ) ranked
              WHERE row_rank = 1
              ORDER BY connector_id ASC, connector_instance_id ASC`,
-              [...ids, status, status]
+              [...ids, status, status, ...person.binds]
             ),
           ].map(rowToProductRunHistoryRecord)
         );
@@ -1281,11 +1329,12 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    listLatestSettledRunHistoryForProductByConnectionIds(connectorInstanceIds) {
+    listLatestSettledRunHistoryForProductByConnectionIds(scope, connectorInstanceIds) {
       const chunks = connectionIdChunks(connectorInstanceIds);
       if (chunks.length === 0) {
         return [];
       }
+      const person = sqlitePersonConnectionFilter(scope, "run_history.connector_instance_id");
       const rows: ProductRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // REVIEWED-DYNAMIC: SQLite has no bound array type; ranks one
@@ -1305,10 +1354,11 @@ export function createSqliteSchedulerStore(): SchedulerStore {
                FROM run_history
                WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
                  AND status <> 'running'
+                 AND ${person.sql}
             ) ranked
              WHERE row_rank = 1
              ORDER BY connector_id ASC, connector_instance_id ASC`,
-              ids
+              [...ids, ...person.binds]
             ),
           ].map(rowToProductRunHistoryRecord)
         );
@@ -1320,7 +1370,8 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    listScheduledFailureStreaks(connectorInstanceIds) {
+    listScheduledFailureStreaks(scope, connectorInstanceIds) {
+      const person = sqlitePersonConnectionFilter(scope);
       const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunks(connectorInstanceIds)) {
         // REVIEWED-DYNAMIC: bound connection IDs scope this history query to the page.
@@ -1334,7 +1385,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
               SELECT connector_instance_id, status, started_at, run_id,
                 ROW_NUMBER() OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC) AS position,
                 SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC ROWS UNBOUNDED PRECEDING) AS successes
-              FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running'
+              FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running' AND ${person.sql}
             ), streak AS (SELECT * FROM ranked WHERE successes = 0 AND status = 'failed'),
             summary AS (
               SELECT connector_instance_id, COUNT(*) AS failures,
@@ -1346,16 +1397,56 @@ export function createSqliteSchedulerStore(): SchedulerStore {
             SELECT connector_instance_id, failures,
               CASE WHEN success_completed_at IS NOT NULL AND first_started_at < success_completed_at THEN success_completed_at ELSE first_started_at END AS since,
               latest_run_id
-            FROM summary`, ids);
+            FROM summary`, [...ids, ...person.binds]);
         for (const row of result) rows.push({ connectionId: row.connector_instance_id, failures: row.failures, since: row.since ?? null, latestRunId: row.latest_run_id ?? null });
       }
       return rows;
     },
 
-    listRunHistory(limit) {
-      return getMany<SchedulerRunHistoryRow>(referenceQueries.controllerListRunHistory, [], {
-        limit,
-      }).rows.map(rowToRunHistoryRecord);
+    listRunHistory(scope, limit) {
+      const person = sqlitePersonConnectionFilter(scope);
+      // The same bound and the same rows, in the same order, as `getMany` over list-run-history.sql gives
+      // (it asks for one row more than `limit` and drops the last when it gets them), for the connections the
+      // person may see.
+      if (!Number.isInteger(limit) || limit <= 0 || limit > MAX_PAGE_LIMIT) {
+        throw new UnboundedReadError(`listRunHistory requires 0 < limit <= ${MAX_PAGE_LIMIT} (got ${String(limit)}).`);
+      }
+      const fetchLimit = limit + 1;
+      const rows = [
+        ...iterateDynamicSqlAcknowledged<SchedulerRunHistoryRow>(
+          `SELECT
+             id,
+             connector_instance_id,
+             connector_id,
+             source_json,
+             status,
+             records_emitted,
+             reported_records_emitted,
+             checkpoint_summary_json,
+             known_gaps_json,
+             connector_error_json,
+             run_id,
+             trace_id,
+             failure_reason,
+             terminal_reason,
+             started_at,
+             completed_at,
+             error,
+             attempt
+           FROM (
+             SELECT *
+             FROM run_history
+             WHERE status <> 'running'
+               AND scheduler_managed
+               AND ${person.sql}
+             ORDER BY completed_at DESC, id DESC
+             LIMIT ?
+           )
+           ORDER BY completed_at ASC, id ASC`,
+          [...person.binds, fetchLimit]
+        ),
+      ];
+      return (rows.length === fetchLimit ? rows.slice(0, limit) : rows).map(rowToRunHistoryRecord);
     },
 
     listAllRunHistory(system: SystemScope, limit) {
@@ -1397,11 +1488,12 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       ].map(rowToScheduleOwnerRecord);
     },
 
-    listSchedulesByConnectionIds(connectorInstanceIds) {
+    listSchedulesByConnectionIds(scope, connectorInstanceIds) {
       const chunks = connectionIdChunks(connectorInstanceIds);
       if (chunks.length === 0) {
         return [];
       }
+      const person = sqlitePersonConnectionFilter(scope);
       const rows: ScheduleRecord[] = [];
       for (const ids of chunks) {
         // REVIEWED-DYNAMIC: SQLite has no bound array type; membership is a
@@ -1412,8 +1504,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
               `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
              FROM connector_schedules
              WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
+               AND ${person.sql}
              ORDER BY connector_id ASC, connector_instance_id ASC`,
-              ids
+              [...ids, ...person.binds]
             ),
           ].map(rowToScheduleRecord)
         );
@@ -1836,28 +1929,32 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows[0] ? rowToRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
 
-    async getLatestRunHistoryForProductByConnectionId(connectorInstanceId, status = null) {
+    async getLatestRunHistoryForProductByConnectionId(scope, connectorInstanceId, status = null) {
+      const person = postgresPersonConnectionFilter(scope, 3);
       const result = await postgresQuery(
         `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
          FROM run_history
          WHERE connector_instance_id = $1
            AND ($2::text IS NULL OR status = $2)
+           AND ${person.sql}
          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
          LIMIT 1`,
-        [connectorInstanceId, status]
+        [connectorInstanceId, status, person.param]
       );
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
 
-    async getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId) {
+    async getLatestSettledRunHistoryForProductByConnectionId(scope, connectorInstanceId) {
+      const person = postgresPersonConnectionFilter(scope, 2);
       const result = await postgresQuery(
         `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
          FROM run_history
          WHERE connector_instance_id = $1
            AND status <> 'running'
+           AND ${person.sql}
          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
          LIMIT 1`,
-        [connectorInstanceId]
+        [connectorInstanceId, person.param]
       );
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
@@ -1906,11 +2003,14 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return hasLegacyMarkerPayload(result.rows as Array<{ error: string | null }>, prefix, reasonClass);
     },
 
-    async listActiveRuns() {
+    async listActiveRuns(scope) {
+      const person = postgresPersonConnectionFilter(scope, 1);
       const result = await postgresQuery(
         `SELECT connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation
          FROM controller_active_runs
-         ORDER BY connector_id, connector_instance_id`
+         WHERE ${person.sql}
+         ORDER BY connector_id, connector_instance_id`,
+        [person.param]
       );
       return result.rows as ActiveRunRecord[];
     },
@@ -1925,11 +2025,14 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows as ActiveRunRecord[];
     },
 
-    async listLastRunTimes() {
+    async listLastRunTimes(scope) {
+      const person = postgresPersonConnectionFilter(scope, 1);
       const result = await postgresQuery(
         `SELECT connector_instance_id, connector_id, last_run_time_ms, updated_at
          FROM scheduler_last_run_times
-         ORDER BY connector_id, connector_instance_id`
+         WHERE ${person.sql}
+         ORDER BY connector_id, connector_instance_id`,
+        [person.param]
       );
       return result.rows as SchedulerLastRunTimeRecord[];
     },
@@ -2031,7 +2134,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async listLatestRunHistoryForProductByConnectionIds(connectorInstanceIds, status = null) {
+    async listLatestRunHistoryForProductByConnectionIds(scope, connectorInstanceIds, status = null) {
       const chunks = connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE);
       if (chunks.length === 0) {
         return [];
@@ -2039,10 +2142,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       const rows: ProductRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
-        const result = await postgresQueryWithoutJit(
-          newestRunHistoryPerConnectionSql("AND ($2::text IS NULL OR status = $2)"),
-          [ids, status]
-        );
+        const newest = newestRunHistoryPerConnectionSql(scope, 3, "AND ($2::text IS NULL OR status = $2)");
+        const result = await postgresQueryWithoutJit(newest.sql, [ids, status, newest.personParam]);
         rows.push(...(result.rows as SchedulerRunHistoryRow[]).map(rowToProductRunHistoryRecord));
       }
       return rows.sort(
@@ -2052,7 +2153,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async listLatestSettledRunHistoryForProductByConnectionIds(connectorInstanceIds) {
+    async listLatestSettledRunHistoryForProductByConnectionIds(scope, connectorInstanceIds) {
       const chunks = connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE);
       if (chunks.length === 0) {
         return [];
@@ -2060,10 +2161,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       const rows: ProductRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
-        const result = await postgresQueryWithoutJit(
-          newestRunHistoryPerConnectionSql("AND status <> 'running'"),
-          [ids]
-        );
+        const newest = newestRunHistoryPerConnectionSql(scope, 2, "AND status <> 'running'");
+        const result = await postgresQueryWithoutJit(newest.sql, [ids, newest.personParam]);
         rows.push(...(result.rows as SchedulerRunHistoryRow[]).map(rowToProductRunHistoryRecord));
       }
       return rows.sort(
@@ -2073,7 +2172,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async listScheduledFailureStreaks(connectorInstanceIds) {
+    async listScheduledFailureStreaks(scope, connectorInstanceIds) {
+      const person = postgresPersonConnectionFilter(scope, 2, "input.connector_instance_id");
       const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
         // `since` is the start of the earliest-completing failure in the streak, never earlier than the success completed
@@ -2108,15 +2208,17 @@ export function createPostgresSchedulerStore(): SchedulerStore {
              ${newerFailures("success.id IS NOT NULL AND success.completed_at IS NULL AND h.completed_at IS NULL AND h.id > success.id")}
            ) AS newer
          ) AS streak
-         WHERE streak.failures > 0`,
-          [ids]
+         WHERE streak.failures > 0
+           AND ${person.sql}`,
+          [ids, person.param]
         );
         for (const row of result.rows) rows.push({ connectionId: String(row.connector_instance_id), failures: Number(row.failures), since: row.since === null || row.since === undefined ? null : String(row.since), latestRunId: row.latest_run_id === null || row.latest_run_id === undefined ? null : String(row.latest_run_id) });
       }
       return rows;
     },
 
-    async listRunHistory(limit) {
+    async listRunHistory(scope, limit) {
+      const person = postgresPersonConnectionFilter(scope, 2);
       const boundedLimit = Math.max(1, Math.min(5000, Math.trunc(limit)));
       const result = await postgresQuery(
         `SELECT
@@ -2144,11 +2246,12 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            FROM run_history
            WHERE status <> 'running'
              AND scheduler_managed
+             AND ${person.sql}
            ORDER BY completed_at DESC, id DESC
            LIMIT $1
          ) rows
          ORDER BY completed_at ASC, id ASC`,
-        [boundedLimit]
+        [boundedLimit, person.param]
       );
       return (result.rows as SchedulerRunHistoryRow[]).map(rowToRunHistoryRecord);
     },
@@ -2219,11 +2322,12 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async listSchedulesByConnectionIds(connectorInstanceIds) {
+    async listSchedulesByConnectionIds(scope, connectorInstanceIds) {
       const chunks = connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE);
       if (chunks.length === 0) {
         return [];
       }
+      const person = postgresPersonConnectionFilter(scope, 2, "schedules.connector_instance_id");
       const rows: ScheduleRecord[] = [];
       for (const ids of chunks) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
@@ -2233,8 +2337,9 @@ export function createPostgresSchedulerStore(): SchedulerStore {
                 schedules.created_at, schedules.updated_at
          FROM unnest($1::text[]) AS input(connector_instance_id)
          JOIN connector_schedules AS schedules USING (connector_instance_id)
+         WHERE ${person.sql}
          ORDER BY schedules.connector_id ASC, schedules.connector_instance_id ASC`,
-          [ids]
+          [ids, person.param]
         );
         rows.push(...(result.rows as ScheduleSqliteRow[]).map(rowToScheduleRecord));
       }

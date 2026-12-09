@@ -819,7 +819,7 @@ test("listRunHistory (scheduler cadence hydration) stays scoped to scheduler_man
       status: "succeeded",
     });
 
-    const history = await store.listRunHistory(500);
+    const history = await store.listRunHistory(OWNER_SCOPE, 500);
     const runIds = history.map((row) => row.runId);
     assert.ok(runIds.includes("run_via_scheduler"), "the scheduler-managed run is visible to listRunHistory");
     assert.ok(

@@ -985,7 +985,10 @@ export interface Controller {
    * history index N times or fetching every owner's schedule to answer one
    * page's worth of connections.
    */
-  listSchedulesForConnections: (connectorInstanceIds: readonly string[]) => Promise<Map<string, ScheduleApi>>;
+  listSchedulesForConnections: (
+    scope: PersonScope,
+    connectorInstanceIds: readonly string[]
+  ) => Promise<Map<string, ScheduleApi>>;
   markNeedsHuman: (connectorId: string, options?: ConnectorInstanceOptions) => void;
   /**
    * Reads one current dynamic allocator inventory. Call once per full health
@@ -3023,10 +3026,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
-  async function getLastRunTimeMs(connectorId: string, connectorInstanceId: string): Promise<number> {
+  async function getLastRunTimeMs(
+    scope: PersonScope,
+    connectorId: string,
+    connectorInstanceId: string
+  ): Promise<number> {
     const [lastRunRows, historyRows] = await Promise.all([
-      Promise.resolve(schedulerStore.listLastRunTimes()).catch(() => []),
-      Promise.resolve(schedulerStore.listRunHistory(500)).catch(() => []),
+      Promise.resolve(schedulerStore.listLastRunTimes(scope)).catch(() => []),
+      Promise.resolve(schedulerStore.listRunHistory(scope, 500)).catch(() => []),
     ]);
     let latest = 0;
     for (const row of lastRunRows ?? []) {
@@ -3082,7 +3089,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // controller's read tracks the same operator-visible window without
   // pulling unbounded rows.
   const SCHEDULE_HISTORY_PROJECTION_LIMIT = 500;
-  async function loadScheduleHistoryIndex(): Promise<ScheduleHistoryIndex> {
+  async function loadScheduleHistoryIndex(scope: PersonScope): Promise<ScheduleHistoryIndex> {
     // One bounded read of recent run history, grouped per connector. The
     // store returns rows in chronological order (oldest to newest); we walk
     // newest-first so the first row we see for each (connector, kind)
@@ -3091,8 +3098,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // bounded window; it surfaces `last_finished_at` honestly in that
     // case so the dashboard does not regress to "never ran".
     const [history, lastRunTimes] = await Promise.all([
-      Promise.resolve(schedulerStore.listRunHistory(SCHEDULE_HISTORY_PROJECTION_LIMIT)),
-      Promise.resolve(schedulerStore.listLastRunTimes()),
+      Promise.resolve(schedulerStore.listRunHistory(scope, SCHEDULE_HISTORY_PROJECTION_LIMIT)),
+      Promise.resolve(schedulerStore.listLastRunTimes(scope)),
     ]);
     const facts = new Map<string, MutableScheduleHistoryFacts>();
     const ensure = (connectorId: string) => ensureScheduleHistoryFacts(facts, connectorId);
@@ -3141,7 +3148,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // per `listSchedules()` call so per-connector projection avoids N+1
     // queries. The same indexer is reused by the single-row `getSchedule`
     // path with a smaller history slice.
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     const apis = await Promise.all(
       schedules.map(async (schedule) => {
         const policy = await getConnectorRefreshPolicy(schedule.connector_id);
@@ -3163,19 +3170,20 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   async function listSchedulesForConnections(
+    scope: PersonScope,
     connectorInstanceIds: readonly string[]
   ): Promise<Map<string, ScheduleApi>> {
     const result = new Map<string, ScheduleApi>();
     if (connectorInstanceIds.length === 0 || typeof schedulerStore.listSchedulesByConnectionIds !== "function") {
       return result;
     }
-    const schedules = await Promise.resolve(schedulerStore.listSchedulesByConnectionIds(connectorInstanceIds));
+    const schedules = await Promise.resolve(schedulerStore.listSchedulesByConnectionIds(scope, connectorInstanceIds));
     if (schedules.length === 0) {
       return result;
     }
     // Same shared-index amortization as `listSchedules()`: one bounded
     // history read for this whole batch, not one per connection.
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     await Promise.all(
       schedules.map(async (schedule) => {
         const policy = await getConnectorRefreshPolicy(schedule.connector_id);
@@ -3230,7 +3238,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       return null;
     }
     const policy = await getConnectorRefreshPolicy(resolvedConnectorId);
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     const runtimeProjection = getRuntimeProjection(
       resolvedConnectorId,
       schedule.connector_instance_id,
@@ -3274,7 +3282,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         updated_at: now,
       });
     }
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     const schedule = await scheduleToApi(
       await getScheduleRecord(scope, connectorInstanceId),
       getRuntimeProjection(resolvedConnectorId, connectorInstanceId, browserSurfaceLeaseManager, historyIndex),
@@ -3309,7 +3317,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       throw new ControllerError(ineligibilityReason, "invalid_request");
     }
     await schedulerStore.setScheduleEnabled(scope, connectorInstanceId, enabled, nowIso());
-    const historyIndex = await loadScheduleHistoryIndex();
+    const historyIndex = await loadScheduleHistoryIndex(scope);
     return await scheduleToApi(
       await getScheduleRecord(scope, connectorInstanceId),
       getRuntimeProjection(
@@ -4287,7 +4295,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       () => null
     );
     const baseIntervalMs = schedule ? Math.max(1, schedule.interval_seconds) * 1000 : 0;
-    const lastRunTimeMs = await getLastRunTimeMs(connectorId, connectorInstanceId);
+    const lastRunTimeMs = await getLastRunTimeMs(options.scope, connectorId, connectorInstanceId);
     // Route through the connection variant so the profile is resolved +
     // asserted (no bare cooldown call can bypass §10-B). This gate only
     // reads `isSourcePressureCooldownDeferring`, so the escalation health

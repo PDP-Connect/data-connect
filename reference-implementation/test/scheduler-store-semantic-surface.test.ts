@@ -252,7 +252,7 @@ test("scheduler run history and last-run time round-trip through semantic method
       SEMANTIC_CONNECTOR
     );
 
-    const history = await store.listRunHistory(10);
+    const history = await store.listRunHistory(OWNER_SCOPE, 10);
     assert.equal(history.length, 1);
     assert.deepEqual(history[0], {
       attempt: 1,
@@ -287,7 +287,7 @@ test("scheduler run history and last-run time round-trip through semantic method
     );
     assert.equal(await store.getLatestRunHistoryForConnection(OWNER_SCOPE, "cin_semantic_history", "failed"), null);
 
-    assert.deepEqual(await store.listLastRunTimes(), [
+    assert.deepEqual(await store.listLastRunTimes(OWNER_SCOPE), [
       {
         connector_id: SEMANTIC_CONNECTOR,
         connector_instance_id: "cin_semantic_history",
@@ -358,14 +358,14 @@ test("same connector instances keep separate schedules, active runs, and last-ru
       ]
     );
     assert.deepEqual(
-      (await store.listActiveRuns()).map((row) => [row.connector_instance_id, row.connector_id, row.run_id]).sort(),
+      (await store.listActiveRuns(OWNER_SCOPE)).map((row) => [row.connector_instance_id, row.connector_id, row.run_id]).sort(),
       [
         [personal, SEMANTIC_CONNECTOR, "run_personal"],
         [work, SEMANTIC_CONNECTOR, "run_work"],
       ]
     );
     assert.deepEqual(
-      (await store.listLastRunTimes()).map((row) => [
+      (await store.listLastRunTimes(OWNER_SCOPE)).map((row) => [
         row.connector_instance_id,
         row.connector_id,
         row.last_run_time_ms,
@@ -403,7 +403,7 @@ test("active-run upsert preserves the incumbent row on duplicate admission", asy
     assert.equal(second, false, "duplicate active-run admission should fail closed");
     assert.equal((await store.getActiveRun(OWNER_SCOPE, SEMANTIC_CONNECTOR))?.run_id, "run_semantic_first");
     assert.deepEqual(
-      (await store.listActiveRuns()).map((row) => [row.connector_instance_id, row.run_id]),
+      (await store.listActiveRuns(OWNER_SCOPE)).map((row) => [row.connector_instance_id, row.run_id]),
       [[SEMANTIC_CONNECTOR, "run_semantic_first"]]
     );
   });
@@ -484,9 +484,9 @@ test("scheduler storage migration backfills legacy rows to deterministic default
       (await store.getSchedule(OWNER_SCOPE, defaultAccountInstanceId))?.connector_instance_id,
       defaultAccountInstanceId
     );
-    assert.equal((await store.listActiveRuns())[0]?.connector_instance_id, defaultAccountInstanceId);
-    assert.equal((await store.listLastRunTimes())[0]?.connector_instance_id, defaultAccountInstanceId);
-    assert.equal((await store.listRunHistory(10))[0]?.connectorInstanceId, defaultAccountInstanceId);
+    assert.equal((await store.listActiveRuns(OWNER_SCOPE))[0]?.connector_instance_id, defaultAccountInstanceId);
+    assert.equal((await store.listLastRunTimes(OWNER_SCOPE))[0]?.connector_instance_id, defaultAccountInstanceId);
+    assert.equal((await store.listRunHistory(OWNER_SCOPE, 10))[0]?.connectorInstanceId, defaultAccountInstanceId);
     assert.equal(
       (await store.getLatestRunHistoryForConnection(OWNER_SCOPE, defaultAccountInstanceId))?.connectorInstanceId,
       defaultAccountInstanceId
@@ -594,7 +594,7 @@ test("page-scoped scheduler batches preserve exact instance history and schedule
 
     const ids = [work, absent, personal, work];
     assert.deepEqual(
-      (await batches.listSchedulesByConnectionIds(ids)).map((row) => row.connector_instance_id),
+      (await batches.listSchedulesByConnectionIds(OWNER_SCOPE, ids)).map((row) => row.connector_instance_id),
       [personal, work],
       "schedule batches retain listSchedules ordering, omit absent ids, and do not duplicate duplicate inputs"
     );
@@ -655,14 +655,14 @@ test("SQLite page-scoped scheduler batches short-circuit empty input and stay pa
     const empty = await countRawPrepareCalls(async () => ({
       history: await batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, []),
       rates: await batches.listLastRunTimesByConnectionIds(OWNER_SCOPE, []),
-      schedules: await batches.listSchedulesByConnectionIds([]),
+      schedules: await batches.listSchedulesByConnectionIds(OWNER_SCOPE, []),
     }));
     assert.equal(empty.calls, 0, "an empty page must not issue a SQLite membership query");
     assert.deepEqual(empty.result, { history: [], rates: [], schedules: [] });
 
     const scopedPageIds = pageIds.slice(0, 99);
     const scheduleRead = await countRawPrepareCalls(() =>
-      Promise.resolve(batches.listSchedulesByConnectionIds(scopedPageIds))
+      Promise.resolve(batches.listSchedulesByConnectionIds(OWNER_SCOPE, scopedPageIds))
     );
     const historyRead = await countRawPrepareCalls(() =>
       Promise.resolve(batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, scopedPageIds))
@@ -675,7 +675,7 @@ test("SQLite page-scoped scheduler batches short-circuit empty input and stay pa
     assert.equal(rateRead.result.length, scopedPageIds.length);
 
     const chunkedSchedules = await countRawPrepareCalls(() =>
-      Promise.resolve(batches.listSchedulesByConnectionIds([...pageIds, ...unrelatedIds]))
+      Promise.resolve(batches.listSchedulesByConnectionIds(OWNER_SCOPE, [...pageIds, ...unrelatedIds]))
     );
     assert.equal(chunkedSchedules.result.length, 1000);
   });
@@ -713,10 +713,10 @@ test("SQLite scheduler page batches issue one statement per page axis and two sa
       calls = 0; // exclude database bootstrap; this cache is fresh for the batch SQL below.
       const store = createSqliteSchedulerStore();
       const batches = schedulerBatches(store);
-      await batches.listSchedulesByConnectionIds(ids.slice(0, 99));
+      await batches.listSchedulesByConnectionIds(OWNER_SCOPE, ids.slice(0, 99));
       assert.equal(calls, 1, "a page below the 100-item cap is one SQLite schedule statement");
       calls = 0;
-      await batches.listSchedulesByConnectionIds(ids);
+      await batches.listSchedulesByConnectionIds(OWNER_SCOPE, ids);
       assert.equal(calls, 2, "1,000 ids split into 900 + 100 bound SQLite statements");
     } finally {
       Database.prototype.prepare = original;
@@ -779,7 +779,7 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
       "PostgreSQL single-connection scheduler history preserves scheduler-managed provenance"
     );
     assert.deepEqual(
-      (await store.listRunHistory(10))
+      (await store.listRunHistory(OWNER_SCOPE, 10))
         .map((row) => [row.runId, row.schedulerManaged] as const)
         .sort(([left], [right]) => String(left).localeCompare(String(right))),
       [
@@ -797,13 +797,13 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
       return originalQuery(...args);
     }) as typeof pool.query;
     try {
-      assert.deepEqual(await batches.listSchedulesByConnectionIds([]), []);
+      assert.deepEqual(await batches.listSchedulesByConnectionIds(OWNER_SCOPE, []), []);
       assert.deepEqual(await batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, [], "succeeded"), []);
       assert.deepEqual(await batches.listLastRunTimesByConnectionIds(OWNER_SCOPE, []), []);
       assert.equal(calls, 0, "empty PostgreSQL scopes must not issue typed-array queries");
 
       assert.deepEqual(
-        (await batches.listSchedulesByConnectionIds([...ids].reverse())).map((row) => row.connector_id),
+        (await batches.listSchedulesByConnectionIds(OWNER_SCOPE, [...ids].reverse())).map((row) => row.connector_id),
         ["connector-alpha", "connector-beta"],
         "PostgreSQL preserves the same connector/id list ordering as SQLite"
       );
@@ -825,7 +825,7 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
       assert.equal(calls, 3, "each non-empty PostgreSQL axis uses one bounded typed-array join");
       calls = 0;
       const overCapIds = [...ids, ...Array.from({ length: 99 }, (_, index) => `cin_batch_pg_absent_${index}`)];
-      assert.equal((await batches.listSchedulesByConnectionIds(overCapIds)).length, 2);
+      assert.equal((await batches.listSchedulesByConnectionIds(OWNER_SCOPE, overCapIds)).length, 2);
       assert.equal(calls, 2, "a 101-id scope is split into two page-bounded typed-array joins");
     } finally {
       pool.query = originalQuery;
@@ -851,7 +851,7 @@ test("scheduled failure streak ignores manual runs and resets on scheduled succe
     // A source idle for a month after its last success, then two failures today: the streak began today, not a month ago.
     insert.run("idle", SEMANTIC_CONNECTOR, "idle-0", "succeeded", "2026-10-24T12:00:00.000Z", "2026-10-24T12:00:00.000Z", 1);
     add("idle", 1, "failed"); add("idle", 2, "failed");
-    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(["reset", "three", "manual", "idle"]);
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(scope: typeof OWNER_SCOPE, ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(OWNER_SCOPE, ["reset", "three", "manual", "idle"]);
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { reset: 1, three: 3, manual: 2, idle: 2 });
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.since])), {
       reset: "2026-11-24T12:00:04.000Z", three: "2026-11-24T12:00:01.000Z", manual: "2026-11-24T12:00:01.000Z", idle: "2026-11-24T12:00:01.000Z",
@@ -866,7 +866,7 @@ test("scheduled failure streak counts an undated failure as newer than a dated s
     const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, 1)");
     insert.run("undated", SEMANTIC_CONNECTOR, "undated-1", "succeeded", "2026-11-24T12:00:01.000Z", "2026-11-24T12:00:01.000Z");
     insert.run("undated", SEMANTIC_CONNECTOR, "undated-2", "failed", "2026-11-24T12:00:02.000Z", null);
-    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(["undated"]);
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(scope: typeof OWNER_SCOPE, ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(OWNER_SCOPE, ["undated"]);
     assert.deepEqual(rows, [{ connectionId: "undated", failures: 1, since: "2026-11-24T12:00:02.000Z", latestRunId: "undated-2" }]);
   });
 });
@@ -903,7 +903,7 @@ test("a failure streak starts with its earliest-completing failure, never before
     for (const [id, { rows }] of Object.entries(OVERLAPPING_STREAKS)) {
       for (const [run, status, started, completed] of rows) insert.run(id, SEMANTIC_CONNECTOR, `${id}-${run}`, status, started, completed);
     }
-    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(Object.keys(OVERLAPPING_STREAKS));
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(scope: typeof OWNER_SCOPE, ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(OWNER_SCOPE, Object.keys(OVERLAPPING_STREAKS));
     assert.deepEqual(
       Object.fromEntries(rows.map((row) => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])),
       Object.fromEntries(Object.entries(OVERLAPPING_STREAKS).map(([id, { expected }]) => [id, { ...expected, latestRunId: `${id}-${expected.latestRunId}` }]))
@@ -926,7 +926,7 @@ test("PostgreSQL failure streak starts with its earliest-completing failure, nev
     const read = createPostgresSchedulerStore().listScheduledFailureStreaks;
     assert.ok(read);
     assert.deepEqual(
-      Object.fromEntries((await read(ids)).map((row) => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])),
+      Object.fromEntries((await read(OWNER_SCOPE, ids)).map((row) => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])),
       Object.fromEntries(Object.entries(OVERLAPPING_STREAKS).map(([key, { expected }]) => [`cin_overlap_${key}`, { ...expected, latestRunId: `${key}-${expected.latestRunId}` }]))
     );
   } finally {
@@ -952,7 +952,7 @@ test("PostgreSQL scheduled failure streak ignores manual runs and resets on succ
     await add(ids[3]!, 1, "failed"); await add(ids[3]!, 2, "failed");
     const read = createPostgresSchedulerStore().listScheduledFailureStreaks;
     assert.ok(read);
-    const rows = await read(ids);
+    const rows = await read(OWNER_SCOPE, ids);
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { cin_streak_reset: 1, cin_streak_three: 3, cin_streak_manual: 2, cin_streak_idle: 2 });
     assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.since])), {
       cin_streak_reset: "2026-11-24T12:00:04.000Z", cin_streak_three: "2026-11-24T12:00:01.000Z", cin_streak_manual: "2026-11-24T12:00:01.000Z", cin_streak_idle: "2026-11-24T12:00:01.000Z",
@@ -974,7 +974,7 @@ test("PostgreSQL scheduled failure streak counts an undated failure as newer tha
     await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES ($1, $2, $3, '{}', 'failed', '2026-11-24T12:00:02.000Z', NULL, true)", [id, SEMANTIC_CONNECTOR, `${id}-2`]);
     const read = createPostgresSchedulerStore().listScheduledFailureStreaks;
     assert.ok(read);
-    assert.deepEqual(await read([id]), [{ connectionId: id, failures: 1, since: "2026-11-24T12:00:02.000Z", latestRunId: `${id}-2` }]);
+    assert.deepEqual(await read(OWNER_SCOPE, [id]), [{ connectionId: id, failures: 1, since: "2026-11-24T12:00:02.000Z", latestRunId: `${id}-2` }]);
   } finally {
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = $1", [id]);
     await closePostgresStorage();
@@ -1045,16 +1045,16 @@ test("PostgreSQL newest-run reads and failure streaks keep their answers while r
         Object.fromEntries((await postgresQuery(sql, params)).rows.map((r) => [r.connector_instance_id, String(r.run_id)]));
       for (const [status, filter] of [[null, "($2::text IS NULL OR history.status = $2)"], ["succeeded", "($2::text IS NULL OR history.status = $2)"], ["failed", "($2::text IS NULL OR history.status = $2)"]] as const) {
         const expected = await idsOf(REFERENCE_NEWEST(filter), [ids, status]);
-        const actual = Object.fromEntries((await store.listLatestRunHistoryForProductByConnectionIds!(ids, status)).map((r) => [r.connectorInstanceId, r.runId]));
+        const actual = Object.fromEntries((await store.listLatestRunHistoryForProductByConnectionIds!(OWNER_SCOPE, ids, status)).map((r) => [r.connectorInstanceId, r.runId]));
         assert.deepEqual(actual, expected, `seed ${seed}: newest ${status ?? "any"} run per connection`);
       }
       assert.deepEqual(
-        Object.fromEntries((await store.listLatestSettledRunHistoryForProductByConnectionIds!(ids)).map((r) => [r.connectorInstanceId, r.runId])),
+        Object.fromEntries((await store.listLatestSettledRunHistoryForProductByConnectionIds!(OWNER_SCOPE, ids)).map((r) => [r.connectorInstanceId, r.runId])),
         await idsOf(REFERENCE_NEWEST("history.status <> 'running'"), [ids]),
         `seed ${seed}: newest settled run per connection`
       );
       const expectedStreaks = Object.fromEntries((await postgresQuery(REFERENCE_STREAKS, [ids])).rows.map((r) => [r.connector_instance_id, Number(r.failures)]));
-      const actualStreaks = Object.fromEntries((await store.listScheduledFailureStreaks!(ids)).map((r) => [r.connectionId, r.failures]));
+      const actualStreaks = Object.fromEntries((await store.listScheduledFailureStreaks!(OWNER_SCOPE, ids)).map((r) => [r.connectionId, r.failures]));
       assert.deepEqual(actualStreaks, expectedStreaks, `seed ${seed}: scheduled failure streaks`);
     }
 
@@ -1063,7 +1063,8 @@ test("PostgreSQL newest-run reads and failure streaks keep their answers while r
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL enable_seqscan = off");
-      const plan = (await client.query(`EXPLAIN ${newestRunHistoryPerConnectionSql("AND status <> 'running'")}`, [ids])).rows
+      const newest = newestRunHistoryPerConnectionSql(OWNER_SCOPE, 2, "AND status <> 'running'");
+      const plan = (await client.query(`EXPLAIN ${newest.sql}`, [ids, newest.personParam])).rows
         .map((row) => String(row["QUERY PLAN"]))
         .join("\n");
       assert.match(plan, /idx_pg_run_history_instance_latest/, "the newest-run read probes its index per connection");

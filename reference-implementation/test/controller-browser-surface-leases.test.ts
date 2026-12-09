@@ -1142,7 +1142,7 @@ test("dynamic starting surface does not spawn connector or emit run.started befo
 
   assert.equal(calls.runConnector, 0);
   assert.equal(calls.persistActiveRun, 1);
-  assert.equal((await schedulerStore.listActiveRuns()).length, 1);
+  assert.equal((await schedulerStore.listActiveRuns(OWNER_SCOPE)).length, 1);
   assert.equal(listRunEventTypes("run_dynamic_blocked").includes("run.started"), false);
   assert.equal(listRunEventTypes("run_dynamic_blocked").includes("run.browser_surface_leased"), false);
 
@@ -1153,7 +1153,7 @@ test("dynamic starting surface does not spawn connector or emit run.started befo
   assert.equal(result.status, "started");
   assert.equal(calls.runConnector, 1);
   assert.ok(listRunEventTypes("run_dynamic_blocked").includes("run.browser_surface_leased"));
-  assert.equal((await schedulerStore.listActiveRuns()).length, 0);
+  assert.equal((await schedulerStore.listActiveRuns(OWNER_SCOPE)).length, 0);
 });
 
 test("dynamic immediate-ready allocator leases then starts connector", async (t) => {
@@ -1611,7 +1611,7 @@ test("dynamic allocator failure emits browser-surface failed without spawning co
   assert.equal(calls.runConnector, 0);
   assert.equal(calls.persistActiveRun, 1);
   assert.equal(calls.clearNonce, 1);
-  assert.equal((await schedulerStore.listActiveRuns()).length, 0);
+  assert.equal((await schedulerStore.listActiveRuns(OWNER_SCOPE)).length, 0);
   assert.ok(events.some((event) => event.event_type === "run.browser_surface_failed"));
   assert.equal(
     events.some((event) => event.event_type === "run.started"),
@@ -1635,7 +1635,7 @@ test("dynamic allocator failure clears the reservation and admits the next run",
   assert.equal(failed.status, "surface_failed");
   assert.equal(calls.persistActiveRun, 1);
   assert.equal(calls.clearNonce, 1);
-  assert.equal((await schedulerStore.listActiveRuns()).length, 0);
+  assert.equal((await schedulerStore.listActiveRuns(OWNER_SCOPE)).length, 0);
   assert.equal(controller.getActiveRun("managed"), null);
 
   const recoveryController = createController({
@@ -1672,7 +1672,7 @@ test("dynamic allocator failure clears the reservation and admits the next run",
   assert.equal(calls.runConnector, 1);
   assert.equal(calls.persistActiveRun, 2);
   assert.equal(calls.clearNonce, 2);
-  assert.equal((await schedulerStore.listActiveRuns()).length, 0);
+  assert.equal((await schedulerStore.listActiveRuns(OWNER_SCOPE)).length, 0);
 });
 
 test("managed run emits browser-surface cancelled when manual action is cancelled", async (t) => {
@@ -1749,7 +1749,7 @@ test("managed cap-full second connector queues and clears its transient reservat
   assert.equal(controller.getActiveRun("managed")?.run_id, "run_first");
   assert.equal(controller.getActiveRun("other-managed"), null);
   assert.deepEqual(
-    (await schedulerStore.listActiveRuns()).map((row) => row.run_id),
+    (await schedulerStore.listActiveRuns(OWNER_SCOPE)).map((row) => row.run_id),
     ["run_first"]
   );
   assert.deepEqual(
@@ -2090,7 +2090,7 @@ test("incompatible static profile defers and clears its transient reservation", 
   assert.equal(calls.clearNonce, 1);
   assert.equal(calls.runConnector, 0);
   assert.equal(controller.getActiveRun("managed"), null);
-  assert.equal((await schedulerStore.listActiveRuns()).length, 0);
+  assert.equal((await schedulerStore.listActiveRuns(OWNER_SCOPE)).length, 0);
   assert.deepEqual(
     controller.listBrowserSurfaceRunProjections().find((run) => run.pending_run_id === "run_deferred"),
     {

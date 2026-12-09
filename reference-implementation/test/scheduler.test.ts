@@ -689,7 +689,7 @@ test("server-owned scheduler starts persisted enabled schedules after startup", 
       () => logLines.some((line) => line.includes("scheduled connector run completed")),
       "server scheduler completion"
     );
-    const history = await schedulerStore.listRunHistory(20);
+    const history = await schedulerStore.listRunHistory(OWNER_LOCAL_SCOPE, 20);
     if (!history.some((run) => run.status === "succeeded" && run.connectorInstanceId === serverOwnedCanonicalKey)) {
       throw new Error("completed scheduled run did not persist a successful scheduler history row");
     }
@@ -777,7 +777,7 @@ test("server scheduler refuses a persisted local-device schedule during admissio
     );
     const schedulerStore = getDefaultSchedulerStore();
     assert.equal(readAttempts(attemptsPath).length, 0, "admission refuses before connector spawn");
-    assert.deepEqual(await schedulerStore.listRunHistory(20), [], "admission refuses before creating a run to retry");
+    assert.deepEqual(await schedulerStore.listRunHistory(OWNER_LOCAL_SCOPE, 20), [], "admission refuses before creating a run to retry");
     assert.equal(
       (await schedulerStore.listSchedules(OWNER_LOCAL_SCOPE)).filter(
         (schedule) => schedule.connector_instance_id === connectorId
@@ -1097,7 +1097,7 @@ test("autonomous scheduler canonicalizes a legacy URL-shaped schedule connector_
     await waitForAttempt(attemptsPath, 1, 8_000);
     assert.ok(
       readAttempts(attemptsPath).length >= 1,
-      `expected scheduled connector attempt; history=${JSON.stringify(await store.listRunHistory(50))}`
+      `expected scheduled connector attempt; history=${JSON.stringify(await store.listRunHistory(OWNER_LOCAL_SCOPE, 50))}`
     );
     await logLines.waitForState(
       () => logLines.some((line) => line.includes("scheduled connector run completed")),
@@ -1105,7 +1105,7 @@ test("autonomous scheduler canonicalizes a legacy URL-shaped schedule connector_
       8_000
     );
     // The server logs completion after the scheduler persists its history row.
-    const history: readonly SchedulerRunHistoryRecord[] = await store.listRunHistory(50);
+    const history: readonly SchedulerRunHistoryRecord[] = await store.listRunHistory(OWNER_LOCAL_SCOPE, 50);
 
     const record = history.find((entry) => entry.status === "succeeded") ?? history[0];
     assert.ok(record, "expected a persisted run-history record from the scheduled run");
@@ -1123,7 +1123,7 @@ test("autonomous scheduler canonicalizes a legacy URL-shaped schedule connector_
       `spine run source.id should be canonical '${canonicalKey}', got '${JSON.stringify(record.source)}'`
     );
 
-    const lastRunTimes = await store.listLastRunTimes();
+    const lastRunTimes = await store.listLastRunTimes(OWNER_LOCAL_SCOPE);
     const lastRun = lastRunTimes.find((row) => row.connector_id === canonicalKey);
     assert.ok(
       lastRun,

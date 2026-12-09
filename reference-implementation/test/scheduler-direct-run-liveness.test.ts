@@ -160,7 +160,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
   }, "connector did not start");
 
   const active = await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
     const row = rows.find((candidate) => candidate.connector_instance_id === CONNECTOR_INSTANCE_ID);
     assert.ok(row, "active-run row should exist while direct scheduled run is paused");
     assert.equal(row.connector_id, CONNECTOR_ID);
@@ -182,13 +182,13 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
   connector.release();
 
   await eventually(async () => {
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
     assert.equal(
       rows.some((candidate) => candidate.run_id === active.run_id),
       false,
       "active-run row should be cleared after terminal"
     );
-    const history = await schedulerStore.listRunHistory(10);
+    const history = await schedulerStore.listRunHistory(TEST_SCOPE, 10);
     const record = history.find((candidate) => candidate.runId === active.run_id);
     assert.equal(record?.status, "succeeded");
   }, "active-run row was not cleared");
@@ -275,13 +275,13 @@ test("direct scheduled run cancellation registers by run id and terminals as can
     assert.equal(record.status, "cancelled");
     assert.equal(record.terminalReason, "owner_cancelled");
 
-    const rows = await schedulerStore.listActiveRuns();
+    const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
     assert.equal(
       rows.some((candidate) => candidate.run_id === registration.runId),
       false,
       "active-run row should be cleared after cancellation"
     );
-    const history = await schedulerStore.listRunHistory(10);
+    const history = await schedulerStore.listRunHistory(TEST_SCOPE, 10);
     const stored = history.find((candidate) => candidate.runId === registration.runId);
     assert.equal(stored?.status, "cancelled");
     assert.equal(stored?.terminalReason, "owner_cancelled");
@@ -363,7 +363,7 @@ test("direct scheduled run skips without spawning a child when durable active-ru
   assert.equal(conflictRecord?.status, "skipped");
   assert.equal(conflictRecord?.connectorInstanceId, CONNECTOR_INSTANCE_ID);
 
-  const rows = await schedulerStore.listActiveRuns();
+  const rows = await schedulerStore.listActiveRuns(TEST_SCOPE);
   assert.equal(rows.length, 1, "durable incumbent row must remain intact");
   const [incumbent] = rows;
   assert.ok(incumbent, "expected the durable incumbent row");

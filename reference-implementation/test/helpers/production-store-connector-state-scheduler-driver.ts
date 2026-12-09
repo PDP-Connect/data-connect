@@ -238,7 +238,7 @@ export function createProductionStoreConnectorStateSchedulerDriver() {
       if (!schedulerStore) {
         throw new Error("production scheduler driver has not been set up");
       }
-      return (await schedulerStore.listActiveRuns())
+      return (await schedulerStore.listActiveRuns(OWNER_SCOPE))
         .map((record: ActiveRunRecord) => activeRunRecordToSummary(record))
         .filter((record): record is ActiveRunRecord => record !== null);
     },

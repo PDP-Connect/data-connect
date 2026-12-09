@@ -789,12 +789,12 @@ test("legacy connector-keyed stores migrate to one deterministic default account
     const migratedSchedule = await scheduler.getSchedule(OWNER_SCOPE, defaultAccountInstanceId);
     assert.ok(migratedSchedule, "schedule must exist for the default-account instance");
     assert.equal(migratedSchedule.interval_seconds, 900);
-    assert.deepEqual(await scheduler.listActiveRuns(), [], "the legacy deployment was drained before lease migration");
-    const runHistory = await scheduler.listRunHistory(10);
+    assert.deepEqual(await scheduler.listActiveRuns(OWNER_SCOPE), [], "the legacy deployment was drained before lease migration");
+    const runHistory = await scheduler.listRunHistory(OWNER_SCOPE, 10);
     const [firstRunHistoryEntry] = runHistory;
     assert.ok(firstRunHistoryEntry, "run history must have at least one entry");
     assert.equal(firstRunHistoryEntry.connectorInstanceId, defaultAccountInstanceId);
-    const lastRunTimes = await scheduler.listLastRunTimes();
+    const lastRunTimes = await scheduler.listLastRunTimes(OWNER_SCOPE);
     const [firstLastRunTime] = lastRunTimes;
     assert.ok(firstLastRunTime, "last-run-times must have at least one entry");
     assert.equal(firstLastRunTime.connector_instance_id, defaultAccountInstanceId);
@@ -1007,7 +1007,7 @@ test("two Gmail account instances isolate state, records, schedules, leases, and
     const personalSchedule = await scheduler.getSchedule(OWNER_SCOPE, "cin_gmail_personal_acceptance");
     assert.ok(personalSchedule, "personal schedule must exist");
     assert.equal(personalSchedule.interval_seconds, 1800);
-    const activeRuns = await scheduler.listActiveRuns();
+    const activeRuns = await scheduler.listActiveRuns(OWNER_SCOPE);
     assert.deepEqual(activeRuns.map((row) => row.run_id).sort(), ["run_personal_acceptance", "run_work_acceptance"]);
     const workLease = await leases.getLease("lease_work");
     assert.ok(workLease, "work lease must exist");

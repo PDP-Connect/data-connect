@@ -136,6 +136,7 @@ export interface MountRefStaticSecretSetupStatusContext {
   createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
   /** Product run-history readers are both durable and connection-scoped. */
   getLatestRunHistoryForProductByConnectionId?: (
+    scope: PersonScope,
     connectorInstanceId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   getImportBatchForRun?: (scope: PersonScope, connectionId: string, runId: string) => Promise<AcquisitionBatch | null>;
@@ -466,7 +467,7 @@ function lookupRunHistory(
   if (requestedRunId) {
     return ctx.getProductRunHistoryForConnectionRunId?.(scope, connectorInstanceId, requestedRunId);
   }
-  return ctx.getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId);
+  return ctx.getLatestRunHistoryForProductByConnectionId?.(scope, connectorInstanceId);
 }
 
 function historyFailureReason(history: ProductRunHistoryRecord): string {

@@ -118,7 +118,7 @@ async function runScenario(t: import("node:test").TestContext, { ending, how }: 
   runNowGate.resolve();
   await eventOrQuiet(completed.promise);
   await drain();
-  const stamped = (await store.listLastRunTimes()).length;
+  const stamped = (await store.listLastRunTimes(OWNER_SCOPE)).length;
   return { stamped, statuses };
 }
 
@@ -268,10 +268,10 @@ async function runRealControllerScenario(
   await drain();
   return {
     activeRunWrites,
-    activeRuns: (await store.listActiveRuns()).length,
-    history: (await store.listRunHistory(10)).length,
+    activeRuns: (await store.listActiveRuns(OWNER_SCOPE)).length,
+    history: (await store.listRunHistory(OWNER_SCOPE, 10)).length,
     launches: launches.length,
-    stamped: (await store.listLastRunTimes()).length,
+    stamped: (await store.listLastRunTimes(OWNER_SCOPE)).length,
     statuses,
   };
 }

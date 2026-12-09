@@ -1435,7 +1435,7 @@ if (POSTGRES_URL) {
         started_at: new Date().toISOString(),
         trace_id: runTraceId,
       });
-      const activeRuns = await schedulerStore.listActiveRuns();
+      const activeRuns = await schedulerStore.listActiveRuns(scopeFor(ownerSubjectId));
       assert.ok(activeRuns.some((run) => run.connector_id === connectorId && run.trace_id === runTraceId));
 
       const ownerDevice = await initiateOwnerDeviceAuthorization(clientId, {
