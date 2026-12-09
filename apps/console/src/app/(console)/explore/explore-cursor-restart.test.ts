@@ -15,6 +15,8 @@ test("only the server's typed invalid_cursor refusal counts as a stale position"
   assert.equal(isStaleExploreCursorError({ bodyText: "null", status: 400 }), false);
   assert.equal(isStaleExploreCursorError({ bodyText: JSON.stringify({ error: "invalid_cursor" }), status: 400 }), true, "the bare form of the envelope");
   assert.equal(isStaleExploreCursorError(new Error("invalid_cursor")), false, "words are not a code");
+  assert.equal(isStaleExploreCursorError({ body: envelope("invalid_cursor"), status: 400 }), true, "the source record list's client keeps it as body");
+  assert.equal(isStaleExploreCursorError({ body: envelope("invalid_cursor"), status: 500 }), false);
   assert.equal(isStaleExploreCursorError(null), false);
   assert.equal(isStaleExploreCursorError("invalid_cursor"), false);
 });

@@ -458,6 +458,7 @@ const ENVELOPE_MEMBERS = {
 	links: "rebuild",
 	meta: "rebuild",
 	object: "pass",
+	placement: "drop",
 	record_json_bytes: "pass",
 	removal: "pass",
 	stream: "pass",
