@@ -6,7 +6,7 @@ import { getDb } from "../server/db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   claimManualImportSet,
-  getManualImportSetForRun,
+  getManualImportSetForRunFor,
   getMostRecentlyImportedSet,
   markManualImportSetReady,
   prepareManualImportRun,
@@ -86,7 +86,7 @@ async function seedSuccessfulImport(connId: string, setId: string, ownerSubjectI
   }
 }
 
-eachBackend("getManualImportSetForRun: person A cannot read person B's set", async () => {
+eachBackend("getManualImportSetForRunFor: person A cannot read person B's set", async () => {
   const scopeA = scopeFor(OWNER_A);
   const scopeB = scopeFor(OWNER_B);
   const connA = "conn_a";
@@ -105,11 +105,11 @@ eachBackend("getManualImportSetForRun: person A cannot read person B's set", asy
   const runIdA = result!.runId;
 
   // Person A reads their own set — must succeed
-  const setForA = await getManualImportSetForRun(scopeA, connA, runIdA);
+  const setForA = await getManualImportSetForRunFor(scopeA, connA, runIdA);
   assert.equal(setForA, setIdA, "person A reads their own set");
 
   // Person B uses person A's connection and run — must return null (owner filter enforced)
-  const setForB = await getManualImportSetForRun(scopeB, connA, runIdA);
+  const setForB = await getManualImportSetForRunFor(scopeB, connA, runIdA);
   assert.equal(setForB, null, "person B cannot read person A's set by using A's connection and run ids");
 });
 

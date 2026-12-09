@@ -12,7 +12,7 @@ import { bootstrapPostgresSchema, closePostgresStorage, getPostgresPool, initPos
 import { cleanExpiredManualUploadStaging, cleanRetryableManualImportSets } from "../server/routes/ref-manual-upload-draft-connection.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { createPostgresManualUploadArtifactStore, createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
-import { getManualImportSetForRun, manualImportSetDirectory } from "../server/stores/manual-import-set-store.ts";
+import { getManualImportSetForRunFor, manualImportSetDirectory } from "../server/stores/manual-import-set-store.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { seedCollision, type Query } from "./helpers/rename-collision-fixtures.ts";
@@ -110,7 +110,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       await cleanRetryableManualImportSets(systemScope("test"), base);
       for (const side of ["old", "new"]) {
         const id = `active-done_${side}`;
-        assert.equal(await getManualImportSetForRun(scopeFor("owner_local"), `inst_${side}`, `run_${id}`), id);
+        assert.equal(await getManualImportSetForRunFor(scopeFor("owner_local"), `inst_${side}`, `run_${id}`), id);
         assert.equal(await readFile(join(manualImportSetDirectory(base, id), "export.csv"), "utf8"), id);
       }
       assert.deepEqual(await query("SELECT connector_id FROM connectors"), [{ connector_id: "claude-code" }]);
@@ -151,7 +151,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       await restart();
       await startupSweep(base);
       assert.ok(await store.get("inst_old"));
-      const setId = await getManualImportSetForRun(scopeFor("owner_local"), "inst_old", "run_imported");
+      const setId = await getManualImportSetForRunFor(scopeFor("owner_local"), "inst_old", "run_imported");
       assert.equal(setId, "set_old");
       assert.deepEqual(await readFile(join(manualImportSetDirectory(base, setId), "export.csv")), content);
       assert.deepEqual(await query("SELECT connector_instance_id FROM connector_instance_tombstones"), []);

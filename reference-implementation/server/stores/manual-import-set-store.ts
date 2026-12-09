@@ -282,17 +282,3 @@ export async function getManualImportSetForRunFor(
   );
   return row?.set_id ?? null;
 }
-
-export async function getManualImportSetForRun(
-  scope: PersonScope,
-  connectionId: string,
-  runId: string,
-  { includeReleased = false } = {}
-): Promise<string | null> {
-  const { personId } = requirePersonScope(scope);
-  const [row] = await rows<{ set_id: string }>(
-    `SELECT set_id FROM manual_import_sets WHERE owner_subject_id = ? AND connection_id = ? AND run_id = ? ${includeReleased ? "" : "AND released = 0"}`,
-    [personId, connectionId, runId]
-  );
-  return row?.set_id ?? null;
-}
