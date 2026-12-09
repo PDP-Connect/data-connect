@@ -83,22 +83,24 @@ test("the paged repair stores exactly the dates the whole-stream transaction sto
     assert.equal(pendingRow(), null);
   }));
 
-test("repair fills an empty event date without inventing or replacing a valid date", () =>
+test("repair fills an empty event date, keeps a date that already follows the declared field, and moves one that does not", () =>
   withDb(async () => {
     await seedDrifted();
     const eventAt = "2026-02-04T03:02:01.000Z";
-    const existingAt = "2026-01-02T01:00:00.000Z";
+    const staleAt = "2026-01-02T01:00:00.000Z";
     insertRow(INSTANCE, "empty-date", { id: "empty-date", received_at: eventAt }, "");
     insertRow(INSTANCE, "no-event", { id: "no-event" }, "");
-    insertRow(INSTANCE, "valid-date", { id: "valid-date", received_at: eventAt }, existingAt);
+    insertRow(INSTANCE, "unchanged-field", { id: "unchanged-field", received_at: eventAt }, eventAt);
+    insertRow(INSTANCE, "changed-field", { id: "changed-field", received_at: eventAt }, staleAt);
 
     const result = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
 
     assert.deepEqual(result, { attempted: 1, completed: 1, failed: 0, incomplete: false });
     const dates = semanticTimes();
     assert.equal(dates["empty-date"], eventAt);
-    assert.equal(dates["no-event"], "");
-    assert.equal(dates["valid-date"], existingAt);
+    assert.equal(dates["no-event"], "", "no event date to fill from");
+    assert.equal(dates["unchanged-field"], eventAt, "a date that already follows the declared field does not move");
+    assert.equal(dates["changed-field"], eventAt, "a date stored from another field follows the declared field");
     assert.equal(pendingRow(), null);
   }));
 

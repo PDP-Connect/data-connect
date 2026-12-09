@@ -2410,6 +2410,14 @@ async function runStrandedDiagnosticsOracle(driver: Driver): Promise<void> {
   assert.deepEqual(afterReplay, beforeReplay, "accepted replay cannot change diagnostics or persisted state");
 }
 
+/** M2 re-declares which field is the event date; a record's stored date follows the declared role. */
+function moveEventTimeRole(properties: Record<string, unknown>, from: string, to: string): void {
+  const rest = { ...(properties[from] as Record<string, unknown>) };
+  Reflect.deleteProperty(rest, "x_pdpp_role");
+  properties[from] = rest;
+  properties[to] = { ...(properties[to] as Record<string, unknown>), x_pdpp_role: "event-time" };
+}
+
 async function generationManifests(
   driver: Driver
 ): Promise<{ m1: ConnectorManifestMutable; m2: ConnectorManifestMutable }> {
@@ -2430,6 +2438,7 @@ async function generationManifests(
   stream.primary_key = ["session_id"];
   stream.cursor_field = "updated_at";
   stream.consent_time_field = "updated_at";
+  moveEventTimeRole(stream.schema.properties, "timestamp", "updated_at");
   stream.query.search.lexical_fields = ["role"];
   stream.query.search.semantic_fields = ["role"];
   return { m1, m2: withReauthoredFixtureDeclaration(m2) };
@@ -2497,7 +2506,7 @@ async function assertM2GenerationFinal(
       changes: expectedChanges,
       cursor: "2026-07-16T14:00:00.000Z",
       primary: expectedPrimary,
-      semanticTime: "2026-07-16T12:00:00.000Z", // the declared event time is `timestamp`; M2 re-declares only the cursor and consent fields
+      semanticTime: "2026-07-16T14:00:00.000Z",
       version: expectedChanges,
     }
   );
@@ -2764,7 +2773,7 @@ async function runManifestRegistrationOracle(driver: Driver): Promise<void> {
     {
       cursor: "2026-07-16T14:00:00.000Z",
       primary: "manifest-mid-suffix",
-      semanticTime: "2026-07-16T12:00:01.000Z",
+      semanticTime: "2026-07-16T14:00:00.000Z",
       version: 2,
     }
   );

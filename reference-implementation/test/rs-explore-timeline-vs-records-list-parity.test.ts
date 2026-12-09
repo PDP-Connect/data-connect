@@ -589,9 +589,9 @@ test("newest-first browse pages follow the published event-time role across a ti
     );
   });
 
-  await t.test("publishing a manifest preserves both old and newly written placement", async () => {
+  await t.test("publishing a manifest re-derives a stale stored date from the declared event, and keeps newly written ones", async () => {
     const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, "threads");
-    // This fixture is the valid value old ingest stored from the consent field.
+    // This fixture is the stale value old ingest stored from the consent field; the declared event date is iso(21).
     if (configuredPostgresTestUrl) {
       await postgresQuery("UPDATE records SET semantic_time = $1 WHERE connector_instance_id = $2 AND stream = 'threads' AND record_key = 'b'",
         [iso(3), connectionId]);
@@ -606,7 +606,7 @@ test("newest-first browse pages follow the published event-time role across a ti
     assert.equal(source.status, 200);
     const placements = new Map(source.body.data.map((row) => [row.id, row.placement]));
     assert.deepEqual(placements.get("a"), { at: iso(22), kind: "event" });
-    assert.deepEqual(placements.get("b"), { at: iso(3), kind: "event" });
+    assert.deepEqual(placements.get("b"), { at: iso(21), kind: "event" });
   });
 
   await t.test("both browse routes switch from saved to added when first-copy placement becomes ready", async () => {

@@ -127,11 +127,6 @@ export function coerceSemanticTimeValue(value: unknown): string | null {
   return null;
 }
 
-/** Identify a nonempty stored value that is not a usable date. */
-export function invalidStoredSemanticTime(value: string | null | undefined): boolean {
-  return !!value && coerceSemanticTimeValue(value) === null;
-}
-
 /** Select the same field after PostgreSQL JSONB or SQLite JSON has stored the manifest. */
 export function declaredRecordEventTimeField(stream: { schema?: { properties?: Record<string, unknown> } } | null | undefined): string | null {
   const properties = stream?.schema?.properties ?? {};
@@ -165,6 +160,23 @@ export function recordEventTimeForStorage(data: unknown, field: string | null | 
   return hasOffset ? normalized : normalized.slice(0, -1);
 }
 
+/** The manifest facts a record's stored date is read from. */
+export interface SemanticTimeFields {
+  readonly consentTimeField?: string | null | undefined;
+  readonly cursorField?: string | null | undefined;
+  readonly eventTimeField?: string | null | undefined;
+}
+
+/**
+ * The one rule for a record's stored date, used at ingest, registration and repair: the declared event-time field
+ * when the stream declares one; otherwise the consent time field, then the cursor field; otherwise absent.
+ */
+export function semanticTimeForStorage(data: unknown, fields: SemanticTimeFields): string {
+  if (fields.eventTimeField) return recordEventTimeForStorage(data, fields.eventTimeField);
+  if (!data || typeof data !== "object" || Array.isArray(data)) return SEMANTIC_TIME_UNKNOWN;
+  return firstSemanticTimeValue(data as Record<string, unknown>, [fields.consentTimeField, fields.cursorField]) ?? SEMANTIC_TIME_UNKNOWN;
+}
+
 /**
  * First field in `fields` whose value in `data` coerces to a real semantic date,
  * or null when none does. Field order encodes preference: the caller passes
@@ -181,27 +193,4 @@ export function firstSemanticTimeValue(data: Record<string, unknown>, fields: re
     }
   }
   return null;
-}
-
-/** One storage rule for a save or a repair. A declared event never falls back to other fields. */
-export function recordSemanticTimeForStorage(
-  data: unknown,
-  eventTimeField: string | null | undefined,
-  legacyFields: readonly unknown[]
-): string {
-  if (eventTimeField) {
-    return recordEventTimeForStorage(data, eventTimeField);
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    return SEMANTIC_TIME_UNKNOWN;
-  }
-  return firstSemanticTimeValue(data as Record<string, unknown>, legacyFields) ?? SEMANTIC_TIME_UNKNOWN;
-}
-
-/** Backfill missing or malformed event dates; keep the prior drift repair for streams without an event role. */
-export function shouldBackfillStoredSemanticTime(
-  value: string | null | undefined,
-  eventTimeField: string | null | undefined
-): boolean {
-  return !eventTimeField || !value || invalidStoredSemanticTime(value);
 }
