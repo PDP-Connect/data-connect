@@ -9236,26 +9236,25 @@ function parseObservedCheckpointStreams(raw: unknown): ReadonlySet<string> {
  * a value derived once at write time and served verbatim ever since can
  * drift from what the run's own facts now prove, in EITHER direction.
  *
- *   1. The record snapshot is no longer `current`: any exact-count claim
- *      (`known`/`known_zero`) predates the failure, so it reads `stale` while
- *      the original count is kept as a non-authoritative hint.
- *   2. The claim is `known_zero` but its runtime facts no longer carry
+ *   1. The claim is `known_zero` but its evidence no longer carries
  *      positive coverage evidence: an exact-zero assertion with no proof —
  *      and, for a stream with no runtime fact at all, no observation
  *      whatsoever — is `unobserved`, the honest "no count claim".
+ *   2. The record snapshot is no longer `current`: a proven exact count
+ *      (`known`/`known_zero`) reads `stale` while the original number is kept.
  *   3. The claim is `unobserved` with a persisted zero record_count, but the
  *      run's own facts DO carry positive coverage evidence the write path
  *      never consulted (`buildRepairedRow` derives `observed` solely from
  *      the record-source checkpoint, which a stream that legitimately
  *      enumerated to zero never populates — see
  *      connector-summary-evidence-engine.ts's `deriveStreamCountState`).
- *      `retainsZeroProof` is the SAME predicate rule 2 uses to withdraw an
+ *      `retainsZeroProof` is the SAME predicate rule 1 uses to withdraw an
  *      unproven `known_zero`; used here to grant one a completed,
  *      zero-result requested enumeration already earned. A genuinely
  *      unrequested/never-run stream has no runtime fact at all, so
  *      `retainsZeroProof` returns false and it correctly stays `unobserved`.
  *
- * Rule 2 never touches `known`: a counted record is its own measurement.
+ * Rule 1 never touches `known`: a counted record is its own measurement.
  * Rule 3 never touches `known`/`stale`/`unknown`: it only ever upgrades the
  * specific "zero record_count, no count claim" combination `unobserved`
  * represents.
@@ -9273,11 +9272,11 @@ function downgradePersistedCountState({
   readonly retainsZeroProof: (stream: string) => boolean;
   readonly stream: string;
 }): CountStateValue {
-  if (!recordSnapshotCurrent && (countState === "known" || countState === "known_zero")) {
-    return "stale";
-  }
   if (countState === "known_zero" && !retainsZeroProof(stream)) {
     return "unobserved";
+  }
+  if (!recordSnapshotCurrent && (countState === "known" || countState === "known_zero")) {
+    return "stale";
   }
   if (countState === "unobserved" && recordCount === 0 && recordSnapshotCurrent && retainsZeroProof(stream)) {
     return "known_zero";
