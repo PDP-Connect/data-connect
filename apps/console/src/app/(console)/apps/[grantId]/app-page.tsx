@@ -1,6 +1,7 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { appAccessEndLine, appAccessKindLine, knownAppPlace } from "../app-access-words.ts";
+import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -88,9 +89,10 @@ export function AppPage({
   );
   const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
     removal.question === key ? confirmation(title, sentence, submit, label, () => removal.setQuestion(null)) : null;
-  const removalFailure = (action?: { retry: () => void; technicalHref: string }) => (
+  const removalFailure = (reason: AppAccessRemovalFailure, action?: { retry: () => void; technicalHref: string }) => (
     <div className="rr-g-stack" role="alert">
       <StateMark tone="attention">Access could not be removed.</StateMark>
+      <p className="rr-g-second">{appAccessRemovalReason(reason)}</p>
       {action ? (
         <div className="rr-g-buttons">
           <Button tone="outlined" disabled={removal.busy} onClick={action.retry}>
@@ -104,7 +106,7 @@ export function AppPage({
     </div>
   );
   const failure = (source: string, retry: () => void) =>
-    removal.error?.source === source ? removalFailure({ retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
+    removal.error?.source === source ? removalFailure(removal.error.reason, { retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
   const earlierDetails = (entry: EarlierRemoval | undefined, action?: { retry: () => void; technicalHref: string }) =>
     entry && entry.status !== "removed" ? (
       <>
@@ -115,7 +117,7 @@ export function AppPage({
           "Remove connection",
           removal.cancelEarlier,
         ) : null}
-        {entry.status === "failed" ? removalFailure(action) : null}
+        {entry.status === "failed" ? removalFailure(entry.reason, action) : null}
       </>
     ) : null;
   const state =
