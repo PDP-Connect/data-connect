@@ -3263,7 +3263,13 @@ function buildConnectionScopedRunEnvResolver(dbPath: string) {
   const staticSecretResolver = buildControllerStaticSecretRunEnvResolver();
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
   const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
-  return async (args: import("../runtime/controller.ts").StaticSecretRunEnvResolverArgs) => {
+  return async (args: {
+    readonly scope: PersonScope;
+    readonly connectorId: string;
+    readonly connectorInstanceId: string;
+    readonly ownerSubjectId: string;
+    readonly runId?: string;
+  }) => {
     const staticSecretEnv = await staticSecretResolver(args);
     if (staticSecretEnv !== null) {
       return staticSecretEnv;

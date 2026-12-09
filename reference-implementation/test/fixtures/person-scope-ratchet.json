@@ -115,6 +115,7 @@
     "server/index.ts#buildAsApp.resumeHistoricalArchiveConnectionIfPaused": 1,
     "server/index.ts#buildAsApp.revokeOwnerClientTokenByPublicId": 1,
     "server/index.ts#buildAsApp.searchSpine": 1,
+    "server/index.ts#buildConnectionScopedRunEnvResolver.(anonymous)": 1,
     "server/index.ts#buildControllerProviderAuthRunEnvResolver.(anonymous)": 1,
     "server/index.ts#buildControllerStaticSecretRunEnvResolver.(anonymous)": 1,
     "server/index.ts#buildRsApp.listPausedConnectionsForConnector": 1,
