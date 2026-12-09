@@ -759,6 +759,7 @@ test("one unreadable receipt does not discard a valid pending close", async () =
     // Narrowest honest behaviour: the owner sees the count; Turn on is not refused,
     // since no owner action can clear an unreadable file.
     assert.equal(f.service.state().journalUnreadable, 1);
+    assert.equal(f.service.mayCarryOutsideRequests(), true, "an unreadable receipt may hide a live route");
     await f.turnOn();
   } finally {
     await f.cleanup();
@@ -906,6 +907,7 @@ test("a journal scan that fails, or misses the deadline, is reported apart from 
     const state = f.service.state();
     assert.equal(state.journalScan, "unavailable");
     assert.equal(state.journalUnreadable, 0);
+    assert.equal(f.service.mayCarryOutsideRequests(), true, "an unread journal may hide a live route");
   } finally {
     await f.cleanup();
   }

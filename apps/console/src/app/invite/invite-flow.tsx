@@ -322,11 +322,22 @@ export function InviteFlow() {
     setScreen({ kind: "password", invite });
   }
 
-  function clearInviteToken() {
-    forgetToken(token);
+  /** End an invite the server has used up or refused: the tab forgets it, and the page lets go of it if it is still about it. */
+  function endInvite(ended: string) {
+    forgetToken(ended);
+    if (currentToken.current !== ended) return;
     tokenFromAddress.current = "";
     currentToken.current = "";
     setToken("");
+  }
+
+  /** The signed-in screen, at once, as the join's refusal says; the name fills in if the lookup answers within the check's deadline. */
+  function showSignedIn() {
+    const shown: Screen = { kind: "signed-in", name: null };
+    setScreen(shown);
+    void signedInName(AbortSignal.timeout(STILL_LOADING_DELAY_MS)).then((name) => {
+      if (name) setScreen((now) => (now === shown ? { kind: "signed-in", name } : now));
+    });
   }
 
   function retryPreview() {
@@ -360,22 +371,29 @@ export function InviteFlow() {
     setBusy(true);
     setProblem("");
     const fields = new FormData(event.currentTarget);
+    // A link opened while this join is on its way starts a newer check. Then a refusal is about an invite the page no
+    // longer shows and changes nothing; a join that went through still leads to its recovery code, shown only once.
+    const acceptedToken = token;
+    const startedUnder = previewRequest.current;
+    const superseded = () => previewRequest.current !== startedUnder;
     try {
       const response = await postOwner("/owner/invite/accept", {
-        token,
+        token: acceptedToken,
         name: fields.get("name"),
         signInName: fields.get("signInName"),
         password: fields.get("password"),
       });
       if (response.status !== 201) {
+        if (superseded()) return;
         const { error } = await response.json();
+        if (superseded()) return;
         switch (error?.code) {
           case "already_signed_in":
-            setScreen({ kind: "signed-in", name: await signedInName() });
+            showSignedIn();
             return;
           case "invite_unavailable":
           case "owner_auth_disabled":
-            clearInviteToken();
+            endInvite(acceptedToken);
             setScreen({ kind: "unavailable" });
             return;
           case "sign_in_name_taken":
@@ -396,10 +414,12 @@ export function InviteFlow() {
       if (typeof recoveryCode !== "string" || typeof signedIn !== "boolean") {
         throw new Error("Invalid invite acceptance");
       }
-      clearInviteToken();
+      // The join went through: its recovery code wins over a newer link's check, which stops here.
+      previewRequest.current?.abort();
+      endInvite(acceptedToken);
       setScreen({ kind: "recovery", code: recoveryCode, signedIn });
     } catch {
-      setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
+      if (!superseded()) setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
     } finally {
       setBusy(false);
     }

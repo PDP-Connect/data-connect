@@ -15,6 +15,7 @@ function loadRefClient(): Promise<typeof import("./ref-client.ts")> {
     });
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       exports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://as.example.test",
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
         ReferenceServerUnreachableError: class extends Error {},

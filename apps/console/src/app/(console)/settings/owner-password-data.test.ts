@@ -41,6 +41,7 @@ function loadOwnerPasswordData(): Promise<
     })
     mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
       namedExports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => riUrl,
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
       },
