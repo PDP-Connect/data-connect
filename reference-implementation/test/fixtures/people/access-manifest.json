@@ -1737,6 +1737,7 @@
 				"file": "test/people-invites.test.ts",
 				"name": "each person changes only their own name, and every reader shows it"
 			},
+			"noTwin": "the route acts on the caller's own row and takes no person id; the replay sends A's person id and subject in the body, which the route ignores, and A's rows hash the same after it",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/recovery-code": {

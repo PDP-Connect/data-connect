@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache"
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { YOUR_NAME_SAVE_FAILED } from "./your-name-words.ts"
 
 const MY_SIGN_IN_PATH = "/settings/password-and-sign-in"
 
@@ -18,7 +19,7 @@ export type SaveYourNameResult = { ok: true } | { ok: false; message: string }
  */
 export async function saveYourName(name: string): Promise<SaveYourNameResult> {
   await requireDashboardAccess(MY_SIGN_IN_PATH)
-  if (typeof name !== "string") return { ok: false, message: "Could not save your name. Try again." }
+  if (typeof name !== "string") return { ok: false, message: YOUR_NAME_SAVE_FAILED }
   let response: Response
   try {
     response = await fetch(
@@ -32,7 +33,7 @@ export async function saveYourName(name: string): Promise<SaveYourNameResult> {
       }),
     )
   } catch {
-    return { ok: false, message: "Could not save your name. Try again." }
+    return { ok: false, message: YOUR_NAME_SAVE_FAILED }
   }
   if (response.status === 401) await redirectToOwnerLogin(MY_SIGN_IN_PATH)
   if (response.status === 204) {
@@ -41,5 +42,5 @@ export async function saveYourName(name: string): Promise<SaveYourNameResult> {
   }
   const body = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null
   const message = body?.error?.message
-  return { ok: false, message: typeof message === "string" ? message : "Could not save your name. Try again." }
+  return { ok: false, message: typeof message === "string" ? message : YOUR_NAME_SAVE_FAILED }
 }

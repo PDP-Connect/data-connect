@@ -110,8 +110,23 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   }
   const password = pageMarkup(await Password({}));
   assert.match(password, /Sign-in is off/);
-  // The only person names themself here with sign-in off, starting from the name the menu shows.
-  assert.match(password, /<input[^>]*id="your-name"[^>]*value="Maya Chen"|<input[^>]*value="Maya Chen"[^>]*id="your-name"/);
+  // The only person names themself here with sign-in off, starting from the name the menu shows. The "Your name"
+  // label names exactly one element, and that element is the textbox.
+  const nameControl = (markup: string) => {
+    const view = new JSDOM(markup);
+    try {
+      const { document } = view.window;
+      const label = [...document.querySelectorAll("label")].find((candidate) => candidate.textContent === "Your name");
+      if (!label) return null;
+      const target = label.getAttribute("for") ?? "";
+      const named = document.querySelectorAll(`[id="${target}"]`);
+      const control = named[0] as HTMLInputElement | undefined;
+      return { named: named.length, tag: control?.tagName, type: control?.getAttribute("type"), value: control?.value };
+    } finally {
+      view.window.close();
+    }
+  };
+  assert.deepEqual(nameControl(password), { named: 1, tag: "INPUT", type: "text", value: "Maya Chen" });
   assert.match(password, /href="\/settings\/how-people-sign-in"/);
   await t.test("with sign-in off, Settings and Password and sign-in offer no password reveal", () => {
     assert.doesNotMatch(settings, /Show password/);
@@ -327,8 +342,8 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       assert.match(password, setupLink);
       // "Your name" belongs to the person the menu shows: the only active person, administrator or not. With two
       // active people or nobody, nobody can be chosen, so there is no field.
-      if (name === "one active person who is not an administrator") assert.match(password, /id="your-name"/);
-      else assert.doesNotMatch(password, /id="your-name"/);
+      if (name === "one active person who is not an administrator") assert.equal(nameControl(password)?.tag, "INPUT");
+      else assert.equal(nameControl(password), null);
       const developers = pageMarkup(await ForDevelopers());
       assert.match(developers, /href="\/server-checks\/access-for-scripts-and-tools"/);
       const technical = pageMarkup(await Technical());
