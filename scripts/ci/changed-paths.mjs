@@ -12,16 +12,20 @@
 //
 // - pull_request: the files the pull request changes, from the merge base
 //   (base.sha...head.sha), as GitHub's own `paths:` filter compares.
-// - merge_group: the files the queued group adds to its base
-//   (base_sha...head_sha).
+// - merge_group: the files the group's head adds to the tip of the branch it
+//   merges into (merge_group.base_ref, fetched). Not base_sha: for a later
+//   entry in the queue that is the previous entry's temporary commit, so a
+//   group would see only its newest pull request's files, and an earlier
+//   entry that failed its own group could merge on this group's green result.
+//   If the branch cannot be fetched, base_sha is the fallback.
 // - Any other event (push, manual run, schedule, workflow_call): run. A push
 //   trigger keeps its own `paths:` filter, and a manual run asks for the jobs.
 //
 // When the changed files cannot be listed, the jobs run: a needless run costs
 // minutes, a missed run lets a break merge.
 //
-// Usage (env): EVENT_NAME, BASE_SHA, HEAD_SHA, PATH_PATTERNS (one pattern per
-// line); writes run=true|false to $GITHUB_OUTPUT.
+// Usage (env): EVENT_NAME, BASE_SHA, HEAD_SHA, BASE_REF (merge groups),
+// PATH_PATTERNS (one pattern per line); writes run=true|false to $GITHUB_OUTPUT.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -161,11 +165,34 @@ export function changedFiles(base, head, { cwd } = {}) {
 	}
 }
 
+// The current tip of a branch (refs/heads/...), fetched from origin; the
+// local ref when the fetch fails; null when neither exists.
+export function branchTip(ref, { cwd } = {}) {
+	if (!/^refs\/heads\/[\w./-]+$/.test(ref ?? "")) return null;
+	const git = (args) =>
+		execFileSync("git", args, {
+			cwd,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+		}).trim();
+	try {
+		git(["fetch", "--no-tags", "--filter=blob:none", "origin", ref]);
+		return git(["rev-parse", "FETCH_HEAD^{commit}"]);
+	} catch {
+		try {
+			return git(["rev-parse", `${ref}^{commit}`]);
+		} catch {
+			return null;
+		}
+	}
+}
+
 function main() {
 	const {
 		EVENT_NAME: event,
-		BASE_SHA: base,
+		BASE_SHA: baseSha,
 		HEAD_SHA: head,
+		BASE_REF: baseRef,
 		PATH_PATTERNS: text,
 		GITHUB_OUTPUT: output,
 	} = process.env;
@@ -174,6 +201,8 @@ function main() {
 	}
 	const patterns = parsePatterns(text);
 	const filtered = event === "pull_request" || event === "merge_group";
+	const base =
+		event === "merge_group" ? (branchTip(baseRef) ?? baseSha) : baseSha;
 	const files = filtered ? changedFiles(base, head) : null;
 	const { run, reason } = decide({ event, files, patterns });
 	console.log(`${run ? "Running" : "Skipping"} the jobs: ${reason}.`);

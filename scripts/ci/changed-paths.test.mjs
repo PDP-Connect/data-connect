@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { load } from "js-yaml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+	branchTip,
 	changedFiles,
 	compilePatterns,
 	decide,
@@ -221,8 +222,72 @@ describe("changed files in git", () => {
 	});
 });
 
+describe("a merge group behind another entry in the queue", () => {
+	let dir;
+	const git = (...args) =>
+		execFileSync(
+			"git",
+			[
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{ cwd: dir, encoding: "utf8" },
+		).trim();
+	const commit = (file) => {
+		writeFileSync(join(dir, file), file);
+		git("add", file);
+		git("commit", "-q", "-m", file);
+		return git("rev-parse", "HEAD");
+	};
+
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+	it("diffs against the branch tip, so the earlier entry's files count too", () => {
+		dir = mkdtempSync(join(tmpdir(), "changed-paths-queue-"));
+		git("init", "-q", "-b", "integration");
+		const tip = commit("start.txt");
+		// The queue's temporary commits: entry 1 on the tip, entry 2 on entry 1.
+		git("checkout", "-q", "-b", "gh-readonly-queue");
+		const first = commit("first-entry.txt");
+		const second = commit("second-entry.txt");
+		expect(branchTip("refs/heads/integration", { cwd: dir })).toBe(tip);
+		expect(branchTip("not-a-branch", { cwd: dir })).toBeNull();
+
+		const output = join(dir, "output");
+		const run = (env) => {
+			writeFileSync(output, "");
+			execFileSync(process.execPath, [script], {
+				cwd: dir,
+				env: {
+					PATH: process.env.PATH,
+					GITHUB_OUTPUT: output,
+					EVENT_NAME: "merge_group",
+					BASE_SHA: first,
+					HEAD_SHA: second,
+					PATH_PATTERNS: "first-entry.txt",
+					...env,
+				},
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			return readFileSync(output, "utf8");
+		};
+		// base_sha alone (entry 1's commit) would hide entry 1's change.
+		expect(changedFiles(first, second, { cwd: dir })).toEqual([
+			"second-entry.txt",
+		]);
+		expect(run({ BASE_REF: "refs/heads/integration" })).toBe("run=true\n");
+		// Without a usable branch, base_sha is the fallback.
+		expect(run({ BASE_REF: "" })).toBe("run=false\n");
+	});
+});
+
 describe(".github/actions/changed-paths", () => {
-	it("passes the pull request's or the merge group's base and head to the script", () => {
+	it("passes the pull request's or the merge group's base, head and branch to the script", () => {
 		const action = load(
 			readFileSync(
 				join(
@@ -245,6 +310,7 @@ describe(".github/actions/changed-paths", () => {
 				"${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
 			HEAD_SHA:
 				"${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}",
+			BASE_REF: "${{ github.event.merge_group.base_ref }}",
 			PATH_PATTERNS: "${{ inputs.paths }}",
 		});
 		expect(action.outputs.run.value).toBe("${{ steps.decide.outputs.run }}");
