@@ -129,9 +129,10 @@ export const peopleScenes = [
       },
       {
         // The check gave the removed data source back on its own: last, in the archived group, never offered a sync.
-        // It is named by its service alone, never by a date or a number, and gives the live Steam account no number.
-        absent: ["Sync now", "Account 1", "Account 2", "added Dec"],
-        also: ["These data sources no longer sync."],
+        // It is named by its service alone, never by a date or a number, and gives no live Steam account a number. A live
+        // account may still show its own date, so only numbers are forbidden page-wide.
+        absent: ["Sync now", "Account 1", "Account 2"],
+        also: ["These data sources no longer sync.", { in: "Archived · 1", text: "Steam" }],
         expect: "Archived · 1",
         heading: "Data sources",
         name: "before-invite-unowned-removed-source",
@@ -146,9 +147,10 @@ export const peopleScenes = [
         path: "/data-sources/{conn:removed}",
       },
       {
-        // Home lists connected data sources only; the archived entry is not one. Its records still count among today's.
-        absent: ["Archived", "Saved from a data source that was removed."],
-        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1"],
+        // Home lists connected data sources only; the archived entry is not one. Its records still count among today's,
+        // and the feed names them "Steam (removed)": never by a date or a number, and the live Steam gets no number.
+        absent: ["Archived", "Saved from a data source that was removed.", "Account 1", "Account 2"],
+        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1", "Steam (removed)"],
         expect: "Today",
         name: "before-invite-unowned-home",
         path: "/",
