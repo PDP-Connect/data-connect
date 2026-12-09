@@ -25,6 +25,12 @@ import { allowUnboundedReadAcknowledged, execOn, getOneOn, referenceQueries, wri
 import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWrite } from "../connector-instance-admission.ts";
 import { getDb } from "../db.ts";
 import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
+import {
   getStorageBackendKind,
   isPostgresStorageBackend,
   postgresQuery,
@@ -57,8 +63,8 @@ export interface ConnectorStateProjection {
 }
 
 export interface ConnectorStateStore {
-  getState: (scope: ConnectorStateScope, options?: ConnectorStateReadOptions) => Promise<ConnectorStateProjection>;
-  putState: (scope: ConnectorStateScope, stateByStream: ConnectorStateMap) => Promise<ConnectorStateProjection>;
+  getState: (personScope: PersonScope, scope: ConnectorStateScope, options?: ConnectorStateReadOptions) => Promise<ConnectorStateProjection>;
+  putState: (personScope: PersonScope, scope: ConnectorStateScope, stateByStream: ConnectorStateMap) => Promise<ConnectorStateProjection>;
 }
 
 interface SyncStateRow {
@@ -99,12 +105,14 @@ function isCollectionStateCommit(stateByStream: ConnectorStateMap): boolean {
 
 /** Write an owner-scoped state delta on an existing SQLite transaction. */
 export function putSqliteConnectorStateDeltaInTransaction(
+  personScope: PersonScope,
   db: SqliteTransactionHandle,
   scope: ConnectorStateScope,
   stateByStream: ConnectorStateMap,
   updatedAt: string,
   hooks: ConnectorStateDeltaTransactionHooks = {}
 ): void {
+  requirePersonScope(personScope);
   const connectorInstanceId = requireConnectorInstanceId(scope);
   assertSqliteConnectionOwnerMayWrite(db, connectorInstanceId);
   const current = getOneOn<{ manifest_generation?: number }>(
@@ -132,24 +140,31 @@ export function putSqliteConnectorStateDeltaInTransaction(
 
 /** Write an owner-scoped state delta on an existing PostgreSQL transaction. */
 export async function putPostgresConnectorStateDeltaInTransaction(
+  personScope: PersonScope,
   client: PostgresTransactionClient,
   scope: ConnectorStateScope,
   stateByStream: ConnectorStateMap,
   updatedAt: string,
   hooks: ConnectorStateDeltaTransactionHooks = {}
 ): Promise<void> {
+  requirePersonScope(personScope);
   const connectorInstanceId = requireConnectorInstanceId(scope);
   await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
+  const manifestFilter = postgresPersonConnectionFilter(personScope, 2);
   const current = await client.query(
-    "SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = $1 FOR SHARE",
-    [connectorInstanceId]
+    `SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = $1 AND ${manifestFilter.sql} FOR SHARE`,
+    [connectorInstanceId, manifestFilter.param]
   );
+  if (!current.rows[0]) {
+    throw new Error(`connector-state write blocked by person scope connector_instance_id=${connectorInstanceId}`);
+  }
   const generation = Number(current.rows[0]?.manifest_generation ?? 0);
   for (const [stream, cursor] of Object.entries(stateByStream)) {
+    const insertFilter = postgresPersonConnectionFilter(personScope, 8, "$2");
     // biome-ignore lint/performance/noAwaitInLoops: writes and fault hooks must be ordered on one transaction client.
-    await client.query(
+    const inserted = await client.query(
       `INSERT INTO connector_state(connector_id, connector_instance_id, stream, state_json, updated_at, manifest_generation, collection_revision)
-       VALUES($1, $2, $3, $4::jsonb, $5, $6, $7)
+       SELECT $1, $2, $3, $4::jsonb, $5, $6, $7 WHERE ${insertFilter.sql}
        ON CONFLICT (connector_instance_id, stream) DO UPDATE
          SET connector_id = EXCLUDED.connector_id,
              state_json = EXCLUDED.state_json,
@@ -164,8 +179,12 @@ export async function putPostgresConnectorStateDeltaInTransaction(
         updatedAt,
         generation,
         hooks.collectionRevision ?? null,
+        insertFilter.param,
       ]
     );
+    if ((inserted as { rowCount?: number | null }).rowCount === 0) {
+      throw new Error(`connector-state upsert blocked by person scope connector_instance_id=${connectorInstanceId}`);
+    }
     await hooks.afterStateWrite?.(stream);
   }
 }
@@ -189,7 +208,8 @@ function requireConnectorInstanceId(scope: ConnectorStateScope): string {
 }
 
 export function createSqliteConnectorStateStore(): ConnectorStateStore {
-  function getStateSync(scope: ConnectorStateScope, options: ConnectorStateReadOptions = {}): ConnectorStateProjection {
+  function getStateSync(personScope: PersonScope, scope: ConnectorStateScope, options: ConnectorStateReadOptions = {}): ConnectorStateProjection {
+    requirePersonScope(personScope);
     const { connectorId } = scope;
     const connectorInstanceId = requireConnectorInstanceId(scope);
     const grantId = scope.grantId ?? null;
@@ -230,7 +250,8 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     };
   }
 
-  function putStateSync(scope: ConnectorStateScope, stateByStream: ConnectorStateMap): ConnectorStateProjection {
+  function putStateSync(personScope: PersonScope, scope: ConnectorStateScope, stateByStream: ConnectorStateMap): ConnectorStateProjection {
+    requirePersonScope(personScope);
     const { connectorId } = scope;
     const connectorInstanceId = requireConnectorInstanceId(scope);
     const grantId = scope.grantId ?? null;
@@ -239,37 +260,46 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
       assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
       const advanced =
         !grantId && isCollectionStateCommit(stateByStream)
-          ? advanceSqliteCollectionRevisionInTransaction(getDb(), connectorInstanceId, {
+          ? advanceSqliteCollectionRevisionInTransaction(personScope, getDb(), connectorInstanceId, {
               at: now,
               event: "state_commit",
             })
           : null;
+      const filter = sqlitePersonConnectionFilter(personScope);
       const current = advanced
         ? { manifest_generation: advanced.manifestGeneration }
         : (getDb()
-            .prepare("SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = ?")
-            .get(connectorInstanceId) as { manifest_generation?: number } | undefined);
+            .prepare(`SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = ? AND ${filter.sql}`)
+            .get(connectorInstanceId, ...filter.binds) as { manifest_generation?: number } | undefined);
+      if (!current) {
+        throw new Error(`connector-state write blocked by person scope connector_instance_id=${connectorInstanceId}`);
+      }
       // Legacy connector-keyed callers materialize state before their
       // compatibility connection exists. They are generation 0; a real
       // connection write always captures its durable current generation.
       const generation = Number(current?.manifest_generation ?? 0);
       for (const [stream, cursor] of Object.entries(stateByStream)) {
         if (grantId) {
-          getDb()
+          const grantFilter = sqlitePersonConnectionFilter(personScope, "?");
+          const grantResult = getDb()
             .prepare(
               `INSERT INTO grant_connector_state(grant_id, connector_id, connector_instance_id, stream, state_json, updated_at, manifest_generation)
-             VALUES(?, ?, ?, ?, ?, ?, ?)
+             SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${grantFilter.sql}
              ON CONFLICT(grant_id, connector_instance_id, stream) DO UPDATE SET
                connector_id = excluded.connector_id, state_json = excluded.state_json,
                updated_at = excluded.updated_at, manifest_generation = excluded.manifest_generation`
             )
-            .run(grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation);
+            .run(grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation, connectorInstanceId, ...grantFilter.binds) as { changes: number | bigint };
+          if (grantResult.changes === 0n || grantResult.changes === 0) {
+            throw new Error(`grant-state upsert blocked by person scope connector_instance_id=${connectorInstanceId}`);
+          }
           continue;
         }
-        getDb()
+        const stateFilter = sqlitePersonConnectionFilter(personScope, "?");
+        const stateResult = getDb()
           .prepare(
             `INSERT INTO connector_state(connector_id, connector_instance_id, stream, state_json, updated_at, manifest_generation, collection_revision)
-           VALUES(?, ?, ?, ?, ?, ?, ?)
+           SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${stateFilter.sql}
            ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
              connector_id = excluded.connector_id, state_json = excluded.state_json,
              updated_at = excluded.updated_at, manifest_generation = excluded.manifest_generation,
@@ -282,44 +312,56 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
             JSON.stringify(cursor),
             now,
             generation,
-            advanced?.revision ?? null
-          );
+            advanced?.revision ?? null,
+            connectorInstanceId,
+            ...stateFilter.binds
+          ) as { changes: number | bigint };
+        if (stateResult.changes === 0n || stateResult.changes === 0) {
+          throw new Error(`connector-state upsert blocked by person scope connector_instance_id=${connectorInstanceId}`);
+        }
       }
     });
 
-    return getStateSync({ connectorId, connectorInstanceId, grantId });
+    return getStateSync(personScope, { connectorId, connectorInstanceId, grantId });
   }
 
   return {
-    getState: (scope, options) => Promise.resolve(getStateSync(scope, options)),
-    putState: (scope, stateByStream) => Promise.resolve(putStateSync(scope, stateByStream)),
+    getState: (personScope, scope, options) => Promise.resolve(getStateSync(personScope, scope, options)),
+    putState: (personScope, scope, stateByStream) => Promise.resolve(putStateSync(personScope, scope, stateByStream)),
   };
 }
 
 export function createPostgresConnectorStateStore(): ConnectorStateStore {
   async function getState(
+    personScope: PersonScope,
     scope: ConnectorStateScope,
     options: ConnectorStateReadOptions = {}
   ): Promise<ConnectorStateProjection> {
+    requirePersonScope(personScope);
     const { connectorId } = scope;
     const connectorInstanceId = requireConnectorInstanceId(scope);
     const grantId = scope.grantId ?? null;
     const allowedStreamSet = normalizeAllowedStreams(options.allowedStreams);
-    const result = grantId
-      ? await postgresQuery(
-          `SELECT stream, state_json, updated_at
-           FROM grant_connector_state
-           WHERE connector_id = $1 AND connector_instance_id = $2 AND grant_id = $3
-           ORDER BY stream`,
-          [connectorId, connectorInstanceId, grantId]
-        )
-      : await postgresQuery(
-          `SELECT stream, state_json, updated_at
-           FROM connector_state
-           WHERE connector_id = $1 AND connector_instance_id = $2
-           ORDER BY stream`,
-          [connectorId, connectorInstanceId]
-        );
+    let result: { rows: Array<{ stream: string; state_json: unknown; updated_at: string }> };
+    if (grantId) {
+      const grantFilter = postgresPersonConnectionFilter(personScope, 4);
+      result = await postgresQuery(
+        `SELECT stream, state_json, updated_at
+         FROM grant_connector_state
+         WHERE connector_id = $1 AND connector_instance_id = $2 AND grant_id = $3 AND ${grantFilter.sql}
+         ORDER BY stream`,
+        [connectorId, connectorInstanceId, grantId, grantFilter.param]
+      );
+    } else {
+      const stateFilter = postgresPersonConnectionFilter(personScope, 3);
+      result = await postgresQuery(
+        `SELECT stream, state_json, updated_at
+         FROM connector_state
+         WHERE connector_id = $1 AND connector_instance_id = $2 AND ${stateFilter.sql}
+         ORDER BY stream`,
+        [connectorId, connectorInstanceId, stateFilter.param]
+      );
+    }
 
     const state: { [stream: string]: unknown } = {};
     let updatedAt: string | null = null;
@@ -345,7 +387,8 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
 
   return {
     getState,
-    async putState(scope, stateByStream) {
+    async putState(personScope: PersonScope, scope, stateByStream) {
+      requirePersonScope(personScope);
       const { connectorId } = scope;
       const connectorInstanceId = requireConnectorInstanceId(scope);
       const grantId = scope.grantId ?? null;
@@ -356,35 +399,40 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
         // transaction never upgrades a FOR SHARE lock to a write lock.
         const advanced =
           !grantId && isCollectionStateCommit(stateByStream)
-            ? await advancePostgresCollectionRevisionInTransaction(client, connectorInstanceId, {
+            ? await advancePostgresCollectionRevisionInTransaction(personScope, client, connectorInstanceId, {
                 at: now,
                 event: "state_commit",
               })
             : null;
+        const manifestFilter = postgresPersonConnectionFilter(personScope, 2);
         const current = advanced
           ? { rows: [{ manifest_generation: advanced.manifestGeneration }] }
           : await client.query(
-              "SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = $1 FOR SHARE",
-              [connectorInstanceId]
+              `SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = $1 AND ${manifestFilter.sql} FOR SHARE`,
+              [connectorInstanceId, manifestFilter.param]
             );
-        const generation = Number(current.rows[0]?.manifest_generation ?? 0);
+        if (!current.rows[0]) throw new Error(`connector_instance ${connectorInstanceId} not found for person`);
+        const generation = Number(current.rows[0].manifest_generation ?? 0);
         for (const [stream, cursor] of Object.entries(stateByStream)) {
           if (grantId) {
+            const grantInsertFilter = postgresPersonConnectionFilter(personScope, 8, "$3");
             // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-            await client.query(
+            const grantResult = await client.query(
               `INSERT INTO grant_connector_state(grant_id, connector_id, connector_instance_id, stream, state_json, updated_at, manifest_generation)
-             VALUES($1, $2, $3, $4, $5::jsonb, $6, $7)
+             SELECT $1, $2, $3, $4, $5::jsonb, $6, $7 WHERE ${grantInsertFilter.sql}
              ON CONFLICT (grant_id, connector_instance_id, stream) DO UPDATE
                SET connector_id = EXCLUDED.connector_id,
                    state_json = EXCLUDED.state_json,
                    updated_at = EXCLUDED.updated_at, manifest_generation = EXCLUDED.manifest_generation`,
-              [grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation]
+              [grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation, grantInsertFilter.param]
             );
+            if ((grantResult as { rowCount?: number | null }).rowCount === 0) throw new Error(`grant_connector_state insert rejected for person`);
             continue;
           }
-          await client.query(
+          const stateInsertFilter = postgresPersonConnectionFilter(personScope, 8, "$2");
+          const stateResult = await client.query(
             `INSERT INTO connector_state(connector_id, connector_instance_id, stream, state_json, updated_at, manifest_generation, collection_revision)
-           VALUES($1, $2, $3, $4::jsonb, $5, $6, $7)
+           SELECT $1, $2, $3, $4::jsonb, $5, $6, $7 WHERE ${stateInsertFilter.sql}
            ON CONFLICT (connector_instance_id, stream) DO UPDATE
              SET connector_id = EXCLUDED.connector_id,
                  state_json = EXCLUDED.state_json,
@@ -398,11 +446,13 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
               now,
               generation,
               advanced?.revision ?? null,
+              stateInsertFilter.param,
             ]
           );
+          if ((stateResult as { rowCount?: number | null }).rowCount === 0) throw new Error(`connector_state insert rejected for person`);
         }
       });
-      return getState({ connectorId, connectorInstanceId, grantId });
+      return getState(personScope, { connectorId, connectorInstanceId, grantId });
     },
   };
 }

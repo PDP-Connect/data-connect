@@ -9,6 +9,12 @@ import { getDb } from "../db.ts";
 import { LOCAL_DEVICE_ACTOR_TYPE } from "../connector-instance-placement.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
+import {
   requirePostgresCollectionObservationInTransaction,
   requirePostgresCollectionRevisionInTransaction,
   requireSqliteCollectionObservationInTransaction,
@@ -225,7 +231,7 @@ function rollbackSqlite(db: ReturnType<typeof getDb>): void {
   }
 }
 
-function commitSqlite(input: ResolvedTerminalRunCommit): TerminalRunCommitResult {
+function commitSqlite(scope: PersonScope, input: ResolvedTerminalRunCommit): TerminalRunCommitResult {
   const db = getDb();
   const eventId = terminalEventId(input);
   db.exec("BEGIN IMMEDIATE");
@@ -242,7 +248,7 @@ function commitSqlite(input: ResolvedTerminalRunCommit): TerminalRunCommitResult
 
     const occurredAt = new Date().toISOString();
     // Required: a terminal run without its revision rolls back whole.
-    const observed = requireSqliteCollectionObservationInTransaction(db, input.connectorInstanceId, {
+    const observed = requireSqliteCollectionObservationInTransaction(scope, db, input.connectorInstanceId, {
       at: occurredAt,
       event: "terminal_run",
       runId: input.runId,
@@ -255,6 +261,7 @@ function commitSqlite(input: ResolvedTerminalRunCommit): TerminalRunCommitResult
     const collectionRevision = observed.revision;
     const response = responseFor(input, eventId, order);
     putSqliteConnectorStateDeltaInTransaction(
+      scope,
       db,
       { connectorId: input.connectorId, connectorInstanceId: input.connectorInstanceId },
       input.stateDelta,
@@ -280,7 +287,7 @@ function commitSqlite(input: ResolvedTerminalRunCommit): TerminalRunCommitResult
   }
 }
 
-async function commitPostgres(input: ResolvedTerminalRunCommit): Promise<TerminalRunCommitResult> {
+async function commitPostgres(scope: PersonScope, input: ResolvedTerminalRunCommit): Promise<TerminalRunCommitResult> {
   const eventId = terminalEventId(input);
   return await withPostgresTransaction(
     async (client) => {
@@ -309,9 +316,10 @@ async function commitPostgres(input: ResolvedTerminalRunCommit): Promise<Termina
       // its class of connector-instance locks before doing any further work
       // in the same transaction (postgres-storage.ts:6529-6531).
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [terminalRunBindingIdentity(input)]);
+      const spineFilter = postgresPersonConnectionFilter(scope, 3, "connector_instance_id");
       const existing = await client.query<{ data_json: unknown }>(
-        "SELECT data_json FROM spine_events WHERE event_id = $1",
-        [eventId]
+        `SELECT data_json FROM spine_events WHERE event_id = $1 AND connector_instance_id = $2 AND ${spineFilter.sql}`,
+        [eventId, input.connectorInstanceId, spineFilter.param]
       );
       if (existing.rows[0]) {
         const stored = parseStoredResponse(existing.rows[0].data_json, input);
@@ -323,7 +331,7 @@ async function commitPostgres(input: ResolvedTerminalRunCommit): Promise<Termina
 
       const occurredAt = new Date().toISOString();
       // Required: a terminal run without its revision rolls back whole.
-      const observed = await requirePostgresCollectionObservationInTransaction(client, input.connectorInstanceId, {
+      const observed = await requirePostgresCollectionObservationInTransaction(scope, client, input.connectorInstanceId, {
         at: occurredAt,
         event: "terminal_run",
         runId: input.runId,
@@ -336,6 +344,7 @@ async function commitPostgres(input: ResolvedTerminalRunCommit): Promise<Termina
       const collectionRevision = observed.revision;
       const response = responseFor(input, eventId, order);
       await putPostgresConnectorStateDeltaInTransaction(
+        scope,
         client,
         { connectorId: input.connectorId, connectorInstanceId: input.connectorInstanceId },
         input.stateDelta,
@@ -364,8 +373,9 @@ async function commitPostgres(input: ResolvedTerminalRunCommit): Promise<Termina
   );
 }
 
-export async function commitTerminalRun(input: ResolvedTerminalRunCommit): Promise<TerminalRunCommitResult> {
-  return isPostgresStorageBackend() ? await commitPostgres(input) : commitSqlite(input);
+export async function commitTerminalRun(scope: PersonScope, input: ResolvedTerminalRunCommit): Promise<TerminalRunCommitResult> {
+  requirePersonScope(scope);
+  return isPostgresStorageBackend() ? await commitPostgres(scope, input) : commitSqlite(scope, input);
 }
 
 /**
@@ -374,12 +384,26 @@ export async function commitTerminalRun(input: ResolvedTerminalRunCommit): Promi
  * a different request. Reads only: a record that commits after this lookup is
  * still caught by the commit, which repeats the check under its lock.
  */
-export async function findTerminalRunReceipt(input: TerminalRunReceiptLookup): Promise<TerminalRunCommitResult | null> {
+export async function findTerminalRunReceipt(scope: PersonScope, input: TerminalRunReceiptLookup): Promise<TerminalRunCommitResult | null> {
+  requirePersonScope(scope);
   const eventId = terminalEventId(input);
-  const existing = isPostgresStorageBackend()
-    ? (await postgresQuery<{ data_json: unknown }>("SELECT data_json FROM spine_events WHERE event_id = $1", [eventId]))
-        .rows[0]
-    : getOneOn<{ data_json: string }>(getDb(), referenceQueries.spineGetTerminalRunCommitReceipt, [eventId]);
+  let existing: { data_json: unknown } | undefined;
+  if (isPostgresStorageBackend()) {
+    const pgFilter = postgresPersonConnectionFilter(scope, 3, "connector_instance_id");
+    existing = (
+      await postgresQuery<{ data_json: unknown }>(
+        `SELECT data_json FROM spine_events WHERE event_id = $1 AND connector_instance_id = $2 AND ${pgFilter.sql}`,
+        [eventId, input.connectorInstanceId, pgFilter.param]
+      )
+    ).rows[0];
+  } else {
+    const sqFilter = sqlitePersonConnectionFilter(scope, "connector_instance_id");
+    existing = (getDb()
+      .prepare(
+        `SELECT data_json FROM spine_events WHERE event_id = ? AND connector_instance_id = ? AND ${sqFilter.sql} LIMIT 1`
+      )
+      .get(eventId, input.connectorInstanceId, ...sqFilter.binds) as { data_json: string } | undefined) ?? undefined;
+  }
   if (!existing) {
     return null;
   }
@@ -438,13 +462,17 @@ function legacyReportIdentity(data: unknown): string | null {
  * replay: it allocates no revision and so retires nothing. A different report
  * for the same run is a conflict. Neither writes anything.
  */
-export async function commitLegacyTerminalCollection(input: {
-  readonly connectorInstanceId: string;
-  /** The run event, without `data.collection_revision`; the store adds the allocated revision. */
-  readonly event: SpineEventInput &
-    PostgresSpineEventInput & { readonly data: Readonly<Record<string, unknown>>; readonly event_id: string };
-  readonly runId: string;
-}): Promise<{ readonly replayed: boolean }> {
+export async function commitLegacyTerminalCollection(
+  scope: PersonScope,
+  input: {
+    readonly connectorInstanceId: string;
+    /** The run event, without `data.collection_revision`; the store adds the allocated revision. */
+    readonly event: SpineEventInput &
+      PostgresSpineEventInput & { readonly data: Readonly<Record<string, unknown>>; readonly event_id: string };
+    readonly runId: string;
+  }
+): Promise<{ readonly replayed: boolean }> {
+  requirePersonScope(scope);
   const revisionEvent = {
     at: new Date().toISOString(),
     event: "legacy_terminal",
@@ -467,14 +495,16 @@ export async function commitLegacyTerminalCollection(input: {
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(
       async (client) => {
+        const pgFilter = postgresPersonConnectionFilter(scope, 3, "connector_instance_id");
         const existing = await client.query<{ data_json: unknown }>(
-          "SELECT data_json FROM spine_events WHERE event_id = $1",
-          [input.event.event_id]
+          `SELECT data_json FROM spine_events WHERE event_id = $1 AND connector_instance_id = $2 AND ${pgFilter.sql}`,
+          [input.event.event_id, input.connectorInstanceId, pgFilter.param]
         );
         if (replayed(existing.rows[0])) {
           return { replayed: true };
         }
         const revision = await requirePostgresCollectionRevisionInTransaction(
+          scope,
           client,
           input.connectorInstanceId,
           revisionEvent
@@ -488,14 +518,17 @@ export async function commitLegacyTerminalCollection(input: {
   const db = getDb();
   db.exec("BEGIN IMMEDIATE");
   try {
-    const existing = db.prepare("SELECT data_json FROM spine_events WHERE event_id = ?").get(input.event.event_id) as
-      | { data_json: unknown }
-      | undefined;
+    const sqFilter = sqlitePersonConnectionFilter(scope, "connector_instance_id");
+    const existing = (db
+      .prepare(
+        `SELECT data_json FROM spine_events WHERE event_id = ? AND connector_instance_id = ? AND ${sqFilter.sql} LIMIT 1`
+      )
+      .get(input.event.event_id, input.connectorInstanceId, ...sqFilter.binds) as { data_json: unknown } | undefined) ?? undefined;
     if (replayed(existing)) {
       db.exec("COMMIT");
       return { replayed: true };
     }
-    const revision = requireSqliteCollectionRevisionInTransaction(db, input.connectorInstanceId, revisionEvent);
+    const revision = requireSqliteCollectionRevisionInTransaction(scope, db, input.connectorInstanceId, revisionEvent);
     appendSqliteSpineEventInTransaction(withRevision(revision), db as unknown as SpineDatabase);
     db.exec("COMMIT");
     return { replayed: false };
