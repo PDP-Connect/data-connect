@@ -12,6 +12,17 @@ export function isOwnerRecordKind(name: string, streams: readonly OwnerStreamDec
   return !isInventoryOnlyStream(streams?.find(stream => stream.name === name));
 }
 
+/**
+ * What the approval picker offered before declarations, kept as it was. The manifests of three of these lists do
+ * not say they are inventory only, so declarations cannot yet say what this says. Offering more is a change to what
+ * an owner can allow, not a wording change: delete this, the picker's use of it and
+ * `scan-allowlists/connector-names/lib.txt` together, when every list here is declared.
+ */
+const PICKER_BOOKKEEPING_KINDS = new Set(["backup_inventory", "cache_inventory", "coverage_diagnostics", "config_inventory", "context_mode", "session_index"]);
+export function isPickerOfferedKind(name: string, connectorId: string): boolean {
+  return !PICKER_BOOKKEEPING_KINDS.has(name) && !(connectorId === "claude-code" && ["attachments","usage","file_history","debug_artifacts","downloads","logs"].includes(name)) && !(connectorId === "codex" && ["history","memories"].includes(name));
+}
+
 export function sourceRecordLabel(name: string, streams: readonly StreamManifestEntry[] = []): string {
   const entry = streams.find((stream) => stream.name === name);
   const declared = entry ? streamDisplayLabel(name, entry) : null;

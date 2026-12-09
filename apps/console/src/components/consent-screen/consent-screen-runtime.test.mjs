@@ -1171,7 +1171,7 @@ function pickerRegressionModel() {
  const m=buildConsentDemoModel("one");
  m.retention="This app did not say how long it keeps your data.";
  m.sources[0].streams[0].fields.push({name:"id",label:"Optional id",required:false});
- m.sources[0].streams.push({...m.sources[0].streams[0],name:"backup_inventory",id:"hidden",selected:false,inventoryOnly:true,label:"Backup inventory"});
+ m.sources[0].streams.push({...m.sources[0].streams[0],name:"archive_metadata",id:"hidden",selected:false,inventoryOnly:true,label:"Archive metadata"});
  return m;
 }
 function pickerRegressionView(m=pickerRegressionModel(), acceptAction=async()=>({ok:true,redirectUrl:""})) {
@@ -1183,21 +1183,21 @@ test("B2 a folded technical kind stays out of source ticks, Select all and Enter
  assert.equal(v.getAllByRole("checkbox",{name:/Your saved tracks/}).length,1);
  const fold=v.getByText("1 technical list",{selector:"summary"}).closest("details");
  assert.equal(fold.open,false);
- const tech=within(fold).getByRole("checkbox",{name:/Backup inventory/});
+ const tech=within(fold).getByRole("checkbox",{name:/Archive metadata/});
  fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
  assert.equal(tech.checked,false);
  fireEvent.click(v.getByRole("button",{name:"Select all"}));
  assert.equal(tech.checked,false);
  assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,true);
  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
- assert.ok(sent.sources[0].streamNames.length>0);assert.ok(!sent.sources[0].streamNames.includes("backup_inventory"));
+ assert.ok(sent.sources[0].streamNames.length>0);assert.ok(!sent.sources[0].streamNames.includes("archive_metadata"));
  fireEvent.click(tech);
  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
- assert.ok(sent.sources[0].streamNames.includes("backup_inventory"));
+ assert.ok(sent.sources[0].streamNames.includes("archive_metadata"));
 });
 test("Enter on a found source ticks its ordinary lists only, and the search still finds and clears them",async()=>{
  const sample=structuredClone(buildConsentDemoModel("normal"));
- sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:`Person ${i}`,streams:[...sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`,selected:false})),{...sample.sources[0].streams[0],name:"cache_inventory",label:"Cache inventory",id:`account-${i}:cache_inventory`,selected:false,inventoryOnly:true}]}));
+ sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:`Person ${i}`,streams:[...sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`,selected:false})),{...sample.sources[0].streams[0],name:"archive_metadata",label:"Archive metadata",id:`account-${i}:archive_metadata`,selected:false,inventoryOnly:true}]}));
  let posted;
  const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async d=>{posted=d;return {ok:false,message:"captured"}},rejectAction:async()=>({ok:true,redirectUrl:""})}));
  const box=view.getByRole("searchbox");
@@ -1206,18 +1206,36 @@ test("Enter on a found source ticks its ordinary lists only, and the search stil
  assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,true);
  await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-3"]);
- assert.ok(!posted.sources[0].streamNames.includes("cache_inventory"));
+ assert.ok(!posted.sources[0].streamNames.includes("archive_metadata"));
  fireEvent.keyDown(box,{key:"Enter"});
  assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,false);
 });
-test("a technical kind chosen on purpose survives unticking its source and Clear",()=>{
- const m=pickerRegressionModel();m.sources[0].streams.find(x=>x.name==="backup_inventory").selected=true;
+test("Clear and unticking a source also take back a technical kind chosen on purpose; ticking adds ordinary kinds only",()=>{
+ const m=pickerRegressionModel();m.sources[0].streams.find(x=>x.name==="archive_metadata").selected=true;
  const v=pickerRegressionView(m);
- const tech=within(v.getByText("1 technical list",{selector:"summary"}).closest("details")).getByRole("checkbox",{name:/Backup inventory/});
+ const tech=within(v.getByText("1 technical list",{selector:"summary"}).closest("details")).getByRole("checkbox",{name:/Archive metadata/});
  assert.equal(tech.checked,true);
- fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
  fireEvent.click(v.getByRole("button",{name:"Clear"}));
- assert.equal(tech.checked,true);
+ assert.equal(tech.checked,false,"Clear leaves nothing ticked, folded or not");
+ assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,false);
+ fireEvent.click(v.getByRole("button",{name:"Select all"}));
+ assert.equal(tech.checked,false,"Select all never adds a technical kind");
+ fireEvent.click(tech);
+ fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ assert.equal(tech.checked,false,"unticking the source takes back the technical kind chosen on its own");
+});
+test("the picker still offers only what it offered before declarations: it leaves out bookkeeping and the named record lists, and review shows every kind",()=>{
+ const base=buildConsentDemoModel("one");
+ const stream=base.sources[0].streams[0];
+ const sourceWith=(connectorId,names)=>({...base.sources[0],id:`s-${connectorId}`,connectorId,streams:names.map(name=>({...stream,name,id:`s-${connectorId}:${name}`,label:name.replaceAll("_"," "),selected:false,inventoryOnly:undefined}))});
+ const model={...base,sources:[sourceWith("claude-code",["messages","usage","attachments","cache_inventory"]),sourceWith("codex",["sessions","history"]),sourceWith("other-source",["usage","history","coverage_diagnostics"])]};
+ const picker=render(createElement(ConsentScreen,{model,openKinds:true,acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ // "usage" and "history" stay on the source that is not named; every other bookkeeping or named list is gone.
+ for(const [kind,left] of [["usage",1],["history",1],["attachments",0],["cache inventory",0],["coverage diagnostics",0]]) assert.equal(picker.queryAllByText(kind).length,left,`${kind} in the picker`);
+ picker.unmount();
+ const review=render(createElement(ConsentScreen,{model,review:{facts:{approvalId:"fixture",requestUri:"fixture",accessMode:"continuous",expiresAt:null,limits:{}},approveAction:async()=>{},denyAction:async()=>{}}}));
+ const text=review.container.textContent??"";
+ for(const kind of ["usage","attachments","cache inventory","history","coverage diagnostics"]) assert.ok(text.includes(kind),`${kind} in review`);
 });
 test("B3 missing retention statement stays visible",()=>{
  const v=pickerRegressionView();assert.ok(v.getByText("This app did not say how long it keeps your data."));

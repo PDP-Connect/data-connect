@@ -66,6 +66,7 @@ import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
+import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
 import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
@@ -716,8 +717,11 @@ function jumpToSources(event: { preventDefault(): void }) {
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
   const { language } = usePersonDate();
-  // The presentation split below never changes selection, limits or the scope sent back to the server.
-  const model = inputModel;
+  // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
+  // unchanged: the technical-list fold below only moves lists, it never adds to or removes from what can be chosen.
+  const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
+    ...source, streams: source.streams.filter(stream => isPickerOfferedKind(stream.name, source.connectorId ?? "")),
+  })).filter(source => source.streams.length > 0) }, [inputModel, review]);
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
