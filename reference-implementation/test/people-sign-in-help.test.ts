@@ -361,6 +361,7 @@ test("with several people, the Forgot password page lists every way back in", as
 	const html = await page.text();
 	for (const words of [
 		"This signs you out on every device and ends access for your scripts and tools.",
+		"Enter your recovery code and choose a new password. You will need to sign in again on every device.",
 		"Ask the person who manages this DataConnect",
 		"If you turned on help, ask them for a link to choose a new password.",
 		"Files you uploaded and history a service no longer keeps are gone.",

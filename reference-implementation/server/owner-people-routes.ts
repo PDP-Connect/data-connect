@@ -228,6 +228,9 @@ async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Pro
  */
 const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 
+/** The design lead's ruled sentence for the recovery code; both versions of the page say it, word for word. */
+const RECOVER_WITH_CODE = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
+
 /** The last two ways on the "Forgot password?" page of a server with several people. Names nobody. */
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
 const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-surface">
@@ -323,6 +326,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const words = FORGOT_PASSWORD_WORDS;
 		const codeWay = ways.code
 			? `<h2 class="pdpp-heading">${words.recoveryCode}</h2>
+<p>${RECOVER_WITH_CODE}</p>
 <form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
