@@ -55,7 +55,9 @@ export function WhoCanJoin() {
 
   return (
     <section aria-label={WHO_CAN_JOIN.heading} className="rr-g-stack">
-      <h2>{WHO_CAN_JOIN.heading}</h2>
+      <p>
+        <strong>{WHO_CAN_JOIN.heading}</strong>
+      </p>
       <form
         className="rr-g-form"
         onSubmit={(event) => {
@@ -139,7 +141,9 @@ export function WhoCanJoin() {
       </form>
 
       <section aria-label={WHO_CAN_JOIN.turnedAwayHeading} className="rr-g-stack">
-        <h3>{WHO_CAN_JOIN.turnedAwayHeading}</h3>
+        <p>
+          <strong>{WHO_CAN_JOIN.turnedAwayHeading}</strong>
+        </p>
         {admission.turnedAway.length ? (
           <ul>
             {admission.turnedAway.map((row) => (
@@ -155,7 +159,9 @@ export function WhoCanJoin() {
 
       {admission.notLetBack.length ? (
         <section aria-label={WHO_CAN_JOIN.notLetBackHeading} className="rr-g-stack">
-          <h3>{WHO_CAN_JOIN.notLetBackHeading}</h3>
+          <p>
+            <strong>{WHO_CAN_JOIN.notLetBackHeading}</strong>
+          </p>
           <ul>
             {admission.notLetBack.map((person) => (
               <li key={person.id}>
