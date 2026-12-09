@@ -163,7 +163,7 @@ export async function walkChoice(options: WalkOptions & { readonly jev: JevConfi
   let stop: WalkResult["stop"] = "out-of-steps"
   let error: string | undefined
   let before: WorldFacts | null = null
-  let after: WorldFacts | null = null
+  let after: WorldFacts | null
   let id: string | null = null
   let startMs = 0
   try {

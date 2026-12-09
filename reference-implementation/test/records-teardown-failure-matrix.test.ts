@@ -35,6 +35,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,9 +46,16 @@ import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
-import { deleteAllRecordsForConnector } from "../server/records.ts";
+import {
+  deleteAllRecordsForConnector,
+  deleteConnectionRecordRowsSqlite,
+  enumerateConnectionStreams,
+  teardownConnectionSearchProjection,
+} from "../server/records.ts";
 import { lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { deleteSqliteRecordRejectionsForConnectionWithinTransaction } from "../server/stores/record-rejection-store.ts";
 import {
   type FixtureIds,
   fixtureIds,
@@ -190,13 +198,18 @@ async function restartPath(ids: FixtureIds): Promise<{ deletedCount: number }> {
 }
 
 /** Run the teardown with an exception thrown at the `nth` hit of `point`. Returns the error, if any. */
-async function throwingAttempt(ids: FixtureIds, point: string, nth: number): Promise<string | null> {
+async function throwingAttempt(
+  ids: FixtureIds,
+  point: string,
+  nth: number,
+  instanceIds?: ReadonlySet<string>
+): Promise<string | null> {
   let hits = 0;
   __setCrashPointHookForTest((name) => {
     if (name === `${PREFIX}${point}` && ++hits === nth) throw new Error(`injected failure at ${point}#${nth}`);
   });
   try {
-    await deleteAllRecordsForConnector(ids.connector);
+    await deleteAllRecordsForConnector(ids.connector, instanceIds);
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -303,24 +316,8 @@ function assertNoHalfDeletedPair(label: string, state: TeardownState, seeded: Te
   assert.equal(state.blobs.sibling, true, `${label}: sibling blob removed`);
 }
 
-/**
- * SQLite does not reclaim a blob row first uploaded by a connection that was
- * torn down EARLIER than the last connection still bound to it (documented as
- * a KNOWN GAP in records.ts, `deleteConnectionRecordRowsSqlite`). A failure
- * that lets the owner go first reaches that state, so the `shared` blob is
- * left out of the SQLite convergence check here and pinned by the "known gap" test
- * at the end of this file.
- */
-function assertConverged(
-  backend: Backend,
-  label: string,
-  state: TeardownState,
-  control: TeardownState,
-  seeded: TeardownState
-): void {
-  const view = (snapshot: TeardownState): TeardownState =>
-    backend.name === "sqlite" ? { ...snapshot, blobs: { ...snapshot.blobs, shared: false } } : snapshot;
-  assert.deepEqual(view(state), view(control), `${label}: state must equal the control run`);
+function assertConverged(label: string, state: TeardownState, control: TeardownState, seeded: TeardownState): void {
+  assert.deepEqual(state, control, `${label}: state must equal the control run`);
   for (const [pair, now] of Object.entries(state.pairs)) {
     if (pair === "S/items") continue;
     assert.deepEqual(
@@ -335,8 +332,7 @@ function assertConverged(
       `${label}: ${pair} left rows behind`
     );
   }
-  const reclaimed = backend.name === "sqlite" ? (["onlyA", "onlyB"] as const) : (["shared", "onlyA", "onlyB"] as const);
-  for (const role of reclaimed) {
+  for (const role of ["shared", "onlyA", "onlyB"] as const) {
     assert.equal(state.blobs[role], false, `${label}: orphan blob ${role}`);
   }
   assert.deepEqual(state.pairs["S/items"], seeded.pairs["S/items"], `${label}: sibling connector changed`);
@@ -379,7 +375,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
       assert.ok(failure, `${label}: the injected failure must surface`);
       assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
       await restartPath(scenario.ids);
-      assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+      assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
       await assertSecondRunIsNoop(backend, scenario, label);
     });
   }
@@ -404,7 +400,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
         );
         assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
         await restartPath(scenario.ids);
-        assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+        assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
       });
     }
   }
@@ -418,7 +414,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
       await backend.open(scenario.tag);
       assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
       await restartPath(scenario.ids);
-      assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+      assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
       await assertSecondRunIsNoop(backend, scenario, label);
     });
   }
@@ -433,7 +429,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
       await backend.open(scenario.tag);
       assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
       await restartPath(scenario.ids);
-      assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+      assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
     });
   }
 }
@@ -512,33 +508,209 @@ if (POSTGRES_URL) {
   }
 }
 
-// Known gap pin, not desired behaviour (see `assertConverged`): SQLite blob reclaim
-// keys on the first uploader (records.ts KNOWN GAP in deleteConnectionRecordRowsSqlite),
-// so a blob shared with a connection torn down earlier is orphaned after a failed
-// teardown. The fix is a pending design decision:
-// https://github.com/PDP-Connect/data-connect/issues/529. This test asserts the gap
-// exactly; when it is fixed the test fails and should assert reclaim instead.
-// (The RI accounting counts a failing `todo` as a failure.)
-test("[sqlite] known gap: a blob first uploaded by a connection torn down earlier stays orphaned after a failed teardown", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-gap-"));
-  try {
-    const backend = sqliteBackend(dir);
-    await withScenario(backend, 0, async ({ ids }) => {
-      // Connection A fails, connection B (the uploader) is torn down, then A is retried.
-      assert.ok(await throwingAttempt(ids, "before-durable-delete", 1));
-      await restartPath(ids);
-      const state = await readTeardownState(backend.sql, ids);
-      assert.equal(
-        state.blobs.shared,
-        true,
-        "known gap #529 (https://github.com/PDP-Connect/data-connect/issues/529): the shared blob has no binding left but is not reclaimed (fixed? assert false here)"
+async function assertSharedBlobReclaimedAfterFailedTeardown(backend: Backend): Promise<void> {
+  await withScenario(backend, 0, async ({ ids, seeded }) => {
+    const a = new Set([ids.instanceA]);
+    const b = new Set([ids.instanceB]);
+    assert.equal(seeded.pairs["A/items"]?.bindings, 1, "A borrows a binding to the first upload");
+    assert.equal(seeded.pairs["B/items"]?.bindings, 2, "B is the first uploader and has its own binding");
+    // SQLite removes the records and bindings together. PostgreSQL commits the
+    // items record tail before starting the separate blob-binding transaction.
+    const failurePoint = backend.name === "postgres" ? "after-durable-delete" : "before-durable-delete";
+    assert.equal(await throwingAttempt(ids, failurePoint, 1, a), `injected failure at ${failurePoint}#1`);
+    if (backend.name === "postgres") {
+      const original = seeded.pairs["A/items"];
+      assert.ok(original && original.records > 0 && original.changes > 0 && original.counter > 0);
+      const interrupted = await readTeardownState(backend.sql, ids);
+      const item = interrupted.pairs["A/items"];
+      assert.ok(item);
+      assert.deepEqual(
+        { records: item.records, changes: item.changes, counter: item.counter, bindings: item.bindings },
+        { records: 0, changes: 0, counter: 0, bindings: 1 },
+        "the retry must rediscover A/items through the surviving blob binding alone"
       );
-    });
+    }
+    await deleteAllRecordsForConnector(ids.connector, b);
+    const beforeRetry = await readTeardownState(backend.sql, ids);
+    assert.equal(beforeRetry.pairs["A/items"]?.bindings, 1);
+    assert.equal(beforeRetry.pairs["B/items"]?.bindings, 0);
+    assert.equal(beforeRetry.blobs.shared, true, "A still has its binding after B is gone");
+    assert.equal(beforeRetry.blobs.onlyB, false);
+
+    await deleteAllRecordsForConnector(ids.connector, a);
+    const afterRetry = await readTeardownState(backend.sql, ids);
+    assert.equal(afterRetry.pairs["A/items"]?.bindings, 0);
+    assert.equal(afterRetry.blobs.shared, false, "the last binding removed by retry must reclaim the shared blob");
+    assert.equal(afterRetry.blobs.onlyA, false);
+    assert.equal(afterRetry.blobs.sibling, true, "a sibling connector's blob must remain");
+    assert.deepEqual(afterRetry.pairs["S/items"], seeded.pairs["S/items"], "the sibling must be unchanged");
+    const again = await deleteAllRecordsForConnector(ids.connector, a);
+    assert.equal(again.deletedCount, 0, "repeating the retry must delete nothing");
+    assert.deepEqual(await readTeardownState(backend.sql, ids), afterRetry);
+  });
+}
+
+test("[sqlite] reclaims a shared blob after the uploader is torn down before the failed connection retry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-shared-blob-"));
+  try {
+    await assertSharedBlobReclaimedAfterFailedTeardown(sqliteBackend(dir));
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+if (POSTGRES_URL) {
+  test("[postgres] reclaims a shared blob after the uploader is torn down before the failed connection retry", async () => {
+    await emptyRecordsForAdmission(POSTGRES_URL);
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await assertSharedBlobReclaimedAfterFailedTeardown(postgresBackend(POSTGRES_URL));
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+}
+
+/** The real SQLite owner-delete store; use the same record/derived callbacks as index.ts. */
+function deleteOwnedSqliteConnection(instanceId: string, ownerSubjectId: string) {
+  return createSqliteConnectorInstanceStore().deleteConnection(instanceId, {
+    ownerSubjectId,
+    purge: {
+      deleteRecordRejectionsPostgres: async () => assert.fail("SQLite teardown entered PostgreSQL"),
+      deleteRecordRejectionsSqlite: (connectorInstanceId, owner) =>
+        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId, ownerSubjectId: owner }),
+      deleteRecordRowsPostgres: async () => assert.fail("SQLite teardown entered PostgreSQL"),
+      deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
+      enumerateStreams: enumerateConnectionStreams,
+      teardownProjection: teardownConnectionSearchProjection,
+    },
+  });
+}
+
+const BULK_DETACHED_BLOBS = 501;
+const OTHER_OWNER = "owner_bulk_reclaim_other";
+
+/**
+ * A/items starts with 502 bindings: one shared across two owners plus 501
+ * target-only references to blobs first uploaded by B. Neither the upload
+ * namespace nor the person names these target-only blob rows.
+ */
+function seedBulkDetachedBlobs(ids: FixtureIds) {
+  const db = getDb();
+  const prefix = `bulk_${ids.blobs.shared}_`;
+  const bulkPrefix = `${prefix}target-only_`;
+  const insertBlob = db.prepare(
+    `INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data)
+     VALUES(?, ?, ?, 'items', ?, 'application/octet-stream', ?, ?, ?)`
+  );
+  const insertBinding = db.prepare(
+    `INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key, json_path)
+     VALUES(?, ?, ?, 'items', ?, '@record')`
+  );
+  const upload = (recordKey: string, connectorId: string, instanceId: string) => {
+    const payload = Buffer.from(recordKey);
+    const digest = createHash("sha256").update(payload).digest("hex");
+    const blobId = `blob_sha256_${digest}`;
+    insertBlob.run(blobId, connectorId, instanceId, recordKey, payload.length, digest, payload);
+    return blobId;
+  };
+  return db.transaction(() => {
+    db.prepare("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?")
+      .run(OTHER_OWNER, ids.instanceB);
+    for (let i = 0; i < BULK_DETACHED_BLOBS; i += 1) {
+      const recordKey = `${bulkPrefix}${i}`;
+      const blobId = upload(recordKey, ids.connector, ids.instanceB);
+      insertBinding.run(blobId, ids.connector, ids.instanceA, recordKey);
+    }
+    const unrelated = upload(`${prefix}unrelated-orphan`, ids.sibling, ids.instanceS);
+    const scopedOrphan = upload(`${prefix}scoped-orphan`, ids.connector, ids.instanceA);
+    return { bulkPrefix, scopedOrphan, unrelated };
+  })();
+}
+
+for (const mode of ["connector-wide teardown", "owner connection deletion"] as const) {
+  test(`[sqlite] ${mode} reclaims a second binding batch and rolls it all back on failure`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-bulk-blobs-"));
+    try {
+      await withScenario(sqliteBackend(dir), 0, async ({ ids }) => {
+        const db = getDb();
+        const { bulkPrefix, scopedOrphan, unrelated } = seedBulkDetachedBlobs(ids);
+        const countBulk = () =>
+          db.prepare("SELECT COUNT(*) AS n FROM blobs WHERE substr(record_key, 1, length(?)) = ?")
+            .get<{ n: number }>(bulkPrefix, bulkPrefix)?.n;
+        const streamBindings = () =>
+          db.prepare("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ? AND stream = 'items'")
+            .get<{ n: number }>(ids.instanceA)?.n;
+        const blobExists = (id: string) => Boolean(db.prepare("SELECT 1 FROM blobs WHERE blob_id = ?").get(id));
+        const remove = (id: string, owner: string) =>
+          mode === "owner connection deletion"
+            ? deleteOwnedSqliteConnection(id, owner)
+            : deleteAllRecordsForConnector(ids.connector, new Set([id]));
+
+        assert.equal(countBulk(), BULK_DETACHED_BLOBS);
+        assert.equal(streamBindings(), BULK_DETACHED_BLOBS + 1);
+        if (mode === "owner connection deletion") {
+          await assert.rejects(remove(ids.instanceA, OTHER_OWNER), { code: "connector_instance_not_found" });
+          assert.equal(streamBindings(), BULK_DETACHED_BLOBS + 1, "a foreign owner cannot detach a binding");
+        }
+
+        // On the first batch some A/items bindings remain. Fail only after the
+        // next detach exhausted that stream and an earlier reclaim deleted bytes.
+        db.exec("CREATE TEMP TABLE bulk_reclaim_fault (instance_id TEXT NOT NULL, prefix TEXT NOT NULL)");
+        db.prepare("INSERT INTO bulk_reclaim_fault VALUES (?, ?)").run(ids.instanceA, bulkPrefix);
+        db.exec(`
+          CREATE TEMP TRIGGER fail_second_bulk_reclaim BEFORE DELETE ON blobs
+          WHEN EXISTS (
+            SELECT 1 FROM bulk_reclaim_fault AS f
+             WHERE substr(OLD.record_key, 1, length(f.prefix)) = f.prefix
+               AND NOT EXISTS (
+                 SELECT 1 FROM blob_bindings
+                  WHERE connector_instance_id = f.instance_id AND stream = 'items'
+               )
+               AND (${BULK_DETACHED_BLOBS}) > (
+                 SELECT COUNT(*) FROM blobs WHERE substr(record_key, 1, length(f.prefix)) = f.prefix
+               )
+          )
+          BEGIN SELECT RAISE(ABORT, 'synthetic later reclaim batch failure'); END
+        `);
+        try {
+          await assert.rejects(remove(ids.instanceA, "owner_local"), /synthetic later reclaim batch failure/u);
+        } finally {
+          db.exec("DROP TRIGGER fail_second_bulk_reclaim");
+          db.exec("DROP TABLE bulk_reclaim_fault");
+        }
+        assert.equal(countBulk(), BULK_DETACHED_BLOBS, "both batches of blob content roll back");
+        assert.equal(streamBindings(), BULK_DETACHED_BLOBS + 1, "the binding deletes roll back with the bytes");
+        assert.ok(blobExists(ids.blobs.shared));
+        assert.ok(blobExists(scopedOrphan));
+        assert.ok(blobExists(unrelated));
+        assert.ok(db.prepare("SELECT 1 FROM connector_instances WHERE connector_instance_id = ?").get(ids.instanceA));
+
+        await remove(ids.instanceA, "owner_local");
+        assert.equal(countBulk(), 0, "the first and second batches reclaim all target-only bytes");
+        assert.equal(streamBindings(), 0);
+        assert.ok(blobExists(ids.blobs.shared), "the other person's live binding keeps the shared bytes");
+        assert.ok(!blobExists(scopedOrphan), "the pre-existing scoped-orphan cleanup still runs");
+        assert.ok(blobExists(unrelated), "an unrelated existing orphan is not swept");
+        assert.equal(
+          db.prepare("SELECT COUNT(*) AS n FROM blob_bindings WHERE blob_id = ? AND connector_instance_id = ?")
+            .get<{ n: number }>(ids.blobs.shared, ids.instanceB)?.n,
+          1
+        );
+
+        await remove(ids.instanceB, OTHER_OWNER);
+        assert.ok(!blobExists(ids.blobs.shared), "the last unlink reclaims the shared blob");
+        assert.ok(blobExists(unrelated));
+      });
+    } finally {
+      closeDb();
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+}
 
 // Pins a dependency the matrix relies on: after the durable delete committed, the
 // reconcile retry no longer finds the pair (it enumerates `records` and

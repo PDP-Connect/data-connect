@@ -35,6 +35,7 @@ import {
 } from "../../operations/local-device-terminal-collection.ts";
 import { mapWithConcurrency } from "../concurrency.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
+import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
@@ -54,6 +55,7 @@ import {
   resolveEnrolledSourceKind,
   type SourceKindManifestLike,
 } from "./connector-source-kind.ts";
+import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 interface RouteRequest {
   readonly body?: unknown;
@@ -1354,7 +1356,7 @@ function attemptStreamFacts(rawStreams: unknown[]): Record<string, DeviceAttempt
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       continue;
     }
-    const stream = value as Record<string, unknown>;
+    const stream = value as Record<string, unknown> & { schema?: { properties?: Record<string, unknown> } };
     if (typeof stream.name !== "string" || !stream.name) {
       continue;
     }
@@ -1367,6 +1369,7 @@ function attemptStreamFacts(rawStreams: unknown[]): Record<string, DeviceAttempt
       consentTimeField:
         typeof stream.consent_time_field === "string" && stream.consent_time_field ? stream.consent_time_field : null,
       cursorField: typeof stream.cursor_field === "string" && stream.cursor_field ? stream.cursor_field : null,
+      eventTimeField: declaredRecordEventTimeField(stream),
       lexicalFields: declaredFields(search?.lexical_fields),
       primaryKey: normalizePrimaryKey(stream.primary_key),
       semanticFields: declaredFields(search?.semantic_fields),
@@ -1591,7 +1594,7 @@ function accumulateGapRow(stats: GapStatMap, gap: GapRow): void {
   }
   const current = stats.get(sourceInstanceId) ?? { lastUpdatedAt: null, pending: 0, reasons: new Set<string>() };
   current.pending += 1;
-  if (!current.lastUpdatedAt || (gap.updated_at && gap.updated_at > current.lastUpdatedAt)) {
+  if (!current.lastUpdatedAt || (gap.updated_at && Date.parse(zoneStoredUtcTimestamp(gap.updated_at)) > Date.parse(zoneStoredUtcTimestamp(current.lastUpdatedAt)))) {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
     current.lastUpdatedAt = gap.updated_at ?? current.lastUpdatedAt;
   }
@@ -1704,7 +1707,7 @@ function projectSourceInstance(
     last_ingest_at: stats.lastIngestAt,
     local_binding_name: source.localBindingId,
     local_collector_gaps: {
-      last_updated_at: gap ? gap.lastUpdatedAt : null,
+      last_updated_at: zoneStoredUtcTimestamp(gap?.lastUpdatedAt ?? null),
       pending_count: gap ? gap.pending : 0,
       reasons: gap ? [...gap.reasons].sort() : [],
       unreliable: unreliableIds.has(source.connectorId),
@@ -3251,7 +3254,7 @@ async function reportLocalCollectorGap(
     source_instance_id: sourceInstanceId,
     status: gap.status,
     stream: syntheticStream,
-    updated_at: gap.updated_at,
+    updated_at: zoneStoredUtcTimestamp(gap.updated_at),
   });
 }
 
@@ -3294,7 +3297,7 @@ async function recoverLocalCollectorGap(
     source_instance_id: sourceInstanceId,
     status: recovered.status,
     stream: syntheticStream,
-    updated_at: recovered.updated_at,
+    updated_at: zoneStoredUtcTimestamp(recovered.updated_at),
   });
 }
 

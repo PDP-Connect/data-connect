@@ -37,6 +37,8 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -154,7 +156,7 @@ test("connector-wide invalidation (deleteAllRecordsForConnector) is detected and
     await ingestRecord(targetA, { data: { id: "a_2" }, emitted_at: NOW, key: "a_2", stream: "messages" });
     await ingestRecord(targetB, { data: { id: "b_1" }, emitted_at: NOW, key: "b_1", stream: "messages" });
 
-    const warm = await reconcileConnectorSummaryEvidence(null);
+    const warm = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(warm.repaired, 2, "fixture premise: both sibling connections converge before invalidation");
 
     // Connector-wide invalidation takes one instance fence at a time (in
@@ -169,7 +171,7 @@ test("connector-wide invalidation (deleteAllRecordsForConnector) is detected and
       "fixture premise: all 3 records across both sibling connections are invalidated"
     );
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.repaired, 2, "both sibling connections converge on the post-invalidation zero state");
 
     for (const instanceId of ["cin_invalidation_a", "cin_invalidation_b"]) {
@@ -182,7 +184,7 @@ test("connector-wide invalidation (deleteAllRecordsForConnector) is detected and
 
     // A second reconcile pass is idempotent: invalidation must not leave the
     // primitive perpetually "dirty" once genuinely converged.
-    const secondPass = await reconcileConnectorSummaryEvidence(null);
+    const secondPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(secondPass.repaired, 0, "a second pass after convergence repairs nothing further");
   }));
 
@@ -200,7 +202,7 @@ test("manifest registration/backfill ordering does not desynchronize the summary
     const target = storageTargetFor(connectorId, "cin_manifest_ordering");
     await ingestRecord(target, { data: { id: "m1_msg" }, emitted_at: NOW, key: "m1_msg", stream: "messages" });
 
-    const afterM1 = await reconcileConnectorSummaryEvidence(null);
+    const afterM1 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(afterM1.repaired, 1, "fixture premise: the connection converges under the M1 manifest");
 
     // M2: the manifest is re-registered (e.g. a new stream declared) BEFORE
@@ -213,7 +215,7 @@ test("manifest registration/backfill ordering does not desynchronize the summary
     });
     await ingestRecord(target, { data: { id: "m2_file" }, emitted_at: NOW, key: "m2_file", stream: "files" });
 
-    const afterM2 = await reconcileConnectorSummaryEvidence(null);
+    const afterM2 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(afterM2.repaired, 1, "the connection re-converges under the M2 manifest after the new stream lands");
 
     const row = getDb()
@@ -257,7 +259,7 @@ test(
       await ingestRecord(targetA, { data: { id: "a_2" }, emitted_at: NOW, key: "a_2", stream: "messages" });
       await ingestRecord(targetB, { data: { id: "b_1" }, emitted_at: NOW, key: "b_1", stream: "messages" });
 
-      const warm = await reconcileConnectorSummaryEvidence(null);
+      const warm = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(warm.repaired, 2, "fixture premise: both sibling connections converge before invalidation");
 
       const invalidation = await deleteAllRecordsForConnector(connectorId);
@@ -267,7 +269,7 @@ test(
         "fixture premise: all 3 records across both sibling connections are invalidated"
       );
 
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(
         result.repaired,
         2,
@@ -293,7 +295,7 @@ test(
         );
       }
 
-      const secondPass = await reconcileConnectorSummaryEvidence(null);
+      const secondPass = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(secondPass.repaired, 0, "a second pass after convergence repairs nothing further");
     })
 );
@@ -311,7 +313,7 @@ test(
 
       await ingestRecord(target, { data: { id: "msg_1" }, emitted_at: NOW, key: "msg_1", stream: "messages" });
       await ingestRecord(target, { data: { id: "msg_2" }, emitted_at: NOW, key: "msg_2", stream: "messages" });
-      await reconcileConnectorSummaryEvidence(null);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       const checkpointAfterBatch = (
         await postgresQuery(
           "SELECT record_checkpoint_json::text AS record_checkpoint_json FROM connector_summary_evidence WHERE connector_instance_id = $1",
@@ -334,7 +336,7 @@ test(
       assert.equal(replay1.changed, false);
       assert.equal(replay2.changed, false);
 
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.repaired, 0, "an accepted replay triggers zero repair work against real PostgreSQL");
       const checkpointAfterReplay = (
         await postgresQuery(

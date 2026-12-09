@@ -37,6 +37,7 @@
 // ingestSqliteRecord's own transaction, reached without needing the
 // coordinator's concurrency-timing test seam at all.
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,7 +84,7 @@ function seedActiveConnection(connectorId: string, connectorInstanceId: string):
 }
 
 function startRun(runId: string, connectorId: string, connectorInstanceId: string): void {
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId,
     connectorInstanceId,
@@ -96,7 +97,7 @@ function startRun(runId: string, connectorId: string, connectorInstanceId: strin
 }
 
 function cancelRun(runId: string, connectorId: string, connectorInstanceId: string): void {
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId,
     connectorInstanceId,

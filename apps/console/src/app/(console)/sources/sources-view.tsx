@@ -78,7 +78,7 @@ export function SourcesView({
   ));
   const filteredRows = filterSourcesForList(listRows, query);
   const showFilter = listRows.length > 10 || pagingInPlay;
-  // Nothing is connected: the disconnected group is the page, so it starts open.
+  // Nothing is connected: the disconnected group is the whole list, so no empty list is drawn above it.
   const onlyDisconnected = listRows.length === 0 && disconnected.length > 0;
 
   if (instances.length === 0 && !pagingInPlay) {
@@ -119,7 +119,7 @@ export function SourcesView({
         {needsRows.length > 0 ? (
           <NeedsYou entries={sourceNeedsEntries(needsRows, !!query, rowProps)} label={sourcesNeedsLabel(pagingInPlay ? null : needsRows.length)} />
         ) : null}
-        {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query)) ? (
+        {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query)) ? (
           <RowGroup>
             <ul className="rr-s-list">
               {otherRows.map((instance) => (
@@ -127,16 +127,17 @@ export function SourcesView({
               ))}
               {otherRows.length === 0 && needsRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
                 <li className="rr-s-no-results">
-                  {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
+                  {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}
                 </li>
               ) : null}
             </ul>
           </RowGroup>
         ) : null}
 
-      <SourceGroup {...rowProps} instances={archived} label="Archived" note={`These data sources no longer sync. ${recordsKept(language)}`} />
       <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
       <SourceGroup {...rowProps} instances={disconnected} label="Disconnected" note={recordsKept(language)} />
+      {/* Archived entries hold records saved from removed data sources: after every data source, never among them. */}
+      <SourceGroup {...rowProps} instances={archived} label="Archived" note={`These data sources no longer sync. ${recordsKept(language)}`} />
       </section>
     </>
   );
@@ -184,6 +185,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
       kind,
       name: needGroupLine(kind, sources.length, sources.every((instance) => instance.lastRunFailed)),
       names: needGroupNames(sources.map((instance) => instance.displayName)),
+      links: sources.map((instance) => ({ name: instance.displayName, href: instance.detailHref })),
       items,
     }];
   });
@@ -198,8 +200,11 @@ function SourceRow({
   revokeAction,
   runNowAction,
   continueSetup = false,
+  statusShown = true,
 }: {
   continueSetup?: boolean;
+  /** False where the group's own label already says the state (the Disconnected group). */
+  statusShown?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
   reactivateAction: FormAction;
@@ -241,9 +246,11 @@ function SourceRow({
     <NeedListRow menu sourceId={instance.id}>
       <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
-        second={<>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
+        second={instance.archiveLine
+          ? <span className="rr-s-row__label">{instance.archiveLine}</span>
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} /> : null}</>}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : countWords(instance.totalRecords, { one: "record", other: "records" }, language)} />
-      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
+      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || rowOffersWayBack(instance) || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}
         interactive={interactive}
         pending={pending}
@@ -271,6 +278,11 @@ function SourceRow({
       ) : null}
     </NeedListRow>
   );
+}
+
+/** A paused row offers Resume and a disconnected row offers Set up again on the row itself, not only in its menu. */
+function rowOffersWayBack(instance: SourceInstanceView): boolean {
+  return (instance.statusWords.row === 10 || instance.statusWords.row === 3) && instance.statusWords.action !== null;
 }
 
 function RowAction({ instance, interactive, pending, onSync, resumeAction, resumeScheduleAction }: {
@@ -358,7 +370,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">
-              {instance.statusWords.needsYou ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
+              {instance.statusWords.needsYou || rowOffersWayBack(instance) ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
               {menuItems.slice(0, -1).map((item) => {
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
@@ -450,7 +462,7 @@ function SourceGroup({ instances, label, note, continueSetup = false, ...rowProp
     <RowGroup label={label === "Disconnected" ? label : `${label} · ${formatCount(instances.length, language)}`} note={note}>
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
-          <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} {...rowProps} />
+          <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
         ))}
       </ul>
     </RowGroup>

@@ -89,6 +89,18 @@ test("builds a role-backed event preview with a UTC time label", () => {
   );
 });
 
+test("keeps the written clock and day of a declared event", () => {
+  const startsAt = "2026-11-25T00:30:00";
+  const preview = buildRecordPreview(
+    "event",
+    { starts_at: startsAt, title: "Launch" },
+    null,
+    { starts_at: "event-time", title: "primary-title" }
+  );
+  assert.equal(preview?.eventAt, startsAt);
+  assert.equal(preview?.eventTime, "12:30 AM");
+});
+
 test("an event-kind record with a declared-but-EMPTY primary-title renders a placeholder, not the id", () => {
   // A codex/messages-shaped record: content (primary-title) is blank, but the
   // event-time role keeps it kind=event. It must show "(no content)" — not fall

@@ -16,37 +16,60 @@ import {
   noMatchCopy,
   searchAddSourceList,
 } from "./add-source-list-model.ts";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
+import { isUncheckedDefinition } from "../../lib/connector-definition.ts";
+import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
 import { extraLabelsForAddSourceRows, groupAddSourceWays, matchingAddSourceWayTitle } from "./add-source-service-rows.ts";
 
-function ServiceRow({ row, wayTitle, extraLabel }: { row: AddSourceRow; wayTitle?: string | undefined; extraLabel?: string | undefined }) {
-  const { action, block, collisionWay } = row;
+/**
+ * One row is one way to add one data source. Its second line holds at most one statement about whether it
+ * can be added: why it cannot (the block), or how it connects (the method), never both.
+ */
+function ServiceRow({ row, name, wayTitle, extraLabel }: {
+  row: AddSourceRow;
+  /** The shared name of a data source that has several ways; each way is still its own row. */
+  name?: string | undefined;
+  wayTitle?: string | undefined;
+  extraLabel?: string | undefined;
+}) {
+  const { action, block } = row;
+  const shownName = name ?? row.displayName;
+  const way = row.collisionWay ?? (name && wayTitle ? { title: wayTitle, accessibleName: `${shownName}, ${wayTitle.toLowerCase()}` } : undefined);
   const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
-  const isSimpleLink = action && !block && row.accountCount === 0;
-  const accessibleName = extraLabel ? `${collisionWay?.accessibleName ?? row.displayName}, ${extraLabel}` : collisionWay?.accessibleName;
+  const grouped = Boolean(name);
+  // A data source's ways are separate connectors: their counts cannot be added into one true total, so
+  // a way shows none and is a plain link.
+  const accountCount = grouped ? 0 : row.accountCount;
+  const isSimpleLink = action && !block && accountCount === 0;
+  const accessibleName = extraLabel ? `${way?.accessibleName ?? shownName}, ${extraLabel}` : way?.accessibleName;
+  const method = block ? null : row.method;
+  const matchedWay = grouped ? undefined : wayTitle;
   return (
     <li aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
       <Row
         aria-label={isSimpleLink ? accessibleName : undefined}
         action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
+        className={!isSimpleLink && action ? "rr-g-add-way" : undefined}
         href={isSimpleLink ? action.href : undefined}
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
-        name={row.displayName}
+        name={shownName}
         prefetch={false}
-        second={collisionWay || row.method || wayTitle || extraLabel || row.accountCount > 0 ? (
+        second={way || method || matchedWay || extraLabel || accountCount > 0 || isUncheckedDefinition(row.definition?.origin) ? (
           <>
-            {collisionWay ? <>
-              <span className="block">{collisionWay.title}</span>
+            {way ? <>
+              <span className="block">{way.title}</span>
             </> : <>
-              {row.method ? <span className="block">{row.method}</span> : null}
-              {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
+              {method ? <span className="block">{method}</span> : null}
+              {matchedWay && matchedWay !== method ? <span className="block">{matchedWay}</span> : null}
             </>}
             {extraLabel ? <span className="block">{extraLabel}</span> : null}
-            {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
+            {accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(accountCount)}</span> : null}
+            <DefinitionOriginNote origin={row.definition?.origin} />
           </>
         ) : undefined}
       >
@@ -62,10 +85,12 @@ function ServiceRow({ row, wayTitle, extraLabel }: { row: AddSourceRow; wayTitle
           </div>
         ) : null}
       </Row>
+      <DefinitionRemoval definition={row.definition} name={row.displayName} />
     </li>
   );
 }
 
+/** A data source's ways, each its own row under the one name. There is no second choice to make inside a data source. */
 function ServiceWays({ name, ways, search, extraLabels }: {
   name: string;
   ways: readonly AddSourceRow[];
@@ -80,42 +105,18 @@ function ServiceWays({ name, ways, search, extraLabels }: {
   const supported = ways.filter((way) => way.publicTier === "supported" && way.action && !way.block);
   const pick = supported.length === 1 ? supported[0] : undefined;
   const ordered = pick ? [pick, ...ways.filter((way) => way !== pick)] : ways;
-  // The connector counts cannot determine the number of distinct service
-  // accounts. Keep counts on single-way rows; don't guess a grouped total.
   return (
-    <li className="break-inside-avoid">
-      <Row name={name} />
-      {ways.some((way) => way.action && !way.block) ? <p className="rr-g-second">How do you want to copy your {name} data?</p> : null}
-      <ul>
-        {ordered.map((way) => {
-          const title = way.way?.title ?? way.displayName;
-          const extraLabel = extraLabels.get(way.connectorKey);
-          const blockLinks = way.block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
-          const second = [
-            way === pick ? "Recommended" : null,
-            way.block ? way.block.message : !way.action ? ADD_SOURCE_COPY.unavailable : way.way?.summary,
-          ].filter(Boolean).join(" · ") || undefined;
-          return (
-            <li key={way.connectorKey}>
-              <Row
-                action={way.block && way.action ? <SourceSetupLink link={way.action} tone="plain" /> : undefined}
-                href={way.action && !way.block ? way.action.href : undefined}
-                name={title}
-                prefetch={false}
-                second={extraLabel ? <>{second}<span className="block">{extraLabel}</span></> : second}
-              >
-                {blockLinks.length || way.block?.checkAgain ? (
-                  <div className="rr-g-stack">
-                    {blockLinks.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
-                    {way.block?.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
-                  </div>
-                ) : null}
-              </Row>
-            </li>
-          );
-        })}
-      </ul>
-    </li>
+    <>
+      {ordered.map((way) => (
+        <ServiceRow
+          extraLabel={extraLabels.get(way.connectorKey)}
+          key={way.connectorKey}
+          name={name}
+          row={way}
+          wayTitle={way.way?.title ?? way.displayName}
+        />
+      ))}
+    </>
   );
 }
 
@@ -185,10 +186,12 @@ export function AddSourceList({
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
       {model.catalogLoading ? (
-        <div className="rr-g-stack">
-          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.catalogLoading}</p>
-          <RetrySourceSetup autoCheck label={ADD_SOURCE_COPY.retry} />
-        </div>
+        <BoundedLoading>
+          <div className="rr-g-stack">
+            <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.catalogLoading}</p>
+            <RetrySourceSetup autoCheck label={ADD_SOURCE_COPY.retry} />
+          </div>
+        </BoundedLoading>
       ) : notFresh ? (
         <div className="rr-g-buttons" data-testid="add-source-not-fresh">
           <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>

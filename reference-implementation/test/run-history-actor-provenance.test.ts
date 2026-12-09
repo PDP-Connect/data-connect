@@ -21,6 +21,7 @@
 // The end-to-end half (a pre-revision device terminal on a browser_collector
 // connection) is in local-device-coverage-revision-atomicity.test.ts.
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,7 +41,7 @@ import {
   type RunHistoryActorBackfillRound,
   runRunHistoryActorBackfillRound,
   runStartupRunHistoryActorBackfillToCompletion,
-  SQLITE_FILL_ACTOR_SQL,
+  sqliteFillActorSql,
 } from "../server/stores/run-history-actor-backfill.ts";
 import { runRunHistoryBackfillRound } from "../server/stores/run-history-backfill-stage.ts";
 import { createSchedulerStore, type SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
@@ -351,7 +352,7 @@ backendTest("row backfill: terminal identity in data_json is used when the spine
   );
   assert.equal(spineRow?.connector_instance_id, null, "the fixture has identity only in data_json");
 
-  const round = await runRunHistoryActorBackfillRound({ afterId: 0, batchSize: 10 });
+  const round = await runRunHistoryActorBackfillRound(systemScope("test run-history backfill"), { afterId: 0, batchSize: 10 });
   assert.equal(round.filled, 1);
   assert.equal(await actorTypeOf(backend, runId, INSTANCE_A), "local_device");
 });
@@ -380,7 +381,7 @@ backendTest(
     );
 
     const rounds: RunHistoryActorBackfillRound[] = [];
-    const summary = await runStartupRunHistoryActorBackfillToCompletion({ onRound: (round) => rounds.push(round) });
+    const summary = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"), { onRound: (round) => rounds.push(round) });
     assert.deepEqual(rounds, [
       { examined: unfillableRows, filled: 0, lastId: unfillableRows },
       { examined: 1, filled: 1, lastId: unfillableRows + 1 },
@@ -490,13 +491,13 @@ backendTest(
   async (backend) => {
     await seedHistoricalRows(backend);
     assert.equal(await actorTypeOf(backend, "run-shared", INSTANCE_A), null, "the fixture rows predate the column");
-    const first = await runStartupRunHistoryActorBackfillToCompletion();
+    const first = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"));
     assert.equal(first.complete, true);
     assert.equal(first.filled, FILLABLE);
     await assertBackfilled(backend, "after the first pass");
 
     // Every terminal row is filled, so a second pass reads and writes nothing.
-    const second = await runStartupRunHistoryActorBackfillToCompletion();
+    const second = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"));
     assert.equal(second.complete, true);
     assert.equal(second.filled, 0);
     assert.equal(second.examined, 0, "no row is re-examined once all are filled");
@@ -516,7 +517,7 @@ backendTest("backfill: the earliest terminal event by event_seq decides, whateve
     terminalEvent("run-surface-last", INSTANCE_A, "local_device", "run.browser_surface_failed", "second")
   );
   await clearProvenance(backend);
-  const summary = await runStartupRunHistoryActorBackfillToCompletion();
+  const summary = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"));
   assert.equal(summary.filled, 2);
   assert.equal(await actorTypeOf(backend, "run-surface-first", INSTANCE_A), "local_device");
   assert.equal(await actorTypeOf(backend, "run-surface-last", INSTANCE_A), "runtime");
@@ -531,7 +532,7 @@ backendTest(
       "UPDATE run_history SET status = 'failed', completed_at = '2026-10-01T00:01:00.000Z' WHERE run_id = 'run-no-terminal'",
       "UPDATE run_history SET status = 'failed', completed_at = '2026-10-01T00:01:00.000Z' WHERE run_id = 'run-no-terminal'"
     );
-    const summary = await runStartupRunHistoryActorBackfillToCompletion();
+    const summary = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"));
     assert.equal(summary.filled, 0);
     assert.equal(summary.examined, 1);
     assert.equal(await actorTypeOf(backend, "run-no-terminal", INSTANCE_A), null);
@@ -543,7 +544,7 @@ backendTest(
   async (backend) => {
     await seedHistoricalRows(backend);
     const rounds: RunHistoryActorBackfillRound[] = [];
-    const full = await runStartupRunHistoryActorBackfillToCompletion({
+    const full = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"), {
       batchSize: 2,
       onRound: (round) => rounds.push(round),
     });
@@ -558,11 +559,11 @@ backendTest(
 
     // Reset and cap the pass: it stops early, and the next pass finishes.
     await seedResetForResume(backend);
-    const capped = await runStartupRunHistoryActorBackfillToCompletion({ batchSize: 1, maxRounds: 2 });
+    const capped = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"), { batchSize: 1, maxRounds: 2 });
     assert.equal(capped.complete, false, "a capped pass reports that it did not reach the end");
     assert.equal(capped.rounds, 2);
     assert.equal(capped.filled, 2, "two rounds of one row fill two rows");
-    const resumed = await runStartupRunHistoryActorBackfillToCompletion({ batchSize: 1 });
+    const resumed = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"), { batchSize: 1 });
     assert.equal(resumed.complete, true);
     assert.equal(capped.filled + resumed.filled, FILLABLE, "the two passes together fill every row once");
     await assertBackfilled(backend, "resumed pass");
@@ -580,7 +581,7 @@ async function seedResetForResume(backend: Backend): Promise<void> {
 
 backendTest("backfill: a round never touches a running row or overwrites a live value", async (backend) => {
   await seedHistoricalRows(backend);
-  const round = await runRunHistoryActorBackfillRound({ afterId: 0, batchSize: 100 });
+  const round = await runRunHistoryActorBackfillRound(systemScope("test run-history backfill"), { afterId: 0, batchSize: 100 });
   assert.equal(round.filled, FILLABLE);
   assert.equal(await actorTypeOf(backend, "run-running", INSTANCE_A), null, "a running row is left to its live writer");
   assert.equal(await actorTypeOf(backend, "run-already-set", INSTANCE_A), "kept");
@@ -590,7 +591,7 @@ test("backfill: SQLite probes the terminal index by run, never the whole connect
   await withBackend("sqlite", async () => {
     await seedHistoricalRows("sqlite");
     const plan = getDb()
-      .prepare(`EXPLAIN QUERY PLAN ${SQLITE_FILL_ACTOR_SQL}`)
+      .prepare(`EXPLAIN QUERY PLAN ${sqliteFillActorSql(systemScope("test run-history backfill"))}`)
       .all(1, 100)
       .map((row) => String((row as { detail: string }).detail))
       .join("\n");
@@ -649,7 +650,7 @@ test("backfill: PostgreSQL probes every terminal type through the run-terminal p
     assert.match(plan, POSTGRES_TERMINAL_INDEX_PLAN, plan);
     assert.doesNotMatch(plan, POSTGRES_RUN_FULL_SCAN_FILTER, plan);
 
-    const backfill = await runStartupRunHistoryActorBackfillToCompletion();
+    const backfill = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"));
     assert.equal(backfill.filled, 1);
     assert.equal(await actorTypeOf("postgres", runId, INSTANCE_A), "runtime");
   });
@@ -824,7 +825,7 @@ backendTest("legacy scheduler skip with NULL run_id keeps earlier runtime covera
   assert.equal(mergedSkip.run_id, null, "the legacy skip has no run id");
   assert.equal(mergedSkip.actor_type, null, "the legacy merge leaves actor provenance for the backfill");
 
-  const backfill = await runStartupRunHistoryActorBackfillToCompletion();
+  const backfill = await runStartupRunHistoryActorBackfillToCompletion(systemScope("test run-history backfill"));
   assert.equal(backfill.filled, 1, "the NULL-run_id scheduler row is attributed at the proven boundary");
   const [backfilledSkip] = await sql(
     backend,

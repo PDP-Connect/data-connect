@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { isValidPersonZone, personDayWindow } from "@pdpp/display/date-words";
+import { fixedOffsetOrUtc, isValidPersonZone, personDayWindow } from "@pdpp/display/date-words";
 import { getDb } from "../server/db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 
@@ -9,7 +9,7 @@ export interface HistoryInput {
   before?: string;
   days?: number;
   last: string;
-  /** Minutes east of UTC (the negative of Date.getTimezoneOffset()). */
+  /** Minutes east of UTC. Out-of-range values fall back to UTC when there is no named zone. */
   offset: number;
   /** A named viewer zone takes precedence over the fallback offset. */
   time_zone?: string;
@@ -56,16 +56,11 @@ function historyZone(timeZone: string): string {
 export function historyBounds(input: HistoryInput): [string, string] {
   if (!validHistoryDay(input.first) || !validHistoryDay(input.last) || (input.day && !validHistoryDay(input.day)) || (input.before && !validHistoryDay(input.before)) ||
       (input.days !== undefined && (!Number.isInteger(input.days) || input.days < 1 || input.days > 366)) ||
-      !Number.isInteger(input.offset) || Math.abs(input.offset) > 840 || input.first > input.last ||
+      !Number.isFinite(input.offset) || input.first > input.last ||
       (input.day && (input.day < input.first || input.day > input.last))) {
     throw new HistoryInputError("Invalid history day range or UTC distance");
   }
-  if (input.time_zone === undefined) {
-    const shift = input.offset * 60_000;
-    return [new Date(Date.parse(input.day ?? input.first) - shift).toISOString(),
-      new Date(Date.parse(input.day ?? input.last) + 86_400_000 - shift).toISOString()];
-  }
-  const zone = historyZone(input.time_zone);
+  const zone = input.time_zone === undefined ? fixedOffsetOrUtc(input.offset) : historyZone(input.time_zone);
   const first = personDayWindow(input.day ?? input.first, zone);
   const last = personDayWindow(input.day ?? input.last, zone);
   if (!first || !last) throw new HistoryInputError("Invalid history day range or UTC distance");
@@ -78,9 +73,10 @@ export function historyDaySql(column: string, backend: HistoryBackend, offset: n
       ? `to_char((${column})::timestamptz AT TIME ZONE '${zone}', 'YYYY-MM-DD')`
       : `pdpp_history_day(strftime('%Y-%m-%dT%H:%M:%fZ', ${column}), '${zone}')`;
   }
+  const fixedOffset = fixedOffsetOrUtc(offset);
   return backend === "postgres"
-    ? `to_char((${column})::timestamptz AT TIME ZONE 'UTC' + interval '${offset} minutes', 'YYYY-MM-DD')`
-    : `date(${column}, '${offset} minutes')`;
+    ? `to_char((${column})::timestamptz AT TIME ZONE 'UTC' + interval '${fixedOffset} minutes', 'YYYY-MM-DD')`
+    : `date(${column}, '${fixedOffset} minutes')`;
 }
 export type HistoryQuery = (sql: string, values: unknown[]) => Promise<{ rows: unknown[] }>;
 export async function historyRows<T>(sql: string, values: unknown[], backend: HistoryBackend, query?: HistoryQuery): Promise<T[]> {

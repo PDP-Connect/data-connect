@@ -37,11 +37,13 @@ export function isStaleExploreCursorError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) {
     return false;
   }
-  const { bodyText, code, status } = error as { bodyText?: unknown; code?: unknown; status?: unknown };
+  const { body, bodyText, code, status } = error as { body?: unknown; bodyText?: unknown; code?: unknown; status?: unknown };
   if (code === "invalid_cursor") {
     return true;
   }
-  return status === 400 && typeof bodyText === "string" && refErrorCode(bodyText) === "invalid_cursor";
+  // `body` is what the source record list's server client keeps (ResourceServerHttpError); `bodyText` is Explore's.
+  const text = bodyText ?? body;
+  return status === 400 && typeof text === "string" && refErrorCode(text) === "invalid_cursor";
 }
 
 /** The URL of the same Explore view from the top: every param but the feed position, plus the restart marker. */

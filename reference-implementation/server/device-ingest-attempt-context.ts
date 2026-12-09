@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 export interface DeviceAttemptStreamFacts {
   readonly consentTimeField: string | null;
   readonly cursorField: string | null;
+  readonly eventTimeField?: string | null;
   readonly lexicalFields: readonly string[];
   readonly primaryKey: readonly string[];
   readonly semanticFields: readonly string[];

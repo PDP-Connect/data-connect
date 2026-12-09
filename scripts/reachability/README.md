@@ -2,7 +2,7 @@
 
 The gate uses a checksummed package archive, the actual owner HTTP routes, a long-lived service and the public controller boundary. It never uses a registry publish or real provider accounts.
 
-Restore project dependencies with Node from `.nvmrc` and `npm ci --allow-git=root`, then build the workspace dependencies required by the reference server. Install the artifact after dependency restoration:
+Restore project dependencies with Node from `.nvmrc` and `pnpm install --frozen-lockfile`, then build the workspace dependencies required by the reference server. Install the artifact after dependency restoration:
 
 ```sh
 GOZAR_TARBALL=/path/to/package.tgz \
@@ -14,7 +14,7 @@ PLAYWRIGHT_EXECUTABLE_PATH=/path/to/existing/chromium \
 node scripts/reachability/run-release.mjs
 ```
 
-The installer checks integrity before installing into an isolated dependency prefix. It does not change dependency manifests or lockfiles. It requires headroom above the 100 GB disk floor. The runner checks disk before each step, keeps every registered provider/usage pair in the matrix and fails on missing coverage. Browser steps require 110 GB free. They use the existing cache and never download a browser. The browser steps also need the `e2e` dependencies: run `npm --prefix e2e ci` once, as CI does.
+The installer checks integrity before installing into an isolated dependency prefix. It does not change dependency manifests or lockfiles. It requires headroom above the 100 GB disk floor. The runner checks disk before each step, keeps every registered provider/usage pair in the matrix and fails on missing coverage. Browser steps require 110 GB free. They use the existing cache and never download a browser. The browser steps also need the `e2e` dependencies: run `pnpm --dir e2e install --frozen-lockfile` once, as CI does.
 
 `testing-effects.mjs` is the only effects-harness seam. `effect-fixtures.ts` imports the published request/result unions. Its handlers match exact kind/operation pairs. Fixture outputs live in neutral fixture assets; network proof requests reach the actual owned local gate. Long-running spawn fixtures create harmless children and retain their own resource ledger. Credentials are transient and excluded from arguments, environment, diagnostics and browser responses.
 
@@ -28,4 +28,4 @@ The controller suites use the resource governor. Reachability browser journeys a
 
 Minimal public-only attribution scripts live in `reference-implementation/test/fixtures/reachability/minimal`. Each entry runs with Node and imports no DataConnect service, HTTP routes or UI. They complete declared setup inputs through their action IDs, call the public lifecycle, record independent real-gate proof and report cleanup separately. The external release report names a standalone copy with the verified archive installer and one log per case. A startup verification result does not certify the remaining identity, generation or recovery assertions.
 
-Normal checks remain required: reference `PDPP_TEST_PROFILE=memory-default npm test`, console `npm test`, both packages' type checks and lint, and a console production build. See `BLOCKERS.md` for unresolved acceptance items. The production supervisor must supply identity, host capabilities, secret custody and listener/password policy through `createReachabilityService`; the Tauri keychain and supervisor bridges are follow-ons.
+Normal checks remain required: reference `PDPP_TEST_PROFILE=memory-default pnpm test`, console `pnpm test`, both packages' type checks and lint, and a console production build. See `BLOCKERS.md` for unresolved acceptance items. The production supervisor must supply identity, host capabilities, secret custody and listener/password policy through `createReachabilityService`; the Tauri keychain and supervisor bridges are follow-ons.

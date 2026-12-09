@@ -94,6 +94,20 @@ test("offers the configured address when the sign-in settings are open at a diff
   );
 });
 
+test("before the administrator names a sign-in service, the page names none", async () => {
+  await withSettings(
+    () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
+    (container) => {
+      const words = container.textContent ?? "";
+      assert.match(words, /copy this into your sign-in service/);
+      assert.equal(button(container, "Turn on your sign-in service").disabled, true);
+      assert.equal(container.querySelector<HTMLInputElement>("#provider-label")?.value, "");
+      // Product names the page used to offer, as an address hint and as the pre-filled button name.
+      assert.doesNotMatch(words, /Pocket ID|Authentik|Authelia|Keycloak/);
+    }
+  );
+});
+
 test("stages the draft and uses a new browser CSRF token in the native test form", async () => {
   let draft: typeof active | null = null;
   const actions: string[] = [];

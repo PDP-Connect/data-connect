@@ -117,15 +117,27 @@ test("an ordinary direct link to an otherwise ready development service shows a 
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
   assert.match(html, /YNAB is still in testing here\./);
-  assert.match(html, /Choose another service/);
+  assert.match(html, /Choose another data source/);
   assert.doesNotMatch(html, /getting-ready/);
+});
+
+test("when the server cannot store keys, a person who is not confirmed to run it is told whom to ask, with no setup steps", async () => {
+  read = transientRead({
+    catalog: [ynab],
+    catalogTransientlyUnavailable: false,
+    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config" },
+  });
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
+  assert.match(html, /This server is not set up to store sign-in keys yet\. Ask the person who runs this server\./);
+  assert.doesNotMatch(html, /PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE|Open setup guide/);
 });
 
 test("when the server cannot store keys, the direct setup page keeps the service and shows the missing setting", async () => {
   read = transientRead({
     catalog: [ynab],
     catalogTransientlyUnavailable: false,
-    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config" },
+    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config", youRunThisServer: true },
   });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));

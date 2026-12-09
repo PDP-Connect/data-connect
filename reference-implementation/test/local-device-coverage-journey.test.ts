@@ -15,8 +15,8 @@
 // the lane does with it:
 //
 //   - The checked-in claude-code pin is not the proof-producing release in
-//     this journey. The test registers a 0.3.0 fixture release with inventories
-//     on the server through __setLocalCollectorReleaseForTest and on the device
+//     this journey. The test registers a fixture release with inventories on
+//     the server through __setLocalCollectorReleaseForTest and on the device
 //     through bindOptionalRunCoverageToRelease, as prepareConnectorSpec binds
 //     a pinned release.
 //   - Enrolment registers the eleven-stream claude-code catalog manifest. The
@@ -81,6 +81,8 @@ import { __setLocalCollectorReleaseForTest } from "../server/local-collector-pro
 import { __setTerminalRunCommitFaultHookForTest } from "../server/stores/terminal-run-commit-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { fixtureConnectorSource } from "./helpers/install-path-fixture.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR_ID = "claude-code";
 const LOCAL_BINDING_NAME = "journey-laptop";
@@ -89,12 +91,12 @@ const STREAMS = ["sessions", "messages"];
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const CSRF_FIELD_PATTERN = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 
-// The fixture release: a claude-code 0.2.0 profile that opts into the
-// independent store-evidence extension and inventories both streams.
+// The fixture release uses Collection Profile 0.1.0 and the independent
+// store-evidence extension to inventory both streams.
 const PROFILE = {
   connector_id: CONNECTOR_ID,
   protocol_capabilities: ["RUN_COVERAGE_V1"],
-  protocol_version: "0.2.0",
+  protocol_version: "0.1.0",
   streams: [
     { coverage_stores: ["projects"], name: "sessions", primary_key: ["id"] },
     { coverage_stores: ["derived_messages"], name: "messages", primary_key: ["id"] },
@@ -415,7 +417,7 @@ async function ownerConnectionRow(journey: Lane): Promise<OwnerConnectionRow> {
   // The owner routes read a summary read model that the server refreshes from
   // dirty evidence in the background. Refresh it here, as the projection oracle
   // does, so the read reflects the terminal commit just made.
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const list = await requestJson(`${journey.asUrl}/_ref/connectors?limit=100`, { headers: { Cookie: journey.cookie } });
   assert.equal(list.status, 200, JSON.stringify(list.body));
   const rows = (list.body?.data ?? []) as Record<string, unknown>[];
@@ -1277,7 +1279,7 @@ function coverageView(body: Record<string, unknown>): CoverageView {
 
 /** The owner's view of the connection, read from the list and the detail. The two must agree. */
 async function ownerCoverage(lane: Lane): Promise<CoverageView> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const list = await requestJson(`${lane.asUrl}/_ref/connectors?limit=100`, {
     headers: { Cookie: lane.cookie },
   });

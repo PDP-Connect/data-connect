@@ -59,7 +59,7 @@ mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
-mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
+mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return { hidden: [], state: "ready" }; } } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { presentTimelineRecords: async () => [] } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
@@ -103,7 +103,8 @@ async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default
   const home = suspense.props.children;
   const fragment = await home.type(home.props);
   const children = fragment.props.children;
-  return Array.isArray(children) ? children[1] : children;
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return Array.isArray(children) ? children.at(-1) : children;
 }
 async function appsHtml(result: any) {
   const slot = (await standing(result)).props.appsSlot;
@@ -146,6 +147,7 @@ test("Home returns Today and labelled reserved regions before the summary read f
     assert.match(html, /Needs you/);
     assert.match(html, /Data sources/);
     assert.match(html, /Apps that can read your data/);
+    assert.match(html, /id="home-pending"/);
     assert.match(html, /Checking today’s overview…/);
     assert.doesNotMatch(html, /No app can read your data yet|Set up DataConnect/);
   } finally {
@@ -197,7 +199,9 @@ test("known source and app rows do not wait for the dataset summary", async () =
       assert.match(after, /Spotify/);
       assert.match(after, /Atlas/);
       if (fail) {
-        assert.match(after, /Couldn’t load the Home summary\./);
+        // The known source rows are on screen, so the failed summary is out of date, not missing.
+        assert.match(after, /Couldn’t update this\./);
+        assert.doesNotMatch(after, /Couldn’t load the Home summary/);
         assert.match(after, /href="\/"[^>]*>Try again/);
       } else {
         assert.doesNotMatch(after, /Couldn’t load the Home summary/);
@@ -357,7 +361,8 @@ test("each person's Home shows only that person's apps", async () => {
   assert.doesNotMatch(second, /Ana/);
 });
 
-const FILLED_LINK = /<a[^>]*class="[^"]*pdpp-btn(?![^"]*pdpp-btn--ghost)[^"]*"[^>]*>[^<]*<\/a>/g;
+// A filled button: the pdpp-btn token without the ghost variant (an outlined Try again is not a primary button).
+const FILLED_LINK = /<a[^>]*class="(?![^"]*pdpp-btn--ghost)[^"]*\bpdpp-btn\b(?!-)[^"]*"[^>]*>[^<]*<\/a>/g;
 
 test("with sources and no apps, the Apps section's own call is the one primary button, to /connect", async () => {
   const { default: Page } = await page;
@@ -373,6 +378,10 @@ test("with sources and no apps, the Apps section's own call is the one primary b
 /** Where a line of text sits in its section: the chain of tags and classes, and each step's index among its siblings. */
 function placeOf(html: string, text: string): string {
   const { document } = new JSDOM(html).window;
+  // Compare where the pending content sits, ignoring the timed fallback around it.
+  for (const wrapper of document.querySelectorAll(".rr-g-bounded-loading")) {
+    wrapper.replaceWith(...(wrapper.querySelector(".rr-g-bounded-loading__pending")?.childNodes ?? []));
+  }
   let node: Element | null = [...document.querySelectorAll("p")].find((p) => p.textContent === text) ?? null;
   assert.ok(node, `"${text}" is on the page`);
   const steps: string[] = [];

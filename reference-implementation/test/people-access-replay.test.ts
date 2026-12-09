@@ -76,6 +76,8 @@ import { sendActorRequest } from "./helpers/people/actors.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
 import { type HashScope, hashPersonRows, hashScope } from "./helpers/people/row-fingerprint.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const manifest = loadManifest();
 const isServerKey = (key: string) => /^(AS|RS) /.test(key);
@@ -447,6 +449,8 @@ test("a site counts when its own request carried exactly the caller's own sessio
 		"Error",
 		`    at wrapper (${root}/../../../reference-implementation/test/helpers/people/console-reach.ts:10:3)`,
 		`    at sample (${root}/app/(console)/lib/x.harness.ts:5:1)`,
+		// The console's server fetch is the transport; the send is its caller.
+		`    at referenceFetch (${root}/app/(console)/lib/owner-token.ts:179:10)`,
 		`    at build (file://${root}/app/(console)/lib/builder.ts:42:7)`,
 		`    at async outer (${root}/app/(console)/lib/outer.ts:9:1)`,
 	].join("\n");
@@ -1093,7 +1097,7 @@ test("a refused B request that writes A's connector summary evidence is still a 
 	assert.ok(documentId, "the probe names A's document");
 	const connectionId = world.people.A.connectionId;
 	const db = openPersonalDb(world.backend);
-	await reconcileDirtyConnectorSummaryEvidence([connectionId]);
+	await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectionId]);
 	const [original] = await db.all(
 		"SELECT display_name FROM connector_summary_evidence WHERE connector_instance_id = ?",
 		[connectionId],

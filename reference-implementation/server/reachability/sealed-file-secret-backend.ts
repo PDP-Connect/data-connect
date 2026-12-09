@@ -109,10 +109,10 @@ export function createSealedFileSecretBackend(dir: string, cipherNow: () => Cred
       renameSync(temp, path);
       return { handle };
     },
-    async withSecret(input, use) {
+    async withSecret(input, consume) {
       const bytes = Buffer.from(unseal(input.scopeId, input.handle).bytes, "base64");
       try {
-        return await use(bytes);
+        return await consume(bytes);
       } finally {
         bytes.fill(0);
       }

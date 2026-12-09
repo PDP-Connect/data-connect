@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import type { ArchivedEntryFacts } from "@pdpp/display";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 
 /**
@@ -12,13 +13,15 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
  *
  * Server-only: do not import from client components.
  */
+import type { RecordPlacement } from "@pdpp/display";
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
-import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
+import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
+import type { SameWifiPauseReason } from "./same-wifi-paused.ts";
 import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
 export type {
   AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
@@ -701,6 +704,16 @@ export interface RefConnectorImplementation {
   state: "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
+/**
+ * The server's one answer to "would a manual start be admitted now?" (`ConnectorSummary.manual_start` in
+ * `server/ref-control.ts`, from the controller's own `runNow` preconditions). `reason` is the code `runNow` would refuse
+ * with (`provider_pressure_cooldown`, `run_already_active`, `connector_not_installed`, ...); `until` is when the refusal
+ * ends, when known. It is the only fact that shows or hides "Sync now"; a stop's recovery hint is only a suggestion.
+ */
+export type RefManualStartAdmission =
+  | { readonly admitted: true }
+  | { readonly admitted: false; readonly reason: string; readonly until: string | null };
+
 /** See {@link RefConnectorSummary.coverage_as_of}. */
 export interface RefCoverageAsOf {
   readonly artifact_digest: string;
@@ -748,6 +761,12 @@ export interface RefConnectorSummary {
    */
   connector_implementation?: RefConnectorImplementation | null;
   connector_instance_id?: string;
+  /**
+   * Whether an ordinary manual start would be admitted now ({@link RefManualStartAdmission}). `null` or absent: no
+   * answer (a device-backed or inactive connection, an older reference, a failed check). That is unknown: the console
+   * hides nothing on it, and the server still decides when the person presses Sync now.
+   */
+  manual_start?: RefManualStartAdmission | null;
   /**
    * Durable, attributed disclosures of provider-retention boundaries. Optional
    * on the mirror: a reference predating this field omits it and the console
@@ -863,6 +882,8 @@ export interface RefConnectorSummary {
    * row is treated as `"active"` (fails open to visible, the pre-existing
    * behavior) rather than hiding rows an older reference never classified.
    */
+  /** Only on an archived entry: what survives of the removed data source. */
+  archive?: ArchivedEntryFacts | null;
   source_visibility?: "active" | "archived" | "hidden_from_sources" | "setup_failed" | null;
   /**
    * Server-owned work classification derived from `owner_state.resolver`.
@@ -917,6 +938,10 @@ export interface RefConnectorIdentitySummary {
   display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   membership_state: "complete" | "pending";
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  /** Only on an archived entry: what survives of the removed data source. */
+  archive?: ArchivedEntryFacts | null;
+  source_visibility?: "active" | "archived" | "setup_failed";
   streams: string[];
 }
 
@@ -1558,7 +1583,7 @@ export async function refFetch(
   }
   let res: Response;
   try {
-    res = await fetch(
+    res = await referenceFetch(
       url.toString(),
       await withOwnerSessionCookie({
         cache: "no-store",
@@ -1845,6 +1870,7 @@ export interface ExploreTimelineRecord {
   data: unknown;
   emitted_at: string;
   object: "timeline_record";
+  placement?: RecordPlacement | null;
   record_key: string;
   stream: string;
 }
@@ -1952,6 +1978,8 @@ export interface RefConnectorRetainedCountSummary {
   connector_instance_id: string;
   display_name: string;
   revoked_at: string | null;
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  source_visibility?: "active" | "archived" | "setup_failed";
   status: string;
   total_records: number;
   total_records_state: RefCountState;
@@ -2461,14 +2489,19 @@ export interface DeploymentDiagnostics {
 /** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
 export const SERVER_ADDRESS_READ_MS = 5000;
 
+export type ServerAddressResponse = { you_run_this_server?: boolean } & (
+  | { mcp_resource: string | null; same_wifi_paused?: never }
+  | { mcp_resource?: never; same_wifi_paused: SameWifiPauseReason }
+);
+
 /**
  * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
  * report that also holds it is an admin's page), so the Connect page uses this one. The read is optional
  * (the page shows a neutral retry when it fails), so a request or a body that never settles is cut off at
  * `timeoutMs`: the abort signal covers the wait for the answer and the reading of its body.
  */
-export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
-  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
+export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<ServerAddressResponse> {
+  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as ServerAddressResponse;
 }
 
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {
@@ -3039,7 +3072,7 @@ async function postManualUploadFile(
   });
   let res: Response;
   try {
-    res = await fetch(url.toString(), init);
+    res = await referenceFetch(url.toString(), init);
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
     // Error's native `cause` (see its constructor in owner-token.ts); Biome's

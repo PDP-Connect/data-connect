@@ -10,7 +10,7 @@
  * remote media, while the direct-CDP canvas is sized by Remote Surface's assembled session. */
 "use client";
 
-import { interactionStepLabel } from "./interaction-step.ts";
+import { interactionDoneLabel, interactionStepLabel } from "./interaction-step.ts";
 import "./stream.css";
 import {
   assessNekoMediaSettle,
@@ -6009,10 +6009,12 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
 
 export function StatusDot({ pictureSeen, pictureStalled, pictureUnsupported, status }: { pictureSeen: boolean; pictureStalled: boolean; pictureUnsupported: boolean; status: ConnectionStatus }) {
   const shown: ShownState = pictureUnsupported ? "unsupported" : pictureStalled ? "stalled" : status.display;
+  const label = visibleStatusLabel(shown, pictureSeen);
   return (
     <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
-      <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />
-      {visibleStatusLabel(shown, pictureSeen) ? <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown, pictureSeen)}</span> : null}
+      {/* A status mark never stands without words: a live stream has no word to show, so it shows no dot either. */}
+      {label ? <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} /> : null}
+      {label ? <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{label}</span> : null}
       <span className="sr-only" role="status">
         {statusLabel(shown, pictureSeen)}
       </span>
@@ -6161,10 +6163,7 @@ function StreamInteractionDock({
     submitInteraction();
   }
 
-  let submitLabel = "I've signed in";
-  if (interactionKind === "otp") {
-    submitLabel = "Continue";
-  }
+  let submitLabel = interactionDoneLabel(interactionKind, message);
   if (isPending) {
     submitLabel = interactionKind === "otp" ? "Checking…" : "Saving…";
   }

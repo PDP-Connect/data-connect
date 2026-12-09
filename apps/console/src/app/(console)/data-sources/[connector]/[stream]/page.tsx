@@ -30,7 +30,7 @@ import { ThingPage } from "../../../components/page-kinds.tsx";
 import { type ExplorerFieldCapability, isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { Fragment } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -64,6 +64,7 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
+import { isStaleExploreCursorError } from "../../../explore/explore-cursor-restart.ts";
 import { recordLead } from "../../../explore/explore-presentation.ts";
 import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
@@ -79,10 +80,8 @@ const TH = "pdpp-eyebrow border-border/70 border-b px-3 py-2 text-left text-mute
 const TD = "pdpp-caption border-border/70 border-b px-3 py-2";
 
 const FILTER_PARAM_RE = /^filter\[(.+)\]$/;
-const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/;
-
 function isDateValue(value: unknown): value is string {
-  return typeof value === "string" && DATE_PREFIX_RE.test(value) && parseTimestampValue(value) !== null;
+  return typeof value === "string" && parseTimestampValue(value) !== null;
 }
 
 function exactCountFromPage(page: RecordsPage): number | null {
@@ -197,6 +196,7 @@ export default async function StreamPage({
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
     const [pageResult, manifestRead, streamMetadata] = await Promise.all([
       queryRecords(connectorId, streamName, {
+        browsePlacement: true,
         browseText: true,
         connectionId,
         connectorInstanceId,
@@ -241,6 +241,11 @@ export default async function StreamPage({
         ? Math.max(0, Math.floor(streamMetadata.record_count))
         : sourceStreamRecordTotal;
   } catch (err) {
+    if (trail.length && isStaleExploreCursorError(err)) {
+      redirect(hrefFor(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`, [], {
+        columnsParam, exactFilters, order, view: tableView ? "table" : undefined,
+      }));
+    }
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
@@ -260,7 +265,7 @@ export default async function StreamPage({
           <ThingPage title={streamLabel} trail={navTrail("/data-sources", { href: `/data-sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
-              This kind of record is not available for {sourceLabel}.
+              This type of data is not available for {sourceLabel}.
             </p>
             <p className="pdpp-caption mt-2 text-muted-foreground">
               The data source no longer provides {humanizeFieldLabel(streamName)}. Open{" "}
@@ -418,21 +423,24 @@ export default async function StreamPage({
         (() => {
           const listed = page.data.map((record) => {
             const preview = recordPreviewFor(record);
-            const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
-            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
+            const displayAt = record.placement === undefined
+              ? primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at).value
+              : record.placement?.at ?? "";
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName };
           });
           // This page already chooses one source and kind. Keep every record
           // directly visible in both views, even when their titles repeat.
-          const renderRecord = ({ lead, record: r, preview, timestamp }: (typeof listed)[number]) => {
+          const renderRecord = ({ displayAt, lead, record: r, preview }: (typeof listed)[number]) => {
             return (
               <li className="py-2" key={r.id}>
                 <StreamRecordRow
                   connectionDisplayName={sourceLabel}
-                  displayAt={timestamp.value}
+                  displayAt={displayAt}
                   href={recordHref(r.id)}
                   language={language}
                   lead={lead}
                   now={Date.now()}
+                  placement={r.placement}
                   preview={preview ?? undefined}
                   stream={streamName}
                   zone={zone}

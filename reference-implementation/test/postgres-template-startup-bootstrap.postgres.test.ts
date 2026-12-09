@@ -245,7 +245,7 @@ test("startServer verifies each template clone before skipping PostgreSQL bootst
 	// every other test and source file on every server version.
 	await withFreshTemplateClone(async (databaseUrl) => {
 		const client = new pg.Client({ connectionString: databaseUrl });
-		let hasEventTriggerSetting = false;
+		let hasEventTriggerSetting: boolean;
 		await client.connect();
 		try {
 			const version = await client.query<{

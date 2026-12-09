@@ -1,8 +1,13 @@
 FROM node:26-slim
 
+# scripts/docker-pnpm-version.test.ts fails when this differs from the
+# packageManager pin in the root package.json.
+ARG PNPM_VERSION=12.26.0
+RUN npm install --global "pnpm@${PNPM_VERSION}"
+
 WORKDIR /app
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json ./
+RUN pnpm install
 
 EXPOSE 3000
-CMD ["npm", "run", "dev"]
+CMD ["pnpm", "run", "dev"]

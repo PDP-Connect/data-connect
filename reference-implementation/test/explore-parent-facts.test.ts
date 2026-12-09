@@ -9,8 +9,10 @@ import { personScopeFromOwnerSession } from "../server/person-scope.ts";
 test("one batch projects only manifest-declared relations and title roles", () => {
   const db = new DatabaseSync(":memory:");
   try {
-    db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER); CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT)");
+    db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER); CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT); CREATE TABLE people (subject_id TEXT)");
     db.exec("INSERT INTO connector_instances VALUES ('a','owner-a'),('b','owner-b')");
+    // Two owners are two people: the person filter reads how many people the server has had.
+    db.exec("INSERT INTO people VALUES ('owner-a'),('owner-b')");
     const manifest = { streams: [
       { name: "topics", schema: { properties: { caption: { x_pdpp_role: "primary-title" }, title: {} } } },
       { name: "remarks", relationships: [{ cardinality: "has_one", stream: "topics", foreign_key: "topic_ref" }] },

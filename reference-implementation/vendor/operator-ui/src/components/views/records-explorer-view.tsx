@@ -1060,12 +1060,14 @@ function ExplorerPeek({
           ) : null}
         </div>
         <div className="flex items-center gap-3 whitespace-nowrap">
-          <Link
-            className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-            href={openHref}
-          >
-            Open record →
-          </Link>
+          {peek.readUrl ? (
+            <Link
+              className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              href={openHref}
+            >
+              Open record →
+            </Link>
+          ) : null}
           <Link aria-label="close peek" className="text-muted-foreground hover:text-foreground" href={closeHref}>
             ×
           </Link>
@@ -1086,10 +1088,12 @@ function ExplorerPeek({
           <div className="pdpp-eyebrow mb-1">Emitted</div>
           <Timestamp value={peek.emittedAt} />
         </div>
-        <div>
-          <div className="pdpp-eyebrow mb-1">Read URL</div>
-          <pre className="overflow-x-auto rounded bg-muted p-2 font-mono">{peek.readUrl}</pre>
-        </div>
+        {peek.readUrl ? (
+          <div>
+            <div className="pdpp-eyebrow mb-1">Read URL</div>
+            <pre className="overflow-x-auto rounded bg-muted p-2 font-mono">{peek.readUrl}</pre>
+          </div>
+        ) : null}
         <div>
           <div className="pdpp-eyebrow mb-1">Body</div>
           <PeekBody peek={peek} />

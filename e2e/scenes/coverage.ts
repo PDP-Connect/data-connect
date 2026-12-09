@@ -94,7 +94,7 @@ export const coverage = {
     "opened an expired review": ["approval-review-expired"],
     "Explore reads failed": ["explore-reads-failed"],
     "page could not load": ["page-could-not-load"],
-    "still loading after eight seconds": ["explore-still-loading"],
+    "still loading after the deadline": ["explore-still-loading"],
     "server unavailable": ["home-server-unavailable"],
     "remove source, keep or delete records": ["source-remove-confirm"],
     "retained older kinds on source technical details": ["desktop-collector-after-sync"],
@@ -258,6 +258,7 @@ export const coverage = {
     // "Try again" on the row: the sync action under its retry label.
     sync: ["row-13-count-mismatch"],
     cooldown_wait: notYet("a source cooling down after rate limiting"),
+    reinstall_needed: notYet("a source whose installed connector files no longer verify"),
     device_wait: { none: "Needs a collector on another device (no stand-in, DEPENDENCIES.md row 15)" },
   } satisfies Record<PrimaryRowAction["kind"], Entry>,
   SourceRowMenuItem: {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { labelOwnerSession } from "@pdpp/display";
+import { NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 
 /**
  * Reference-only owner-auth placeholder.
@@ -71,6 +72,7 @@ import {
   type OwnerSessionSameSite,
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
+import { requestArrivedWhileReachableFromOutside } from "./request-locality.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
@@ -85,7 +87,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord, personDisplayName } from "./stores/people-store.ts";
+import { createPeopleStore, isActivePerson, isLiveAdmin, type PeopleStore, type PersonRecord, personDisplayName } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
@@ -192,6 +194,14 @@ export interface OwnerAuthPlaceholderOptions {
    */
   allowUnauthenticatedWhenDisabled?: boolean;
   /**
+   * Whether a request is proven to come from the device the server runs on.
+   * With owner auth off, only such a request is admitted as the owner: a
+   * request through a tunnel, or from a page that points its own host name at
+   * this machine, is refused. Defaults to "no request is", so wiring that
+   * leaves it out admits nobody as the owner rather than everybody.
+   */
+  isFromThisDevice?: (req: AuthRequest) => boolean;
+  /**
    * Optional explicit CSRF HMAC secret. Defaults to a fresh random
    * 32-byte buffer minted per process. The default is the right
    * answer for almost everyone — explicit override exists only for
@@ -230,10 +240,12 @@ export interface OwnerAuthPlaceholderOptions {
   /** Whether an outside address was configured for invitation links. */
   hasOutsideAddress?: boolean;
   /**
-   * This server's Ed25519 identity, loaded lazily. Required (with
-   * `resolvePublicOrigin`) for the desktop-pairing routes to mount.
+   * This server's Ed25519 identity. Required: invitation links and (with
+   * `resolvePublicOrigin`) desktop pairing are made from it, so a server
+   * that cannot give one must not boot. `startServer` loads it before it
+   * builds this.
    */
-  instanceIdentity?: () => InstanceIdentity;
+  instanceIdentity: () => InstanceIdentity;
   sameSite?: OwnerSessionSameSite;
   sessionTtlSeconds?: number;
   subjectId?: string | null;
@@ -707,7 +719,7 @@ interface OwnerAuthRouteContext {
   readonly credentialSource: () => OwnerCredentialSource;
   readonly credentialSourceFor: (person: PersonRecord) => OwnerCredentialSource;
   readonly desktopPairings: DesktopPairingStore;
-  readonly instanceIdentity: (() => InstanceIdentity) | undefined;
+  readonly instanceIdentity: () => InstanceIdentity;
   readonly changeAppPassword: (
     password: string,
     subjectId: string,
@@ -1263,7 +1275,7 @@ async function handleDesktopPairingCreate(
   }
   const { code, expiresAtMs } = context.desktopPairings.create(issuer.idHash);
   const serverOrigin = new URL(resolvePublicOrigin(req)).origin;
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   res
     .status(201)
     .setHeader("Cache-Control", "no-store")
@@ -1279,11 +1291,6 @@ async function handleDesktopPairingCreate(
       // The fragment never reaches a server; /settings is the page that made the code.
       link: `${serverOrigin}/settings#code=${code}&key=${identity.publicKey}`,
     });
-}
-
-function requireInstanceIdentity(context: OwnerAuthRouteContext): InstanceIdentity {
-  if (!context.instanceIdentity) throw new Error("instance identity is not configured");
-  return context.instanceIdentity();
 }
 
 const IDENTITY_NONCE_RE = /^[A-Za-z0-9_-]+$/u;
@@ -1320,7 +1327,7 @@ function handleDesktopPairingIdentity(
     });
     return;
   }
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   const serverOrigin = new URL(resolvePublicOrigin(req)).origin;
   res
     .status(200)
@@ -1382,7 +1389,7 @@ async function handleDesktopPairingRedeem(
     return;
   }
   context.loginRateLimiter.recordSuccess(req);
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   const sessionLabel = sanitizeDesktopPairingLabel(label);
   const minted = await context.session.issueToken(req, sessionLabel, DESKTOP_PAIRING_SESSION_TTL_SECONDS, issuerSubject);
   if (!minted) {
@@ -1415,14 +1422,48 @@ async function handleDesktopPairingRedeem(
     });
 }
 
+/** The refusal, with no password set, for a request from another device. */
+export const LOCAL_REQUESTS_ONLY = {
+  code: "local_requests_only",
+  message:
+    "This server has no password, so it answers only the computer it runs on. To use it from here, set a password where this server runs, then start it again.",
+} as const;
+
+/**
+ * The refusal, with no password set, while the server may be reachable from outside: then no request is proven
+ * to come from this computer, so this computer is refused too. Same code, so callers need not tell them apart.
+ */
+export const NOT_ANSWERING_WHILE_REACHABLE = {
+  code: LOCAL_REQUESTS_ONLY.code,
+  message:
+    "This server has no password. It may still be reachable from outside, so it is not answering, even on this computer. Set a password where this server runs, then start it again.",
+} as const;
+
+/** The no-password refusal for this request: which of the two states it was refused in. */
+export function localRequestsOnlyRefusal(req: unknown): { readonly code: string; readonly message: string } {
+  return requestArrivedWhileReachableFromOutside(req) ? NOT_ANSWERING_WHILE_REACHABLE : LOCAL_REQUESTS_ONLY;
+}
+
 function handleDisabledOwnerSession(
   req: AuthRequest,
   res: AuthResponse,
   next: AuthNextFunction,
-  allowUnauthenticatedWhenDisabled: boolean
+  allowUnauthenticatedWhenDisabled: boolean,
+  isFromThisDevice: (req: AuthRequest) => boolean
 ): void {
   if (allowUnauthenticatedWhenDisabled) {
-    next();
+    if (isFromThisDevice(req)) {
+      next();
+      return;
+    }
+    // No password exists to ask for, so the machine itself is the owner. A request that does not
+    // come from it is not the owner, and no sign-in page can fix that: say what does.
+    res
+      .status(403)
+      .setHeader("Content-Type", "application/json")
+      .json({
+        error: { ...localRequestsOnlyRefusal(req), type: "permission_error" },
+      });
     return;
   }
   denyOwnerAccess(req, res);
@@ -1457,6 +1498,7 @@ export function createOwnerAuthPlaceholder({
   sameSite = "lax",
   forceSecureCookies = false,
   allowUnauthenticatedWhenDisabled = true,
+  isFromThisDevice = () => false,
   csrfSecret: csrfSecretOverride = null,
   loginRateLimit = {},
   householdProviderOrigin,
@@ -1471,7 +1513,7 @@ export function createOwnerAuthPlaceholder({
   onPersonAccessChanged,
   onPersonAdminAccessLost,
   onSessionSignedOut = revokeWebPushForSignedOutSession,
-}: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
+}: OwnerAuthPlaceholderOptions): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
   // understands as "not provided."
@@ -1663,7 +1705,7 @@ export function createOwnerAuthPlaceholder({
           ? await people.findBySignInName(signInName)
           : null;
     // A removed person cannot sign in, whatever the password.
-    return found && found.removedAt === null && found.pausedAt === null ? found : null;
+    return found && isActivePerson(found) ? found : null;
   }
 
   // Every failed attempt costs one password verification, whatever went wrong:
@@ -1748,8 +1790,9 @@ export function createOwnerAuthPlaceholder({
     return true;
   }
 
-  async function readOpenPersonRole() {
-    const person = await openInstancePerson(people);
+  /** The open server's person and admin flag for this request: nobody unless it comes from this device. */
+  async function readOpenPersonRole(req: AuthRequest) {
+    const person = await openInstancePerson(people, isFromThisDevice(req));
     return { person, isAdmin: isLiveAdmin(person) };
   }
 
@@ -1887,7 +1930,7 @@ export function createOwnerAuthPlaceholder({
         res.status(400).json({
           error: {
             code: "owner_password_too_short",
-            message: `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`,
+            message: NEW_PASSWORD_TOO_SHORT,
           },
         });
         return;
@@ -1940,7 +1983,7 @@ export function createOwnerAuthPlaceholder({
       if (typeof candidate === "string" && /^tok_[A-Za-z0-9_-]{43}$/u.test(candidate)) {
         const candidateSubject = enabled
           ? current?.sub ?? null
-          : (await openInstanceSession(people, () => {}))?.sub ?? null;
+          : (await openInstanceSession(people, isFromThisDevice(req), () => {}))?.sub ?? null;
         if (candidateSubject && await isCurrentConsoleBearer(candidateSubject, current?.idHash ?? null, candidate)) {
           res.setHeader(OWNER_BEARER_CACHE_ID_HEADER, candidate);
         }
@@ -1957,7 +2000,7 @@ export function createOwnerAuthPlaceholder({
         await requireOwnerSession(req, res, () => { admitted = true; });
         if (!admitted) return;
 
-        const { person, isAdmin } = await readOpenPersonRole();
+        const { person, isAdmin } = await readOpenPersonRole(req);
         if (accountView && person) {
           res.status(200).json({
             object: "owner_account",
@@ -1980,7 +2023,7 @@ export function createOwnerAuthPlaceholder({
       if (!current) return;
       if (accountView) {
         const person = await people.findBySubject(current.sub);
-        if (!person || person.removedAt !== null || person.pausedAt !== null) {
+        if (!person || !isActivePerson(person)) {
           denyOwnerAccess(req, res);
           return;
         }
@@ -2076,6 +2119,7 @@ export function createOwnerAuthPlaceholder({
       findPersonToSignIn,
       finishSignIn: (req, res, person) => finishOwnerSignIn(req, res, context, person),
       hasOutsideAddress,
+      instanceIdentity,
       loginRateLimiter,
       passwordMatches,
       ...(onPersonAccessChanged ? { onPersonAccessChanged } : {}),
@@ -2085,10 +2129,14 @@ export function createOwnerAuthPlaceholder({
       // Only the two roster-page reads may use the open administrator.
       // Writes and invite acceptance still use the signed-in session reader.
       ...(!enabled && allowUnauthenticatedWhenDisabled ? {
-        readOpenAdministrator: async () => {
-          const { person, isAdmin } = await readOpenPersonRole();
+        readOpenAdministrator: async (req) => {
+          const { person, isAdmin } = await readOpenPersonRole(req as unknown as AuthRequest);
           return person && isAdmin ? { sub: person.subjectId } : null;
         },
+        // The shared no-password decision runs first, so a request not proven to come from this computer gets
+        // the same refusal and words here as on every other owner route.
+        requireOpenServerRequest: (req, res, next) =>
+          requireOwnerSession(req as unknown as AuthRequest, res as unknown as AuthResponse, next),
       } : {}),
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
@@ -2128,7 +2176,7 @@ export function createOwnerAuthPlaceholder({
       });
     }
 
-    if (resolvePublicOrigin && instanceIdentity) {
+    if (resolvePublicOrigin) {
       app.post("/owner/desktop-pairings/identity", (req, res) => {
         handleDesktopPairingIdentity(req, res, context, resolvePublicOrigin);
       });
@@ -2155,7 +2203,7 @@ export function createOwnerAuthPlaceholder({
       // Security audit S-1: an unset password must never silently open the
       // owner control plane on a hosted surface. The host's boot guard makes
       // hosted-without-password unreachable; this is defense in depth.
-      handleDisabledOwnerSession(req, res, next, allowUnauthenticatedWhenDisabled);
+      handleDisabledOwnerSession(req, res, next, allowUnauthenticatedWhenDisabled, isFromThisDevice);
       return;
     }
 

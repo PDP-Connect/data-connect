@@ -19,7 +19,8 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
     try { const page=await load(last.next); setPages(previous=>[...previous,{...page,key:last.next as string}]); }
     catch { setError(true); } finally { setBusy(false); }
   }
-  const actionLabel = error ? "Try again" : label;
+  // "Earlier" alone reads as a heading with nothing under it, so the control that opens earlier days says what it does.
+  const actionLabel = error ? "Try again" : label === "Earlier" ? "Show earlier days" : label;
   const { language } = usePersonDate();
   const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language) : null;
   return (
@@ -29,7 +30,7 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
       {error ? <p role="alert">Couldn’t load more history.</p> : null}
       {last?.next && load ? (
         <div>
-          <Button tone="quiet" disabled={busy} onClick={append} type="button">
+          <Button tone={error || label === "Earlier" ? "outlined" : "quiet"} disabled={busy} onClick={append} type="button">
             {busy ? "Loading…" : actionLabel}
           </Button>
         </div>

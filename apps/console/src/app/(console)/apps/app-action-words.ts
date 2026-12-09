@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-export const APP_ACCESS_REMOVAL_PARTIAL = "Some access could not be removed. Try again.";
-export const APP_ACCESS_REMOVAL_UNKNOWN = "DataConnect doesn’t know why.";
+import { UNKNOWN_CAUSE } from "../lib/source-status-words.ts";
 
-/** The cause shown under "Access could not be removed.": only a cause DataConnect wrote itself, never the failure's own text. */
-export function appAccessRemovalReason(message: string | null | undefined): string {
-  return message === APP_ACCESS_REMOVAL_PARTIAL ? "Some of this access is still in place." : APP_ACCESS_REMOVAL_UNKNOWN;
+export type AppAccessRemovalFailure = "partial" | "unknown";
+
+/** Render only a reason from the removal result, never the failure's own text. */
+export function appAccessRemovalReason(reason: AppAccessRemovalFailure): string {
+  return reason === "partial" ? "Some of this access is still in place." : UNKNOWN_CAUSE;
 }
 
 export const APP_ACCESS_REMOVAL_FAILED = "Access could not be removed. Try again.";

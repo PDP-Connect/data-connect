@@ -23,6 +23,8 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-18T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/summary-facts-reliability-pg";
@@ -132,7 +134,7 @@ test("real PostgreSQL: a bounded pass (maxEvents:1) processes AT MOST one event 
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const seq1 = await seedTerminalEvent({
       runId: "run_1",
@@ -144,7 +146,7 @@ test("real PostgreSQL: a bounded pass (maxEvents:1) processes AT MOST one event 
     });
     await seedTerminalEvent({ runId: "run_3", streams: [{ checkpoint: "committed", collected: 1, stream: "labels" }] });
 
-    const result = await foldConnectorSummaryStreamFacts([INSTANCE_ID], { maxEvents: 1 });
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID], { maxEvents: 1 });
     assert.equal(result.incomplete, true);
     assert.equal(result.resumeAfterSeq, seq1, "processed at most one event, not the whole in-flight batch");
 
@@ -160,7 +162,7 @@ test("real PostgreSQL: a bounded pass (maxEvents:1) processes AT MOST one event 
     const facts = row.stream_latest_facts_json;
     assert.equal(Object.keys(facts).length, 1, "exactly the one event actually processed is present");
 
-    const evidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.ok(evidence, "the connection must still have an evidence row");
     assert.equal(evidence.terminal_facts.state, "stale");
     assert.equal(evidence.terminal_facts.reason_code, "terminal_fold_incomplete");
@@ -178,7 +180,7 @@ test("real PostgreSQL: multi-round resume — bounded rounds accumulate and only
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await Promise.all(
       Array.from({ length: 5 }, (_, i) =>
@@ -189,19 +191,19 @@ test("real PostgreSQL: multi-round resume — bounded rounds accumulate and only
       )
     );
 
-    const round1 = await foldConnectorSummaryStreamFacts([INSTANCE_ID], { maxEvents: 2 });
+    const round1 = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID], { maxEvents: 2 });
     assert.equal(round1.incomplete, true);
     const afterRound1 = await evidenceRow();
     assert.equal(afterRound1.terminal_facts_state, "stale");
     assert.equal(Object.keys(afterRound1.stream_latest_facts_json).length, 2);
 
-    const round2 = await foldConnectorSummaryStreamFacts([INSTANCE_ID], { maxEvents: 2 });
+    const round2 = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID], { maxEvents: 2 });
     assert.equal(round2.incomplete, true, "still short of the full 5-event history (2+2=4 < 5)");
     const afterRound2 = await evidenceRow();
     assert.equal(afterRound2.terminal_facts_state, "stale");
     assert.equal(Object.keys(afterRound2.stream_latest_facts_json).length, 4, "accumulated, not restarted");
 
-    const round3 = await foldConnectorSummaryStreamFacts([INSTANCE_ID]);
+    const round3 = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
     assert.equal(round3.incomplete, false);
     const afterRound3 = await evidenceRow();
     assert.equal(afterRound3.terminal_facts_state, "current", "only the genuinely converged final round reads current");
@@ -221,7 +223,7 @@ test("real PostgreSQL: exact-boundary convergence — a maxEvents budget equal t
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await Promise.all(
       Array.from({ length: 3 }, (_, i) =>
@@ -232,7 +234,7 @@ test("real PostgreSQL: exact-boundary convergence — a maxEvents budget equal t
       )
     );
 
-    const result = await foldConnectorSummaryStreamFacts([INSTANCE_ID], { maxEvents: 3 });
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID], { maxEvents: 3 });
     assert.equal(result.incomplete, false, "exact-boundary convergence on real PostgreSQL");
     assert.equal(result.resumeAfterSeq, null);
 
@@ -254,7 +256,7 @@ test("real PostgreSQL: a future-version row is never folded/replayed/mutated dur
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await seedTerminalEvent({
       runId: "run_1",
       streams: [{ checkpoint: "committed", collected: 1, stream: "messages" }],
@@ -280,7 +282,7 @@ test("real PostgreSQL: a future-version row is never folded/replayed/mutated dur
     assert.equal(Number(beforeRow.stream_facts_fold_version), 99);
     assert.equal(beforeRow.terminal_facts_state, "current");
 
-    const result = await foldConnectorSummaryStreamFacts([INSTANCE_ID]);
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
     assert.equal(result.participants, 0, "the future-version row never participates on real PostgreSQL");
 
     const afterRow = await evidenceRow();
@@ -290,7 +292,7 @@ test("real PostgreSQL: a future-version row is never folded/replayed/mutated dur
       "the durable row is byte-for-byte unchanged by this older binary's fold pass"
     );
 
-    const evidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
     assert.ok(evidence, "the connection must still have an evidence row");
     assert.equal(
       evidence.terminal_facts.state,

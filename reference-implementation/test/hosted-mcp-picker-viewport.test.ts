@@ -91,7 +91,7 @@ const caps: ConsentPickerCapabilities = {
   isInternalConnectorId: () => false,
   listActiveBindingsForGrant: async () => bindings,
   listRegisteredConnectorIds: async () => [STEAM_ID],
-  listStreamsWithRecords: async () => ["owned_games", "recent_games"],
+  listKnownEmptyStreams: async () => [],
   projectBindingForWire: (binding) => ({
     connection_id: binding.connectorInstanceId ?? null,
     display_name: (binding as Binding)._display,
@@ -173,8 +173,30 @@ async function measure(page: Page, options: { reach: boolean; top: boolean }): P
   return (await page.evaluate(`(${measureInPage})(${JSON.stringify(options)})`)) as Facts;
 }
 
+/** Ticks a source and "This is what I want to share.", as a person does before Allow can be pressed. */
 async function tickASource(page: Page) {
   await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+  await page.locator('input[name="confirm_reviewed_decision"]').check();
+  await barSettled(page);
+}
+
+/** Chooses a length. A changed choice unticks "This is what I want to share.", so the person ticks it again. */
+async function chooseLength(page: Page, choice: string) {
+  await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+  await page.locator('input[name="confirm_reviewed_decision"]').check();
+  await barSettled(page);
+}
+
+/**
+ * Each tick changes the bar's line, and the page re-measures the bar after it resizes. Wait, frame by frame, until
+ * its pinned or flow state is the one the shared rule gives for its current height.
+ */
+async function barSettled(page: Page) {
+  await page.waitForFunction(`(() => {
+    const approvalBarPinned = ${approvalBarPinned.toString()};
+    const bar = document.querySelector(".hosted-ui-consent-pair");
+    return bar.dataset.approvalBar === (approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow");
+  })()`, undefined, { polling: "raf" });
 }
 
 for (const size of SIZES) {
@@ -195,7 +217,7 @@ for (const size of SIZES) {
     try {
       await tickASource(page);
       for (const choice of choices) {
-        await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+        await chooseLength(page, choice);
         const facts = await measure(page, { reach: true, top: false });
         assert.deepEqual(facts.noLength, [], `choice ${choice}`);
         assert.ok(facts.pinnedHeight <= PINNED_MAX_HEIGHT, `the pinned bar is ${facts.pinnedHeight}px, over ${PINNED_MAX_HEIGHT}px`);
@@ -276,7 +298,7 @@ for (const size of [
       assert.equal(facts.wholePage, true, "the page scrolls whole");
       // Scrolled to the end, the summary and both buttons are whole in the window.
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
-      assert.match(facts.summary, /^1 data source · if you allow now, access ends \d/u, "the same summary, with the term, sits beside the buttons");
+      assert.match(facts.summary, /^1 data source · if you allow now, access ends [A-Z][a-z]{2} \d/u, "the same summary, with the term, sits beside the buttons");
       const facts2 = await measure(page, { reach: false, top: false });
       assert.deepEqual(facts2.covered, [], "scrolled to, the terms sentences are in view");
     } finally {
@@ -343,9 +365,9 @@ for (const clock of CLOCKS) {
       const sentence = page.locator("[data-hosted-approval-duration]");
       assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
       const sources = page.locator("[data-hosted-mcp-source-checkbox]");
-      await sources.nth(0).check();
+      await tickASource(page);
       for (const [choice, ttl] of Object.entries(TTL_MS)) {
-        await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+        await chooseLength(page, choice);
         const end = ttl === null ? null : clock.now + ttl;
         const person = { now: clock.now, timeZone: clock.timeZone };
         const savedSentence = approvalEndSentence(end, person);
@@ -362,6 +384,7 @@ for (const clock of CLOCKS) {
         assert.equal(await sentence.isVisible(), true);
       }
       await sources.nth(1).check();
+      await page.locator('input[name="confirm_reviewed_decision"]').check();
       assert.equal(
         (await summary.textContent())?.trim(),
         `2 ${approvalSummaryWords.source.other}${approvalSummaryWords.separator}until you remove it`
@@ -378,15 +401,15 @@ for (const clock of CLOCKS) {
 test("each case says what it should: a fixed end, no end, under two days, and the person's own day", async () => {
   const page = await open(SIZES[0], { now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" });
   try {
-    await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+    await tickASource(page);
     const summary = page.locator("[data-approval-summary]");
     const say = async (choice: string) => {
-      await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+      await chooseLength(page, choice);
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
-    assert.equal(await say("24h"), "if you allow now, access ends 5 Dec, 12:30");
-    assert.equal(await say("90d"), "if you allow now, access ends 4 Mar 2027");
+    assert.equal(await say("24h"), "if you allow now, access ends Dec 5, 12:30");
+    assert.equal(await say("90d"), "if you allow now, access ends Mar 4, 2027");
     assert.equal(await say("never"), "until you remove it");
   } finally {
     await close(page);
@@ -403,7 +426,7 @@ test("with scripting off, Allow can still be pressed and the bar says the length
     const summary = page.locator("[data-approval-summary]");
     for (const [choice, length] of Object.entries(approvalDurationChoiceLength)) {
       await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
-      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length}\\.$`, "u"), choice);
+      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length.replace(/[()]/gu, "\\$&")}\\.$`, "u"), choice);
     }
   } finally {
     await context.close();

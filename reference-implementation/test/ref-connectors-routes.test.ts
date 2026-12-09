@@ -74,6 +74,7 @@ interface RefListEnvelope {
 interface RefSourceRow {
   readonly connector_implementation?: { readonly connector_id?: string; readonly state?: string } | null;
   readonly connector_instance_id?: string;
+  readonly manual_start?: { readonly admitted: boolean; readonly reason?: string; readonly until?: string | null } | null;
   readonly last_run?: {
     readonly connector_error?: unknown;
   } | null;
@@ -198,7 +199,7 @@ function connectorKeyForManifest(manifest: ConnectorManifest): string {
   return canonicalConnectorKeyFromManifest(manifest) ?? manifest.connector_id;
 }
 
-async function seedSpotifyInstance(connectorId: string): Promise<void> {
+async function seedSpotifyInstance(connectorId: string, status?: string): Promise<void> {
   const store = createSqliteConnectorInstanceStore();
   await store.upsert({
     connectorId,
@@ -209,14 +210,15 @@ async function seedSpotifyInstance(connectorId: string): Promise<void> {
     sourceBinding: { account_hint: "test" },
     sourceBindingKey: "acct_test",
     sourceKind: "account",
+    ...(status ? { status } : {}),
     updatedAt: NOW,
   });
 }
 
-async function seedProviderPressureGap(connectorId: string): Promise<string> {
+async function seedProviderPressureGap(connectorId: string, retryInMs = 10 * 60 * 1000): Promise<string> {
   const store = createSqliteConnectorDetailGapStore();
   const now = new Date().toISOString();
-  const nextAttemptAfter = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  const nextAttemptAfter = new Date(Date.now() + retryInMs).toISOString();
   await store.upsertPendingGap({
     connectorId,
     connectorInstanceId: SPOTIFY_INSTANCE_ID,
@@ -472,6 +474,153 @@ test("POST /_ref/connections/:connectorInstanceId/run refuses an uninstalled con
     assert.equal(status, 409);
     assert.equal(body?.error?.code, "connector_not_installed");
     assert.equal(body?.error?.connector_id, connectorId);
+  });
+});
+
+// `manual_start` is the server's one answer to "would a manual start be admitted now?", computed by the controller from the
+// same preconditions `runNow` runs. Each test reads it through the real list route and then presses Sync now through the
+// real run route, so the two can only agree.
+// The page of connections skips the controller's per-connection check where batched reads show nothing in the way,
+// and the single-connection read always asks the controller: both must give the same answer in every state.
+async function manualStartOf(asUrl: string): Promise<RefSourceRow["manual_start"]> {
+  const answers: Array<RefSourceRow["manual_start"]> = [];
+  for (const query of [`connection=${SPOTIFY_INSTANCE_ID}`, "limit=50"]) {
+    const { status, body } = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?${query}`);
+    assert.equal(status, 200, query);
+    const row = body.data?.find((candidate) => candidate.connector_instance_id === SPOTIFY_INSTANCE_ID);
+    assert.ok(row, `the seeded connection is listed (${query})`);
+    answers.push(row.manual_start);
+  }
+  assert.deepEqual(answers[1], answers[0], "the page of connections and the single-connection read give one answer");
+  return answers[0];
+}
+
+async function failedRunWithoutSchedule(connectorId: string): Promise<void> {
+  await emitSpineEvent({
+    actor_id: connectorId,
+    actor_type: "runtime",
+    data: {
+      connector_instance_id: SPOTIFY_INSTANCE_ID,
+      failure_message: "fetch failed",
+      failure_origin: "runtime",
+      runtime_failure: { code: "UND_ERR_CONNECT_TIMEOUT", retryable: true },
+      source: { id: connectorId, kind: "connector" },
+    },
+    event_type: "run.failed",
+    object_id: "run_manual_start_failed",
+    object_type: "run",
+    run_id: "run_manual_start_failed",
+    status: "failed",
+  });
+}
+
+test("an installed connection whose last run failed and that has no schedule is admitted, and Sync now starts", async () => {
+  await withServer(async ({ asUrl, server }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId);
+    await failedRunWithoutSchedule(connectorId);
+
+    const schedule = await fetchJson<RefErrorEnvelope>(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}/schedule`);
+    assert.equal(schedule.status, 404, "no schedule is armed");
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: true });
+
+    const run = await fetchJson<RefRunEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/run`, { method: "POST" });
+    assert.equal(run.status, 202, "the run route admits what the summary said it would");
+    assert.ok(run.body.run_id);
+    await server.controller.cancelRun(run.body.run_id, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+    await server.controller.awaitRun(run.body.run_id);
+  });
+});
+
+test("a provider-pressure cooldown refuses with the reason and the time, and the run route refuses with the same", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId);
+    await seedProviderPressureGap(connectorId);
+
+    const answer = await manualStartOf(asUrl);
+    assert.equal(answer?.admitted, false);
+    assert.equal(answer?.reason, "provider_pressure_cooldown");
+    assert.ok(answer?.until, "the refusal names when it ends");
+
+    const run = await fetchJson<RefErrorEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/run`, { method: "POST" });
+    assert.equal(run.status, 425);
+    assert.equal(run.body.error?.code, answer?.reason);
+    assert.equal(run.body.error?.next_eligible_at, answer?.until);
+  });
+});
+
+test("a provider-pressure floor that has passed refuses nothing, and Sync now starts", async () => {
+  await withServer(async ({ asUrl, server }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId);
+    await seedProviderPressureGap(connectorId, -10 * 60 * 1000);
+
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: true });
+    const run = await fetchJson<RefRunEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/run`, { method: "POST" });
+    assert.equal(run.status, 202);
+    assert.ok(run.body.run_id);
+    await server.controller.cancelRun(run.body.run_id, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+    await server.controller.awaitRun(run.body.run_id);
+  });
+});
+
+test("a connection with a run going refuses a manual start with run_already_active, and a second press is refused the same", async () => {
+  await withServer(async ({ asUrl, server }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId);
+    const first = await fetchJson<RefRunEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/run`, { method: "POST" });
+    assert.equal(first.status, 202);
+    assert.ok(first.body.run_id);
+
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: false, reason: "run_already_active", until: null });
+    const second = await fetchJson<RefErrorEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/run`, { method: "POST" });
+    assert.equal(second.status, 409);
+    assert.equal(second.body.error?.code, "run_already_active");
+
+    await server.controller.cancelRun(first.body.run_id, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+    await server.controller.awaitRun(first.body.run_id);
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: true }, "the answer follows the run ending");
+  });
+});
+
+test("a connector with no implementation refuses a manual start with connector_not_installed, as the run route does", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerUninstalledSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId);
+
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: false, reason: "connector_not_installed", until: null });
+    const run = await fetchJson<RefErrorEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/run`, { method: "POST" });
+    assert.equal(run.body.error?.code, "connector_not_installed");
+  });
+});
+
+test("a paused connection has no admission answer: unknown, neither admitted nor refused", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId, "paused");
+    assert.equal(await manualStartOf(asUrl), null);
+  });
+});
+
+test("a draft connection has an admission answer: its first sync is admitted by the same checks, so its retry is not guessed", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId, "draft");
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: true });
+  });
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerUninstalledSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId, "draft");
+    assert.deepEqual(await manualStartOf(asUrl), { admitted: false, reason: "connector_not_installed", until: null });
   });
 });
 

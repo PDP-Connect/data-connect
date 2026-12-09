@@ -62,6 +62,8 @@ import {
   runBoundedSummaryEvidenceSweep,
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-08-10T00:00:00.000Z";
 
@@ -168,7 +170,7 @@ test(
   "an incomplete terminal fold stays accelerated across bounded rounds instead of waiting for the fleet cursor to wrap",
   withTempDb(async () => {
     const ids = seedConnections(120);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     const target = ids.at(-1);
     assert.ok(target, "fleet seeded");
@@ -177,7 +179,7 @@ test(
     seedSuccessfulRun(target, 3);
     await markConnectorSummaryEvidenceDirty({ connectorInstanceId: target, reason: "run.completed" });
 
-    const first = await runBoundedSummaryEvidenceSweep({
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       firstTranche: "acceleration",
       maxDurationMs: 60_000,
@@ -202,7 +204,7 @@ test(
     assert.equal(afterFirst.terminal_facts_state, "stale");
     assert.equal(afterFirst.terminal_facts_reason_code, "terminal_fold_incomplete");
 
-    const second = await runBoundedSummaryEvidenceSweep({
+    const second = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: first.resumeAfterId,
       firstTranche: "acceleration",
       maxDurationMs: 60_000,
@@ -294,7 +296,7 @@ test(
     // isolates the STARVATION defect (dirty row never selected), not
     // cold-start discovery. A complete unbounded sweep is the honest way to
     // reach that steady state.
-    const baseline = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    const baseline = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
     assert.equal(baseline.incomplete, false, "baseline sweep covers the complete fleet before the scenario begins");
 
     // The discriminator connection is the LAST id in the walk order — the
@@ -320,7 +322,7 @@ test(
     // shape: a single page-sized bite of the fleet, starting from the top of
     // the cursor (a fresh process, or any tick whose cursor has wrapped).
     // Before the fix this covers ids 0..24 and never touches the target.
-    const round = await runBoundedSummaryEvidenceSweep({
+    const round = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 60_000,
       maxPages: 1,
@@ -347,7 +349,7 @@ test(
   withTempDb(async () => {
     const fleetSize = 60;
     const ids = seedConnections(fleetSize);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     // A permanently-dirty connection: every round has dirty work available.
     // If dirty servicing consumed the whole budget, the cursor would never
@@ -360,7 +362,7 @@ test(
       seedSuccessfulRun(`${noisy}_r${round}`, round + 1);
       // biome-ignore lint/performance/noAwaitInLoops: Each round must observe the prior round's durable cursor — sequential by design.
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: noisy, reason: "run.completed" });
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         maxDurationMs: 60_000,
         maxPages: 1,
@@ -387,14 +389,14 @@ test(
   withTempDb(async () => {
     const fleetSize = 200;
     const ids = seedConnections(fleetSize);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     for (const id of ids) {
       // biome-ignore lint/performance/noAwaitInLoops: Deterministic seeding order; concurrency would obscure which rows were marked.
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "bulk" });
     }
 
-    const round = await runBoundedSummaryEvidenceSweep({
+    const round = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 60_000,
       maxPages: 1,
@@ -420,7 +422,7 @@ test(
   "a zero budget starts no work at all and leaves the cursor exactly where it was",
   withTempDb(async () => {
     const ids = seedConnections(60);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     // Dirty work is available AND far from the cursor, so a round that starts
     // any work at all would be visible in `discovered`.
@@ -429,7 +431,7 @@ test(
     seedSuccessfulRun(target, 1);
     await markConnectorSummaryEvidenceDirty({ connectorInstanceId: target, reason: "run.completed" });
 
-    const round = await runBoundedSummaryEvidenceSweep({
+    const round = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 0,
       pageSize: PRODUCTION_PAGE_SIZE,
@@ -447,7 +449,7 @@ test(
   "an already-expired budget starts no expensive page even when abundant dirty work is waiting",
   withTempDb(async () => {
     const ids = seedConnections(60);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
     for (const id of ids) {
       // biome-ignore lint/performance/noAwaitInLoops: Deterministic seeding order.
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "bulk" });
@@ -456,7 +458,7 @@ test(
     // 1ms is not a must-progress budget — it is a must-not-overrun one. The
     // only guarantee is that nothing BEGINS late, so whatever ran is whole
     // pages and never more than the fleet.
-    const round = await runBoundedSummaryEvidenceSweep({
+    const round = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 1,
       pageSize: PRODUCTION_PAGE_SIZE,
@@ -476,7 +478,7 @@ test(
   withTempDb(async () => {
     const fleetSize = 60;
     const ids = seedConnections(fleetSize);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     // A permanently-dirty connection at the FRONT of the id order: every round
     // has prefix work available. If the prefix could starve the walk, the
@@ -493,7 +495,7 @@ test(
       rounds += 1;
       // biome-ignore lint/performance/noAwaitInLoops: Each round must observe the prior round's durable cursor.
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: noisy, reason: "sustained dirty work" });
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         maxDurationMs: 60_000,
         maxPages: 1,
@@ -538,7 +540,7 @@ test(
   withTempDb(async () => {
     const fleetSize = 45;
     const ids = seedConnections(fleetSize);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     // Every connection has a completed run whose facts are NOT yet folded,
     // then is forced stale with dirty explicitly CLEARED — reproducing rows
@@ -567,7 +569,7 @@ test(
     let cursor: string | null = null;
     for (let round = 0; round < 10; round += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: Rounds must observe the prior round's durable cursor.
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         maxDurationMs: 60_000,
         maxPages: 1,
@@ -598,7 +600,7 @@ test(
   "a stale-but-not-dirty fleet converges even while sustained dirty work competes for the same rounds",
   withTempDb(async () => {
     const ids = seedConnections(45);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
     for (const [index, id] of ids.entries()) {
       seedSuccessfulRun(id, index + 1);
     }
@@ -619,7 +621,7 @@ test(
     for (let round = 0; round < 12; round += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: Rounds are sequential by construction.
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: noisy, reason: "sustained dirty work" });
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         maxDurationMs: 60_000,
         maxPages: 1,
@@ -650,7 +652,7 @@ test(
     // reach the last id. The acceleration's whole value is collapsing that to
     // one, and this measures the difference rather than asserting it.
     const ids = seedConnections(120);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     const target = ids.at(-1);
     assert.ok(target, "fleet seeded");
@@ -659,7 +661,7 @@ test(
 
     // ONE round, from the top of the cursor. The walk covers ids 0..24 and
     // never touches the target; only the dirty tranche can.
-    const round = await runBoundedSummaryEvidenceSweep({
+    const round = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 2000,
       maxPages: 1,
@@ -680,7 +682,7 @@ test(
   "ACCELERATION is sacrificed before correctness: with no time left the dirty row still converges via the walk",
   withTempDb(async () => {
     const ids = seedConnections(60);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     const target = ids.at(-1);
     assert.ok(target, "fleet seeded");
@@ -694,7 +696,7 @@ test(
     let cursor: string | null = null;
     for (let round = 0; round < 10; round += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: Each round must observe the prior round's durable cursor.
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         maxDurationMs: 60_000,
         maxPages: 1,
@@ -751,7 +753,7 @@ test(
     const [dirtyId] = seedConnections(1, { connectorId: "dirty" });
     assert.ok(dirtyId);
     seedSuccessfulRun(dirtyId, 1);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     // Now the cold fleet: real `missing` candidates, repaired at a real,
     // configured per-unit cost below.
@@ -793,7 +795,7 @@ test(
     let denial: Awaited<ReturnType<typeof reconcileDirtyConnectorSummaryEvidence>>;
     let service: Awaited<ReturnType<typeof reconcileDirtyConnectorSummaryEvidence>>;
     try {
-      denial = await reconcileDirtyConnectorSummaryEvidence(scope, {
+      denial = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, scope, {
         maxDurationMs: ROUND_BUDGET_MS,
       });
 
@@ -811,7 +813,7 @@ test(
       // ROUND 1 — under the SAME load. The alternation must now hand `generic`
       // first opportunity; under a fixed missing-then-generic order it does
       // not, `missing` consumes this round too, and the row stays dirty.
-      service = await reconcileDirtyConnectorSummaryEvidence(scope, {
+      service = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, scope, {
         maxDurationMs: ROUND_BUDGET_MS,
       });
     } finally {
