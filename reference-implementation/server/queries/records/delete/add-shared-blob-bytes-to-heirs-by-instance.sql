@@ -9,8 +9,8 @@
 -- the heir's next pass re-measures. A heir with no figures row gets the bytes
 -- when its row is first seeded, which counts owned blobs from `blobs`.
 -- Binds the deleted connector_instance_id twice. SQLite only: its single writer
--- runs this and the hand-on with nothing in between. PostgreSQL does both in one
--- statement (SHARED_BLOB_HAND_ON_POSTGRES_SQL in records.ts).
+-- runs this and the hand-on with nothing in between. PostgreSQL locks the files,
+-- then does both in one statement (SHARED_BLOB_HAND_ON_POSTGRES_SQL in records.ts).
 UPDATE retained_size_connection
    SET blob_owned_bytes = blob_owned_bytes + (
          SELECT COALESCE(SUM(bl.size_bytes), 0)

@@ -6947,19 +6947,24 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
 }
 
 /**
- * PostgreSQL's hand-on of the blobs a deleted connection stored that another connection still binds (see
- * hand-on-shared-blobs-by-instance.sql for the rule). One statement, so one heir decision serves both the credit to
- * the heir's stored-by figure and the move of the blob's holder: a person's connection before an ownerless one, then
- * by connector_instance_id. The blob rows are locked in blob_id order first; a new binding needs a key-share lock on
- * its blob, so none can land on a locked file until this commits.
+ * Step 1 of PostgreSQL's hand-on: lock the blobs the deleted connection stored, in blob_id order (the order the
+ * reclaim uses). A new binding needs a key-share lock on its blob, so none can land on a locked file until this
+ * commits; a delete that holds one of these files is waited for here.
+ */
+const SHARED_BLOB_HAND_ON_LOCK_POSTGRES_SQL = `SELECT blob_id FROM blobs WHERE connector_instance_id = $1 ORDER BY blob_id FOR UPDATE`;
+
+/**
+ * Step 2 of PostgreSQL's hand-on of the blobs a deleted connection stored that another connection still binds (see
+ * hand-on-shared-blobs-by-instance.sql for the rule). It runs as a NEW READ COMMITTED statement after step 1, so it
+ * sees every delete it waited for: a connection deleted meanwhile no longer binds the file and cannot be its heir.
+ * One statement, so one heir decision serves both the credit to the heir's stored-by figure and the move of the
+ * blob's holder: a person's connection before an ownerless one, then by connector_instance_id.
  */
 const SHARED_BLOB_HAND_ON_POSTGRES_SQL = `WITH held AS (
      SELECT bl.blob_id, bl.size_bytes
        FROM blobs bl
       WHERE bl.connector_instance_id = $1
         AND EXISTS (SELECT 1 FROM blob_bindings b WHERE b.blob_id = bl.blob_id)
-      ORDER BY bl.blob_id
-      FOR UPDATE OF bl
    ), heirs AS (
      SELECT held.blob_id, held.size_bytes, heir.connector_instance_id, heir.connector_id
        FROM held
@@ -7007,10 +7012,11 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     client,
     unbound.rows.map((row) => row.blob_id)
   );
-  // A shared blob this connection stored is handed on, as in the SQLite arm, but in ONE statement: its files are
-  // locked in blob_id order and each heir is chosen once, so the source credited with a file's bytes is the one that
-  // becomes its holder even if another source publishes a binding meanwhile (SQLite's single writer cannot interleave
-  // its two statements).
+  // A shared blob this connection stored is handed on, as in the SQLite arm (SQLite's single writer cannot interleave
+  // its statements). PostgreSQL locks the files first, then chooses each heir once in a fresh statement, so the heir
+  // is a connection that still binds the file once every delete it waited for has committed, and the source credited
+  // with a file's bytes is the one that becomes its holder.
+  await client.query(SHARED_BLOB_HAND_ON_LOCK_POSTGRES_SQL, [connectorInstanceId]);
   await client.query(SHARED_BLOB_HAND_ON_POSTGRES_SQL, [connectorInstanceId]);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
