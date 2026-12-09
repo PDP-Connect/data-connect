@@ -190,6 +190,9 @@ async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Pro
  */
 const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 
+/** The design lead's ruled sentence for the recovery code; both versions of the page say it, word for word. */
+const RECOVER_WITH_CODE = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
+
 /** The last two ways on the "Forgot password?" page of a server with several people. Names nobody. */
 const RECOVER_OTHER_WAYS = `
 <section class="hosted-ui-surface">
@@ -251,14 +254,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			// With several people the page lists every way back in, in order (DESIGN-DRAFT3 §B). One person alone keeps today's page.
 			askName
 				? "If you still have a device signed in, open Settings, then Password and sign-in, and choose Change password."
-				: "Enter your recovery code and choose a new password. Signing in again will be needed on every device.",
+				: RECOVER_WITH_CODE,
 			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
   <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
   <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" required /></div>
-  ${askName ? "<p>This signs you out on every device and ends access for your scripts and tools.</p>" : ""}
+  ${askName ? `<p>${RECOVER_WITH_CODE}</p>` : ""}
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
 </form>${askName ? RECOVER_OTHER_WAYS : ""}`,
 		);
