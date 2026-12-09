@@ -873,15 +873,17 @@ function timelineRecordToEntry(
   // The server's semantic_time is authoritative. When an older server omits it,
   // the local manifest-derived timestamp determines whether the fallback is
   // semantic or merely the ingestion timestamp.
-  const localDisplay = pickSearchDisplayTimestamp({
+  const localDisplay = rec.placement === undefined ? pickSearchDisplayTimestamp({
     data,
     emittedAt: rec.emitted_at,
     metadata: lookupSearchTimestampMetadata(timestampMetadata, rec.connector_id, rec.stream),
-  });
+  }) : null;
   const serverSemanticTime =
     typeof rec.semantic_time === "string" && rec.semantic_time.length > 0 ? rec.semantic_time : null;
-  const displayValue = serverSemanticTime ?? localDisplay.value;
-  const eventAt = recordEventTime(displayValue, data, droles);
+  const displayValue = rec.placement === undefined
+    ? serverSemanticTime ?? localDisplay?.value ?? rec.emitted_at
+    : rec.placement?.at ?? "";
+  const eventAt = rec.placement === undefined ? recordEventTime(displayValue, data, droles) : displayValue;
   // Resolve connection identity from the known summaries (best-effort).
   // F3 fix: match by connector_instance_id (connection INSTANCE) so a record whose connector_id (type) is "amazon"
   // resolves to the specific Amazon connection, not just any connection of the same type. A record that names its
@@ -914,8 +916,11 @@ function timelineRecordToEntry(
     connectionId,
     connectorId: rec.connector_id,
     displayAt: displayValue,
-    displayIsSemantic: serverSemanticTime !== null || localDisplay.isSemantic,
+    displayIsSemantic: rec.placement === undefined
+      ? serverSemanticTime !== null || localDisplay?.isSemantic === true
+      : rec.placement?.kind === "event",
     eventAt: eventAt === displayValue ? undefined : eventAt,
+    ...(rec.placement !== undefined && { placement: rec.placement }),
     emittedAt: rec.emitted_at,
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().

@@ -176,6 +176,13 @@ that boundary — `--sample`, an interrupted run, or one stopped by the per-run
 scan budget always reports `coverage_note` as NOT committed, never a partial
 count read as done.
 
+If a first import reaches the default 10,000-batch limit, a full run needs a
+limit greater than the one recorded for that import. Set
+`PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN` in the collector's environment,
+or pass `run --max-enqueued-batches-per-run <n>` for one run. Both accept a
+positive integer; the flag overrides a valid environment setting. This reuses
+the existing retry rule and does not clear the gap or mark the import complete.
+
 ```bash
 # List connector ids this build accepts.
 npx -y @pdpp/local-collector connectors
