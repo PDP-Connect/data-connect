@@ -13,6 +13,7 @@ import {
 } from "../../lib/db.ts";
 import { isNullish } from "../../lib/nullish.ts";
 import { getDb } from "../db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import { fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import {
   getStorageBackendKind,
@@ -746,10 +747,45 @@ export function createSqliteDeviceExporterStore() {
       }).rows.map(mapOutcome);
     },
 
-    listDevices(ownerSubjectId: string) {
-      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [ownerSubjectId]).map(
+    listDevices(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
+      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [personId]).map(
         mapDevice
       );
+    },
+
+    /** One device, only when it belongs to the scope's person. */
+    getDeviceForOwner(scope: PersonScope, deviceId: string) {
+      const { personId } = requirePersonScope(scope);
+      const device = mapDevice(getOne(referenceQueries.deviceExportersGetDevice, [deviceId]));
+      return device?.ownerSubjectId === personId ? device : null;
+    },
+
+    /** Source instances of the person's own devices only. */
+    listSourceInstancesForOwner(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
+      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [personId]).flatMap(
+        (device) =>
+          allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListSourceInstances, [
+            device.device_id,
+            device.device_id,
+          ]).map(mapSourceInstance)
+      );
+    },
+
+    /** Newest batch outcomes of the person's own devices only. */
+    listBatchOutcomesForOwner(scope: PersonScope, { limit = 500 }: { limit?: number } = {}) {
+      const { personId } = requirePersonScope(scope);
+      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [personId])
+        .flatMap((device) =>
+          getMany<Record<string, unknown>>(
+            referenceQueries.deviceExportersListBatchOutcomes,
+            [device.device_id, device.device_id],
+            { limit }
+          ).rows.map(mapOutcome)
+        )
+        .sort((a, b) => String(b?.createdAt ?? "").localeCompare(String(a?.createdAt ?? "")))
+        .slice(0, limit);
     },
 
     listSilentSourceInstances({ silentBefore, limit }: SilentSourceInstanceQuery): SilentSourceInstance[] {
@@ -1245,15 +1281,60 @@ export function createPostgresDeviceExporterStore() {
       return result.rows.map(mapOutcome);
     },
 
-    async listDevices(ownerSubjectId: string) {
+    async listDevices(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
       const result = await postgresQuery(
         `SELECT device_id, owner_subject_id, display_name, status, agent_version, collector_protocol_version, last_heartbeat_at, last_error_json, created_at, updated_at, revoked_at
          FROM device_exporters
          WHERE owner_subject_id = $1
          ORDER BY created_at DESC, device_id ASC`,
-        [ownerSubjectId]
+        [personId]
       );
       return result.rows.map(mapDevice);
+    },
+
+    /** One device, only when it belongs to the scope's person. */
+    async getDeviceForOwner(scope: PersonScope, deviceId: string) {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery(
+        `SELECT device_id, owner_subject_id, display_name, status, agent_version, collector_protocol_version, last_heartbeat_at, last_error_json, created_at, updated_at, revoked_at
+         FROM device_exporters
+         WHERE device_id = $1 AND owner_subject_id = $2`,
+        [deviceId, personId]
+      );
+      return mapDevice(result.rows[0]);
+    },
+
+    /** Source instances of the person's own devices only. */
+    async listSourceInstancesForOwner(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery(
+        `SELECT s.source_instance_id, s.device_id, s.connector_id, s.connector_instance_id, s.local_binding_id, s.display_name, s.status, s.last_error_json, s.last_heartbeat_at, s.last_heartbeat_status, s.records_pending, s.outbox_diagnostics_json, s.manifest_generation, s.created_at, s.updated_at, s.revoked_at
+         FROM device_source_instances s
+         JOIN device_exporters d ON d.device_id = s.device_id
+         WHERE d.owner_subject_id = $1
+         ORDER BY s.device_id ASC, s.created_at DESC, s.source_instance_id ASC`,
+        [personId]
+      );
+      return result.rows.map(mapSourceInstance);
+    },
+
+    /** Newest batch outcomes of the person's own devices only. */
+    async listBatchOutcomesForOwner(scope: PersonScope, { limit = 500 }: { limit?: number } = {}) {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery(
+        `SELECT o.device_id, o.batch_id, o.body_hash, o.source_instance_id, o.connector_instance_id,
+                o.connector_id, o.batch_seq, o.status, o.http_status, o.response_json,
+                o.record_count, o.durable_prefix_count, o.manifest_fingerprint,
+                o.semantic_capability_identity, o.created_at, o.accepted_at
+         FROM device_ingest_batch_outcomes o
+         JOIN device_exporters d ON d.device_id = o.device_id
+         WHERE d.owner_subject_id = $1
+         ORDER BY o.created_at DESC
+         LIMIT $2`,
+        [personId, limit]
+      );
+      return result.rows.map(mapOutcome);
     },
 
     async listSilentSourceInstances({

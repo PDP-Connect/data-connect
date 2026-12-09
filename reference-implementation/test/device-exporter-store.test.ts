@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -136,7 +137,7 @@ async function runConformance(
   assert.equal(asRecord(await driver.call("findCredentialByTokenHash", "sha256:device-token")).lastUsedAt, LATER);
   assert.equal(await driver.call("markDeviceHeartbeat", "dev_1", { lastError: null, receivedAt: LATER }), 1);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).lastHeartbeatAt, LATER);
-  const devicesList = asArray(await driver.call("listDevices", "owner_1"));
+  const devicesList = asArray(await driver.call("listDevices", personScopeFromCheckedSubject("owner_1", "owner_session")));
   assert.equal(asRecord(devicesList[0]).lastHeartbeatAt, LATER);
 
   await driver.call("upsertSourceInstance", {

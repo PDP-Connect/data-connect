@@ -34,6 +34,7 @@ import {
   type RegisteredCollectionProfileRelease,
 } from "../../operations/local-device-terminal-collection.ts";
 import { mapWithConcurrency } from "../concurrency.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
@@ -338,9 +339,12 @@ interface DeviceExporterStore {
   getBatchOutcome: (deviceId: string, batchId: string) => Promise<BatchOutcomeRow | null>;
   getDevice: (deviceId: string) => Promise<DeviceRow | null>;
   getSourceInstance: (deviceId: string, sourceInstanceId: string) => Promise<SourceInstanceRow | null>;
+  getDeviceForOwner: (scope: PersonScope, deviceId: string) => Promise<DeviceRow | null>;
   listBatchOutcomes: (options: { limit: number }) => Promise<BatchOutcomeRow[]>;
-  listDevices: (ownerSubjectId: string) => Promise<DeviceRow[]>;
+  listBatchOutcomesForOwner: (scope: PersonScope, options: { limit: number }) => Promise<BatchOutcomeRow[]>;
+  listDevices: (scope: PersonScope) => Promise<DeviceRow[]>;
   listSourceInstances: (options?: { deviceId?: string | null }) => Promise<SourceInstanceRow[]>;
+  listSourceInstancesForOwner: (scope: PersonScope) => Promise<SourceInstanceRow[]>;
   markDeviceHeartbeat: (
     deviceId: string,
     params: { receivedAt: string; agentVersion: string | null; lastError: unknown }
@@ -1770,10 +1774,11 @@ async function buildDeviceExporterDiagnostics(
   ownerSubjectId: string
 ): Promise<unknown[]> {
   const store = ctx.deviceExporterStore;
+  const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_session");
   const [devices, sourceInstances, outcomes] = await Promise.all([
-    store.listDevices(ownerSubjectId),
-    store.listSourceInstances(),
-    store.listBatchOutcomes({ limit: 5000 }),
+    store.listDevices(scope),
+    store.listSourceInstancesForOwner(scope),
+    store.listBatchOutcomesForOwner(scope, { limit: 5000 }),
   ]);
   const now = Date.now();
   const connectorInstances = await ctx.createRequestConnectorInstanceStore().listByOwner(ownerSubjectId);
@@ -2304,8 +2309,11 @@ export function mountRefDeviceExporterRevoke(app: AppLike, ctx: MountRefDeviceEx
   const revoke = (onlyUnused: boolean) => async (req: RouteRequest, res: RouteResponse) => {
     try {
       const deviceId = decodeURIComponent(req.params.deviceId as string);
-      const device = await ctx.deviceExporterStore.getDevice(deviceId);
-      if (!device || device.ownerSubjectId !== ctx.getOwnerSubjectId(req)) {
+      const device = await ctx.deviceExporterStore.getDeviceForOwner(
+        personScopeFromCheckedSubject(ctx.getOwnerSubjectId(req), "owner_session"),
+        deviceId
+      );
+      if (!device) {
         ctx.pdppError(res, 404, "not_found", "Device exporter not found");
         return;
       }
