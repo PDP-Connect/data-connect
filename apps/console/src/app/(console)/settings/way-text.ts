@@ -14,7 +14,7 @@ export type WayText = {
   line: string;
   /** The line when the address is for an assistant on the internet, which keeps the address it was given. Defaults to `line`. */
   assistantLine?: string;
-  /** True for a way whose address can stop or change at any time: never the recommended way when a lasting one can run. */
+  /** True for a way whose address can stop working within minutes: a quick test, never offered first for an assistant. */
   quickTest?: true;
   /** The way's name inside a sentence, for example "Couldn't reach Tailscale". */
   service: string;
@@ -29,7 +29,8 @@ export type WayText = {
 export const WAY_TEXT: Readonly<Record<string, WayText>> = {
   "localhost-run": {
     title: "Temporary address",
-    line: "Free. No account.",
+    line: "Free. No account. For a quick test only: the address can stop working within minutes.",
+    assistantLine: "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to {assistant}.",
     quickTest: true,
     service: "Temporary address",
     reader: "The service that provides the temporary address",
@@ -65,16 +66,6 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
  */
 export const stableAddressNeeded = (assistant: string, way: { name: string; freeAccount: boolean } | null): string =>
   `${assistant} needs an address that stays the same.${way ? ` One way to get one: ${way.name}${way.freeAccount ? ", with a free account" : ""}.` : ""}`;
-
-/**
- * How long the temporary address lasted when measured: walk 3 (2026-12-09, two runs) saw it stop after about
- * 7 minutes and then after 10 to 12. Change the figure here, and only here, when more runs exist.
- */
-const TEMPORARY_ADDRESS_STOPPED_WITHIN = "about ten minutes";
-
-/** Said before the person chooses, and again on the approval card, about a way whose address can stop or change at any time. */
-export const TEMPORARY_ADDRESS_LABEL =
-  `This address is temporary. In our tests it stopped within ${TEMPORARY_ADDRESS_STOPPED_WITHIN}. Your assistant will need a new address each time. Good for a quick look, not for connecting an assistant you want to keep.`;
 
 export type AddressStability = "stable" | "ephemeral";
 type WayAddress = { providerId?: string | null; addressStability?: Observation<AddressStability> };
