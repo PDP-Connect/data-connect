@@ -765,13 +765,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 
 	post("/owner/sign-in-help", async (req, res) => {
 		if (!deps.csrfAuthorized(req, res)) return;
+		// The session gate comes before the body, as for every other owner write.
+		const person = await signedInWithAppPassword(req, res);
+		if (!person) return;
 		const on = req.body?.on;
 		if (typeof on !== "boolean") {
 			error(res, 400, "invalid_sign_in_help", "Say whether admin help is on.");
 			return;
 		}
-		const person = await signedInWithAppPassword(req, res);
-		if (!person) return;
 		// Turning help on gives an admin a way in, so it takes the person's password, as a new recovery code does.
 		// Turning it off only takes that way away, so a signed-in session is enough.
 		if (on) {

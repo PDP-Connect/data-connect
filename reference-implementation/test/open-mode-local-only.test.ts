@@ -638,6 +638,9 @@ const OPEN_WRITES = new Set([
   "POST /owner/invite/accept",
   "POST /owner/password/change",
   "POST /owner/desktop-pairings/redeem",
+  // A sign-in help link: bound to its one-use token and the browser where the person turned help on.
+  "POST /owner/sign-in-help/preview",
+  "POST /owner/sign-in-help/use",
   // Signs a caller's nonce with the server's public identity key; it reads nothing of the owner's.
   "POST /owner/desktop-pairings/identity",
 ]);
