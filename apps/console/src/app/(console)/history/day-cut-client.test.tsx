@@ -38,3 +38,35 @@ for (const [cookies, expected] of [
     Object.assign(globalThis,{document:oldDocument,window:oldWindow});dom.window.close();
   }
 });
+
+test("a saved time zone is kept when the browser reports another; with none saved the browser's is used", async (t) => {
+  const { resolvedOptions } = Intl.DateTimeFormat.prototype;
+  t.mock.method(Intl.DateTimeFormat.prototype, "resolvedOptions", function (this: Intl.DateTimeFormat) {
+    return { ...resolvedOptions.call(this), timeZone: "UTC" };
+  });
+  for (const [cookies, expectedRefreshes, expectedZone, expectedOffset] of [
+    [["dc-day-offset=-360", "dc-time-zone=America%2FChicago"], 0, "America%2FChicago", "-360"],
+    [[], 1, "UTC", "0"],
+    [["dc-day-offset=-360", "dc-time-zone=not%20a%20zone"], 1, "UTC", "0"],
+  ] as const) {
+    const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example" });
+    const oldDocument = globalThis.document; const oldWindow = globalThis.window;
+    const originalOffset = Date.prototype.getTimezoneOffset;
+    Object.assign(globalThis, { document: dom.window.document, window: dom.window });
+    Date.prototype.getTimezoneOffset = () => 0;
+    for (const cookie of cookies) document.cookie = cookie;
+    refreshes = 0;
+    const root = createRoot(document.getElementById("root")!);
+    try {
+      const { DayCut } = await import("./day-cut-client.tsx");
+      await act(async () => { root.render(<DayCut />); });
+      assert.equal(refreshes, expectedRefreshes, cookies.join(", ") || "no cookie");
+      const jar = document.cookie.split("; ");
+      assert.ok(jar.includes(`dc-time-zone=${expectedZone}`), document.cookie);
+      assert.ok(jar.includes(`dc-day-offset=${expectedOffset}`), document.cookie);
+    } finally {
+      await act(async () => root.unmount()); Date.prototype.getTimezoneOffset = originalOffset;
+      Object.assign(globalThis, { document: oldDocument, window: oldWindow }); dom.window.close();
+    }
+  }
+});
