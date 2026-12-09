@@ -16,7 +16,9 @@ import { Row, RowGroup } from "../../../console/src/app/(console)/components/row
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
-import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SOURCE_COUNT, STAGE_TILES, type Source, type StageMoment } from "./life.ts";
+import { BUILT_CATALOG, BUILT_WALL, Count } from "./built-catalog.tsx";
+import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, STAGE_TILES, type Source, type StageMoment } from "./life.ts";
+import { LiveCatalog } from "./live-catalog.tsx";
 import { type MomentView, momentViews, sliceView } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
 import { Stage } from "./stage.tsx";
@@ -242,7 +244,7 @@ export default async function Page() {
               Your AI, meet <span className="site-ink">your life.</span>
             </h1>
             <p className="site-lede site-open__lede">
-              DataConnect gathers your messages, health, money, music and code from {SOURCE_COUNT} services onto your own computer, so ChatGPT, Claude or any AI
+              DataConnect gathers your messages, health, money, music and code from <Count tier="offered" /> services onto your own computer, so ChatGPT, Claude or any AI
               you choose can finally work with all of it.
             </p>
             <p className="site-open__acts">
@@ -271,7 +273,21 @@ export default async function Page() {
 
         <section aria-labelledby="sources-title" className="site-section" id="sources">
           <div className="site-head">
-            <p className="site-kicker">{SOURCE_COUNT} sources, and more every month</p>
+            {/* The two looks of a chip, explained once. */}
+            <p className="site-legend">
+              <span className="site-legend__item">
+                <span aria-hidden="true" className="site-legend__swatch" data-tier="offered" />
+                <span>
+                  <Count tier="offered" /> sources today
+                </span>
+              </span>
+              <span className="site-legend__item">
+                <span aria-hidden="true" className="site-legend__swatch" data-tier="development" />
+                <span>
+                  <Count tier="development" /> in development
+                </span>
+              </span>
+            </p>
             <h2 className="site-h2" id="sources-title">
               Your life is scattered across dozens of apps. Bring it home.
             </h2>
@@ -287,14 +303,21 @@ export default async function Page() {
                 <p className="site-area__line">{area.line}</p>
                 <ul className="site-area__sources">
                   {area.sources.map((source) => (
-                    <li className="site-chip" key={source.id}>
+                    <li className="site-chip" data-key={source.id} data-tier={BUILT_WALL.tiers[source.id]} key={source.id}>
                       <Tile source={source} />
                       {source.name}
+                      <span className="sr-only site-chip__status">, in development</span>
                     </li>
                   ))}
                 </ul>
               </li>
             ))}
+            {/* Services the published catalog gained after this page was built; live-catalog.tsx fills it. */}
+            <li className="site-area" data-area="more" hidden>
+              <h3 className="site-area__title">New</h3>
+              <p className="site-area__line">Added to the catalog since this page was built.</p>
+              <ul className="site-area__sources" />
+            </li>
             <li className="site-area site-area--more">
               <h3 className="site-area__title">Yours next</h3>
               <p className="site-area__line">A source is a small open-source connector. If a service shows you your data, one can be written for it.</p>
@@ -303,6 +326,11 @@ export default async function Page() {
               </a>
             </li>
           </ul>
+          <LiveCatalog
+            areas={LIFE_AREAS.map((area) => ({ sources: area.sources.map(({ id, name }) => ({ id, name })) }))}
+            builtAt={BUILT_CATALOG.generated_at}
+            sameService={SAME_SERVICE}
+          />
         </section>
 
         <section aria-labelledby="app-title" className="site-section" id="app">

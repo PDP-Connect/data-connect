@@ -1,0 +1,311 @@
+{
+  "generated_at": "2026-12-08T16:35:47.000Z",
+  "source_commit": "23d167dbdd141666b519244596c6a9803ec3bd8a",
+  "connectors": [
+    {
+      "key": "amazon",
+      "name": "Amazon",
+      "tier": "supported"
+    },
+    {
+      "key": "anthropic",
+      "name": "Claude (Anthropic)",
+      "tier": "preview"
+    },
+    {
+      "key": "anthropic_live",
+      "name": "Claude (Live Session)",
+      "tier": "preview"
+    },
+    {
+      "key": "apple_contacts",
+      "name": "Apple Contacts",
+      "tier": "preview"
+    },
+    {
+      "key": "apple_health",
+      "name": "Apple Health",
+      "tier": "development"
+    },
+    {
+      "key": "apple_photos",
+      "name": "Apple Photos",
+      "tier": "development"
+    },
+    {
+      "key": "character_ai",
+      "name": "Character.AI",
+      "tier": "development"
+    },
+    {
+      "key": "chase",
+      "name": "Chase",
+      "tier": "supported"
+    },
+    {
+      "key": "chatgpt",
+      "name": "ChatGPT",
+      "tier": "supported"
+    },
+    {
+      "key": "claude_code",
+      "name": "Claude Code",
+      "tier": "supported"
+    },
+    {
+      "key": "codex",
+      "name": "OpenAI Codex CLI",
+      "tier": "supported"
+    },
+    {
+      "key": "coros_browser",
+      "name": "COROS (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "discord_browser",
+      "name": "Discord (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "doordash",
+      "name": "DoorDash",
+      "tier": "development"
+    },
+    {
+      "key": "facebook",
+      "name": "Facebook",
+      "tier": "development"
+    },
+    {
+      "key": "fitbit",
+      "name": "Fitbit",
+      "tier": "development"
+    },
+    {
+      "key": "garmin_browser",
+      "name": "Garmin (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "github_browser",
+      "name": "GitHub (browser session)",
+      "tier": "preview"
+    },
+    {
+      "key": "gmail",
+      "name": "Gmail",
+      "tier": "preview"
+    },
+    {
+      "key": "google_calendar",
+      "name": "Google Calendar",
+      "tier": "development"
+    },
+    {
+      "key": "google_contacts",
+      "name": "Google Contacts",
+      "tier": "development"
+    },
+    {
+      "key": "google_maps",
+      "name": "Google Maps Timeline Import",
+      "tier": "supported"
+    },
+    {
+      "key": "google_takeout",
+      "name": "Google Takeout",
+      "tier": "development"
+    },
+    {
+      "key": "groupme",
+      "name": "GroupMe",
+      "tier": "development"
+    },
+    {
+      "key": "heb",
+      "name": "H-E-B",
+      "tier": "preview"
+    },
+    {
+      "key": "ical",
+      "name": "Calendar (iCal)",
+      "tier": "development"
+    },
+    {
+      "key": "icloud_notes",
+      "name": "iCloud Notes",
+      "tier": "preview"
+    },
+    {
+      "key": "imessage",
+      "name": "iMessage (macOS)",
+      "tier": "development"
+    },
+    {
+      "key": "instinct",
+      "name": "Instinct",
+      "tier": "development"
+    },
+    {
+      "key": "jellyfin",
+      "name": "Jellyfin",
+      "tier": "preview"
+    },
+    {
+      "key": "linkedin",
+      "name": "LinkedIn",
+      "tier": "preview"
+    },
+    {
+      "key": "meta",
+      "name": "Instagram (Meta)",
+      "tier": "preview"
+    },
+    {
+      "key": "mountain_project",
+      "name": "Mountain Project",
+      "tier": "development"
+    },
+    {
+      "key": "muse",
+      "name": "Muse (Meta)",
+      "tier": "development"
+    },
+    {
+      "key": "netflix_export",
+      "name": "Netflix Export",
+      "tier": "development"
+    },
+    {
+      "key": "notion",
+      "name": "Notion",
+      "tier": "preview"
+    },
+    {
+      "key": "oura",
+      "name": "Oura",
+      "tier": "development"
+    },
+    {
+      "key": "oura_browser",
+      "name": "Oura (Browser Sign-In)",
+      "tier": "preview"
+    },
+    {
+      "key": "perplexity",
+      "name": "Perplexity (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "polar_flow",
+      "name": "Polar Flow",
+      "tier": "development"
+    },
+    {
+      "key": "readwise",
+      "name": "Readwise",
+      "tier": "development"
+    },
+    {
+      "key": "reddit",
+      "name": "Reddit",
+      "tier": "supported"
+    },
+    {
+      "key": "shopify",
+      "name": "Shopify Shop",
+      "tier": "preview"
+    },
+    {
+      "key": "slack_browser",
+      "name": "Slack (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "spotify",
+      "name": "Spotify",
+      "tier": "preview"
+    },
+    {
+      "key": "steam",
+      "name": "Steam",
+      "tier": "preview"
+    },
+    {
+      "key": "strava",
+      "name": "Strava",
+      "tier": "supported"
+    },
+    {
+      "key": "strava_browser",
+      "name": "Strava (Browser Sign-In)",
+      "tier": "preview"
+    },
+    {
+      "key": "tiktok",
+      "name": "TikTok (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "twitter_archive",
+      "name": "Twitter/X Archive",
+      "tier": "development"
+    },
+    {
+      "key": "uber",
+      "name": "Uber",
+      "tier": "supported"
+    },
+    {
+      "key": "usaa",
+      "name": "USAA",
+      "tier": "preview"
+    },
+    {
+      "key": "venmo",
+      "name": "Venmo",
+      "tier": "preview"
+    },
+    {
+      "key": "whatsapp",
+      "name": "WhatsApp (chat export)",
+      "tier": "supported"
+    },
+    {
+      "key": "whatsapp_web",
+      "name": "WhatsApp (web)",
+      "tier": "development"
+    },
+    {
+      "key": "wholefoods",
+      "name": "Whole Foods",
+      "tier": "development"
+    },
+    {
+      "key": "whoop",
+      "name": "WHOOP",
+      "tier": "supported"
+    },
+    {
+      "key": "whoop_browser",
+      "name": "WHOOP (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "x_browser",
+      "name": "X (Browser Sign-In)",
+      "tier": "development"
+    },
+    {
+      "key": "ynab",
+      "name": "YNAB",
+      "tier": "supported"
+    },
+    {
+      "key": "youtube",
+      "name": "YouTube",
+      "tier": "preview"
+    }
+  ]
+}

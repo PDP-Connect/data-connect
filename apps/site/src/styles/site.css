@@ -828,6 +828,80 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   height: var(--scale-22);
 }
 
+/* A service still being built keeps its place and shape, drawn quieter, after the ones a person can add today. */
+.site-chip[data-tier="development"] {
+  order: 1;
+  border-style: dashed;
+  border-color: var(--site-chip-dev-line);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.site-chip[data-tier="development"] .pdpp-connector-icon,
+.site-chip[data-tier="development"] .site-chip__letter {
+  opacity: var(--site-chip-dev-mark);
+  filter: saturate(var(--site-chip-dev-saturation));
+}
+
+.site-chip[data-tier="offered"] .site-chip__status {
+  display: none;
+}
+
+/* A service the page was built without: its first letter for a mark. */
+.site-chip__letter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--scale-22);
+  height: var(--scale-22);
+  border-radius: var(--site-swatch-radius);
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: var(--site-tiny);
+  font-weight: var(--weight-label);
+}
+
+.site-area[hidden] {
+  display: none;
+}
+
+/* The legend above the wall: the two looks of a chip, with how many of each. */
+.site-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--scale-6) var(--scale-20);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  font-weight: var(--weight-label);
+}
+
+.site-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-8);
+}
+
+.site-legend__swatch {
+  flex: none;
+  width: var(--site-swatch-width);
+  height: var(--site-swatch-height);
+  border: var(--site-hair) solid var(--border-strong);
+  border-radius: var(--site-swatch-radius);
+  background: var(--card);
+}
+
+.site-legend__swatch[data-tier="development"] {
+  border-style: dashed;
+  background: transparent;
+}
+
+.site-count {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
 .site-area--more {
   justify-content: space-between;
   border-color: transparent;
@@ -1816,6 +1890,20 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
     .site-tile[data-awake="true"] .site-tile__body {
       animation-play-state: paused;
     }
+  }
+
+  /* The wall fills in once as it arrives. Only live-catalog.tsx sets data-fill, so with no script nothing hides. */
+  .site-areas[data-fill="wait"] .site-chip:not([data-in]) {
+    opacity: 0;
+    translate: 0 var(--site-chip-rise);
+  }
+
+  .site-areas[data-fill] .site-chip {
+    transition: opacity var(--site-chip-in) ease-out, translate var(--site-chip-in) cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .site-chip[data-fresh] {
+    animation: site-line var(--site-chip-in) ease-out both;
   }
 
   @supports (animation-timeline: view()) {

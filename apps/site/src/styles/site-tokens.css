@@ -124,6 +124,17 @@
   --site-dab-height: 6px;
   --site-dot: 10px;
   --site-shot-width: 215%;
+  /* The wall of services: a service still in development is drawn quieter; the wall fills in once on arrival. */
+  --site-chip-dev-line: var(--border-strong);
+  --site-chip-dev-mark: 0.55;
+  --site-chip-dev-saturation: 0.3;
+  --site-swatch-width: 18px;
+  --site-swatch-height: 12px;
+  --site-swatch-radius: 4px;
+  --site-fill-time: 1.1s;
+  --site-fill-trigger: 0px 0px -20% 0px;
+  --site-chip-in: 0.32s;
+  --site-chip-rise: 6px;
 
   /* The painting, and the same painting made dark enough to read as ink. */
   --site-paint-fallback: var(--muted);
@@ -152,6 +163,8 @@
   --site-tile-rest: 0.55;
   --site-tile-rest-near: 0.66;
   --site-tile-rest-colour: 0.25;
+  --site-chip-dev-mark: 0.5;
+  --site-chip-dev-saturation: 0.25;
 
   /* Dark: the hairline and one fill step carry the frame. */
   --site-frame-fill: var(--muted);

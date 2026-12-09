@@ -135,8 +135,6 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
 ];
 
-export const SOURCE_COUNT = LIFE_AREAS.reduce((count, area) => count + area.sources.length, 0);
-
 /** A second way to collect the same service; the wall shows the service once. */
 export const SAME_SERVICE: Readonly<Record<string, string>> = {
   anthropic_live: "anthropic",

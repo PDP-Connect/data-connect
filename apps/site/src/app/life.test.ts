@@ -5,10 +5,14 @@
 // when the page names a source that is not there, shows one twice, or leaves a shipped one out.
 
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, SOURCE_COUNT, STAGE_TILES } from "./life.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { BUILT_CATALOG, BUILT_WALL, Count } from "./built-catalog.tsx";
+import { readCatalog, wallState } from "./catalog.ts";
+import { DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, STAGE_TILES } from "./life.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 const SHIPPED = join(HERE, "../../../../reference-implementation/test/fixtures/shipped-manifests/connectors");
@@ -26,9 +30,26 @@ test("every source on the page is a connector with a manifest", () => {
   assert.deepEqual(named.filter((id) => !known.has(id)), []);
 });
 
-test("the wall shows each source once, and the count in the copy is the wall's", () => {
+test("the wall shows each source once", () => {
   assert.deepEqual(shown.filter((id, index) => shown.indexOf(id) !== index), []);
-  assert.equal(SOURCE_COUNT, shown.length);
+});
+
+test("every connector in the committed catalog has a place: on the wall, or as a second way to collect a service on it", () => {
+  // Whoever refreshes public/catalog.json places each new service in LIFE_AREAS (or SAME_SERVICE) here.
+  const catalog = readCatalog(JSON.parse(readFileSync(join(HERE, "../../public/catalog.json"), "utf8")));
+  assert.deepEqual(catalog.connectors.map((connector) => connector.key).filter((key) => !shown.includes(key) && !(SAME_SERVICE[key] && shown.includes(SAME_SERVICE[key]))), []);
+});
+
+test("the numbers in the page's copy are the catalog's", () => {
+  const counts = wallState(BUILT_CATALOG, LIFE_AREAS, SAME_SERVICE).counts;
+  assert.deepEqual(BUILT_WALL.counts, counts);
+  assert.equal(renderToStaticMarkup(createElement(Count, { tier: "offered" })), `<span class="site-count" data-count="offered">${counts.offered}</span>`);
+  assert.equal(renderToStaticMarkup(createElement(Count, { tier: "development" })), `<span class="site-count" data-count="development">${counts.development}</span>`);
+  // The page writes no service count by hand: every one is a <Count>.
+  const page = readFileSync(join(HERE, "page.tsx"), "utf8");
+  assert.deepEqual(page.match(/\b\d+\s+(?:services|sources)\b/g), null);
+  assert.equal(page.match(/<Count tier="offered" \/>/g)?.length, 2);
+  assert.equal(page.match(/<Count tier="development" \/>/g)?.length, 1);
 });
 
 test("every shipped connector is on the wall, or is a second way to collect a source that is", () => {
