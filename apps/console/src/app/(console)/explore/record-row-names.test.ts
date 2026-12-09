@@ -294,15 +294,28 @@ test("every lens names a removed data source's records once, whole: the timeline
   }
 });
 
-test("a row on a paged Explore view is named from its own connection, never a sibling of its service on the page", async () => {
+test("a row on a paged view is named from its own connection, never a sibling of its service on the page: every lens and Home", async () => {
   const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"], ...extra });
   const live = steam("steam-live", { connection_account_label: "added Jan 1" });
   const archived = steam("steam-named", { display_name: "steam", connection_account_label: "scene-account", source_visibility: "archived" });
+  // One connection whose exact read fails, one the exact read does not know.
   const unreadable = "steam-unreadable";
+  const unknown = "steam-unknown";
   const at = "2026-12-05T10:00:00Z";
   const row = (id: string) => ({ ...record("steam", "owned_games", `game-${id}`, { appid: id, name: "A game" }, at), connector_instance_id: id });
-  const world = (page: typeof live, offPage: typeof live) => new Proxy({
-    isHybridRetrievalAdvertised: async () => false,
+  const hits = (ids: readonly string[], mode?: string) => ({
+    data: ids.map(id => ({ connection_id: id, connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: `game-${id}`, stream: "owned_games", ...(mode ? { retrieval_mode: mode } : {}) })),
+    has_more: false,
+    object: "list",
+  });
+  // The connection each record body was read from, by record.
+  const bodyReads: Record<string, string | undefined> = {};
+  const world = (page: typeof live, offPage: typeof live, hybrid = false) => new Proxy({
+    getRecord: async (_connector: string, _stream: string, recordId: string, options: { connectorInstanceId?: string }) => {
+      bodyReads[recordId] = options.connectorInstanceId;
+      return { data: { appid: recordId, name: "A game" }, emitted_at: at, id: recordId, object: "record", stream: "owned_games" };
+    },
+    isHybridRetrievalAdvertised: async () => hybrid,
     isSemanticRetrievalAdvertised: async () => false,
     kind: "sandbox",
     listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
@@ -312,17 +325,32 @@ test("a row on a paged Explore view is named from its own connection, never a si
       : options.connectionRouteId === unreadable ? Promise.reject(new Error("unavailable"))
       : { data: [page, offPage].filter(source => source.connection_id === options.connectionRouteId), has_more: false, object: "list" },
     // The merged timeline is not limited to the rail's page; Upcoming carries the off-page source too.
-    listExploreTimeline: async () => ({ data: [row(page.connection_id), row(offPage.connection_id), row(unreadable)], has_more: false, new_since_snapshot: 0, next_cursor: null, object: "list", snapshot_at: at, upcoming: [row(offPage.connection_id)], upcoming_total: 1 }),
+    listExploreTimeline: async () => ({ data: [row(page.connection_id), row(offPage.connection_id), row(unreadable), row(unknown)], has_more: false, new_since_snapshot: 0, next_cursor: null, object: "list", snapshot_at: at, upcoming: [row(offPage.connection_id)], upcoming_total: 1 }),
+    searchRecordsHybrid: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown], "hybrid"),
+    searchRecordsLexical: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown]),
   }, { get: (target, name) => target[name as keyof typeof target] }) as never;
   const named = (entries: readonly ExplorerFeedEntry[]) => Object.fromEntries(entries.map(entry => [entry.connectionId, [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ")]));
+  const expected = {
+    "steam-live": "Steam · added Jan 1",
+    "steam-named": "Steam · scene-account (removed)",
+    // Its facts could not be read, or nothing knows it: the service only, never a sibling's account or "(removed)".
+    [unreadable]: "Steam",
+    [unknown]: "Steam",
+  };
   for (const [page, offPage] of [[archived, live], [live, archived]] as const) {
+    const at_ = `rail page holds ${page.connection_id}`;
     const result = await assembleExplorerData({}, world(page, offPage), "https://rs.test");
-    assert.deepEqual(named(result.feed), {
-      "steam-live": "Steam · added Jan 1",
-      "steam-named": "Steam · scene-account (removed)",
-      // Its facts could not be read: the service only, never a sibling's account or "(removed)".
-      [unreadable]: "Steam",
-    }, `rail page holds ${page.connection_id}`);
+    assert.deepEqual(named(result.feed), expected, `timeline, ${at_}`);
     assert.deepEqual(named(result.upcoming), { [offPage.connection_id]: offPage === live ? "Steam · added Jan 1" : "Steam · scene-account (removed)" }, "Upcoming is named the same way");
+    for (const [lens, hybrid] of [["keyword search", false], ["hybrid search", true]] as const) {
+      for (const key of Object.keys(bodyReads)) delete bodyReads[key];
+      const searched = await assembleExplorerData({ q: "game" }, world(page, offPage, hybrid), "https://rs.test");
+      assert.deepEqual(named(searched.feed), expected, `${lens}, ${at_}`);
+      // Each hit's record body is read from its own connection, never from the sibling on the page.
+      assert.deepEqual(bodyReads, Object.fromEntries(Object.keys(expected).map(id => [`game-${id}`, id])), `${lens} reads each body from its own connection, ${at_}`);
+    }
+    // Home reads part of the inventory too, and presents its records through the same rule.
+    const home = await presentTimelineRecords([row(page.connection_id), row(offPage.connection_id), row(unreadable), row(unknown)], [page], world(page, offPage));
+    assert.deepEqual(named(home), expected, `Home, ${at_}`);
   }
 });
