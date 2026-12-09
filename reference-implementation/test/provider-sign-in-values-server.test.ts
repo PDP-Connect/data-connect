@@ -328,6 +328,15 @@ test("the environment handed to sign-in holds no variable outside the rule", asy
     [],
     "only names the rule allows are handed over"
   );
+  const legacy = storedDefinition({ deployment_config: ["LEGACY_NAMED_SETTING"], provider_identity_group: "legacy-example" });
+  process.env.LEGACY_NAMED_SETTING = "sentinel-legacy-value";
+  t.after(() => {
+    // biome-ignore lint/performance/noDelete: assigning undefined would leave the string "undefined" in process.env.
+    delete process.env.LEGACY_NAMED_SETTING;
+  });
+  const legacyHanded = await resolveProviderAuthDeploymentEnv(legacy);
+  assert.equal(legacyHanded.LEGACY_NAMED_SETTING, "set", "readiness learns the setting exists");
+  assert.ok(!JSON.stringify(legacyHanded).includes("sentinel-legacy-value"), "and never its value");
   const everything = JSON.stringify(handed);
   for (const name of ["DATABASE_URL", "PDPP_OWNER_PASSWORD", "PDPP_RS_INTROSPECTION_CLIENT_SECRET"]) {
     assert.ok(!everything.includes(sentinels[name] as string), `${name} must not be handed over`);
