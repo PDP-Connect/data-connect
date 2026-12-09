@@ -797,6 +797,78 @@ async function oppositeRemovalsBothFinish() {
   assert.equal(Number((await ownedRow("cin_q")).blob_owned_bytes), 20, "Q lost its reclaimed file and gained X's");
 }
 
+/**
+ * A removal hands a shared file on, but the new holder's credit fails (a trigger refuses it). The removal still
+ * finishes and the holder is marked for a recount; until then the server's total must not show a figure that is
+ * missing the file.
+ */
+async function failedCreditTotalWaits() {
+  await insertConnector("postgres");
+  await seedConnection("postgres", "cin_gone", "person_gone");
+  await seedConnection("postgres", "cin_keeps", "person_keeps");
+  await seedMeasuredRow("cin_gone", 50);
+  await seedMeasuredRow("cin_keeps", 0);
+  await postgresQuery(
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_f', $1, 'cin_gone', 'items', 'k', 'text/plain', 50, 'abc')",
+    [CONNECTOR_ID]
+  );
+  await postgresQuery(
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_f', $1, 'cin_keeps', 'items', 'k')",
+    [CONNECTOR_ID]
+  );
+  const total = () => readServerStoredBytes(systemScope("test: the server's stored total"));
+  assert.equal(await total(), 50);
+  await postgresQuery(`CREATE FUNCTION refuse_credit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.connector_instance_id = 'cin_keeps' AND NEW.blob_owned_bytes > OLD.blob_owned_bytes THEN
+        RAISE EXCEPTION 'summary row busy';
+      END IF;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER refuse_credit BEFORE UPDATE ON retained_size_connection
+    FOR EACH ROW EXECUTE FUNCTION refuse_credit()`);
+  try {
+    await withPostgresTransaction(async (client) => {
+      await deleteConnectionRecordRowsPostgres(client as never, "cin_gone");
+      // The removal also drops the source's own size row (the store does this with the instance row).
+      await (client as unknown as { query: (sql: string) => Promise<unknown> }).query(
+        "DELETE FROM retained_size_connection WHERE connector_instance_id = 'cin_gone'"
+      );
+    });
+  } finally {
+    await postgresQuery("DROP TRIGGER refuse_credit ON retained_size_connection");
+  }
+  const keeps = await ownedRow("cin_keeps");
+  assert.equal(Number(keeps.blob_owned_bytes), 0, "the credit did not apply");
+  assert.equal(Number(keeps.dirty), 1, "so the new holder waits for its recount");
+  assert.equal(await total(), null, "and the total says it is being worked out, not 0");
+}
+
+/**
+ * The server's total adds each owned source's maintained figures. A source marked for a recount (what a failed size
+ * change, a bulk delete or a reset leaves) may hold wrong figures, so the total is not known until the recount: it
+ * says "Working out the size", never a figure that may be too low. The recount clears the mark and the total returns.
+ */
+async function totalWaitsForRecount(dialect: Dialect) {
+  await insertConnector(dialect);
+  for (const [id, owned] of [["cin_t1", 100], ["cin_t2", 50]] as const) {
+    await seedConnection(dialect, id, `person_${id}`);
+    await exec(
+      dialect,
+      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised, measured_at, measured_bytes,
+         blob_owned_bytes, generation, measured_generation)
+       VALUES (?, ?, 0, 1, ?, 0, ?, 1, 1)`,
+      [id, CONNECTOR_ID, NOW, owned]
+    );
+  }
+  const total = () => readServerStoredBytes(systemScope("test: the server's stored total"));
+  assert.equal(await total(), 150);
+  await exec(dialect, "UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = ?", ["cin_t2"]);
+  assert.equal(await total(), null, "a source waiting for its recount makes the total unknown");
+  await exec(dialect, "UPDATE retained_size_connection SET dirty = 0 WHERE connector_instance_id = ?", ["cin_t2"]);
+  assert.equal(await total(), 150, "the recount brings it back");
+}
+
 /** A server with no data source stores nothing: its total is a known 0, not "never measured". */
 async function freshServerTotal() {
   assert.equal(await readServerStoredBytes(systemScope("test: the server's stored total")), 0);
@@ -804,6 +876,7 @@ async function freshServerTotal() {
 
 for (const [name, body] of [
   ["a fresh server's total is 0", freshServerTotal],
+  ["the server's total waits while an owned source awaits its recount", totalWaitsForRecount],
   ["a normal reconcile publishes a full measurement", normalPath],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
@@ -846,6 +919,7 @@ for (const [name, body] of [
   ["a shared file's hand-on credits the source that becomes its holder", handOnUsesOneHeir],
   ["a shared file's hand-on skips a source whose delete committed while it waited", handOnSkipsHeirDeletedWhileWaiting],
   ["two removals that change the same sources' figures in opposite roles both finish", oppositeRemovalsBothFinish],
+  ["a removal whose hand-on credit fails leaves the server's total unknown until the recount", failedCreditTotalWaits],
 ] as const) {
   // PostgreSQL only. SQLite runs every write under one database lock, so nothing can land between two statements of
   // a delete, and its size deltas run inside the write's own transaction with no separate fallback.
