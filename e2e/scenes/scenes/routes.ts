@@ -10,6 +10,11 @@
 import { defineScene, done, record } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
 
+const twoSteamAccounts = [
+  steam("a", steamRun(2), "Personal", "76561190000000001"),
+  steam("b", steamRun(2), "Work", "76561190000000002"),
+] as const
+
 export const routeScenes = [
   defineScene({
     id: "routes-technical",
@@ -140,11 +145,16 @@ export const routeScenes = [
     ],
   }),
   defineScene({
+    id: "source-detail-two-steam-accounts",
+    title: "A data source: Personal, one of two Steam accounts",
+    steps: twoSteamAccounts,
+    pages: [{ expect: "Personal", heading: "Steam", name: "personal-source-detail", path: "/data-sources/{conn:a}" }],
+  }),
+  defineScene({
     id: "approval-two-accounts",
     title: "An app requests games played since a date from two Steam accounts",
     steps: [
-      steam("a", steamRun(2), "Personal", "76561190000000001"),
-      steam("b", steamRun(2), "Work", "76561190000000002"),
+      ...twoSteamAccounts,
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
       { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
       { picker: { as: "p", client: "Scene Assistant" } },
