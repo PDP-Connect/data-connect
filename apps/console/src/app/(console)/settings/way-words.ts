@@ -70,13 +70,20 @@ export const readerName = (words: WayWords | null): string =>
   words && !readerIsClaim(words) ? words.reader : serviceHeading(words);
 
 /**
- * "Can read what passes through: only this computer", when the way says only this computer reads its traffic and its
- * traffic facts back that: the secure connection ends on this computer and the service between can't read it. Null
- * otherwise, and for every other reader.
+ * "Can read what passes through: this computer", then how the service between carries it, when the way says only this
+ * computer reads its traffic and its traffic facts back that: the secure connection ends on this computer and the
+ * service between can't read it. One line, so "it" always follows what passes through. Null otherwise, and for every
+ * other reader.
+ *
+ * Only the Tailscale ways name this reader, and Tailscale's own pages back the second sentence. Its HTTPS page:
+ * "Your certificate's private key and your Let's Encrypt (ACME) account's private key are generated and stored
+ * locally" and "Tailscale never sees them" (https://tailscale.com/kb/1153/enabling-https). Its Funnel page: "Funnel
+ * relay servers do not decrypt the traffic between public devices and your device"
+ * (https://tailscale.com/docs/features/tailscale-funnel). A way added with this reader needs its own source.
  */
 export function readerAnswer(words: WayWords | null, traffic: { tlsTermination?: unknown; providerCanReadPayload?: unknown }): string | null {
   if (!readerIsClaim(words) || traffic.tlsTermination !== "endpoint" || traffic.providerCanReadPayload !== false) return null;
-  return `${READER_QUESTION}: ${ONLY_THIS_COMPUTER.charAt(0).toLowerCase()}${ONLY_THIS_COMPUTER.slice(1)}`;
+  return `${READER_QUESTION}: this computer. ${serviceHeading(words)} carries it encrypted. The key that opens it stays on this computer.`;
 }
 
 /**

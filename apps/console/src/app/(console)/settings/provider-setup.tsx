@@ -753,6 +753,7 @@ export function ProviderSetup({
       <section aria-label={`Finish setting up ${service}`} className="grid gap-3">
         <h3 className="pdpp-label">{NEEDS_YOU}</h3>
         <p role="status">{adminCopy.line}</p>
+        {adminCopy.note ? <p>{adminCopy.note}</p> : null}
         <Diagnostics><p>{adminCopy.detail}</p></Diagnostics>
         {notice ? <div role="status"><p>{notice}</p>{notice.includes("Try again") ? <CopyButton label="Copy details for support" text={notice} variant="outline" /> : null}</div> : null}
         {error ? <ErrorNotice error={error} /> : null}

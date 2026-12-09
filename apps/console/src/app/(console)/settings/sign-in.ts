@@ -97,7 +97,7 @@ export function observedComputer(action: SetupAction): { host: string; value: st
   return { host: only!.label.replace(/\s*\(.*\)\s*$/, ""), value: only!.value, label: only!.label };
 }
 
-const ADMIN_COPY: Record<string, { line: string; detail: string }> = {
+const ADMIN_COPY: Record<string, { line: string; detail: string; note?: string }> = {
   "tailscale-magicdns": {
     line: "Set up your Tailscale network address.",
     detail: "Turn on MagicDNS for your tailnet.",
@@ -105,11 +105,14 @@ const ADMIN_COPY: Record<string, { line: string; detail: string }> = {
   "tailscale-https": {
     line: "Turn on HTTPS certificates for your Tailscale network address.",
     detail: "Turn on HTTPS certificates for your tailnet.",
+    // Tailscale's HTTPS page: certificates go in the public Certificate Transparency ledger, where "the machine names
+    // are still published" (https://tailscale.com/kb/1153/enabling-https).
+    note: "Turning on HTTPS adds this computer's Tailscale name to a public list of certificates. Only the name becomes public, not your data.",
   },
 };
 
 /** An administrator step the owner finishes in the Tailscale admin pages. */
-export function adminStepCopy(view: SetupView): { line: string; detail: string; href: string } | null {
+export function adminStepCopy(view: SetupView): { line: string; detail: string; note?: string; href: string } | null {
   const action = view.nextAction;
   const copy = action ? ADMIN_COPY[action.id] : undefined;
   const href = action?.href && safeSignInUrl(action.href);

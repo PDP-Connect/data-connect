@@ -19,7 +19,7 @@ import { REMOTE_ACCESS_SIGN_IN_NOTICE } from "./remote-access-words.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
 import { withoutVendorName } from "./plain-text.ts";
-import { readerAnswer, readerName, type WayWords } from "./way-words.ts";
+import { READER_QUESTION, readerAnswer, readerName, type WayWords } from "./way-words.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -426,7 +426,8 @@ export function formatDisclosures(candidate: Candidate, words: WayWords | null =
     const metadata = known(take(traffic, "metadataVisibleTo", listOf(isText)));
     if (metadata.length) trafficLines.push({ kind: "traffic", text: `These can see when and how much you connect: ${joinList(metadata, language)}.` });
     if (reads === true) trafficLines.push({ kind: "traffic", text: `${service} can see what passes through.` });
-    if (reads === false) trafficLines.push({ kind: "traffic", text: `${service} can't read what passes through.` });
+    // Where the answer names this computer, it also says how the service carries what passes through.
+    if (reads === false && !answer) trafficLines.push({ kind: "traffic", text: `${service} can't read what passes through.` });
     // Reference to supporting evidence, not a statement about the connection.
     take(traffic, "evidenceRef", (v): v is string | null => v === null || typeof v === "string");
   });
@@ -536,7 +537,7 @@ export function shortFactLines(lines: FactLine[], language = DEFAULT_LANGUAGE): 
     }
     const pick =
       kind === "traffic"
-        ? (ofKind.find((line) => line.text.endsWith("what passes through.")) ?? first)
+        ? (ofKind.find((line) => line.text.endsWith("what passes through.") || line.text.startsWith(READER_QUESTION)) ?? first)
         : first;
     used.add(pick);
     shown.push(pick);
