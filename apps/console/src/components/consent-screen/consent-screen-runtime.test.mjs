@@ -59,7 +59,7 @@ globalThis.ResizeObserver = class {
 };
 const { ConsentScreen, ConsentUnavailable } = await import("./consent-screen-client.tsx");
 const { buildConsentDemoModel, resolveConsentDemoState } = await import("./consent-screen-demo.ts");
-const { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
+const { buildHostedMcpAuthorizationDetailForConnector, buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
   "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts"
 );
 const { resolveStreamScopeSelection } = await import(
@@ -2099,13 +2099,42 @@ test("removed data sources of one service are told apart by what they saved, and
   }
 });
 
-test("removed data sources alike in every fact both choosers show are still not offered, even when their held kinds differ", async () => {
-  // The hosted page shows how many kinds each holds; the Console does not. Neither may tell them apart by it.
+test("identical archived captions are two independent choices, and the second selects only its connection", async () => {
+  // Held kinds can differ without changing either entry's name, saved count or saved day.
   const same = span(7, "2025-06-09T08:00:00Z", "2025-06-09T09:00:00Z");
   const chooserModel = await archivedModel({ "removed-a": ["top_artists"], "removed-b": ["top_artists", "top_tracks"] }, { facts: { "removed-a": same, "removed-b": same } });
-  const view = renderChooser(chooserModel);
-  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["account"]);
-  assert.doesNotMatch(view.container.textContent, /Saved from a data source that was removed\./);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
+  const [first, second] = ["removed-a", "removed-b"].map((id) => chooserModel.sources.find((source) => source.connectionId === id));
+  assert.ok(first && second);
+  const line = SAVED("7 records", "Jun 9, 2025");
+  assert.deepEqual([first.name, first.accountLabel], [second.name, line]);
+  assert.equal(second.accountLabel, line);
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual([first.selectionValue, second.selectionValue], ["removed-a", "removed-b"]);
+  assert.deepEqual(chooserModel.sources.filter((source) => source.archived).map((source) => source.connectionId), ["removed-a", "removed-b"]);
+
+  let chosen;
+  const view = render(createElement(ConsentScreen, {
+    model: chooserModel,
+    acceptAction: async (decision) => { chosen = decision; return { ok: false, message: "Captured for test" }; },
+    rejectAction: async () => assert.fail("fixture never rejects or sends a live decision"),
+  }));
+  const twins = view.getAllByRole("checkbox", { name: `${second.name}, ${line}` });
+  assert.equal(twins.length, 2, "both twins have the same existing accessible name");
+  assert.deepEqual(twins.map((box) => box.checked), [false, false]);
+  fireEvent.click(twins[1]);
+  assert.deepEqual(twins.map((box) => box.checked), [false, true]);
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.ok(chosen);
+  assert.deepEqual(chosen.sources.map((source) => source.sourceId), [second.id]);
+
+  // A pure scope object, not an approval, grant or read: every chosen kind is pinned to the second connection.
+  const selected = chosen.sources[0];
+  const selectedSource = chooserModel.sources.find((source) => source.id === selected.sourceId);
+  assert.equal(selectedSource?.selectionValue, "removed-b");
+  assert.ok(selectedSource && selected.streamNames.length > 0);
+  const detail = buildHostedMcpAuthorizationDetailForConnector(selectedSource.connectorId, selected.streamNames, "continuous", selectedSource.connectionId);
+  assert.deepEqual(detail.streams.map((stream) => stream.instance_ids), selected.streamNames.map(() => ["removed-b"]));
 });
 
 test("a lone removed data source in the Console carries its line beside its service", async () => {

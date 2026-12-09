@@ -103,7 +103,8 @@ async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default
   const home = suspense.props.children;
   const fragment = await home.type(home.props);
   const children = fragment.props.children;
-  return Array.isArray(children) ? children[1] : children;
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return Array.isArray(children) ? children.at(-1) : children;
 }
 async function appsHtml(result: any) {
   const slot = (await standing(result)).props.appsSlot;

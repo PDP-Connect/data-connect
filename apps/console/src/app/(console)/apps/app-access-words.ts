@@ -14,6 +14,14 @@ export const NO_APP_CAN_READ_YET = "No app can read this yet.";
 /** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 
+/**
+ * The question that asks before ending one connection. The connection's name ("Connected Dec 9") joins the
+ * sentence with only its first word lowered; a date or a name inside it keeps its capital.
+ */
+export function removeConnectionQuestion(appName: string, connectionName: string): string {
+  return `Remove ${appName}’s ${connectionName.charAt(0).toLowerCase()}${connectionName.slice(1)}?`;
+}
+
 export function appServiceLabel(name: string, accountCount: number): string {
   if (accountCount > 1) return `${name} (${formatCount(accountCount, "en-US")} accounts)`;
   return name;
