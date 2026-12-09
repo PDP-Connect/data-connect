@@ -22,13 +22,14 @@ function proofFile(name: string, body: string): string {
   return name;
 }
 
-function faults(file: string, extra: { unproven?: Record<string, string>[]; key?: string; postgres?: boolean } = {}): string[] {
+function faults(file: string, extra: { unproven?: Record<string, string>[]; key?: string; postgres?: boolean; privateNetworkFiles?: string[] } = {}): string[] {
   return focusedProofFaults({
     registry: { [extra.key ?? KEY]: file },
     routeKeys: [KEY],
     unproven: extra.unproven ?? [{}],
     testDir: pathToFileURL(`${dir}/`),
     postgresConfigured: extra.postgres ?? false,
+    privateNetworkFiles: extra.privateNetworkFiles ?? [],
   });
 }
 
@@ -67,4 +68,10 @@ test("a registered route must exist, leave the unproven lists, and not pin a bac
   assert.match(faults(file).join("\n"), /do not pin one backend/);
   assert.match(faults(file, { key: "AS GET /gone" }).join("\n"), /no longer lists/);
   assert.match(faults(file, { unproven: [{ [KEY]: "reason" }] }).join("\n"), /leaves every unproven list/);
+});
+
+test("a proof that needs the loopback sign-in service must be in the private-network list, and is run there, not by the guard", () => {
+  const file = proofFile("provider.test.ts", `// from "./helpers/people/provider-world.ts"\nimport { eachBackend } from "x";\ntest(${JSON.stringify(KEY)}, async () => { throw new Error("only the private-network step may run this"); });`);
+  assert.match(faults(file).join("\n"), /PRIVATE_NETWORK_TEST_FILES/);
+  assert.deepEqual(faults(file, { privateNetworkFiles: [`test/${file}`] }), []);
 });

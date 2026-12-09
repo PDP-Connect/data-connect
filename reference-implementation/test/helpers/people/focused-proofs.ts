@@ -14,6 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { PRIVATE_NETWORK_TEST_FILES } from "../../../scripts/run-tests-discovery.ts";
 
 export interface FocusedProofInput {
 	registry: Record<string, string>;
@@ -24,6 +25,8 @@ export interface FocusedProofInput {
 	testDir: URL;
 	/** True when the runner supplied a dedicated PostgreSQL listener, so the PostgreSQL leaf must run too. */
 	postgresConfigured: boolean;
+	/** Files that run only inside a private network namespace (the runner's own step runs them); the guard cannot start them here. */
+	privateNetworkFiles?: readonly string[];
 }
 
 /** Runs one test file in its own process and returns the titles of its top-level leaves that passed, none skipped. */
@@ -57,6 +60,8 @@ export function focusedProofFaults(
 	const faults: string[] = [];
 	const keysByFile = new Map<string, string[]>();
 	const startsWorld = new Set<string>();
+	const privateNetwork = new Set<string>();
+	const privateFiles = input.privateNetworkFiles ?? PRIVATE_NETWORK_TEST_FILES;
 	for (const [key, file] of Object.entries(input.registry)) {
 		if (!input.routeKeys.includes(key)) {
 			faults.push(`${key}: a focused proof names a route the access manifest no longer lists`);
@@ -69,6 +74,12 @@ export function focusedProofFaults(
 		if (!keysByFile.has(file)) {
 			const source = readFileSync(new URL(file.replace(/^test\//, ""), input.testDir), "utf8");
 			if (/startPeopleWorld/.test(source)) startsWorld.add(file);
+			// A file that starts the loopback sign-in service must be in the runner's private-network list, where CI runs it.
+			// The guard cannot start it outside that namespace, so it does not run it here.
+			if (/provider-world/.test(source)) {
+				if (privateFiles.includes(`test/${file.replace(/^test\//, "")}`)) privateNetwork.add(file);
+				else faults.push(`${file}: it needs the loopback sign-in service, so list it in PRIVATE_NETWORK_TEST_FILES (scripts/run-tests-discovery.ts)`);
+			}
 			if (!/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source)) {
 				faults.push(`${file}: set up two people with the shared people helpers`);
 			}
@@ -82,6 +93,7 @@ export function focusedProofFaults(
 		keysByFile.set(file, [...(keysByFile.get(file) ?? []), key]);
 	}
 	for (const [file, keys] of keysByFile) {
+		if (privateNetwork.has(file)) continue;
 		let passed: Set<string>;
 		try {
 			passed = passedLeaves(new URL(file.replace(/^test\//, ""), input.testDir));

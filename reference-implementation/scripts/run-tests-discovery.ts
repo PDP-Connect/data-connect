@@ -42,6 +42,11 @@ export const COLOCATED_TEST_DIRS = [
 export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = [
   "test/people-provider-sign-in.test.ts",
   "test/people-provider-contract.test.ts",
+  // Per-route person-isolation proofs that run against the loopback sign-in service (helpers/people/provider-world.ts).
+  "test/people-provider-policy-isolation-a.test.ts",
+  "test/people-provider-policy-isolation-b.test.ts",
+  "test/people-provider-policy-isolation-c.test.ts",
+  "test/people-provider-policy-isolation-d.test.ts",
 ];
 
 /** Independent directory-walk discovery used only for standalone (no-authority) runs. */
