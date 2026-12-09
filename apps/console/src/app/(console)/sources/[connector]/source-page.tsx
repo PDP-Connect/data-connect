@@ -141,6 +141,7 @@ import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
+import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
@@ -520,7 +521,8 @@ export default async function ConnectorPage({
       model.newestRecordsFailed = true;
     }
   }
-  const updates = practiceModel
+  // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
+  const updates = practiceModel || !(await personMayChangeInstall())
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
@@ -1103,8 +1105,8 @@ function OlderSourceRecords({ kinds = [], language }: { kinds?: RefConnectorSumm
   return (
     <RowGroup label="Older records">
       <p>{countWords(count, {
-        one: "older record of a kind this source no longer provides is kept and is not shown.",
-        other: "older records of kinds this source no longer provides are kept and are not shown.",
+        one: "older record of a type this source no longer provides is kept and is not shown.",
+        other: "older records of types this source no longer provides are kept and are not shown.",
       }, language)}</p>
       {kinds.map(({ stream }) => <Row key={stream} name={stream} />)}
     </RowGroup>

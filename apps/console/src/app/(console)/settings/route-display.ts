@@ -248,6 +248,9 @@ export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.
 export const TEMPORARY_STOPPED_SENTENCE =
   "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.";
 
+/** An address whose close could not be confirmed; its own Turn off is the way to try again. */
+export const CLEANUP_UNCONFIRMED_SENTENCE = "We couldn't confirm your address closed. It may still work. Turn it off to try again.";
+
 /** True when the stopped address came from a way whose address can change. */
 export function isTemporaryStopped(route: RouteDisplayInput): boolean {
   return wayAddressStability(route) === "ephemeral";
@@ -357,7 +360,7 @@ export function attentionSentence(attention: Attention, route: RouteDisplayInput
     return `Your address stopped working. ${name} closed the connection. Turn it on again to get a new address, then update it wherever you pasted the old one.`;
   }
   if (attention === "cleanup-unconfirmed") {
-    return "We couldn't confirm your address closed. It may still work. Turn it off to try again.";
+    return CLEANUP_UNCONFIRMED_SENTENCE;
   }
   if (attention === "expired") {
     const end = expiryTime(route);

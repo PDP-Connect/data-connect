@@ -106,7 +106,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
-        body: JSON.stringify({ ...Object.fromEntries(authorize.searchParams), consent_challenge: challenge }),
+        body: JSON.stringify({ confirm_reviewed_decision: true, ...Object.fromEntries(authorize.searchParams), consent_challenge: challenge }),
       });
       assert.equal(fallback.status, 400);
       assert.match(await fallback.text(), /Each record also shows its ID, its type and which data source it came from, even when you hide fields\./);
@@ -132,7 +132,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       assert.match((unnamedModel.client as { nameNotice?: string | null }).nameNotice ?? "", /did not provide a name/);
       const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
-        body: JSON.stringify({ ...Object.fromEntries(unnamedAuthorize.searchParams), consent_challenge: unnamedChallenge }),
+        body: JSON.stringify({ confirm_reviewed_decision: true, ...Object.fromEntries(unnamedAuthorize.searchParams), consent_challenge: unnamedChallenge }),
       });
       assert.equal(fallback.status, 400);
       assert.match(await fallback.text(), /did not provide a name/);
@@ -164,7 +164,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const response = await fetch(`${endpoint}/accept`, {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json", cookie: session },
-          body: JSON.stringify({
+          body: JSON.stringify({ confirm_reviewed_decision: true,
             ...body,
             decision_digest: computeHostedMcpDecisionDigest({ clientId: client.client_id, grantExpiry: model.grantExpiry.defaultId, ...decision }),
           }),
@@ -181,7 +181,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const response = await fetch(`${endpoint}/accept`, {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json", cookie: session },
-          body: JSON.stringify({
+          body: JSON.stringify({ confirm_reviewed_decision: true,
             ...body,
             access_mode: accessMode,
             decision_digest: computeHostedMcpDecisionDigest({
@@ -258,7 +258,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const response = await fetch(`${endpoint}/accept`, {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json", cookie: session },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, confirm_reviewed_decision: true }),
         });
         assert.equal(response.status, 200, await response.clone().text());
         const result = (await response.json()) as { redirect_url: string };

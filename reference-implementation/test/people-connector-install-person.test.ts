@@ -4,12 +4,13 @@
 /**
  * Who may change which connectors on an install with two people.
  *
- * Any signed-in person may install or update a connector from the signed
- * catalog: the catalog is one signed, pinned list, so the trust comes from the
- * publisher and the signature check, and adding or refreshing an option
- * touches nobody's data. Uninstall (it breaks other people's connections) and
- * local sources (they run unreviewed code from a folder on the server) stay
- * with an admin. A caller with no session is refused everywhere.
+ * Any signed-in person may install a connector from the signed catalog at its
+ * current version: the catalog is one signed, pinned list, so the trust comes
+ * from the publisher and the signature check, and adding an option touches
+ * nobody's data. Updating (it replaces the package for every person), update
+ * batches, the automatic-update setting, uninstall (it breaks other people's
+ * connections) and local sources (they run unreviewed code from a folder on
+ * the server) are for an admin. A caller with no session is refused everywhere.
  *
  * The service is a recorder: this file tests who is let through to it. What the
  * real service accepts (only verified catalog artifacts) is tested in
@@ -183,10 +184,10 @@ async function post(person: PersonId | null, route: string, csrf = true, body: R
 	return { status: response.status, text: await response.text() };
 }
 
-const PERSON_ROUTES = ["install", "update"];
-const ADMIN_ROUTES = ["uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
+const PERSON_ROUTES = ["install"];
+const ADMIN_ROUTES = ["update", "uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
 
-test("a non-admin person can install and update a connector from the catalog", async () => {
+test("a non-admin person can install a connector from the catalog", async () => {
 	assert.ok(!world.people.B.admin, "control: B is not an admin");
 	for (const route of PERSON_ROUTES) {
 		calls.length = 0;
@@ -206,7 +207,7 @@ test("a non-admin person cannot roll the shared connector back to an older catal
 	assert.equal(refused.status, 403, `B's rollback answered ${refused.status}: ${refused.text}`);
 	assert.match(refused.text, /connector_version_not_current/);
 	assert.equal(await active(), CURRENT_DIGEST, "the active version stayed on the current one");
-	assert.deepEqual(installOptions, [{ currentVersionOnly: true }], "the route told the service this caller is not an admin");
+	assert.deepEqual(installOptions, [{ currentVersionOnly: true, keepActiveVersion: true }], "the route told the service this caller is not an admin");
 
 	installOptions.length = 0;
 	const allowed = await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
@@ -215,21 +216,171 @@ test("a non-admin person cannot roll the shared connector back to an older catal
 	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
 });
 
-test("updates carry the caller's version restriction", async () => {
-	updateOptions.length = 0;
-	assert.equal((await post("B", "update")).status, 200);
-	assert.equal((await post("A", "update")).status, 200);
-	assert.deepEqual(updateOptions, [{ currentVersionOnly: true }, undefined]);
+test("a member's Add never replaces the package everyone uses; first and same-version installs stay open", async () => {
+	const active = async () => (await real.status()).find((record) => record.connectorId === CONNECTOR)?.digest;
+	// A member's first install is open: the first test above ran it with nothing installed.
+	assert.equal((await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST })).status, 201, "control: an admin may choose another version");
+	assert.equal(await active(), OLD_DIGEST);
+	// The member asks for the current version while the shared package is an older one: that is an update.
+	const refused = await post("B", "install");
+	assert.equal(refused.status, 403, `B's replacing install answered ${refused.status}: ${refused.text}`);
+	assert.match(refused.text, /connector_replace_needs_admin/);
+	assert.equal(await active(), OLD_DIGEST, "the shared package stayed on the older version");
+	assert.equal((await post("A", "install")).status, 201);
+	assert.equal(await active(), CURRENT_DIGEST);
+	const blocked = { at: "2026-12-01T00:00:00.000Z", reason: "admin_hold" };
+	await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, blocked }));
+	assert.equal((await post("B", "install")).status, 201, "a member's same-version install is idempotent and open");
+	assert.equal(await active(), CURRENT_DIGEST);
+	assert.deepEqual((await real.autoUpdateState?.connector(CONNECTOR))?.blocked, blocked, "and it leaves the admin's hold on automatic updates alone");
 });
 
-test("an update that names the release the person saw passes it to the service, an admin's too; a malformed digest is refused", async () => {
+test("an admin's update carries no version restriction, and a member's never reaches the service", async () => {
+	updateOptions.length = 0;
+	assert.equal((await post("B", "update")).status, 403);
+	assert.equal((await post("A", "update")).status, 200);
+	assert.deepEqual(updateOptions, [{ reviewFirst: true }], "an update that names no release is classified on the staged files");
+	updateOptions.length = 0;
+	assert.equal((await post("A", "update", true, { connector_id: CONNECTOR, digest: CURRENT_DIGEST })).status, 200);
+	assert.deepEqual(updateOptions, [{ expectDigest: CURRENT_DIGEST }], "one that names a release is the admin's own review of it");
+});
+
+/** The batch routes go through the real route authorization; a member is refused before any batch is read or started. */
+test("a non-admin person cannot start, read or learn of an update batch", async () => {
+	assert.ok(!world.people.B.admin, "control: B is not an admin");
+	const url = `${world.rsUrl}/v1/owner/connector-install/update-batch`;
+	calls.length = 0;
+	const started = await fetch(url, {
+		body: JSON.stringify({ connectors: [{ connector_id: CONNECTOR }] }),
+		headers: { "content-type": "application/json", ...(await sessionHeaders("B")) },
+		method: "POST",
+	});
+	assert.equal(started.status, 403, `B's batch start answered ${started.status}`);
+	const read = await fetch(url, { headers: await sessionHeaders("B") });
+	assert.equal(read.status, 403, `B's batch read answered ${read.status}`);
+	for (const response of [started, read]) {
+		assert.doesNotMatch(await response.text(), /connector_update_batch_busy|Another update batch/, "a member is never told a batch exists");
+	}
+	assert.deepEqual(calls, [], "no batch call reached the service");
+	const unsigned = await fetch(url);
+	assert.ok([401, 403].includes(unsigned.status), `no session answered ${unsigned.status}`);
+});
+
+test("a non-admin person cannot change the automatic-update setting; an admin's session can reach it", async () => {
+	const url = `${world.rsUrl}/v1/owner/connector-install/auto-update/settings`;
+	const change = async (person: PersonId) => (await fetch(url, {
+		body: JSON.stringify({ enabled: false }),
+		headers: { "content-type": "application/json", ...(await sessionHeaders(person)) },
+		method: "POST",
+	})).status;
+	assert.equal(await change("B"), 403);
+	assert.notEqual(await change("A"), 403, "control: the admin passes the gate (the recorder has no update state, so it answers 501)");
+});
+
+/** Whose sync stopped is a fact about one person; the shared update answer says it only to that person. */
+test("a stopped sync is reported only to the person whose sync it was, an admin included, and never names a person", async () => {
+	const AT = "2026-12-05T09:00:00.000Z";
+	const B_SUBJECT = "owner_b"; // person B in the people world (world.ts SUBJECTS)
+	const read = async (person: PersonId) => {
+		const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/auto-update`, {
+			headers: { Authorization: `Bearer ${world.people[person].ownerToken}` },
+		});
+		const text = await response.text();
+		assert.equal(response.status, 200, `${person} read answered ${response.status}: ${text}`);
+		const row = (JSON.parse(text) as { data: { connectors: Record<string, { may_be_cause: { affects_you: boolean } | null; skipped: { affects_you: boolean } | null }> } }).data.connectors[CONNECTOR];
+		return { row, text };
+	};
+	// Only this test gives the recorder the real update state; the others run against a recorder with none.
+	const withState = recorder as { autoUpdateState?: ConnectorInstallService["autoUpdateState"] };
+	withState.autoUpdateState = real.autoUpdateState;
+	try {
+		assert.ok(!world.people.B.admin && world.people.A.admin, "control: A is the admin, B a member");
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
+			...state,
+			maybeCause: { at: AT, digest: CURRENT_DIGEST, ownerSubjectIds: [B_SUBJECT] },
+			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, ownerSubjectIds: [B_SUBJECT], version: "1.0.0" }],
+		}));
+		const member = await read("B");
+		assert.equal(member.row?.skipped?.affects_you, true, "B's own sync stopped");
+		assert.equal(member.row?.may_be_cause?.affects_you, true);
+		const admin = await read("A");
+		assert.equal(admin.row?.skipped?.affects_you, false, "an admin is not told another person's sync stopped");
+		assert.equal(admin.row?.may_be_cause?.affects_you, false);
+		for (const answer of [member, admin]) assert.doesNotMatch(answer.text, /owner_b|owner_local|owner_subject/, "no person is named");
+		// Through the real boundary: the console reads the server's own answer, so a field the server drops fails here.
+		const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
+		const contract: {
+			autoUpdateFor: (view: unknown, key: string) => { mayBeCause: { affectsYou: boolean } | null; skipped: { affectsYou: boolean } | null } | null;
+			parseConnectorAutoUpdate: (body: unknown) => unknown;
+		} = await import(`${consoleLib}/connector-auto-update-contract.ts`);
+		const seen = (answer: { text: string }) => contract.autoUpdateFor(contract.parseConnectorAutoUpdate(JSON.parse(answer.text)), CONNECTOR);
+		assert.equal(seen(member)?.skipped?.affectsYou, true, "the console reads B's own stopped sync as B's");
+		assert.equal(seen(member)?.mayBeCause?.affectsYou, true);
+		assert.equal(seen(admin)?.skipped?.affectsYou, false, "the console reads another person's stopped sync as not the admin's");
+		assert.equal(seen(admin)?.mayBeCause?.affectsYou, false);
+		// A record from before owners were kept says it to nobody.
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
+			...state,
+			maybeCause: { at: AT, digest: CURRENT_DIGEST },
+			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, version: "1.0.0" }],
+		}));
+		assert.equal((await read("B")).row?.skipped?.affects_you, false);
+		assert.equal((await read("B")).row?.may_be_cause?.affects_you, false);
+	} finally {
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, maybeCause: undefined, skipped: undefined }));
+		delete withState.autoUpdateState;
+	}
+});
+
+/** The pages decide "waits for the person" from the stored state through the server's answer; this is that whole path. */
+test("a hold and a skipped release the server stored are read by the console's shared rules the way the pages read them", async () => {
+	const AT = "2026-12-05T09:00:00.000Z";
+	const withState = recorder as { autoUpdateState?: ConnectorInstallService["autoUpdateState"] };
+	withState.autoUpdateState = real.autoUpdateState;
+	const before = await real.autoUpdateState?.connector(CONNECTOR);
+	try {
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
+			...state,
+			blocked: undefined,
+			held: { at: AT, digest: CURRENT_DIGEST, fromDigest: OLD_DIGEST, kinds: [], reason: "sign_in", version: "2.0.0" },
+			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, version: "1.0.0" }],
+		}));
+		const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/auto-update`, {
+			headers: { Authorization: `Bearer ${world.people.A.ownerToken}` },
+		});
+		assert.equal(response.status, 200);
+		const body = await response.json();
+		const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
+		const contract: {
+			autoUpdateFor: (view: unknown, key: string) => unknown;
+			isSkippedRelease: (auto: unknown, digest: string) => boolean;
+			parseConnectorAutoUpdate: (body: unknown) => { enabled: boolean } | null;
+			updateWaitsForPerson: (view: unknown, auto: unknown, digest: string) => { held: unknown; waits: boolean };
+		} = await import(`${consoleLib}/connector-auto-update-contract.ts`);
+		const view = contract.parseConnectorAutoUpdate(body);
+		assert.equal(view?.enabled, true, "the switch is on by default");
+		const auto = contract.autoUpdateFor(view, CONNECTOR);
+		assert.ok(contract.updateWaitsForPerson(view, auto, CURRENT_DIGEST).held, "the held release waits for the person");
+		assert.equal(contract.updateWaitsForPerson(view, auto, CURRENT_DIGEST).waits, true);
+		const newer = `sha256:${"9".repeat(64)}`;
+		assert.equal(contract.updateWaitsForPerson(view, auto, newer).held, null, "a newer release is not held by the older hold");
+		assert.equal(contract.updateWaitsForPerson(view, auto, newer).waits, false, "and with the switch on it installs on its own");
+		assert.equal(contract.isSkippedRelease(auto, OLD_DIGEST), true);
+		assert.equal(contract.isSkippedRelease(auto, newer), false);
+	} finally {
+		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({ ...state, blocked: before?.blocked, held: before?.held, skipped: before?.skipped }));
+		delete withState.autoUpdateState;
+	}
+});
+
+test("an update that names the release the admin saw passes it to the service; a member is refused; a malformed digest is refused", async () => {
 	updateOptions.length = 0;
 	const named = { connector_id: CONNECTOR, digest: CURRENT_DIGEST };
-	assert.equal((await post("B", "update", true, named)).status, 200);
+	assert.equal((await post("B", "update", true, named)).status, 403, "updating is for an admin: a member's named release is refused too");
 	assert.equal((await post("A", "update", true, named)).status, 200);
-	assert.deepEqual(updateOptions, [{ currentVersionOnly: true, expectDigest: CURRENT_DIGEST }, { expectDigest: CURRENT_DIGEST }]);
+	assert.deepEqual(updateOptions, [{ expectDigest: CURRENT_DIGEST }]);
 	updateOptions.length = 0;
-	const malformed = await post("B", "update", true, { connector_id: CONNECTOR, digest: "latest" });
+	const malformed = await post("A", "update", true, { connector_id: CONNECTOR, digest: "latest" });
 	assert.equal(malformed.status, 400);
 	assert.deepEqual(updateOptions, [], "a malformed digest never reaches the service");
 });
@@ -274,7 +425,7 @@ test("a person's owner token without a session is refused everywhere", async () 
 	}
 });
 
-test("a person's session without its CSRF header is refused, even for install and update", async () => {
+test("a person's session without its CSRF header is refused, even for install", async () => {
 	for (const route of PERSON_ROUTES) {
 		calls.length = 0;
 		const response = await post("B", route, false);

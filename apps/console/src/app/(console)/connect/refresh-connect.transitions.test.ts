@@ -16,6 +16,9 @@ mock.module("next/link", {
 });
 const require = createRequire(import.meta.url);
 require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
+// The stay-on notice reads remote access on its own and has its own tests (settings/stay-on-status.test.tsx).
+// Here it would take this page's fetch answers and keep polling, so it renders nothing.
+mock.module(new URL("../settings/stay-on-notice.tsx", import.meta.url).href, { namedExports: { StayOnNotice: () => null } });
 const provider = import("../components/live-provider.tsx");
 const component = import("./refresh-connect.tsx");
 const initial: ConnectModel = {

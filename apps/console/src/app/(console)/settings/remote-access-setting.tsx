@@ -38,6 +38,8 @@ import {
   toDisplayError,
 } from "./diagnostics.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { DOES_NOT_COME_BACK, type StayOnState, stayOnWords, TURNING_ON_AGAIN } from "./stay-on-status.ts";
+import { StayOnNoticeView } from "./stay-on-notice.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { formatLocalTime, plain } from "./plain-text.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
@@ -124,6 +126,8 @@ type State = {
   /** False while the owner has not chosen a password. Absent means there is nothing to ask. */
   passwordSet?: boolean;
   starting: boolean;
+  /** An address that stays on across restarts, and which listed route it is. Absent on hosts that keep nothing on. */
+  stayOn?: StayOnState | null;
 };
 // What the preparation chain has produced for the way on screen.
 type Prep =
@@ -752,14 +756,19 @@ export function RemoteAccessSetting({
     const headline = routeHeadline(route, shownPhase(route), unsupportedOf(route), attentionOf(route));
     return headline === "On" && !hasCurrentRouteProof(route) ? "Turning on" : headline;
   };
-  const routesOff = state.routes.every((route) => headlineOf(route) === "Off");
+  // The carried route speaks through its own status (stayOnShown below), not through its route headline.
+  const routesOff = state.routes.every((route) => route.handle.id === state.stayOn?.routeId || headlineOf(route) === "Off");
   const outcome = operation ? operationOutcome(operation) : null;
   // Preparation runs only while nothing is on or on its way. A finished
   // start waits for the next state read to show its address.
+  // The address that stays on decides its own status (stay-on-status.ts); while it comes back, nothing else starts.
+  const stayOnShown = stayOnWords(state.stayOn, dates);
   const idle =
     stateLoaded &&
     !stale &&
     !state.starting &&
+    stayOnShown?.headline !== TURNING_ON_AGAIN &&
+    stayOnShown?.headline !== "On" &&
     routesOff &&
     (!operation ||
       outcome === "did-not-turn-on" ||
@@ -1310,7 +1319,9 @@ export function RemoteAccessSetting({
   // A route turned off and replaced is history: the newest one is the card.
   // One the owner turned off shows its Off card once, right after the stop, and
   // a reload shows the start card. A route that ended with no owner stop stays.
-  const visibleRoutes = listedRoutes(state.routes, [...acknowledged], (route) => headlineOf(route) !== "Off");
+  const carriedRouteId = state.stayOn?.routeId ?? null;
+  const visibleRoutes = listedRoutes(state.routes, [...acknowledged], (route) => headlineOf(route) !== "Off")
+    .filter((route) => route.handle.id !== carriedRouteId || stayOnShown?.headline === "On");
   const onOrigin =
     visibleRoutes.find(
       (route) => route.origin !== null && headlineOf(route) === "On" && route.cleanup.state !== "confirmed"
@@ -1723,6 +1734,7 @@ export function RemoteAccessSetting({
         />
       ) : null}
       <section aria-label="Your address" className="grid gap-4">
+        {stayOnShown && stayOnShown.headline !== "On" ? <StayOnNoticeView showAction={false} status={state.stayOn ?? null} /> : null}
         {visibleRoutes.map((route) => {
           const unsupportedRefresh = unsupportedOf(route);
           const phase = phaseOf(route);
@@ -1795,6 +1807,10 @@ export function RemoteAccessSetting({
                 </Diagnostics>
               </OnCard>
               <DifferentWay busy={busy} onTurnOff={() => requestStop(route, false)} />
+              {route.handle.id === carriedRouteId ? <StayOnNoticeView showAction={false} status={state.stayOn ?? null} /> : null}
+              {route.handle.id !== carriedRouteId && (route.handle.kind === "session" || route.handle.kind === "attached") ? (
+                <p className="rr-g-text-body text-muted-foreground">{DOES_NOT_COME_BACK}</p>
+              ) : null}
               </Fragment>
             );
           }

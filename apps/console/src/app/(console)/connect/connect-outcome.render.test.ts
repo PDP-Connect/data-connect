@@ -10,11 +10,11 @@ import { outcomeHeldKinds } from "./refresh-connect.tsx";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
 Object.assign(globalThis, { React });
 
-for (const [state, words] of [["approved", "Example can read your data now"], ["refused", "You did not allow Example."], ["expired", "That request ran out."]] as const) {
+for (const [state, words] of [["approved", "Example can read your data now"], ["refused", "You did not allow Example."], ["expired", "The request from Example ran out."]] as const) {
   test(`returning with a ${state} request shows its outcome`, () => {
     const html = renderToStaticMarkup(React.createElement(ConnectView, { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" }, apps: [], appId: "claude-code", outcome: { state, name: "Example", address: null } }));
     assert.ok(html.includes(words), html);
-    if (state !== "approved") {
+    if (state === "refused") {
       assert.match(html, /Start again/);
       assert.match(html, /href="\/connect-an-app\?app=claude-code"/);
     }
@@ -24,9 +24,16 @@ test("a refused request says the app cannot read and that nothing was shared", (
   const html = renderToStaticMarkup(React.createElement(ConnectView, { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" }, apps: [], appId: "claude-code", outcome: { state: "refused", name: "Example", address: null } }));
   assert.ok(html.includes("Example can’t read your data. Nothing was shared."), html);
 });
-test("an expired request says nothing was shared and how to send a new one", () => {
+test("an expired request names the app, says nothing was shared, and sends the person back to it or Home", () => {
   const html = renderToStaticMarkup(React.createElement(ConnectView, { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" }, apps: [], appId: "claude-code", outcome: { state: "expired", name: "Example", address: null } }));
-  assert.ok(html.includes("Nothing was shared. Start again to send a new request."), html);
+  assert.ok(html.includes("Nothing was shared. Go back to Example and ask again."), html);
+  // Only the app can ask again: no "Start again" that leads back to this same page.
+  assert.doesNotMatch(html, /Start again/);
+  assert.match(html, /<a [^>]*href="\/"[^>]*>Go to Home<\/a>/);
+  // An app that gave no name is still a sentence.
+  const unnamed = renderToStaticMarkup(React.createElement(ConnectView, { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" }, apps: [], appId: "claude-code", outcome: { state: "expired", name: null, address: null } }));
+  assert.ok(unnamed.includes("The request from this app ran out."), unnamed);
+  assert.ok(unnamed.includes("Go back to the app and ask again."), unnamed);
 });
 test("an approved outcome after a fresh load shows its questions and access row", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading");

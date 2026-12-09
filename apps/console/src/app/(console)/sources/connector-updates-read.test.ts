@@ -13,7 +13,7 @@ const neverSettles = new Promise<never>(() => {});
 let keptSnapshot: ConnectorInstallSnapshot | undefined;
 const updatesRead = (async () => {
   mock.module("../lib/connector-install-client.ts", {
-    exports: { getConnectorInstallSnapshot: ({ preferKept }: { preferKept?: boolean }) =>
+    exports: { getConnectorAutoUpdate: async () => null, getConnectorInstallSnapshot: ({ preferKept }: { preferKept?: boolean }) =>
       preferKept && keptSnapshot ? Promise.resolve(keptSnapshot) : neverSettles },
   });
   mock.module("../components/existing-sources-by-connector.ts", {

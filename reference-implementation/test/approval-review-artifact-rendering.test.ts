@@ -231,7 +231,7 @@ async function finalizeJsonReview(
 
 async function approveJson(asUrl: string, requestUri: string, revision: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const response = await fetch(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ ...body, approval_review_revision: revision, request_uri: requestUri }),
+    body: JSON.stringify({ ...body, approval_review_revision: revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -450,7 +450,7 @@ test("client claims are frozen in final review evidence without becoming grant r
     assert.doesNotMatch(html, MUTABLE_CLAIM_DRIFT_RE);
 
     const staleApprove = await fetch(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: firstReview.revision, request_uri: firstRequestUri }),
+      body: JSON.stringify({ approval_review_revision: firstReview.revision, confirm_reviewed_decision: "1", request_uri: firstRequestUri }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     });
@@ -643,7 +643,7 @@ test("missing, malformed and changed retained snapshots reject resumed pages and
         assert.equal(page.status, 400, html);
         assert.doesNotMatch(html, /action="\/consent\/approve"/);
         const approval = await fetch(`${asUrl}/consent/approve`, {
-          body: JSON.stringify({ request_uri: requestUri, approval_review_revision: reviewed.revision }),
+          body: JSON.stringify({ confirm_reviewed_decision: "1", request_uri: requestUri, approval_review_revision: reviewed.revision }),
           headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST",
         });
         assert.equal(approval.status, 400, await approval.text());

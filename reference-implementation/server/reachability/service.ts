@@ -29,6 +29,7 @@ type RuntimeConsentReview = Awaited<ReturnType<typeof import("@tnunamak/gozar").
 import { hasOperationalScope, ReachabilityError, requireRouteApproval, requireSetupApproval } from "./approvals.ts";
 import { ConfigurationDraftSession } from "./drafts.ts";
 import { handleKey, type OperationRecord, type ReachabilityOperations, sameHandle } from "./operations.ts";
+import { carriedWay, type StayOn } from "./stay-on.ts";
 
 export { sameHandle };
 
@@ -103,6 +104,8 @@ export type HostPolicy = {
   evidenceSource?: "synthetic";
   prepare: (input: { usage: Query["usage"]; reach: string; transport: string }) => Promise<void>;
   acknowledgeDisconnect: (acknowledged: boolean) => Promise<void>;
+  /** Keeps a carried way on across restarts (stay-on.ts). Absent: every route ends with this process, as before. */
+  stayOn?: StayOn;
 };
 
 export type RecoveryRetry = {
@@ -271,7 +274,7 @@ export class ReachabilityService {
     return this.lifecycle.handle === null || sameHandle(this.lifecycle.handle, handle);
   }
   private route(id: string, generation: number): Route {
-    const route = this.routes.get(id);
+    const route = this.routes.get(id) ?? (this.host.stayOn?.owns(id) ? this.host.stayOn.currentRoute() ?? undefined : undefined);
     if (!route || route.handle.generation !== generation) {
       throw new ReachabilityError("route_generation_mismatch");
     }
@@ -297,6 +300,8 @@ export class ReachabilityService {
         this.transition({ type: "proof-expired" });
       }
     }
+    const carriedRoute = this.host.stayOn?.currentRoute();
+    const carried = carriedRoute && !this.routes.has(carriedRoute.handle.id) ? [carriedRoute] : [];
     return {
       evidenceSource: this.host.evidenceSource ?? null,
       lifecycle: {
@@ -320,8 +325,18 @@ export class ReachabilityService {
       journalScan: this.journalScan,
       journalUnreadable: this.journalUnreadable,
       reconciling: this.restartPending,
-      routes: [...this.routes.values()],
+      routes: [...this.routes.values(), ...carried],
       starting: this.starting,
+      // The one status every page reads for a carried address, and which listed route it is.
+      // `exposure` is fail-closed: applying, published and unknown all mean an address may answer for
+      // this server, so no request counts as coming from this computer alone.
+      stayOn: this.host.stayOn
+        ? {
+            ...this.host.stayOn.status(),
+            routeId: carriedRoute?.handle.id ?? null,
+            exposure: this.host.stayOn.snapshot().exposure,
+          }
+        : null,
     };
   }
   capabilities(): Record<string, { known: true; value: unknown } | { known: false; reason: string }> {
@@ -775,6 +790,9 @@ export class ReachabilityService {
     });
   }
   async acknowledgeOrigin(request: OriginAcknowledgmentRequest): Promise<OriginAcknowledgmentReply> {
+    // The managed run's own owner is answered only by its narrow scope (stay-on.ts acknowledge), never below.
+    const carried = this.host.stayOn?.acknowledge(request);
+    if (carried) return carried;
     const applying = this.applying;
     const proof = this.proofCalls.get(handleKey(request.handle));
     const scope = applying && applying.origin === null &&
@@ -806,6 +824,8 @@ export class ReachabilityService {
       const origin = proven.published ? URL.parse(proven.published) : null;
       if (origin?.protocol === "https:") origins.push(origin.origin);
     }
+    const carried = this.host.stayOn?.publishedOrigin(now);
+    if (carried && !origins.includes(carried)) origins.push(carried);
     return origins;
   }
   /**
@@ -875,6 +895,7 @@ export class ReachabilityService {
     return true;
   }
   approvesChallengeAuthority(authority: string): boolean {
+    if (this.host.stayOn?.approvesAuthority(authority)) return true;
     const origins = [
       this.applying?.origin,
       this.applying?.acknowledgment?.origin,
@@ -907,7 +928,12 @@ export class ReachabilityService {
       providerId: review.candidate.providerId,
       target: review.query.target,
       usage: review.query.usage,
+      // A carried way's route belongs to the library's managed run: the restart pass must not close it.
+      ...(this.carries(review) ? { manager: "forward" as const } : {}),
     };
+  }
+  private carries(review: Review): boolean {
+    return !!this.host.stayOn && carriedWay(review.candidate, review.query.usage);
   }
   // The entry lives until the provider call itself settles. A caller may stop waiting
   // (a deadline) but a retry joins this call; it never starts a second one beside it.
@@ -1232,6 +1258,12 @@ export class ReachabilityService {
     if (this.starting || [...this.routes.values()].some((route) => route.cleanup.state !== "confirmed")) {
       throw new ReachabilityError("configuration_in_use");
     }
+    // A carried address that is on, or on its way back, is the one address; a second way waits for
+    // the owner to turn it off. One that is off, or waits for the owner, gives way to a fresh Turn on.
+    const carried = this.host.stayOn?.status().state;
+    if (carried === "on" || carried === "returning" || carried === "cleanup-unconfirmed") {
+      throw new ReachabilityError("configuration_in_use");
+    }
     const expiry = review.candidate.expiresAt ? Date.parse(review.candidate.expiresAt) : Number.NaN;
     const event = reduceLifecycle(this.lifecycle, {
       approvalExpiresAt: expiry,
@@ -1280,6 +1312,7 @@ export class ReachabilityService {
       throw error;
     }
     const { approval, event, review } = checked;
+    if (this.carries(review)) return this.applyCarried(review, input.acknowledgeDisconnect);
     const applyingOrigin = reviewedOrigin(review);
     this.lifecycle = event.state;
     const epoch = ++this.epoch;
@@ -1359,6 +1392,28 @@ export class ReachabilityService {
       this.applying = null;
       settled();
     }
+  }
+  // A carried way is turned on through the library's managed run (stay-on.ts), never through
+  // expose: the run keeps it on across restarts. The lifecycle tracks only routes this process
+  // starts itself, so the review it held ends here either way.
+  private async applyCarried(review: Review, acknowledgeDisconnect: boolean): Promise<Route> {
+    this.reviews.delete(review.id);
+    this.starting = true;
+    let settled!: () => void;
+    this.startSettled = new Promise<void>((resolve) => { settled = resolve; });
+    try {
+      await this.host.acknowledgeDisconnect(acknowledgeDisconnect);
+      return await this.host.stayOn!.turnOn(review);
+    } finally {
+      const ended = reduceLifecycle(this.lifecycle, { type: "discard" });
+      if (ended.accepted) this.lifecycle = ended.state;
+      this.starting = false;
+      settled();
+    }
+  }
+  /** At boot: bring back an address the owner left on. Resolves when it is on, waiting, or reported off. */
+  resumeStayingOn(): Promise<void> {
+    return this.host.stayOn?.resume() ?? Promise.resolve();
   }
   // One watcher per route, for every route this process holds: one started here,
   // one found at boot, one recovered from an operation.
@@ -1441,11 +1496,14 @@ export class ReachabilityService {
   }
   // One check at a time per route. A background refresh and an owner's recheck never overlap: a
   // caller that arrives while a check runs waits for it, then runs its own, so every answer is a
-  // fresh observation, recorded in the order the observations were taken.
+  // fresh observation, recorded in the order the observations were taken. A carried route is the
+  // library's managed run's (stay-on.ts), which checks it itself.
   check(id: string, generation: number): Promise<Route> {
     let key: string;
     try {
-      key = handleKey(this.route(id, generation).handle);
+      const handle = this.route(id, generation).handle;
+      if (this.host.stayOn?.owns(id) && !this.routes.has(id)) return this.host.stayOn.check();
+      key = handleKey(handle);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -1522,6 +1580,11 @@ export class ReachabilityService {
     await this.host.acknowledgeDisconnect(acknowledged);
   }
   async stop(id: string, generation: number, acknowledged: boolean): Promise<Route> {
+    if (this.host.stayOn?.owns(id) && !this.routes.has(id)) {
+      this.route(id, generation);
+      await this.host.acknowledgeDisconnect(acknowledged);
+      return this.host.stayOn.turnOff();
+    }
     const seen = this.route(id, generation);
     await this.host.acknowledgeDisconnect(acknowledged);
     // Another close of this exact handle (a start closing its own route, shutdown) may have
@@ -1587,6 +1650,8 @@ export class ReachabilityService {
     );
   }
   async reviewRuntime(id: string, generation: number): Promise<RuntimeConsentReview> {
+    // A carried route's changed approval is asked through a fresh Turn on, never here.
+    if (this.host.stayOn?.owns(id) && !this.routes.has(id)) throw new ReachabilityError("unsupported");
     const route = this.route(id, generation);
     const mark = this.routeMark(route);
     try {
@@ -1710,7 +1775,10 @@ export class ReachabilityService {
     });
     try {
       // The boot pass may be closing routes only the journal knows. Join it.
-      await Promise.race([Promise.all([close().catch(ignore), this.restartRun?.catch(ignore)]), deadline]);
+      await Promise.race([
+        Promise.all([close().catch(ignore), this.restartRun?.catch(ignore), this.host.stayOn?.shutdown(deadlineMs).catch(ignore)]),
+        deadline,
+      ]);
     } finally {
       clearTimeout(timer);
     }
@@ -1995,6 +2063,8 @@ export function restartCandidates(records: OperationRecord[]): { handle: Handle;
   for (const record of records) {
     const { handle } = record;
     if (record.kind !== "start" || !handle || !hostStartedKind(handle) || record.intent?.ownership !== "gozar-owned") continue;
+    // The library's managed run owns a carried route and brings it back; this pass never closes it.
+    if (record.intent.manager === "forward") continue;
     if (record.stage === "settled" && record.cleanupConfirmed === true) continue;
     if (ownerStopped(handle) || seen.some((other) => sameHandle(other, handle))) continue;
     seen.push(handle);

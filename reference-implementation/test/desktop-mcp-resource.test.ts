@@ -509,7 +509,7 @@ test("through a held route, discovery, authorization-code and device sign-in, an
       "request_uri"
     );
     const approved = await fetch(`${asUrl}/consent/approve`, {
-      ...ownerJson({ approval_review_revision: await reviewConsent(asUrl, requestUri, "owner_local", undefined, session), request_uri: requestUri }),
+      ...ownerJson({ approval_review_revision: await reviewConsent(asUrl, requestUri, "owner_local", undefined, session), confirm_reviewed_decision: "1", request_uri: requestUri }),
       redirect: "manual",
     });
     assert.equal(approved.status, 302, await approved.clone().text());
@@ -531,7 +531,7 @@ test("through a held route, discovery, authorization-code and device sign-in, an
     const deviceCode = stringField(device.body, "device_code");
     const pendingUri = buildPendingConsentRequestUri(deviceCode);
     const deviceApproved = await fetch(`${asUrl}/consent/approve`, {
-      ...ownerJson({ approval_review_revision: await reviewConsent(asUrl, pendingUri, "owner_local", undefined, session), request_uri: pendingUri }),
+      ...ownerJson({ approval_review_revision: await reviewConsent(asUrl, pendingUri, "owner_local", undefined, session), confirm_reviewed_decision: "1", request_uri: pendingUri }),
       redirect: "manual",
     });
     assert.equal(deviceApproved.status, 200);
