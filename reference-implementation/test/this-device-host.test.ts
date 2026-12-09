@@ -34,6 +34,8 @@ test("a name is not this device because of how it starts or ends, nor because it
   for (const host of [
     "127.evil.example",
     "localhost.",
+    "[localhost]",
+    "[127.0.0.1]",
     "127.1",
     "0x7f.1",
     "2130706433",

@@ -110,6 +110,25 @@ const NOT_THIS_DEVICE: ReadonlyArray<{ headers: (port: number) => Headers; name:
     }),
     name: "the console forwarding a tunnel's public host",
   },
+  // Only the literal spellings name this device: no trailing dot, brackets only around an IPv6 address.
+  { headers: (port) => ({ Host: `localhost.:${port}` }), name: "localhost with a trailing dot" },
+  { headers: (port) => ({ Host: `[localhost]:${port}` }), name: "localhost in brackets" },
+  { headers: (port) => ({ Host: `[127.0.0.1]:${port}` }), name: "an IPv4 address in brackets" },
+  {
+    headers: (port) => ({ Host: `127.0.0.1:${port}`, "X-Forwarded-Host": "localhost.:3000", "X-Forwarded-Proto": "http" }),
+    name: "the console forwarding localhost with a trailing dot",
+  },
+  {
+    // A page on another site, open in this device's browser, sends its own origin.
+    headers: (port) => ({ Host: `localhost:${port}`, Origin: "https://site.example" }),
+    name: "a page on another site in this device's browser",
+  },
+  { headers: (port) => ({ Host: `localhost:${port}`, Origin: "null" }), name: "an opaque origin" },
+];
+
+/** Writes only: a browser marks a form or fetch that another site sends. A cross-site link that opens a page is still allowed. */
+const NOT_THIS_DEVICE_WRITES: ReadonlyArray<{ headers: (port: number) => Headers; name: string }> = [
+  { headers: (port) => ({ Host: `localhost:${port}`, "Sec-Fetch-Site": "cross-site" }), name: "a form another site submits" },
 ];
 
 const THIS_DEVICE: ReadonlyArray<{ headers: (port: number) => Headers; name: string }> = [
@@ -124,6 +143,18 @@ const THIS_DEVICE: ReadonlyArray<{ headers: (port: number) => Headers; name: str
       "X-Forwarded-Proto": "http",
     }),
     name: "the console forwarding a request from this device",
+  },
+  {
+    // The console's own page, as the browser sends it on a form or fetch.
+    headers: (port) => ({
+      Host: `127.0.0.1:${port}`,
+      Origin: "http://localhost:3000",
+      "Sec-Fetch-Site": "same-origin",
+      "X-Forwarded-For": "127.0.0.1",
+      "X-Forwarded-Host": "localhost:3000",
+      "X-Forwarded-Proto": "http",
+    }),
+    name: "the console's own page",
   },
 ];
 
@@ -225,7 +256,7 @@ test("with no owner password, a request that does not come from this device cann
     const manifest = JSON.stringify({ ...SPOTIFY, connector_id: canonicalConnectorKeyFromManifest(SPOTIFY) });
     const register = (headers: Headers) =>
       send(asPort, "POST", "/connectors", { "Content-Type": "application/json", ...headers }, manifest);
-    for (const { headers, name } of NOT_THIS_DEVICE) {
+    for (const { headers, name } of [...NOT_THIS_DEVICE, ...NOT_THIS_DEVICE_WRITES]) {
       await t.test(name, async () => {
         const answer = await register(headers(asPort));
         assert.equal(answer.status, 403, answer.body.slice(0, 200));
@@ -265,7 +296,7 @@ test("with an owner password, the same requests reach the password gate and not 
   });
 });
 
-test("with no owner password, the resource server answers owner routes only to a bearer, whatever host the request names", async () => {
+test("with no owner password, the resource server's bearer reads need a bearer, whatever host the request names", async () => {
   await withServer({}, async ({ rsPort }) => {
     for (const { headers, name } of [...NOT_THIS_DEVICE, ...THIS_DEVICE]) {
       for (const path of ["/v1/owner/reachability/host-settings", "/v1/owner/reachability/state", "/v1/streams"]) {
@@ -310,6 +341,17 @@ const OPEN_WRITES = new Set([
 
 type RegisteredRoute = { method: string; url: string };
 
+/** One caller of each kind that does not come from this device. */
+function sweepCallers(port: number): Array<{ headers: Headers; name: string }> {
+  return [
+    { headers: { Host: "abc-123.lhr.life", "X-Forwarded-For": "203.0.113.9" }, name: "tunnel" },
+    { headers: { Host: `127.evil.example:${port}`, Origin: `http://127.evil.example:${port}` }, name: "rebinding" },
+    { headers: { Host: `localhost.:${port}` }, name: "trailing dot" },
+    { headers: { Host: `localhost:${port}`, "Sec-Fetch-Site": "cross-site" }, name: "cross-site form" },
+    { headers: { Host: `localhost:${port}`, Origin: "https://site.example" }, name: "cross-site fetch" },
+  ];
+}
+
 test("with no owner password, every owner write refuses a request that does not come from this device", async (t) => {
   const server = await startServer({
     asPort: 0,
@@ -327,11 +369,7 @@ test("with no owner password, every owner write refuses a request that does not 
       ({ method, url }) => ["DELETE", "PATCH", "POST", "PUT"].includes(method) && !OPEN_WRITES.has(`${method} ${url}`)
     );
     assert.ok(writes.length > 0, "the route table lists the owner writes");
-    // A tunnel's public host, and a rebinding page whose name only starts with 127.
-    const callers = [
-      { headers: { Host: "abc-123.lhr.life", "X-Forwarded-For": "203.0.113.9" }, name: "tunnel" },
-      { headers: { Host: `127.evil.example:${server.asPort}`, Origin: `http://127.evil.example:${server.asPort}` }, name: "rebinding" },
-    ];
+    const callers = sweepCallers(server.asPort);
     for (const { headers, name } of callers) {
       await t.test(name, async () => {
         const passed: string[] = [];
@@ -348,6 +386,51 @@ test("with no owner password, every owner write refuses a request that does not 
           }
         }
         assert.deepEqual(passed, [], "each owner write stops at a gate");
+      });
+    }
+  } finally {
+    await closeTestServer(server);
+    closeDb();
+  }
+});
+
+/**
+ * Routes on the resource server that answer without the owner: discovery documents, the service check a
+ * published address runs, and health. Every other route needs a bearer or, for the console's cookie routes,
+ * the owner; with no password, a request that does not come from this device is not the owner.
+ */
+const RS_OPEN = new Set<string>([]);
+
+test("with no owner password, every resource server route refuses a request that does not come from this device", async (t) => {
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    ownerAuthSubjectId: "open_mode_local_only_owner",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    quiet: true,
+    reconcilePolyfillManifests: false,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  try {
+    const routes = (server.rsServer as unknown as { __pdppRegisteredRoutes: RegisteredRoute[] }).__pdppRegisteredRoutes;
+    const owned = routes.filter(({ method, url }) => !RS_OPEN.has(`${method} ${url}`));
+    assert.ok(owned.length > 0, "the route table lists the resource server's routes");
+    for (const { headers, name } of sweepCallers(server.rsPort)) {
+      await t.test(name, async () => {
+        const passed: string[] = [];
+        for (const { method, url } of owned) {
+          const path = url.replace(/:[A-Za-z_]+/g, "x").replace(/\*/g, "x");
+          const sent = { ...headers, "X-PDPP-Collector-Protocol": "1" };
+          const answer =
+            method === "GET" || method === "DELETE" || method === "HEAD"
+              ? await send(server.rsPort, method, path, sent)
+              : await send(server.rsPort, method, path, { "Content-Type": "application/json", ...sent }, "{}");
+          if (![401, 403, 404].includes(answer.status)) {
+            passed.push(`${method} ${url} -> ${answer.status} ${answer.body.slice(0, 80)}`);
+          }
+        }
+        assert.deepEqual(passed, [], "each resource server route stops at a gate");
       });
     }
   } finally {
