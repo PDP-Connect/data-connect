@@ -6,6 +6,7 @@
  * the design file and the screen can be compared line by line.
  */
 
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
@@ -104,21 +105,13 @@ export function fileRejectionCopy(code: string | undefined, name: string, fallba
   }
 }
 
-export function fileFormatCopy(format: string | null | undefined, name: string): string {
-  switch (format) {
-    case "strava_account_export_csv": return "Activity CSV";
-    case "strava_account_export_zip": return "Activity archive";
-    case "whatsapp_chat_export": return "Chat text file";
-    case "whatsapp_chat_export_zip": return "Chat archive";
-    case "legacy_records":
-    case "semantic_segments":
-    case "timeline_objects": return "Timeline export";
-    case "apple_health_export_xml": return "Health data file";
-    case "apple_health_export_zip": return "Health data archive";
-    case "viewing_activity_csv": return "Viewing history CSV";
-    case "viewing_activity_zip": return "Viewing history archive";
-    default: return `${name} export`;
-  }
+export function uploadFileLabel(manifest: {
+  setup?: { manual_or_upload?: { label?: string | null } | null } | null;
+  source?: { display?: { name?: string | null } | null } | null;
+  display_name?: string | null;
+} | null | undefined, fallbackName: string): string {
+  const name = dataSourceServiceName({ ...manifest, display_name: manifest?.display_name?.trim() || fallbackName }, null);
+  return manifest?.setup?.manual_or_upload?.label?.trim() || `${name} export`;
 }
 
 export const programCopy = {
@@ -179,13 +172,7 @@ export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect
 
 const chooseAnother = { href: "/data-sources/add", label: "Choose another service" } as const;
 
-/** The catalog's parenthetical qualifier distinguishes rows and has no place in prose. */
-export function sentenceName(name: string): string {
-  return name.replace(/\s*\(browser session\)\s*$/i, "");
-}
-
-export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, settings?: readonly string[]): AddSourceBlock {
-  const name = sentenceName(fullName);
+export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, settings?: readonly string[]): AddSourceBlock {
   switch (kind) {
     case "provider-settings":
       return {
@@ -232,7 +219,7 @@ export function browserSetupBlock(name: string, reason: ConnectorReadinessReason
     case "not_implemented":
     case "not_published": return addSourceBlockCopy(name, "unsupported-browser");
     case "catalog_loading":
-      return { autoCheck: true, checkAgain: true, links: [], message: `Checking whether ${sentenceName(name)} can be added…` };
+      return { autoCheck: true, checkAgain: true, links: [], message: `Checking whether ${name} can be added…` };
     case "catalog_unavailable":
     case "inspection_unavailable":
     case "not_browser_bound":

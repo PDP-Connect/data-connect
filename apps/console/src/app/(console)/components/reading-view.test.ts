@@ -21,7 +21,7 @@ const items: ReadingItem[] = [
   { by: { name: "critic", who: "other" }, id: "c:9", kind: "message", text: "Said by another" },
 ];
 const render = (props: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(React.createElement(ReadingView, { items, kind: "messages", sourceName: "ChatGPT", ...props } as never));
+  renderToStaticMarkup(React.createElement(ReadingView, { items, kind: "messages", kindSingular: "message", sourceName: "ChatGPT", ...props } as never));
 const at = (html: string, needle: string) => {
   const index = html.indexOf(needle);
   assert.ok(index >= 0, `${needle} is on the page`);
@@ -127,7 +127,7 @@ const sentAt = "2026-06-05T02:15:22.000Z";
 const whatsappMessage = { id: "msg-1", chat_id: "chat-1", author: "Practice Example", content: "Awesome!", has_attachment: false, sent_at: sentAt };
 const localSentTime = /<time datetime="2026-06-05T02:15:22\.000Z">[^<]*4 Jun 2026[^<]*21:15<\/time>/i;
 
-test("shipped WhatsApp exports show local sent times, and no sender yet, in message rows", () => {
+test("shipped WhatsApp exports show the sender's own name and local sent times in message rows", () => {
   const manifest = whatsappManifest;
   const edge = readingViewEdge(manifest.streams, "chats");
   assert.ok(edge);
@@ -139,7 +139,7 @@ test("shipped WhatsApp exports show local sent times, and no sender yet, in mess
   ], edge);
   const html = render({ items: shown, sourceName: "WhatsApp", zone: "America/Chicago" });
   const message = html.match(/<li[^>]+id="record-msg-1"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
-  assert.doesNotMatch(message, /Practice Example/);
+  assert.match(message, /rr-g-reading__who">Practice Example · /);
   assert.match(message, localSentTime);
   assert.match(message, /Awesome!/);
   const system = html.match(/<li[^>]+id="record-msg-2"[^>]*>[\s\S]*?<\/li>/)?.[0] ?? "";
@@ -172,15 +172,16 @@ test("ordinary WhatsApp rows use sent time rather than import time", () => {
   }
 });
 
-test("the shipped ChatGPT manifest names no author from its undeclared role field", () => {
+test("the shipped ChatGPT manifest shows its undeclared role field's own values as written, tidied, and never as You or the source", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
   const edge = readingViewEdge(manifest.streams, "conversations");
   assert.ok(edge);
   assert.equal(edge.actorField, "role");
   const items = readingEntries(["user", "assistant", "tool"].map((role, i) => ({ id: `m${i}`, data: { id: `m${i}`, conversation_id: "c1", role, content: `Text ${role}` } })), edge);
-  assert.ok(items.every(item => item.kind === "message" && item.by === null));
+  assert.deepEqual(items.map(item => item.kind === "message" ? item.by : "not a message"), ["User", "Assistant", "Tool"].map(name => ({ name, who: "other" })));
   const html = render({ items, sourceName: "ChatGPT" });
-  assert.doesNotMatch(html, /rr-g-reading__who|>assistant<|>user<|>tool<|>You<|>ChatGPT</);
+  assert.equal(html.match(/rr-g-reading__who">(User|Assistant|Tool)</g)?.length, 3);
+  assert.doesNotMatch(html, />assistant<|>user<|>tool<|>You<|>ChatGPT<|rr-g-reading__who">(?:ChatGPT|You)/);
 });
 
 test("rows from the shipped ChatGPT manifest show no role as a second line", () => {

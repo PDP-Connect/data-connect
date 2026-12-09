@@ -17,6 +17,8 @@
  * `./explore-over-time-chart.ts`; this file is presentation + pointer handling.
  */
 
+import { countWords } from "@pdpp/display/plain-words";
+import { Button } from "../components/button.tsx";
 import { chartPointerIndex } from "./chart-pointer.ts";
 import { type PointerEvent, useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -217,12 +219,12 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
     <div className="rr-x-chart">
       <div className="rr-x-chart__head">
         <span className="rr-x-chart__caption">{chartHeading(granularity, since, until, timeZone, exploreNow, language)}</span>
-        <span className="rr-x-chart__total">Peak: {maxCount.toLocaleString()} {maxCount === 1 ? "record" : "records"}</span>
+        <span className="rr-x-chart__total">Peak: {countWords(maxCount, RECORDS, language)}</span>
       </div>
       {unplaced ? (
         // Records whose date could not be read are in no bar: said, not hidden.
         <div className="rr-x-chart__gap">
-          {unplaced.toLocaleString()} {unplaced === 1 ? "record" : "records"} without a usable date
+          {countWords(unplaced, RECORDS, language)} without a usable date
         </div>
       ) : null}
       {/* The band groups the bars; each bar is a button (or a static slot when
@@ -252,6 +254,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
             hovered={hovered === i}
             inDrag={dragLo !== null && dragHi !== null && i >= dragLo && i <= dragHi}
             key={bucket.key}
+            language={language}
             maxCount={maxCount}
             onClick={() => onBarClick(i)}
             onPointerDown={event => onPointerDown(i, event)}
@@ -271,6 +274,8 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   );
 }
 
+const RECORDS = { one: "record", other: "records" };
+
 interface ChartBarProps {
   brushable: boolean;
   bucket: Bucket;
@@ -279,6 +284,7 @@ interface ChartBarProps {
   hovered: boolean;
   inDrag: boolean;
   maxCount: number;
+  language: string;
   onClick: () => void;
   onPointerDown: (event: PointerEvent) => void;
   onPointerEnter: () => void;
@@ -291,6 +297,7 @@ function ChartBar({
   granularity,
   hovered,
   inDrag,
+  language,
   maxCount,
   onClick,
   onPointerDown,
@@ -302,7 +309,7 @@ function ChartBar({
   // faint baseline tick (a present, visible zero — never a gap).
   const ratio = maxCount > 0 ? bucket.count / maxCount : 0;
   const label = bucketLabel(bucket, granularity, timeZone);
-  const ariaLabel = `${label} · ${bucket.count.toLocaleString()} ${bucket.count === 1 ? "record" : "records"}`;
+  const ariaLabel = `${label} · ${countWords(bucket.count, RECORDS, language)}`;
   const className = [
     "rr-x-chart__bar",
     bucket.count === 0 ? "is-empty" : "",
@@ -329,7 +336,7 @@ function ChartBar({
     );
   }
   return (
-    <button
+    <Button tone="link"
       aria-label={ariaLabel}
       className={className}
       onClick={onClick}
@@ -339,6 +346,6 @@ function ChartBar({
       type="button"
     >
       {fill}
-    </button>
+    </Button>
   );
 }

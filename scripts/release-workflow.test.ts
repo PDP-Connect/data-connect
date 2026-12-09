@@ -534,7 +534,7 @@ describe("release workflow", () => {
     ).toBe(true)
   })
 
-  it("queues integration builds one at a time and cancels a pull request's superseded runs", () => {
+  it("queues integration builds and coalesces duplicate checks of a pull request checkout", () => {
     const { concurrency } = load(readReleaseWorkflow()) as unknown as {
       concurrency: { group: string; "cancel-in-progress": string }
     }
@@ -547,20 +547,20 @@ describe("release workflow", () => {
       pullRequest?: number,
       publishTag = ""
     ) => {
-      const expression = template
-        .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
-        .replaceAll("inputs.publish_tag", "publishTag")
-        .replaceAll("github.event.pull_request.number", "pullRequest")
-        .replaceAll("github.event_name", "eventName")
-        .replaceAll("github.run_id", "runId")
-        .replace(/format\('([^']*)', ([^)]*)\)/g, "`$1`.replace('{0}', $2)")
-      return new Function(
-        "eventName",
-        "runId",
-        "pullRequest",
-        "publishTag",
-        `return ${expression}`
-      )(eventName, runId, pullRequest, publishTag)
+      const expression = template.replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+      const github = {
+        event_name: eventName,
+        run_id: runId,
+        run_attempt: 1,
+        base_ref: "integration",
+        ref: `refs/pull/${pullRequest}/merge`,
+        sha: "checkout",
+      }
+      const format = (pattern: string, ...values: unknown[]) =>
+        pattern.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]))
+      return new Function("github", "inputs", "format", `return ${expression}`)(
+        github, { publish_tag: publishTag }, format
+      )
     }
     const group = (
       eventName: string,
@@ -575,7 +575,7 @@ describe("release workflow", () => {
     // is never cancelled and the newest head waits behind it.
     expect(cancels("push")).toBe(false)
     expect(group("push", 1)).toBe(group("push", 2))
-    // A pull request's runs share a group and a newer push cancels the older.
+    // Duplicate initial checks of a pull request checkout share a group.
     expect(cancels("pull_request")).toBe(true)
     expect(group("pull_request", 1, 7)).toBe(group("pull_request", 2, 7))
     expect(group("pull_request", 1, 7)).not.toBe(group("pull_request", 1, 8))
@@ -624,12 +624,11 @@ describe("release workflow", () => {
       "${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}"
     )
     expect(build).toContain(
-      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
+      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}"
     )
-    const prConfig = JSON.parse(
-      readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
-    )
-    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "zlib" } } } })
+    // Every event compiles the app at the release profile: opt-level 1 on
+    // pull requests measured no faster (run 48191132410).
+    expect(build).not.toContain("opt-level")
     const releaseConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
     )
@@ -652,6 +651,9 @@ describe("release workflow", () => {
     )
     expect(finalize).toMatch(
       /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-deb\)\n\s+fi/
+    )
+    expect(finalize).toMatch(
+      /verification_args\+=\(--skip-installer --unpacked-root "\$unpacked_root"\)/
     )
     // Both verifier shortcuts run the verifier on the produced bundle.
     expect(finalize).toContain(
@@ -710,7 +712,7 @@ describe("release workflow", () => {
       "verification_args=(--platform linux --bundle-root"
     )
     expect(workflow).toContain(
-      "verify-bundled-personal-server.mjs --platform windows"
+      "verification_args=(--platform windows --bundle-root"
     )
     expect(workflow).toContain(
       "verification_args=(--platform macos --expected-arch"
@@ -858,13 +860,15 @@ describe("release workflow", () => {
     const stepNames = [
       "Name the installed dependency cache",
       "Restore installed dependencies",
+      "Remove a partial restore",
       "Verify restored dependencies",
+      "Finish restored frontend dependencies",
       "Restore dependency download caches",
       "Install frontend dependencies",
-      "Finish restored frontend dependencies",
       "Install playwright-runner dependencies",
       "Install personal-server dependencies",
       "Install PDPP runtime dependencies",
+      "List installed files",
       "Save installed dependencies",
       "Build playwright-runner",
       "Test and build personal-server",
@@ -874,9 +878,11 @@ describe("release workflow", () => {
     )
     const at = (name: string) => workflow.indexOf(`      - name: ${name}\n`)
     const valid = "steps.installed-dependencies-verify.outputs.valid"
+    const ready = "steps.installed-dependencies-ready.outputs.ready"
 
-    // Order: restore and verify before any install; every install before the
-    // save; the save before anything builds or tests in those trees.
+    // Order: restore, verify and finish a restored tree before any install;
+    // every install before the save; the save before anything builds or tests
+    // in those trees.
     const order = stepNames.map(at)
     expect(order.every(index => index > -1)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -899,12 +905,21 @@ describe("release workflow", () => {
       "if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
     )
     expect(restore).not.toContain("restore-keys")
-    // A restore error falls back to a full install instead of failing the job.
+    // A restore error falls back to a full install instead of failing the job,
+    // and whatever it left is removed before any install can reuse it.
     expect(restore).toContain("continue-on-error: true")
+    const partial = steps["Remove a partial restore"]
+    expect(partial).toContain(
+      "if: steps.installed-dependencies.outcome != 'skipped' && steps.installed-dependencies.outputs.cache-hit != 'true'"
+    )
+    expect(partial).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs --discard"
+    )
+    expect(partial).not.toContain("continue-on-error")
     // The onnxruntime install switch changes which binaries npm ci fetches.
     expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
     expect(restore).toContain(
-      "installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
+      "installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
     )
     for (const input of [
       "package-lock.json",
@@ -925,7 +940,14 @@ describe("release workflow", () => {
     // Save: integration pushes only, on a miss, as installed.
     const save = steps["Save installed dependencies"]
     expect(save).toContain("uses: actions/cache/save@")
-    expect(save).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    const list = steps["List installed files"]
+    expect(list).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(list).toContain("continue-on-error: true")
+    expect(list).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs --write-installed-files"
+    )
+    // A tree is saved only with its file list, which the verifier requires.
+    expect(save).toContain("if: steps.installed-files.outputs.written == 'true'")
     expect(save).toContain("key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}")
     expect(on.push.branches).toEqual(["integration"])
     expect(workflow).not.toMatch(/uses: actions\/cache@/)
@@ -969,13 +991,14 @@ describe("release workflow", () => {
       )
     }
 
-    // A miss, or a restore the verifier rejects, runs the same commands.
+    // A miss, a restore the verifier rejects, or a restored tree that fails to
+    // finish runs the same commands, with the npm downloads restored.
     for (const [name, command] of [
       ["Install frontend dependencies", "run: npm ci"],
       ["Install playwright-runner dependencies", "run: npm ci"],
       ["Install personal-server dependencies", "run: npm ci"],
     ] as const) {
-      expect(steps[name], name).toContain(`if: ${valid} != 'true'`)
+      expect(steps[name], name).toContain(`if: ${ready} != 'true'`)
       expect(steps[name], name).toContain(command)
     }
     expect(steps["Install playwright-runner dependencies"]).toContain(
@@ -984,11 +1007,17 @@ describe("release workflow", () => {
     expect(steps["Install personal-server dependencies"]).toContain(
       "working-directory: personal-server"
     )
-    // A hit still does what npm ci does besides unpacking.
+    expect(workflow).not.toContain(`${valid} != 'true'`)
+    // A hit still does what npm ci does besides unpacking. A failure there
+    // falls back to the installs instead of failing the job; `ready` is set
+    // only after every command succeeded.
     const finish = steps["Finish restored frontend dependencies"]
+    expect(finish).toContain("id: installed-dependencies-ready")
     expect(finish).toContain(`if: ${valid} == 'true'`)
-    expect(finish).toContain("npm run prepare --workspaces --if-present")
-    expect(finish).toContain("npm run postinstall")
+    expect(finish).toContain("continue-on-error: true")
+    expect(finish).toMatch(
+      /npm run prepare --workspaces --if-present\n\s+npm run postinstall\n\s+echo "ready=true" >> "\$GITHUB_OUTPUT"\n/
+    )
     // The PDPP runtime script checks its own stamp, so it runs every time.
     expect(steps["Install PDPP runtime dependencies"]).not.toContain("if:")
 
@@ -1000,18 +1029,18 @@ describe("release workflow", () => {
     expect(steps["Build playwright-runner"]).not.toContain("if:")
     expect(steps["Build playwright-runner"]).toContain("--require-browser")
 
-    // The download cache is skipped when a tree was restored, and replaced by
+    // The download cache is skipped when a restored tree is ready, and replaced by
     // the tree on macOS and Windows. Linux keeps saving it: the reference test
     // lanes read the same key. A run that restored a tree never saves it.
     expect(steps["Restore dependency download caches"]).toContain(
-      `npm-downloads: \${{ ${valid} != 'true' }}`
+      `npm-downloads: \${{ ${ready} != 'true' }}`
     )
     const saveDownloads = readWorkflowStep(
       workflow,
       "Save dependency download caches"
     )
     expect(saveDownloads).toContain(
-      `npm-downloads: \${{ matrix.os_family == 'linux' && ${valid} != 'true' }}`
+      `npm-downloads: \${{ matrix.os_family == 'linux' && ${ready} != 'true' }}`
     )
     const cacheAction = readFileSync(
       resolve(process.cwd(), ".github/actions/dependency-download-cache/action.yml"),

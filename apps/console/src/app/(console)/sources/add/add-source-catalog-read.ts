@@ -8,7 +8,7 @@ import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contr
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
-import { listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
+import { type ConnectorManifest, listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
 import type { ConnectorAutoUpdateView } from "../../lib/connector-auto-update-contract.ts";
 import { getConnectorAutoUpdate } from "../../lib/connector-install-client.ts";
@@ -19,6 +19,7 @@ export interface AddSourceCatalogRead {
   /** The automatic-update switch and held, skipped and dated updates; absent when the server could not say. */
   readonly autoUpdate?: ConnectorAutoUpdateView | null;
   readonly catalog: readonly ConnectorCatalogEntry[];
+  readonly manifests?: readonly ConnectorManifest[];
   readonly catalogLoading?: boolean;
   readonly packageInventoryIncomplete?: boolean;
   /** Set when the list is the server's kept copy; `fetchedAt` is null when there is no copy time. */
@@ -101,6 +102,7 @@ export async function readAddSourceCatalog({
   return {
     autoUpdate,
     catalog,
+    manifests,
     catalogLoading: installSnapshot?.catalogLoading,
     packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,
     catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,

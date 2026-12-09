@@ -81,3 +81,11 @@ test("an unexpected sign-in page offers no credential fields or dead browser lin
   }));
   assert.doesNotMatch(neutral, /Update sign-in/u);
 });
+
+test("the run page groups record counts in the reader's language", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const model = { ...oneSyncPractice("finished"), total: 12_900, kinds: [{ kind: "messages", count: 12_900 }] };
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "de-DE", model, offset: 0, practice: true }));
+  assert.match(html, /copied 12\.900 records/u);
+});

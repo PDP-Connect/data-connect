@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "./button.tsx";
+import { Button } from "./button.tsx";
 
 /** The one label for reading a page's data again by hand. No page tells a person to reload or refresh. */
 export const TRY_AGAIN_LABEL = "Try again";
@@ -15,8 +15,8 @@ export const TRY_AGAIN_LABEL = "Try again";
  */
 export function TryAgain({ tone = "outlined" }: { tone?: "filled" | "outlined" | "quiet" }) {
   return (
-    <button className={buttonClass({ tone })} onClick={() => window.location.reload()} type="button">
+    <Button onClick={() => window.location.reload()} tone={tone}>
       {TRY_AGAIN_LABEL}
-    </button>
+    </Button>
   );
 }

@@ -40,6 +40,9 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -101,7 +104,7 @@ function storageTarget() {
 
 // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
 async function listBypassCache() {
-  return listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  return listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
 }
 
 function summaryFor(summaries: readonly ConnectorSummary[]): ConnectorSummary {
@@ -132,7 +135,7 @@ test("a repair-candidate upsert failure with a checkpoint that already moved for
       stream: STREAM,
     });
     await deleteRecord(storageTarget(), STREAM, "msg_seed");
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
     const beforeSummary = summaryFor(await listBypassCache());
     const beforeStream = beforeSummary.stream_records.find((entry) => entry.stream === STREAM);
@@ -165,7 +168,7 @@ test("a repair-candidate upsert failure with a checkpoint that already moved for
     );
     let summary: ConnectorSummary | undefined;
     try {
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.failed, 1, "the repair pass detects and counts the failure");
 
       const rawRow = getDb()

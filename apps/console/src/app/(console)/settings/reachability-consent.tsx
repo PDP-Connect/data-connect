@@ -1,4 +1,6 @@
 "use client";
+import { countWords } from "@pdpp/display/plain-words";
+import { SERVICE_DETAILS } from "./reachability-errors.ts";
 import type {
   projectAction,
   projectFact,
@@ -30,7 +32,7 @@ export function UnknownFactsCount({ count, service }: { count: number; service: 
   if (count === 0) return null;
   return (
     <p className="pdpp-caption">
-      {count} {count === 1 ? "fact" : "facts"} {plain(service, dates)} doesn't publish.
+      {countWords(count, { one: "fact", other: "facts" }, dates.language)} {plain(service, dates)} doesn't publish.
     </p>
   );
 }
@@ -183,7 +185,7 @@ export function PlainDisclosure({ value, except, providerId }: { value: unknown;
   const sentences = disclosureSentences(value, except, providerId, dates);
   if (sentences.length === 0) return null;
   return (
-    <ul className="grid gap-2">
+    <ul className="grid gap-2" data-prose="">
       {sentences.map((sentence) => (
         <li key={sentence}>{sentence}</li>
       ))}
@@ -203,19 +205,22 @@ export function ApprovalDisclosure({
   consent,
   actionDisclosure,
   shown = [],
+  showStructured = false,
 }: {
   consent: ApprovalConsent;
   actionDisclosure?: unknown;
   shown?: readonly string[];
+  /** An outer fold can hold the structured view even when its sentences were readable. */
+  showStructured?: boolean;
 }) {
   const bound = { disclosure: actionDisclosure, disclosures: consent.disclosures };
   const readable = readDisclosure(bound, consent.scope.providerId);
-  const open = readable.unreadable || readable.sentences.length === 0;
+  const open = showStructured || readable.unreadable || readable.sentences.length === 0;
   return (
     <>
       <PlainDisclosure value={bound} except={shown} providerId={consent.scope.providerId} />
       {consent.facts ? <ConsentFacts facts={consent.facts} providerId={consent.scope.providerId} /> : null}
-      <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />
+      {consent.disclosures == null ? null : <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />}
     </>
   );
 }
@@ -267,7 +272,7 @@ export function SetupApprovalCard({
         </>
       ) : (
         <p className="pdpp-caption" role="status">
-          We couldn't load this service's details. Try again.
+          {SERVICE_DETAILS}
         </p>
       )}
       <Button tone="filled"

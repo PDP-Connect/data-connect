@@ -102,7 +102,7 @@
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-border);
   border-radius: 0.5rem;
 }
 .menuTrigger:focus-visible,
@@ -196,6 +196,9 @@
   }
   .space::before {
     content: "· ";
+  }
+  .space:empty::before {
+    content: none;
   }
   .invitations {
     margin-top: 1.5rem;

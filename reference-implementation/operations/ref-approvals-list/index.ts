@@ -42,6 +42,7 @@ export interface RefApprovalClient {
   readonly registered_at: string | null;
   readonly return_host: string | null;
   readonly verified_domain: string | null;
+  readonly set_up_on_server?: true;
 }
 
 export interface RefApprovalConsentGrantPreview {

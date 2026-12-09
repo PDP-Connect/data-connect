@@ -41,23 +41,18 @@ function load(): Promise<typeof import("./owner-sessions-data.ts")> {
 
 test.after(() => ri.close())
 
-test("who may change the install for everyone: an admin, or the lone owner of an install with sign-in off", async () => {
+test("who may change the install for everyone: the same people the admin pages are for", async () => {
   const { personMayChangeInstall } = await load()
   answer = { status: 200, body: { isAdmin: true, sessions: [], bearers: [] } }
   assert.equal(await personMayChangeInstall(), true, "an admin")
   answer = { status: 200, body: { isAdmin: false, sessions: [], bearers: [] } }
   assert.equal(await personMayChangeInstall(), false, "a member")
-  answer = { status: 404, body: { error: { code: "owner_sessions_disabled", message: "Owner sessions are not enabled." } } }
-  assert.equal(await personMayChangeInstall(), true, "the lone owner with sign-in off: the server treats them as the admin")
+  answer = { status: 404, body: { error: { code: "owner_sessions_disabled", message: "Owner sessions are not enabled." }, isAdmin: true } }
+  assert.equal(await personMayChangeInstall(), true, "the lone owner with sign-in off: the server says they are the admin")
+  answer = { status: 404, body: { error: { code: "owner_sessions_disabled" }, isAdmin: false } }
+  assert.equal(await personMayChangeInstall(), false, "sign-in off, and the server says this person is not the admin")
   answer = { status: 404 }
   assert.equal(await personMayChangeInstall(), false, "a 404 that does not say sign-in is off fails closed")
   answer = { status: 500 }
   assert.equal(await personMayChangeInstall(), false, "a read that fails answers no")
-})
-
-test("the data source updates page asks the same question as the source and list pages", async () => {
-  const { readFile } = await import("node:fs/promises")
-  const page = await readFile(new URL("./data-source-updates/page.tsx", import.meta.url), "utf8")
-  assert.match(page, /if \(!\(await personMayChangeInstall\(\)\)\) notFound\(\);/)
-  assert.doesNotMatch(page, /loadOwnerSessionInventory\(\)\)\.isAdmin/)
 })

@@ -8,6 +8,7 @@ import { unstable_rethrow } from "next/navigation";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts";
 import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { isInvitedPerson } from "./invited-person.ts";
 
 export interface OwnerSessionView {
   id: string;
@@ -28,14 +29,13 @@ export interface OwnerBearerView {
 export interface OwnerSessionInventory {
   enabled: boolean;
   /** The server said, in so many words, that owner sign-in is off. A bare 404 (a proxy, a wrong URL) does not say it. */
-  signInOffConfirmed?: boolean;
   isAdmin: boolean;
   sessions: OwnerSessionView[];
   bearers: OwnerBearerView[];
 }
 
-export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory> {
-  await requireDashboardAccess("/settings");
+export async function loadOwnerSessionInventory(returnTo = "/settings"): Promise<OwnerSessionInventory> {
+  await requireDashboardAccess(returnTo);
   const asUrl = getAsInternalUrl();
   const response = await fetch(
     `${asUrl}/owner/sessions`,
@@ -46,17 +46,13 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
     })
   );
   if (response.status === 404) {
-    const body = (await response.json().catch(() => null)) as { error?: { code?: unknown } } | null;
-    return {
-      enabled: false,
-      isAdmin: false,
-      sessions: [],
-      bearers: [],
-      signInOffConfirmed: body?.error?.code === "owner_sessions_disabled",
-    };
+    const body = await response.json().catch(() => null) as { error?: { code?: unknown }; isAdmin?: unknown } | null;
+    if (body?.error?.code === "owner_sessions_disabled" && typeof body.isAdmin === "boolean") {
+      return { enabled: false, isAdmin: body.isAdmin, sessions: [], bearers: [] };
+    }
   }
   if (response.status === 401) {
-    await redirectToOwnerLogin("/settings");
+    await redirectToOwnerLogin(returnTo);
   }
   if (!response.ok) {
     throw new Error(`Could not load owner sessions (${response.status}).`);
@@ -75,14 +71,14 @@ export async function loadOwnerSessionInventory(): Promise<OwnerSessionInventory
 }
 
 /**
- * Whether this person may change the install for everyone, as updating a data source does: an admin, or the only
- * person of an install that said sign-in is off. A read that fails, or a 404 that does not say so, answers no, so a member never sees a control they
- * cannot use.
+ * Whether this person may change the install for everyone, as updating a data source does: the same rule as the
+ * admin pages (`isInvitedPerson`), for a control that hides rather than a page that is not there. A read that fails
+ * answers no, so a member never sees a control they cannot use.
  */
 export async function personMayChangeInstall(): Promise<boolean> {
   try {
     const inventory = await loadOwnerSessionInventory();
-    return inventory.isAdmin || (!inventory.enabled && inventory.signInOffConfirmed === true);
+    return !isInvitedPerson(inventory);
   } catch (cause) {
     unstable_rethrow(cause);
     return false;

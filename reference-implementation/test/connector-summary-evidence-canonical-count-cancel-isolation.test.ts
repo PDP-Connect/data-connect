@@ -73,6 +73,8 @@ import {
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-18T00:00:00.000Z";
@@ -147,13 +149,13 @@ test(
     const id = "cin_count_cancel_isolation_before";
     await seedHealthyConnection(id);
     try {
-      await reconcileDirtyConnectorSummaryEvidence([id]);
-      const before = await getConnectorSummaryEvidence(id);
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id]);
+      const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(before, "cold-start repair creates the evidence row");
       assert.equal(before.record_snapshot.state, "current");
 
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "test-dirty" });
-      const dirtied = await getConnectorSummaryEvidence(id);
+      const dirtied = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(dirtied);
       assert.equal(dirtied.dirty, true, "the row is durably dirty before the contended pass");
 
@@ -192,7 +194,7 @@ test(
       // that itself throws mid-discovery, scoped to exactly this row, never
       // reaches repairCandidates.
       const result = await withRecordsTableContention(900, () =>
-        reconcileDirtyConnectorSummaryEvidence([id], { maxDurationMs: 200 })
+        reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id], { maxDurationMs: 200 })
       );
       // Whether this specific run's timing lands on the canonical-count
       // query or an earlier one in the same batch, the OLD contract made
@@ -203,7 +205,7 @@ test(
       // SAME contention shape).
       assert.equal(result.incomplete, true);
 
-      const stillDirty = await getConnectorSummaryEvidence(id);
+      const stillDirty = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(stillDirty);
       assert.equal(
         stillDirty.dirty,
@@ -222,13 +224,13 @@ test(
     const id = "cin_count_cancel_isolation_after";
     await seedHealthyConnection(id);
     try {
-      await reconcileDirtyConnectorSummaryEvidence([id]);
-      const before = await getConnectorSummaryEvidence(id);
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id]);
+      const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(before, "cold-start repair creates the evidence row");
       assert.equal(before.record_snapshot.state, "current");
 
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "test-dirty" });
-      const dirtied = await getConnectorSummaryEvidence(id);
+      const dirtied = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(dirtied);
       assert.equal(dirtied.dirty, true, "the row is durably dirty before the contended pass");
 
@@ -259,7 +261,7 @@ test(
       let result: Awaited<ReturnType<typeof reconcileDirtyConnectorSummaryEvidence>>;
       try {
         result = await withRecordsTableContention(900, () =>
-          reconcileDirtyConnectorSummaryEvidence([id], { maxDurationMs: 200 })
+          reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id], { maxDurationMs: 200 })
         );
       } finally {
         console.error = originalError;

@@ -1,3 +1,5 @@
+import { formatCount } from "@pdpp/display/plain-words";
+import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
 import type { ReactNode } from "react";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -18,7 +20,7 @@ import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
-import { HOME_APP_LIMIT, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 
@@ -78,12 +80,16 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
       <SourceStatusText status={need.status} />
     </span>
   ) : need.detail;
+  const { identity } = need;
   return (
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
         name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
-        second={<>{second}{need.who || need.syncNote ? <span className="rr-g-need-note">{need.who ?? need.syncNote}</span> : null}</>}
+        second={<>{second}
+          {identity?.summary ? <span className="rr-g-need-note"><bdi>{identity.summary}</bdi></span> : null}
+          {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
+          {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
       {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
     </NeedListRow>
@@ -108,7 +114,7 @@ export function NeedsBlock({ data }: { data: HomeData }) {
   if (!data.needsVisible) return null;
 
   return (
-    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label="Needs you">
+    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
@@ -126,7 +132,7 @@ function DataSourceRow({ source }: { source: HomeSourceRow }) {
     time={sourceRecordCountLabel(source.source)} />;
 }
 
-function DataSourcesBlock({ data }: { data: HomeData }) {
+function DataSourcesBlock({ data, language }: { data: HomeData; language: string }) {
   return (
     <RowGroup label="Data sources" action={data.firstRun || data.noSources ? undefined : <Link href={data.addSourceHref}>Add a data source</Link>}>
 
@@ -155,7 +161,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
       ) : data.showMoreSources ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-border/70 border-t py-3">
           <Text as="p" className={`${SECOND_LINE} tabular-nums`}>
-            Showing {data.shownSourceCount.toLocaleString("en-US")} of your data sources.
+            Showing {formatCount(data.shownSourceCount, language)} of your data sources.
           </Text>
           <Link
             className="rr-g-text-body text-primary underline-offset-4 hover:underline"
@@ -170,7 +176,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
 }
 
 /** While something needs the person, the sources list would show a second, different problem list; one line points to it. */
-function SourcesSummary({ data }: { data: HomeData }) {
+function SourcesSummary({ data, language }: { data: HomeData; language: string }) {
   return (
     <RowGroup label="Data sources">
       {data.dataSourceError ? (
@@ -178,7 +184,7 @@ function SourcesSummary({ data }: { data: HomeData }) {
       ) : (
         <Row href={data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
-          : `Checked ${data.partialSourceCount.toLocaleString("en-US")} of your data sources.`} />
+          : `Checked ${formatCount(data.partialSourceCount, language)} of your data sources.`} />
       )}
     </RowGroup>
   );
@@ -288,7 +294,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : "Nothing needs you · No data sources yet") : activitySlot ?? data.subtitle}
+      summary={addSourceFirst ? (data.needsVisible ? "No data sources yet" : `${needsYouOf("Nothing")} · No data sources yet`) : activitySlot ?? data.subtitle}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
@@ -297,7 +303,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       <div className="rr-g-split">
         <div className="rr-g-split__lead">
           <NeedsBlock data={data} />
-          {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup> : null}
+          {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup> : null}
           {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
         </div>
         <div className="rr-g-split__aside">
@@ -305,7 +311,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
         </div>
         <div className="rr-g-split__rest">
           <OlderNeedsLine data={data} />
-          {data.needsVisible || data.olderNeeds ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
+          {data.needsVisible || data.olderNeeds ? <SourcesSummary data={data} language={language} /> : <DataSourcesBlock data={data} language={language} />}
         </div>
       </div>
     </ListPage>

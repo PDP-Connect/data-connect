@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { TechnicalDisclosure } from "../../components/page-kinds.tsx";
 import { UNKNOWN_GAP_SENTENCE } from "../../lib/gap-reason-sentence.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
@@ -62,6 +64,7 @@ import {
  * — never as a polished zero.
  */
 export interface ConnectionDiagnosticsProps {
+  language?: string;
   connectionHealth: RefConnectionHealthSnapshot | null;
   /**
    * Owner-facing connection identity for this route. Local collector recovery
@@ -118,6 +121,7 @@ export function ConnectionDiagnostics({
   connectorNotInstalled = false,
   coverageAsOf = null,
   localDeviceProgress,
+  language = "en-US",
   now,
   providerOrigin,
   renderedVerdict,
@@ -138,6 +142,7 @@ export function ConnectionDiagnostics({
         <ConnectionRecoverySummary
           connectionHealth={connectionHealth}
           localDeviceProgress={localDeviceProgress}
+          language={language}
           now={now}
           renderedVerdict={renderedVerdict}
           sourceInstances={sourceInstances}
@@ -163,6 +168,7 @@ export function ConnectionDiagnostics({
               connectorNotInstalled={connectorNotInstalled}
               coverageAsOf={coverageAsOf}
               localDeviceProgress={localDeviceProgress}
+              language={language}
               providerOrigin={providerOrigin}
               renderedVerdict={renderedVerdict}
               sourceInstances={sourceInstances}
@@ -180,7 +186,7 @@ export function ConnectionDiagnostics({
           </DiagnosticsBlock>
 
           <DiagnosticsBlock title="Devices">
-            <SourceInstancesDiagnostics sourceInstances={sourceInstances} sourceInstancesError={sourceInstancesError} />
+            <SourceInstancesDiagnostics language={language} sourceInstances={sourceInstances} sourceInstancesError={sourceInstancesError} />
           </DiagnosticsBlock>
         </div>
       </details>
@@ -190,11 +196,11 @@ export function ConnectionDiagnostics({
 
 type ConnectionRecoverySummaryProps = Pick<
   ConnectionDiagnosticsProps,
-  "connectionHealth" | "localDeviceProgress" | "now" | "renderedVerdict" | "sourceInstances"
+  "connectionHealth" | "language" | "localDeviceProgress" | "now" | "renderedVerdict" | "sourceInstances"
 >;
 
 export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps) {
-  const { connectionHealth, localDeviceProgress, now, renderedVerdict, sourceInstances } = props;
+  const { connectionHealth, language = "en-US", localDeviceProgress, now, renderedVerdict, sourceInstances } = props;
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
   const backgroundDrain = summarizeBackgroundLocalDeviceDrain({
     hasDeviceLocalRemediation,
@@ -221,12 +227,12 @@ export function ConnectionRecoverySummary(props: ConnectionRecoverySummaryProps)
   return (
     <>
       {recoveryPanel ? <RecoveryPanel model={recoveryPanel} /> : null}
-      {backgroundDrain ? <BackgroundLocalDeviceDrainPanel summary={backgroundDrain} /> : null}
+      {backgroundDrain ? <BackgroundLocalDeviceDrainPanel language={language} summary={backgroundDrain} /> : null}
     </>
   );
 }
 
-export function ConnectionDeviceRecoverySteps({ connectionHealth, localDeviceProgress, renderedVerdict, sourceInstances, connectionId, connectorId, providerOrigin }: Pick<ConnectionDiagnosticsProps, "connectionHealth" | "localDeviceProgress" | "renderedVerdict" | "sourceInstances" | "connectionId" | "connectorId" | "providerOrigin">) {
+export function ConnectionDeviceRecoverySteps({ connectionHealth, localDeviceProgress, renderedVerdict, sourceInstances, connectionId, connectorId, language, providerOrigin }: Pick<ConnectionDiagnosticsProps, "connectionHealth" | "language" | "localDeviceProgress" | "renderedVerdict" | "sourceInstances" | "connectionId" | "connectorId" | "providerOrigin">) {
   const verdictRemediation = primaryOwnerActionRemediation(renderedVerdict);
   const remediation = summarizeOutboxStallRemediation(connectionHealth, localDeviceProgress) ?? (verdictRemediation?.commands.length ? { label: verdictRemediation.label, reason: null, scale: null } : null);
   if (!remediation) return null;
@@ -235,6 +241,7 @@ export function ConnectionDeviceRecoverySteps({ connectionHealth, localDevicePro
     connectorId={connectorId}
     hostLabels={boundHostLabels(sourceInstancesForRecovery(sourceInstances, connectionId))}
     plain
+    language={language}
     providerOrigin={providerOrigin}
     remediation={remediation}
     sourceInstanceId={recoverySourceInstanceId(sourceInstances, connectionId)}
@@ -295,11 +302,14 @@ function summarizeBackgroundLocalDeviceDrain({
   };
 }
 
-function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocalDeviceDrain }) {
-  const hostPhrase =
-    summary.hostLabels.length === 0
-      ? "the computer that holds this data"
-      : `the computer${summary.hostLabels.length === 1 ? "" : "s"} that hold${summary.hostLabels.length === 1 ? "s" : ""} this data (${summary.hostLabels.join(", ")})`;
+function computerHoldingData(labels: readonly string[], language: string): string {
+  if (labels.length === 0) return "the computer that holds this data";
+  const computer = labels.length > 1 ? "computers that hold" : "computer that holds";
+  return `the ${computer} this data (${joinList(labels, language)})`;
+}
+
+function BackgroundLocalDeviceDrainPanel({ language, summary }: { language: string; summary: BackgroundLocalDeviceDrain }) {
+  const hostPhrase = computerHoldingData(summary.hostLabels, language);
   return (
     <div className="mb-3 flex flex-col gap-1.5 border-y border-border py-2" data-testid="diagnostics-background-drain">
       <p className="pdpp-caption font-medium text-foreground">Saved uploads waiting to send</p>
@@ -307,8 +317,8 @@ function BackgroundLocalDeviceDrainPanel({ summary }: { summary: BackgroundLocal
         DataConnect on {hostPhrase} has uploads waiting to send.
       </p>
       <p className="pdpp-caption text-muted-foreground tabular-nums" data-testid="diagnostics-background-drain-scale">
-        Waiting to send: {summary.pending.toLocaleString()}
-        {summary.total && summary.total > summary.pending ? ` of ${summary.total.toLocaleString()} total uploads` : ""}
+        Waiting to send: {formatCount(summary.pending, language)}
+        {summary.total && summary.total > summary.pending ? ` of ${formatCount(summary.total, language)} total uploads` : ""}
       </p>
       <p
         className="pdpp-caption text-muted-foreground tabular-nums"
@@ -399,16 +409,16 @@ const SOURCE_STATUS_BADGE_TONES = {
 /**
  * Badge vocabulary for a rendered status.
  *
- * `label` is optional so the detail page can pass the bare pill label.
+ * The badge shows the server’s wording for the verdict.
  * `deriveRenderedSourceStatus` appends the freshness note to `status.label` for
  * the Sources list row, where that row is the only surface carrying the fact.
  * This page already states freshness in the annotations list, so repeating it
  * inside the badge says the same thing twice.
  */
-function renderedSourceStatusVocabulary(status: RenderedSourceStatus, label?: string): StatusVocabulary {
+function sourceBadgeVocabulary(status: RenderedSourceStatus, pill: RefRenderedVerdict["pill"]): StatusVocabulary {
   return {
     [status.kind]: {
-      label: label ?? status.label,
+      label: pill.label,
       tone: SOURCE_STATUS_BADGE_TONES[status.tone],
     },
   };
@@ -422,7 +432,7 @@ function RenderedVerdictSummary({ verdict }: { verdict: RefRenderedVerdict }) {
       <p className="pdpp-caption flex flex-wrap items-center gap-1.5 text-muted-foreground">
         <span>Status:</span>
         <span title={verdict.forward_statement}>
-          <StatusBadge status={status.kind} vocabulary={renderedSourceStatusVocabulary(status, verdict.pill.label)} />
+          <StatusBadge status={status.kind} vocabulary={sourceBadgeVocabulary(status, verdict.pill)} />
         </span>
         <span aria-hidden>·</span>
         <span data-testid="rendered-verdict-channel">{verdict.channel}</span>
@@ -505,6 +515,7 @@ function ProjectedStateDiagnostics({
   connectorId,
   connectorNotInstalled,
   coverageAsOf,
+  language,
   localDeviceProgress,
   providerOrigin,
   renderedVerdict,
@@ -515,6 +526,7 @@ function ProjectedStateDiagnostics({
   connectorId: string | null;
   connectorNotInstalled: boolean;
   coverageAsOf: RefCoverageAsOf | null;
+  language: string;
   localDeviceProgress: RefLocalDeviceProgress | null;
   providerOrigin: string | null;
   renderedVerdict: RefRenderedVerdict | null;
@@ -582,7 +594,7 @@ function ProjectedStateDiagnostics({
     renderedStatus && renderedVerdict ? (
       <StatusBadge
         status={renderedStatus.kind}
-        vocabulary={renderedSourceStatusVocabulary(renderedStatus, renderedVerdict.pill.label)}
+        vocabulary={sourceBadgeVocabulary(renderedStatus, renderedVerdict.pill)}
       />
     ) : (
       <StatusBadge status="unknown" vocabulary={CONNECTION_HEALTH_VOCABULARY} />
@@ -611,7 +623,7 @@ function ProjectedStateDiagnostics({
           Next run:{" "}
           <span className={forwardDispositionTextClass(forwardDisposition.tone)}>{forwardDisposition.label}</span>
           {forwardDisposition.ownerActionNeeded ? (
-            <span className="ml-1 text-muted-foreground">(needs you)</span>
+            <span className="ml-1 text-muted-foreground">({NEEDS_YOU})</span>
           ) : null}
         </p>
       ) : null}
@@ -652,6 +664,7 @@ function ProjectedStateDiagnostics({
           connectionId={connectionId}
           connectorId={connectorId}
           hostLabels={boundHostLabels(recoverySourceInstances)}
+          language={language}
           providerOrigin={providerOrigin}
           remediation={outboxRemediation}
           sourceInstanceId={recoverySourceId}
@@ -796,9 +809,10 @@ function ScheduleDiagnostics({
 }
 
 function SourceInstancesDiagnostics({
+  language,
   sourceInstances,
   sourceInstancesError,
-}: Pick<ConnectionDiagnosticsProps, "sourceInstances" | "sourceInstancesError">) {
+}: Pick<ConnectionDiagnosticsProps, "sourceInstances" | "sourceInstancesError"> & { language: string }) {
   if (sourceInstancesError) {
     return (
       <p
@@ -816,24 +830,24 @@ function SourceInstancesDiagnostics({
   return (
     <DataList ariaLabel="Source instances">
       {sourceInstances.map((source) => (
-        <SourceInstanceDiagnostics key={`${source.device_id}:${source.source_instance_id}`} source={source} />
+        <SourceInstanceDiagnostics language={language} key={`${source.device_id}:${source.source_instance_id}`} source={source} />
       ))}
     </DataList>
   );
 }
 
-function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance }) {
+function SourceInstanceDiagnostics({ language, source }: { language: string; source: DeviceSourceInstance }) {
   const accepted =
     typeof source.accepted_record_count === "number"
-      ? `${source.accepted_record_count.toLocaleString()} accepted`
+      ? `${formatCount(source.accepted_record_count, language)} accepted`
       : "accepted count unknown";
   const rejected =
     typeof source.rejected_record_count === "number"
-      ? `${source.rejected_record_count.toLocaleString()} rejected`
+      ? `${formatCount(source.rejected_record_count, language)} rejected`
       : null;
   const recordsPending =
     typeof source.records_pending === "number"
-      ? `${source.records_pending.toLocaleString()} pending on device`
+      ? `${formatCount(source.records_pending, language)} pending on device`
       : "pending count unknown";
 
   return (
@@ -875,7 +889,7 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
         <SourceHeartbeat source={source} />
         <span className="pdpp-caption text-muted-foreground tabular-nums">{recordsPending}</span>
         <SourceOutboxState source={source} />
-        <LocalCollectorGapDiagnostics source={source} />
+        <LocalCollectorGapDiagnostics language={language} source={source} />
         {source.last_error ? <SourceLastError error={source.last_error} /> : null}
         {/*
           The link text names the destination, not the device. It used to render
@@ -963,7 +977,7 @@ function SourceLastError({ error }: { error: Record<string, unknown> }) {
   );
 }
 
-function LocalCollectorGapDiagnostics({ source }: { source: DeviceSourceInstance }) {
+function LocalCollectorGapDiagnostics({ language, source }: { language: string; source: DeviceSourceInstance }) {
   const gaps = source.local_collector_gaps;
   if (!gaps) {
     return (
@@ -977,10 +991,10 @@ function LocalCollectorGapDiagnostics({ source }: { source: DeviceSourceInstance
       className={["pdpp-caption tabular-nums", localCollectorGapToneClass(gaps)].join(" ")}
       data-testid="diagnostics-local-gaps"
       title={
-        gaps.reasons.length > 0 ? `Reasons: ${gaps.reasons.map(localCollectorGapReasonLabel).join(", ")}` : undefined
+        gaps.reasons.length > 0 ? `Reasons: ${joinList(gaps.reasons.map(localCollectorGapReasonLabel), language)}` : undefined
       }
     >
-      {formatLocalCollectorGaps(gaps)}
+      {formatLocalCollectorGaps(gaps, language)}
     </span>
   );
 }
@@ -1007,15 +1021,13 @@ function localCollectorGapReasonLabel(reason: string): string {
   return knownReason ?? `${UNKNOWN_GAP_SENTENCE} Code: ${reason}`;
 }
 
-function formatLocalCollectorGaps(gaps: NonNullable<DeviceSourceInstance["local_collector_gaps"]>): string {
+function formatLocalCollectorGaps(gaps: NonNullable<DeviceSourceInstance["local_collector_gaps"]>, language: string): string {
   if (gaps.unreliable) {
     return "Details about missing records on that computer cannot be trusted right now.";
   }
   if (gaps.pending_count > 0) {
-    const reason = gaps.reasons.length > 0 ? ` · ${gaps.reasons.map(localCollectorGapReasonLabel).join(", ")}` : "";
-    return `${gaps.pending_count.toLocaleString()} detail${
-      gaps.pending_count === 1 ? "" : "s"
-    } still to catch up on that computer${reason}.`;
+    const reason = gaps.reasons.length > 0 ? ` · ${joinList(gaps.reasons.map(localCollectorGapReasonLabel), language)}` : "";
+    return `${countWords(gaps.pending_count, { one: "detail", other: "details" }, language)} still to catch up on that computer${reason}.`;
   }
   return "No details waiting to catch up on that computer.";
 }
@@ -1177,6 +1189,7 @@ function OutboxStallRemediationPanel({
   connectionId,
   connectorId,
   hostLabels,
+  language = "en-US",
   plain = false,
   providerOrigin,
   remediation,
@@ -1194,6 +1207,7 @@ function OutboxStallRemediationPanel({
    * the data" wording.
    */
   hostLabels: readonly string[];
+  language?: string;
   plain?: boolean;
   remediation: NonNullable<ReturnType<typeof summarizeOutboxStallRemediation>>;
   /**
@@ -1249,10 +1263,7 @@ function OutboxStallRemediationPanel({
         },
       ];
   // Name the host when we know it; otherwise keep the honest generic phrasing.
-  const hostPhrase =
-    hostLabels.length === 0
-      ? "the computer that holds this data"
-      : `the computer${hostLabels.length === 1 ? "" : "s"} that hold${hostLabels.length === 1 ? "s" : ""} this data (${hostLabels.join(", ")})`;
+  const hostPhrase = computerHoldingData(hostLabels, language);
   const copyableSteps = steps.filter((step) => step.command !== null);
   if (plain && copyableSteps.length === 0) return null;
   const explanation = verdictRemediation
@@ -1269,8 +1280,8 @@ function OutboxStallRemediationPanel({
       </p>
       {hostLabels.length > 0 ? (
         <p className="pdpp-caption text-muted-foreground" data-testid="diagnostics-outbox-remediation-host">
-          Computer{hostLabels.length === 1 || plain ? "" : "s"}:{" "}
-          <span className="font-medium text-foreground">{hostLabels.join(", ")}</span>
+          {hostLabels.length > 1 && !plain ? "Computers" : "Computer"}:{" "}
+          <span className="font-medium text-foreground">{joinList(hostLabels, language)}</span>
         </p>
       ) : null}
       <p className="pdpp-caption text-muted-foreground" title={plain ? undefined : remediation.reason ?? undefined}>

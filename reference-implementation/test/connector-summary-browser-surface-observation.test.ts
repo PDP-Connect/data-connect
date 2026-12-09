@@ -18,6 +18,8 @@ import {
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 // `ControllerLike` is module-private in ref-control.ts; redeclared here
 // matching the shape listConnectorSummaries actually reads, plus the
 // forbidden-mutation methods this test's fake controller must expose (and
@@ -165,14 +167,14 @@ test(
     };
     const controller = nonMutatingDynamicController(calls);
 
-    const first = await listConnectorSummaries(controller);
+    const first = await listConnectorSummaries(controller, { scope: defaultOwnerScope });
     assert.deepEqual(
       first.map((summary) => summary.connector_id).sort((left, right) => left.localeCompare(right)),
       CONNECTORS
     );
     assert.equal(calls.observe, 1, "one full refresh shares one inventory observation across H-E-B and Reddit");
 
-    const second = await listConnectorSummaries(controller);
+    const second = await listConnectorSummaries(controller, { scope: defaultOwnerScope });
     assert.equal(calls.observe, 2, "a second sequential call re-observes: no cached pre-repair verdict is served");
     const secondFirstConnector = second.find((s) => s.connector_id === CONNECTORS[0]);
     const firstFirstConnector = first.find((s) => s.connector_id === CONNECTORS[0]);
@@ -187,8 +189,8 @@ test(
     // observation, and a call with no read authority never joins one.
     const readAuthority = await mintReadAuthority("person_session", "owner_local");
     const [concurrentA, concurrentB] = await Promise.all([
-      listConnectorSummaries(controller, { readAuthority }),
-      listConnectorSummaries(controller, { readAuthority }),
+      listConnectorSummaries(controller, { scope: defaultOwnerScope, readAuthority }),
+      listConnectorSummaries(controller, { scope: defaultOwnerScope, readAuthority }),
     ]);
     assert.equal(calls.observe, 3, "two concurrent calls coalesce onto one shared in-flight observation");
     assert.deepEqual(concurrentA.map(allocatorObservedAt), concurrentB.map(allocatorObservedAt));

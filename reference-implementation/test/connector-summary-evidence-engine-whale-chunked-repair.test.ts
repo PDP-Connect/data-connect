@@ -49,6 +49,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -189,7 +191,7 @@ test("a whale connection's repair makes bounded, monotonic progress across multi
       for (;;) {
         admissions += 1;
         // biome-ignore lint/performance/noAwaitInLoops: each admission must observe the durable chunk state the previous admission left before deciding whether to loop again.
-        const result = await reconcileConnectorSummaryEvidence([WHALE_ID]);
+        const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
         const chunk = chunkRow(WHALE_ID);
         if (!chunk) {
           // Scan finished this admission — chunk row is cleaned up in the
@@ -236,7 +238,7 @@ test("mutation-proof: a chunked multi-admission repair produces an IDENTICAL fin
     await withChunkTestEnv(TEST_PAGE_SIZE, true, async () => {
       for (;;) {
         // biome-ignore lint/performance/noAwaitInLoops: each admission must observe the durable chunk state the previous admission left before deciding whether to loop again.
-        await reconcileConnectorSummaryEvidence([WHALE_ID]);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
         if (!chunkRow(WHALE_ID)) {
           break;
         }
@@ -250,7 +252,7 @@ test("mutation-proof: a chunked multi-admission repair produces an IDENTICAL fin
     const otherId = "cin_whale_unbounded";
     seedInstance(otherId);
     seedWhaleRecords(otherId, WHALE_RECORD_COUNT);
-    const unboundedResult = await reconcileConnectorSummaryEvidence([otherId]);
+    const unboundedResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [otherId]);
     assert.equal(unboundedResult.repaired, 1);
     const unboundedRow = evidenceRow(otherId);
     assert.ok(unboundedRow, "unbounded run produced an evidence row");
@@ -276,7 +278,7 @@ test("a chunk boundary is durable: a second, separate admission resumes from the
       seedWhaleRecords(WHALE_ID, WHALE_RECORD_COUNT);
 
       // First admission: persists a chunk after exactly one page.
-      await reconcileConnectorSummaryEvidence([WHALE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
       const afterFirst = chunkRow(WHALE_ID);
       assert.ok(afterFirst, "first admission left a durable chunk row");
       assert.equal(
@@ -290,7 +292,7 @@ test("a chunk boundary is durable: a second, separate admission resumes from the
       // Second, SEPARATE admission (a distinct call — simulating a distinct
       // sweep pass, not one JS call looping internally) must resume from
       // that persisted position, not rescan from the start.
-      await reconcileConnectorSummaryEvidence([WHALE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
       const afterSecond = chunkRow(WHALE_ID);
       assert.ok(afterSecond, "second admission still has records left to scan");
       assert.equal(
@@ -316,7 +318,7 @@ test("append-safe receipt: a one-page admission survives a later append and the 
 
       // First admission is deliberately cancelled after one page, leaving a
       // durable receipt for the proven prefix.
-      await reconcileConnectorSummaryEvidence([WHALE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
       const inProgress = chunkRow(WHALE_ID);
       assert.ok(inProgress, "a chunk is in progress");
       const revisionAtChunk = inProgress?.source_revision;
@@ -331,7 +333,7 @@ test("append-safe receipt: a one-page admission survives a later append and the 
         .get(WHALE_ID) as { r: string };
       assert.notEqual(liveRevision.r, revisionAtChunk, "seeding more records must advance source_revision");
 
-      await reconcileConnectorSummaryEvidence([WHALE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
       const afterAppend = chunkRow(WHALE_ID);
       assert.ok(afterAppend, "the append leaves the prior receipt resumable");
       assert.equal(
@@ -348,7 +350,7 @@ test("append-safe receipt: a one-page admission survives a later append and the 
       // Drain the rest of the scan.
       for (;;) {
         // biome-ignore lint/performance/noAwaitInLoops: each admission must observe the durable chunk state the previous admission left before deciding whether to loop again.
-        await reconcileConnectorSummaryEvidence([WHALE_ID]);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
         if (!chunkRow(WHALE_ID)) {
           break;
         }
@@ -370,7 +372,7 @@ test("prefix-mutation control: editing a row at or before the durable boundary i
       seedInstance(WHALE_ID);
       seedWhaleRecords(WHALE_ID, WHALE_RECORD_COUNT);
 
-      await reconcileConnectorSummaryEvidence([WHALE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
       const inProgress = chunkRow(WHALE_ID);
       assert.ok(inProgress, "first admission left a prefix receipt");
       const boundary = Number(inProgress.resume_after_id);
@@ -383,7 +385,7 @@ test("prefix-mutation control: editing a row at or before the durable boundary i
         .run("2026-07-28T00:00:00.000Z", WHALE_ID, boundary);
       assert.equal(chunkRow(WHALE_ID), undefined, "a prefix mutation deletes the invalid receipt immediately");
 
-      await reconcileConnectorSummaryEvidence([WHALE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
       const afterMutation = chunkRow(WHALE_ID);
       assert.ok(afterMutation, "the restarted scan left its new first-page receipt");
       assert.equal(
@@ -399,7 +401,7 @@ test("prefix-mutation control: editing a row at or before the durable boundary i
 
       for (;;) {
         // biome-ignore lint/performance/noAwaitInLoops: each admission must observe the prior durable receipt before continuing.
-        await reconcileConnectorSummaryEvidence([WHALE_ID]);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
         if (!chunkRow(WHALE_ID)) {
           break;
         }
@@ -430,7 +432,7 @@ test("prefix-DELETE control: removing a row at or before the durable boundary al
       seedInstance(WHALE_ID);
       seedWhaleRecords(WHALE_ID, WHALE_RECORD_COUNT);
 
-      await reconcileConnectorSummaryEvidence([WHALE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
       const inProgress = chunkRow(WHALE_ID);
       assert.ok(inProgress, "first admission left a prefix receipt");
       const boundary = Number(inProgress.resume_after_id);
@@ -442,7 +444,7 @@ test("prefix-DELETE control: removing a row at or before the durable boundary al
 
       for (;;) {
         // biome-ignore lint/performance/noAwaitInLoops: each admission must observe the prior durable receipt before continuing.
-        await reconcileConnectorSummaryEvidence([WHALE_ID]);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [WHALE_ID]);
         if (!chunkRow(WHALE_ID)) {
           break;
         }

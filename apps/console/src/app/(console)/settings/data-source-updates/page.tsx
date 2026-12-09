@@ -3,7 +3,7 @@
 
 import { buttonClass } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../../components/state-mark.tsx";
 import { SupportCopy } from "../../components/support-copy.tsx";
 import type { Metadata } from "next";
@@ -13,7 +13,7 @@ import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.
 import { getConnectorUpdateBatch } from "../../lib/connector-install-client.ts";
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
-import { personMayChangeInstall } from "../owner-sessions-data.ts";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { settingsTrail } from "../settings-trail.ts"
 import { personDate, personLanguage } from "../../history/day-cut.ts";
 import { readPersonLanguage, readPersonZone } from "../../history/server-day.ts";
@@ -24,7 +24,7 @@ export const dynamic = "force-dynamic";
 
 export default async function DataSourcePackagesPage() {
   // Updates apply to the whole install, so only an admin has this page.
-  if (!(await personMayChangeInstall())) notFound();
+  await requireAdminConsolePage("/settings/data-source-updates");
   const batchRead = getConnectorUpdateBatch().catch((cause: unknown) => { unstable_rethrow(cause); return undefined; });
   let rows: ReturnType<typeof buildPackageRows> = [];
   let error: string | null = null;

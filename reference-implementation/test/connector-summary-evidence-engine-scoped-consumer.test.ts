@@ -46,6 +46,8 @@ import { getConnectorSummaryEvidence } from "../server/connector-summary-read-mo
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 
@@ -167,9 +169,9 @@ test("scoped reconcile for one connection issues a query count independent of N 
       seedConnections(1, { connectorId: "unrelated" });
       const [targetIn1] = seedConnections(1, { connectorId: "target" });
       assert.ok(targetIn1, "seedConnections(1, ...) must return exactly one id");
-      await reconcileConnectorSummaryEvidence(null); // warm: create both rows
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null); // warm: create both rows
       reset();
-      await reconcileConnectorSummaryEvidence([targetIn1]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [targetIn1]);
       const read1 = read();
 
       closeDb();
@@ -179,9 +181,9 @@ test("scoped reconcile for one connection issues a query count independent of N 
       seedConnections(25, { connectorId: "unrelated" });
       const [targetIn25] = seedConnections(1, { connectorId: "target" });
       assert.ok(targetIn25, "seedConnections(1, ...) must return exactly one id");
-      await reconcileConnectorSummaryEvidence(null); // warm: create all 26 rows
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null); // warm: create all 26 rows
       reset();
-      const steadyState25 = await reconcileConnectorSummaryEvidence([targetIn25]);
+      const steadyState25 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [targetIn25]);
       const read25 = read();
       rmSync(dir25, { force: true, recursive: true });
 
@@ -205,18 +207,18 @@ test("scoped discovery issues a fixed query count for K requested ids, not one q
     initDb(join(dir, "pdpp.sqlite"));
     try {
       const idsK5 = seedConnections(5, { connectorId: "batch" });
-      await reconcileConnectorSummaryEvidence(null); // warm
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null); // warm
       reset();
-      await reconcileConnectorSummaryEvidence(idsK5);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, idsK5);
       const readK5 = read();
 
       closeDb();
       const dir15 = mkdtempSync(join(tmpdir(), "pdpp-scoped-consumer-k15-"));
       initDb(join(dir15, "pdpp.sqlite"));
       const idsK15 = seedConnections(15, { connectorId: "batch" });
-      await reconcileConnectorSummaryEvidence(null); // warm
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null); // warm
       reset();
-      const steadyStateK15 = await reconcileConnectorSummaryEvidence(idsK15);
+      const steadyStateK15 = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, idsK15);
       const readK15 = read();
       rmSync(dir15, { force: true, recursive: true });
 
@@ -274,8 +276,8 @@ test(
       updatedAt: NOW,
     });
     // Warm: create both evidence rows.
-    await reconcileConnectorSummaryEvidence(null);
-    const bBeforeScopedCall = await getConnectorSummaryEvidence("cin_b");
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+    const bBeforeScopedCall = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_b");
     assert.ok(bBeforeScopedCall, "fixture premise: B has an evidence row before the scoped call");
     const bComputedAtBefore = bBeforeScopedCall.computed_at;
 
@@ -285,11 +287,11 @@ test(
       .run();
 
     // Scoped reconcile for A ONLY.
-    const result = await reconcileConnectorSummaryEvidence(["cin_a"]);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_a"]);
     assert.equal(result.discovered, 1, "scoped discovery reads exactly the requested connection, not B");
     assert.equal(result.repaired, 1, "scoped repair touches exactly the requested connection");
 
-    const bAfterScopedCall = await getConnectorSummaryEvidence("cin_b");
+    const bAfterScopedCall = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_b");
     assert.ok(bAfterScopedCall, "B must still have an evidence row after the scoped call for A");
     assert.equal(
       bAfterScopedCall.dirty,
@@ -308,7 +310,7 @@ test(
     // engine primitive directly.
     const summaryA = await getConnectorSummaryForRoute("cin_a");
     assert.ok(summaryA, "getConnectorSummaryForRoute resolves the requested connection");
-    const bAfterRouteCall = await getConnectorSummaryEvidence("cin_b");
+    const bAfterRouteCall = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_b");
     assert.ok(bAfterRouteCall, "B must still have an evidence row after getConnectorSummaryForRoute for A");
     assert.equal(
       bAfterRouteCall.dirty,
@@ -323,7 +325,7 @@ test(
   withTempDb(async () => {
     const [connectorInstanceId] = seedConnections(1, { connectorId: "deferred" });
     assert.ok(connectorInstanceId);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     getDb()
       .prepare("UPDATE connector_summary_evidence SET dirty = 1 WHERE connector_instance_id = ?")
       .run(connectorInstanceId);
@@ -335,7 +337,7 @@ test(
       )
       .run(connectorInstanceId, NOW);
 
-    const result = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
     assert.equal(result.repaired, 0, "the active run defers the candidate repair");
     assert.equal(result.skipped, 1, "a deferred candidate remains skipped for this pass");
   })
@@ -346,14 +348,14 @@ test(
   withTempDb(async () => {
     const [connectorInstanceId] = seedConnections(1, { connectorId: "orphan" });
     assert.ok(connectorInstanceId);
-    await reconcileConnectorSummaryEvidence(null);
-    assert.ok(await getConnectorSummaryEvidence(connectorInstanceId));
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+    assert.ok(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, connectorInstanceId));
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run(connectorInstanceId);
 
-    const result = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
     assert.equal(result.discovered, 0, "the scoped census has no live connector instances");
     assert.equal(result.repaired, 1, "the orphan evidence row is pruned");
     assert.equal(result.skipped, 0, "orphan pruning is independent of skipped candidate accounting");
-    assert.equal(await getConnectorSummaryEvidence(connectorInstanceId), null);
+    assert.equal(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, connectorInstanceId), null);
   })
 );

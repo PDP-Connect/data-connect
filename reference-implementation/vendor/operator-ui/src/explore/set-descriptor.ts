@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 /**
  * SET-DESCRIPTOR CONTRACT
  *
@@ -116,7 +117,7 @@ export function feedHeaderLabel(descriptor: SetDescriptor): string {
     case "keyword_pageable":
       return descriptor.ordering === "time" ? "Keyword matches, newest first" : "Keyword matches";
     case "filtered_exact":
-      return `Your filtered set: ${descriptor.total.toLocaleString()} records`;
+      return `Your filtered set: ${formatCount(descriptor.total, COUNT_LANGUAGE)} records`;
     default: {
       // Exhaustiveness guard: a new descriptor kind must add a label here, or
       // this is a compile error. Strengthens the contract, not just a lint fix.
