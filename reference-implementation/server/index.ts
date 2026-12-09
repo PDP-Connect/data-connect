@@ -693,6 +693,7 @@ import {
 import {
   createPostgresAcquisitionBatchStore,
   createSqliteAcquisitionBatchStore,
+  type RecordProvenanceInput,
 } from "./stores/acquisition-batch-store.ts";
 import { createBlobStore } from "./stores/blob-store.ts";
 import {
@@ -2960,11 +2961,11 @@ function manualUploadBaseDirectory(dbPath: string): string {
   return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
 }
 
-async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: string | null) {
+async function getAcquisitionBatchForIngest(scope: PersonScope, connectorInstanceId: string, runId: string | null) {
   const store = createRequestAcquisitionBatchStore();
   const setId = runId ? await getManualImportSetForRun(connectorInstanceId, runId) : null;
-  if (setId) return store.get(setId);
-  const [legacyBatch] = await store.listByConnection(connectorInstanceId, { limit: 1, legacyOnly: true });
+  if (setId) return store.get(scope, setId);
+  const [legacyBatch] = await store.listOwnedByConnection(scope, connectorInstanceId, { limit: 1, legacyOnly: true });
   if (legacyBatch && runId && await getMostRecentlyImportedSet(connectorInstanceId)) return null;
   return legacyBatch ?? null;
 }
@@ -6896,7 +6897,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
     getImportBatchForRun: async (scope: PersonScope, connectorInstanceId: string, runId: string) => {
       const setId = await getManualImportSetForRunFor(scope, connectorInstanceId, runId, { includeReleased: true });
-      return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
+      return setId ? createRequestAcquisitionBatchStore().get(scope, setId) : null;
     },
     getOwnerSubjectId,
     getProductRunHistoryForConnectionRunId: (connectorInstanceId: string, runId: string) =>
@@ -7766,6 +7767,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       stream: string;
     }) => await markAcceptedRecordRejectionsStale(input),
     markAcquisitionBatchCommitted: async (
+      scope: PersonScope,
       connectorInstanceId: string,
       counts: {
         acceptedCount?: number;
@@ -7774,9 +7776,9 @@ function buildRsApp(opts: ServerOpts = {}) {
       },
       runId: string | null
     ) => {
-      const batch = await getAcquisitionBatchForIngest(connectorInstanceId, runId);
+      const batch = await getAcquisitionBatchForIngest(scope, connectorInstanceId, runId);
       if (batch)
-        await createRequestAcquisitionBatchStore().markCommittedForConnection(connectorInstanceId, {
+        await createRequestAcquisitionBatchStore().markCommittedForConnection(scope, connectorInstanceId, {
           ...counts,
           batchId: batch.batchId,
         });
@@ -7784,11 +7786,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     pdppError,
     persistContentAddressedBlob,
     putSyncState,
-    recordAcquisitionProvenance: (record: unknown) =>
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      (
-        createRequestAcquisitionBatchStore() as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).recordRecordProvenance?.(record),
+    recordAcquisitionProvenance: (scope: PersonScope, record: RecordProvenanceInput) =>
+      createRequestAcquisitionBatchStore().recordRecordProvenance(scope, record),
     rejectMutation,
     rejectState,
     requireClient,
@@ -9262,9 +9261,12 @@ async function startServerOwned(
   // touches rows left behind by a PRIOR incarnation (their owner_epoch is
   // not the epoch stamped above), never overwrites manifests, so it's safe
   // to always run.
-  const abandonedUploads = await reconcileAbandonedManualUploadArtifactsAtBoot({
-    createRequestManualUploadArtifactStore,
-  } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[0]);
+  const abandonedUploads = await reconcileAbandonedManualUploadArtifactsAtBoot(
+    systemScope("end uploads that a previous server run left unfinished"),
+    {
+      createRequestManualUploadArtifactStore,
+    } as unknown as Parameters<typeof reconcileAbandonedManualUploadArtifactsAtBoot>[1]
+  );
   if (abandonedUploads.swept > 0) {
     logger.info(
       { swept: abandonedUploads.swept },
