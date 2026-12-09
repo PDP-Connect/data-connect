@@ -198,6 +198,13 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
+const noAppAddressSentence = `${noAppAddress}.`;
+
+function identityWords(title: string, address = "", warning = "") {
+  const sentence = title.endsWith(".") ? title : `${title}.`;
+  return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
+}
 
 export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost }: {
   name?: string | null;
@@ -206,19 +213,15 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   returnHost?: string | null;
 }) {
   const label = approvalAppName(name, unknownAppName);
-  if (setUpOnServer) return { title: `${label} · set up on this server`, address: "", warning: "" };
+  if (setUpOnServer) return identityWords(`${label} · set up on this server`);
   const local = returnHost === "this computer" || returnHost === "localhost" || returnHost === "localhost." ||
     returnHost === "::1" || returnHost === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(returnHost ?? "");
-  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddress;
+  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
-    return { title: `${label} · verified at ${verifiedHost}`, address: returnHost && returnHost !== verifiedHost ? address : "", warning: "" };
+    return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return {
-    title: label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`,
-    address,
-    warning: unverifiedAppWarning,
-  };
+  return identityWords(label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`, address, unverifiedAppWarning);
 }
 
 export function appConnectionsLine(count: number): string {
