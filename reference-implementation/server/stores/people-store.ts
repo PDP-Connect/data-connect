@@ -780,7 +780,7 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 		if (!provider) return [];
 		const now = isoNow();
 		const steps: Array<[string, unknown[]]> = [];
-		if (provider.groups) steps.push([UPSERT_LAST_GROUPS_SQL, [personId, provider.issuer, storedGroups(provider.groups), now]]);
+		if (provider.groups) steps.push([UPSERT_LAST_GROUPS_SQL, [personId, storedGroups(provider.groups), now, provider.revision, provider.issuer]]);
 		if (proof.kind === "rule") steps.push(["INSERT INTO people_oidc_rule_joins(person_id, joined_at) VALUES (?, ?)", [personId, now]]);
 		else steps.push(["DELETE FROM people_oidc_not_let_back WHERE issuer = ? AND oidc_subject = ?", [provider.issuer, provider.subject]]);
 		return steps;

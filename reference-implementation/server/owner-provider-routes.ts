@@ -20,7 +20,6 @@ import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./peo
 import { fenceGaveUp } from "./people-fence-retry.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
-import { isoNow, storedGroups, UPSERT_LAST_GROUPS_SQL } from "./stores/people-admission-sql.ts";
 import {
 	adminSeesGroups,
 	allowAgain,
@@ -31,6 +30,7 @@ import {
 	previewPeople,
 	readAdmission,
 	recordLastGroups,
+	recordTestGroups,
 	recordTurnedAway,
 	saveAdmission,
 	seenGroupNames,
@@ -61,7 +61,6 @@ import {
 	type PersonRecord,
 	previewPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
-	sqlAll,
 } from "./stores/people-store.ts";
 
 const BASE = "/owner/provider";
@@ -820,10 +819,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				return replyAttemptError(req, res, purpose, 409, "provider_test_conflict");
 			}
 			// What the test sign-in carried tells "Who can join" whether this service sends groups at all (R26 item 3).
-			if (identity.groups) {
-				await sqlAll(`${UPSERT_LAST_GROUPS_SQL} RETURNING person_id`, [admin.personId, identity.issuer, storedGroups(identity.groups), isoNow()])
-					.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
-			}
+			await recordTestGroups(identity, admin.personId, revision)
+				.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 			browserCookie(res, "", 0);
 			if (returnsHtml(req)) returnToSettings(res, "success");
 			else res.json({ tested: true, revision, subject: identity.subject, email: identity.email });
@@ -862,7 +859,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			// A name from the service follows it on every sign-in, through the link this sign-in proved: should the link
 			// have moved since, nobody changes. Its groups are kept with the link. A failure here never blocks the sign-in.
 			await applyServiceProfile(identity, person, revision).catch(() => console.warn("[people] could not update a person from their sign-in service"));
-			await recordLastGroups(identity).catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
+			await recordLastGroups(identity, person.personId, revision)
+				.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
 			return;
@@ -909,7 +907,11 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			});
 			browserCookie(res, "", 0);
 			if (outcome === "linked") {
-				await recordLastGroups(identity).catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
+				const linked = await deps.people.findBySubject(purpose.session.sub);
+				if (linked) {
+					await recordLastGroups(identity, linked.personId, revision)
+						.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
+				}
 				if (returnsHtml(req)) returnToMySignIn(res, "success");
 				else res.json({ linked: true });
 				return;

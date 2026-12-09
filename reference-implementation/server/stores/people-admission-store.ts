@@ -34,6 +34,7 @@ import {
 	NOT_LET_BACK_SQL,
 	storedGroups,
 	UPSERT_LAST_GROUPS_SQL,
+	UPSERT_LINKED_LAST_GROUPS_SQL,
 } from "./people-admission-sql.ts";
 import { ACTIVE_ADMIN, sqlAll } from "./people-store.ts";
 
@@ -102,15 +103,32 @@ export async function saveAdmission(actorSubject: string, input: {
 	return rows.length === 1;
 }
 
-/** Keep what the service sent at a linked person's sign-in, replacing the last. Only people linked here are kept. */
-export async function recordLastGroups(identity: Pick<OidcIdentity, "issuer" | "subject" | "groups">): Promise<void> {
+/**
+ * Keep what the service sent at a person's sign-in through the active service, replacing the last: only for the
+ * person this sign-in proved, and only while the service identity is still linked to them.
+ */
+export async function recordLastGroups(
+	identity: Pick<OidcIdentity, "issuer" | "subject" | "groups">,
+	personId: string,
+	revision: string,
+): Promise<void> {
 	if (!identity.groups) return;
-	const [link] = await sqlAll<{ person_id: string }>(
-		"SELECT person_id FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?",
-		[identity.issuer, identity.subject],
-	);
-	if (!link) return;
-	await sqlAll(`${UPSERT_LAST_GROUPS_SQL} RETURNING person_id`, [link.person_id, identity.issuer, storedGroups(identity.groups), isoNow()]);
+	await sqlAll(`${UPSERT_LINKED_LAST_GROUPS_SQL} RETURNING person_id`, [
+		personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer, identity.subject, personId,
+	]);
+}
+
+/**
+ * Keep what an admin's test sign-in carried (R26 item 3: whether the service sends groups at all), with the
+ * registration tested. A draft's are read back only once that registration is the active one.
+ */
+export async function recordTestGroups(
+	identity: Pick<OidcIdentity, "issuer" | "groups">,
+	personId: string,
+	revision: string,
+): Promise<void> {
+	if (!identity.groups) return;
+	await sqlAll(`${UPSERT_LAST_GROUPS_SQL} RETURNING person_id`, [personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer]);
 }
 
 function whoHash(identity: Pick<OidcIdentity, "issuer" | "subject">): string {
@@ -223,7 +241,7 @@ async function linkedPeople(revision: string): Promise<LinkedPersonRow[]> {
 		FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
 		JOIN people p ON p.person_id = i.person_id
-		LEFT JOIN people_oidc_last_groups g ON g.person_id = p.person_id AND g.issuer = c.issuer
+		LEFT JOIN people_oidc_last_groups g ON g.person_id = p.person_id AND g.issuer = c.issuer AND g.client_id = c.client_id
 		LEFT JOIN people_oidc_rule_joins j ON j.person_id = p.person_id
 		WHERE c.slot = 'active' AND c.revision = ? AND p.removed_at IS NULL
 		ORDER BY p.name, p.person_id`,

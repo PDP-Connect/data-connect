@@ -116,8 +116,28 @@ export function groupsFromStored(json: string): GroupsEvidence | null {
 	}
 }
 
-export const UPSERT_LAST_GROUPS_SQL = `INSERT INTO people_oidc_last_groups(person_id, issuer, groups_json, seen_at) VALUES (?, ?, ?, ?)
-	ON CONFLICT(person_id) DO UPDATE SET issuer = excluded.issuer, groups_json = excluded.groups_json, seen_at = excluded.seen_at`;
+/**
+ * Keep the groups one sign-in carried for a person, with the service registration that ran it: the address and the
+ * client of the configuration at `revision` (active, or a draft being tested). Only the active client's are read back
+ * (`linkedPeople`), so a draft's test of another client says nothing about the active one until it is turned on.
+ * Parameters: person_id, groups_json, seen_at, revision, issuer.
+ */
+export const UPSERT_LAST_GROUPS_SQL = `INSERT INTO people_oidc_last_groups(person_id, issuer, client_id, groups_json, seen_at)
+	SELECT ?, c.issuer, c.client_id, ?, ? FROM people_oidc_config c WHERE c.revision = ? AND c.issuer = ? LIMIT 1
+	ON CONFLICT(person_id) DO UPDATE SET issuer = excluded.issuer, client_id = excluded.client_id,
+		groups_json = excluded.groups_json, seen_at = excluded.seen_at`;
+
+/**
+ * The same, only through the link the sign-in proved: the service identity (subject) is this person's, under the
+ * active client (or a link not yet stamped with one). Parameters as above, then oidc_subject and person_id again.
+ */
+export const UPSERT_LINKED_LAST_GROUPS_SQL = UPSERT_LAST_GROUPS_SQL.replace(
+	"WHERE c.revision = ? AND c.issuer = ? LIMIT 1",
+	`WHERE c.slot = 'active' AND c.revision = ? AND c.issuer = ? AND EXISTS (
+		SELECT 1 FROM people_oidc_identities i WHERE i.issuer = c.issuer AND i.oidc_subject = ? AND i.person_id = ?
+			AND (i.client_id = c.client_id OR i.client_id IS NULL)
+	) LIMIT 1`,
+);
 
 /** An instant on the server's clock, as an ISO 8601 UTC string. */
 export function isoNow(): string {
