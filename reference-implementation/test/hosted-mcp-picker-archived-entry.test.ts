@@ -13,7 +13,11 @@ import test from "node:test";
 
 import { ARCHIVED_SOURCE_SENTENCE } from "@pdpp/display";
 import { getDb } from "../server/db.ts";
+import { settleBeforeFirstMember } from "../server/people-upgrade.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import {
   buildHostedMcpPickerForm,
   closeServer,
@@ -28,6 +32,7 @@ import {
   type RegisteredClient,
   registerAuthCodeClient,
   registerAuthorizedSpotify,
+  releasePostgresTestDatabase,
   startOpenTestServer,
 } from "./hosted-mcp-oauth.fixture.ts";
 
@@ -51,17 +56,33 @@ async function ingest(rsUrl: string, ownerToken: string, connectorId: string, co
   assert.equal(status, 200);
 }
 
+/** One statement on whichever store the server runs on; `?` placeholders. */
+async function write(statement: string, params: readonly unknown[] = []): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    let n = 0;
+    await postgresQuery(statement.replace(/\?/gu, () => `$${++n}`), [...params]);
+  } else {
+    getDb().prepare(statement).run(...params);
+  }
+}
+
 /** What the before-invite check writes for a removed data source: a paused row, the recovered-fragment binding. */
-function makeArchived(connectorInstanceId: string) {
-  getDb()
-    .prepare(
-      `UPDATE connector_instances SET status = 'paused', source_binding_key = ?, source_binding_json = ? WHERE connector_instance_id = ?`,
-    )
-    .run(
-      `removed:${connectorInstanceId}`,
-      JSON.stringify({ kind: "historical_archive", recovery_reason: "connection_metadata_missing" }),
-      connectorInstanceId,
-    );
+async function makeArchived(connectorInstanceId: string) {
+  await write(
+    `UPDATE connector_instances SET status = 'paused', source_binding_key = ?, source_binding_json = ? WHERE connector_instance_id = ?`,
+    [`removed:${connectorInstanceId}`, JSON.stringify({ kind: "historical_archive", recovery_reason: "connection_metadata_missing" }), connectorInstanceId],
+  );
+}
+
+/** Every case runs on SQLite, and on PostgreSQL when a test database is configured. */
+function onBothStores(name: string, body: (postgresUrl?: string) => Promise<void>) {
+  test(`${name} (SQLite)`, () => body());
+  test(`${name} (PostgreSQL)`, { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, () => body(configuredPostgresTestUrl));
+}
+
+async function stop(server: Awaited<ReturnType<typeof startOpenTestServer>>, postgresUrl?: string) {
+  await closeServer(server);
+  if (postgresUrl) await releasePostgresTestDatabase();
 }
 
 /**
@@ -106,8 +127,8 @@ async function readAfterChoosing(asUrl: string, rsUrl: string, client: Registere
   return texts.join("\n");
 }
 
-test("the chooser lists an archived entry that holds records; choosing it grants them and not choosing it withholds them", async () => {
-  const server = await startOpenTestServer();
+onBothStores("the chooser lists an archived entry that holds records; choosing it grants them and not choosing it withholds them", async (postgresUrl) => {
+  const server = await startOpenTestServer(postgresUrl);
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   try {
@@ -132,8 +153,8 @@ test("the chooser lists an archived entry that holds records; choosing it grants
     }
     await ingest(rsUrl, ownerToken, connectorId, liveId, LIVE);
     await ingest(rsUrl, ownerToken, connectorId, ARCHIVED_ID, ARCHIVED);
-    makeArchived(ARCHIVED_ID);
-    makeArchived(EMPTY_ARCHIVED_ID);
+    await makeArchived(ARCHIVED_ID);
+    await makeArchived(EMPTY_ARCHIVED_ID);
 
     const client = await registerAuthCodeClient(asUrl);
     const model = await fetchPickerConsentModelFor({ asUrl, clientId: client.client_id });
@@ -152,12 +173,12 @@ test("the chooser lists an archived entry that holds records; choosing it grants
     assert.match(notChosen, new RegExp(LIVE.secret), "choosing the live data source grants its records");
     assert.doesNotMatch(notChosen, new RegExp(ARCHIVED.secret), "not choosing the archived entry withholds its records");
   } finally {
-    await closeServer(server);
+    await stop(server, postgresUrl);
   }
 });
 
-test("a submitted choice of another person's or a non-archived paused data source is still refused", async () => {
-  const server = await startOpenTestServer();
+onBothStores("a submitted choice of another person's or a non-archived paused data source is still refused", async (postgresUrl) => {
+  const server = await startOpenTestServer(postgresUrl);
   const asUrl = `http://localhost:${server.asPort}`;
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
@@ -181,8 +202,8 @@ test("a submitted choice of another person's or a non-archived paused data sourc
         updatedAt: now,
       });
     }
-    makeArchived("cin_someone_elses_archive");
-    getDb().prepare("UPDATE connector_instances SET status = 'paused' WHERE connector_instance_id = ?").run("cin_paused_live");
+    await makeArchived("cin_someone_elses_archive");
+    await write("UPDATE connector_instances SET status = 'paused' WHERE connector_instance_id = ?", ["cin_paused_live"]);
 
     const client = await registerAuthCodeClient(asUrl);
     for (const connectionId of ["cin_someone_elses_archive", "cin_paused_live"]) {
@@ -196,6 +217,63 @@ test("a submitted choice of another person's or a non-archived paused data sourc
       assert.notEqual(response.status, 302, `${connectionId} is not grantable`);
     }
   } finally {
-    await closeServer(server);
+    await stop(server, postgresUrl);
+  }
+});
+
+onBothStores("after recovery, two archived entries of one service that read alike are not offered; one that differs is", async (postgresUrl) => {
+  const server = await startOpenTestServer(postgresUrl);
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const connectorId = spotify.connector_id;
+    const liveId = defaultHostedInstanceId(connectorId);
+    const ownerToken = await issueOwnerToken(asUrl);
+    const now = new Date().toISOString();
+    const twins = ["cin_removed_first", "cin_removed_second"];
+    const different = "cin_removed_with_tracks";
+    for (const id of [...twins, different]) {
+      await createRequestConnectorInstanceStore().upsert({
+        connectorId,
+        connectorInstanceId: id,
+        createdAt: now,
+        displayName: connectorId,
+        ownerSubjectId: "owner_local",
+        sourceBinding: { fixture: id },
+        sourceBindingKey: id,
+        sourceKind: "account",
+        status: "active",
+        updatedAt: now,
+      });
+      await ingest(rsUrl, ownerToken, connectorId, id, { mark: `${ARCHIVED.mark}${id}`, secret: `${ARCHIVED.secret}${id}` });
+    }
+    await ingest(rsUrl, ownerToken, connectorId, liveId, LIVE);
+    // The third also kept a second kind of record, so the chooser reads it differently.
+    const track = await fetchJson(
+      `${rsUrl}/v1/ingest/top_tracks?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${different}`,
+      {
+        body: `${JSON.stringify({ data: { id: "track_kept", name: "A track" }, key: "track_kept" })}\n`,
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
+        method: "POST",
+      },
+    );
+    assert.equal(track.status, 200);
+    // The three data source rows are lost with their records kept; recovery, before the first person joins, gives each
+    // back as an archived entry.
+    await write(`DELETE FROM connector_instances WHERE connector_instance_id IN (?, ?, ?)`, [...twins, different]);
+    await write(`INSERT INTO people (person_id, subject_id, name, is_admin, created_at) VALUES (?, ?, ?, 1, ?)`, [
+      "person_owner_local", "owner_local", "Sam", Math.floor(Date.now() / 1000),
+    ]);
+    assert.equal(await settleBeforeFirstMember(createPeopleStore()), 3, "recovery gave the three removed data sources back");
+
+    const client = await registerAuthCodeClient(asUrl);
+    const rows = (await fetchPickerConsentModelFor({ asUrl, clientId: client.client_id })).sources.filter((row) => row.connectorId === connectorId);
+    const offered = rows.map((row) => String(row.connectionId));
+    assert.ok(offered.includes(liveId), "the live data source is still offered");
+    assert.deepEqual(offered.filter((id) => twins.includes(id)), [], `neither look-alike archived entry is offered (rows: ${JSON.stringify(rows)})`);
+    assert.ok(offered.includes(different), "an archived entry that reads differently is offered");
+  } finally {
+    await stop(server, postgresUrl);
   }
 });
