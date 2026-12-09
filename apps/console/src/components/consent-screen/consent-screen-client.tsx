@@ -37,6 +37,7 @@ import {
   approvalAllowed,
   approvalRefused,
   approvalCopies,
+  approvalHeldDataLabel,
   connectionAccountLabels,
   approvalPurpose,
   approvalDuration,
@@ -74,7 +75,7 @@ import {
   groupApprovalSources,
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { IcInput, Monogram } from "@pdpp/brand-react";
+import { APPROVAL_SOURCE_STAND_IN, BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
@@ -525,7 +526,7 @@ function SourceRow({
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           {/* Layout in CSS, not inline: the account handle can only truncate
@@ -619,7 +620,7 @@ function ReviewSourceRow({
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
@@ -644,6 +645,12 @@ function ReviewSourceRow({
       </div>
     </section>
   );
+}
+
+function ApprovalSourceStandIn() {
+  return <span className="pdpp-connector-icon" aria-hidden="true" data-approval-source-stand-in="">
+    <svg viewBox={APPROVAL_SOURCE_STAND_IN.viewBox}><path d={APPROVAL_SOURCE_STAND_IN.path} fill="currentColor" /></svg>
+  </span>;
 }
 
 function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
@@ -1171,7 +1178,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, approvalSentenceName(vouchedName))}</bdi></p> : null}
       {model.afterGrant ? <div className={styles.endNotes}>
         {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
-        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
+        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />{approvalHeldDataLabel}</Button>
         <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
       </div> : null}
     </RowGroup>
@@ -1216,7 +1223,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const singleService = services.length === 1 && services[0]![1].length > 1;
   const dataSourceCount = singleService ? null : approvalSourceCount(model.sources.length, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} fallback={<ApprovalSourceStandIn />} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>
@@ -1244,7 +1251,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           <>
             {search_}
             {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-            {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
+            {dataSourceCount ? <div className={styles.listHeading}><span className={styles.sourceCount} data-approval-source-count="">{dataSourceCount}</span></div> : null}
             {noMatch}
             {services.map(([service, accounts]) => (
               <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
@@ -1457,7 +1464,7 @@ function DataConnectMark({ host }: { host?: string }) {
   return (
     <header className={styles.railFooter}>
       <a className={styles.railFooter} href="/">
-        <img alt="" height={20} src="/icon" width={20} />
+        <BrandMark />
         <span>DataConnect</span>
       </a>
       {host ? <span className="pdpp-caption">{host}</span> : null}

@@ -22,6 +22,7 @@
 //   operations/as-device-decision/index.ts → approve/deny semantics,
 //     approval_id→user_code resolution, error mapping
 
+import { approvalLabels } from "@pdpp/display";
 import { countWords } from "@pdpp/display/plain-words";
 import {
   type AsDeviceDecisionDependencies,
@@ -389,7 +390,7 @@ ${ui.renderKeyValueList(detailRows)}
   <p class="pdpp-body">Allowing this device lets it read and manage your data in DataConnect as you.</p>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Allow this device</button>
-    <button type="submit" class="hosted-ui-button" formaction="/device/deny">Don't allow</button>
+    <button type="submit" class="hosted-ui-button" formaction="/device/deny">${approvalLabels.deny}</button>
   </div>
 </form>`;
 

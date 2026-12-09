@@ -884,7 +884,7 @@ for (const batch of [false, true]) {
       const html = await defaultPage(asUrl, requestUri);
       const disclosure = buildHostedMcpHeldDataDisclosure("This app", "");
       assert.ok(!html.includes("This app did not say how long"));
-      assert.ok(html.includes("<details><summary>What happens to data it has read</summary>"));
+      assert.ok(html.includes('<details class="hosted-ui-details"><summary>What happens to data it has read</summary>'));
       for (const text of [...disclosure.summary, ...disclosure.details]) {
         assert.ok(html.includes(text), `Missing held-data disclosure: ${text}`);
       }

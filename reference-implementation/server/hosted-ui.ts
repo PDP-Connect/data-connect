@@ -24,6 +24,7 @@ import { NEW_PASSWORD_HINT, NEW_PASSWORD_MIN_LENGTH } from "@pdpp/display/new-pa
 import { HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
 
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
+import { NAV_BRAND_MARK } from "../vendor/brand-react/src/approval-marks.ts";
 
 export const HOSTED_UI_CSS_PATH = "/__pdpp/hosted-ui.css";
 export const HOSTED_UI_BRAND_MARKER = "data-pdpp-hosted-ui";
@@ -133,26 +134,13 @@ export function renderPdppMark({ size = 28, title = "PDPP", surface = "light" }:
   );
 }
 
-// ─── DataConnect mark (server-side SVG) ──────────────────────────────────────
-// Geometry mirrors apps/console/public/brand/dataconnect-mark.svg so the hosted
-// pages carry the same product mark as the console. Keep in sync
-// (test/hosted-ui-theme-and-mark.test.ts compares the two).
-
-export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_IDENTITY.name } = {}) {
+/** The monochrome mark used by the shared navigation header. */
+export function renderDataConnectMark({ size = NAV_BRAND_MARK.width, title = DATACONNECT_PRODUCT_IDENTITY.name }: { size?: number; title?: string } = {}) {
   const safeTitle = escapeHtml(title);
   const labelAttr = title ? `role="img" aria-label="${safeTitle}"` : 'role="presentation" aria-hidden="true"';
-  return (
-    `<svg class="hosted-ui-mark" viewBox="0 0 832 832" width="${size}" height="${size}" ${labelAttr}>` +
-    '<defs><linearGradient id="hosted-ui-dataconnect-mark-bg" x1="416" x2="416" y1="0" y2="832" gradientUnits="userSpaceOnUse">' +
-    '<stop offset="0.100024" stop-color="#304DC0"/>' +
-    '<stop offset="0.578171" stop-color="#121265"/>' +
-    '<stop offset="0.956731" stop-color="#090939"/>' +
-    "</linearGradient></defs>" +
-    '<rect fill="url(#hosted-ui-dataconnect-mark-bg)" height="832" rx="183" width="832"/>' +
-    '<path d="M188.955 197.596C309.404 197.596 407.047 295.552 407.047 416C407.047 536.449 309.404 634.405 188.955 634.405C187.051 634.405 185.153 634.38 183.262 634.332C161.511 633.772 150.635 633.492 140.716 623.315C130.797 613.137 130.797 599.88 130.797 573.367V258.633C130.797 232.12 130.797 218.864 140.716 208.686C150.636 198.508 161.511 198.229 183.262 197.669C185.154 197.621 187.051 197.596 188.955 197.596Z" fill="white"/>' +
-    '<path d="M657.638 634.404C537.19 634.404 439.547 536.449 439.547 416.001C439.547 295.552 537.19 197.596 657.638 197.596C659.542 197.596 661.44 197.621 663.332 197.669C685.082 198.229 695.958 198.509 705.877 208.686C715.797 218.864 715.797 232.121 715.797 258.634L715.797 573.368C715.797 599.88 715.797 613.136 705.877 623.314C695.957 633.492 685.082 633.772 663.331 634.331C661.44 634.379 659.542 634.404 657.638 634.404Z" fill="white"/>' +
-    "</svg>"
-  );
+  const height = size * NAV_BRAND_MARK.height / NAV_BRAND_MARK.width;
+  const paths = NAV_BRAND_MARK.paths.map(path => `<path d="${path}" fill="currentColor"/>`).join("");
+  return `<svg class="hosted-ui-mark" viewBox="${NAV_BRAND_MARK.viewBox}" width="${size}" height="${height}" ${labelAttr}>${paths}</svg>`;
 }
 
 // ─── Shared CSS ──────────────────────────────────────────────────────────────
@@ -1020,10 +1008,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.hosted-ui-console-page .hosted-ui-mark {
-  width: 28px;
-  height: 28px;
-}
 .hosted-ui-console-page .hosted-ui-footer,
 .hosted-ui-console-page .pdpp-eyebrow {
   display: none;
@@ -1090,8 +1074,9 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-console-page .hosted-ui-consent-pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, max-content));
-  gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--gap-inline);
 }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-actions {
   margin-top: 0;
@@ -1186,6 +1171,20 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   gap: 0.5rem;
 }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions {
+  display: grid;
+  align-items: stretch;
+  margin: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions > form {
+  display: flex;
+  flex-direction: column;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > form > .hosted-ui-button,
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions > form > .hosted-ui-button {
+  flex: 1;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > [data-approval-confirm-reason] {
+  grid-column: 1 / -1;
   margin: 0;
 }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button[data-variant="ghost"] {
@@ -1216,8 +1215,13 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
     padding-inline: 0.5rem;
   }
 }
+@media (max-width: 18rem) {
+  .hosted-ui-console-page .hosted-ui-consent-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* The approval actions follow the decision facts in reading order. */
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) { gap: 20px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) { gap: var(--group-gap, var(--gap-stack)); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-warning-title { color: var(--foreground); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(button,summary,a,label) { min-height: 44px; align-content: center; }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggles { display: none; }
@@ -1249,9 +1253,16 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   background: var(--warning);
 }
 .hosted-ui-consent-source-mark {
-  width: 2rem;
-  height: 2rem;
-  font-size: 0.8125rem;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--scale-24) + var(--scale-4));
+  height: calc(var(--scale-24) + var(--scale-4));
+}
+.hosted-ui-consent-source-mark > svg {
+  width: 60%;
+  height: 60%;
 }
 [data-approval-field-limit]:empty { display: none; }
 .hosted-ui-approval-copies {
@@ -1300,7 +1311,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page:has([data-approval-bar="flow"]) { block-size: auto; }
 .hosted-ui-console-page:has([data-approval-bar="flow"]) .hosted-ui-picker-scroll { overflow: visible; }
 .hosted-ui-decision-actions[data-approval-bar="flow"] { position: static; }
-.hosted-ui-consent-kinds > [data-approval-note] { margin: 0; }
+.hosted-ui-consent-kinds > :is([data-approval-note], [data-approval-source-count]) { margin: 0; }
 .hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
 .hosted-ui-consent-source-mark[src] {
   padding: 4px;
@@ -1330,6 +1341,13 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-body,.pdpp-body-lg,.hosted-ui-consent-source) {
   font-size: var(--approval-row-size);
   line-height: var(--approval-row-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-surface > h2.pdpp-title {
+  margin: 0 0 var(--gap-label);
+  font-size: var(--text-label);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
+  color: var(--muted-foreground);
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-identity [data-authorship="client"] p {
   font-size: var(--approval-intro-size);
@@ -1478,7 +1496,7 @@ export function renderBrandHeader({ providerName, productBrand = false }: {
   if (productBrand) {
     return `<header class="hosted-ui-header">
   <a class="hosted-ui-product-link" href="/">
-    ${renderDataConnectMark({ size: 28, title: "" })}
+    ${renderDataConnectMark({ title: "" })}
     <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
   </a>
 </header>`;

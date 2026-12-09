@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
-import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalHeldDataDisclosure, approvalHeldDataLabel, approvalLabels, approvalReviewNote, unverifiedAppWarning } from "@pdpp/display";
+import * as hostedUi from "../../../../../../../../reference-implementation/server/hosted-ui.ts";
+import { renderPendingGrantConsentHtml, type PendingGrant } from "../../../../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts";
 import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
@@ -98,6 +100,55 @@ function render(detail: ApprovalReview, confirm = false, client?: PendingApprova
 function visibleMarkup(html: string): string {
   return html.replace(/<details\b[\s\S]*?<\/details>/g, "");
 }
+
+test("the two approval renderers show one saved review in the same order", () => {
+  const saved = artifact();
+  const [stream] = saved.resolved_streams;
+  assert.ok(stream);
+  const review = artifact({ expires_at: null, resolved_streams: [{ ...stream, instance_ids: ["cin_music_primary"] }] });
+  const display = { sourceName: "Spotify", streamLabels: { top_artists: "Top artists" }, allStreamsCount: null };
+  const detail = consent({ approval_review: review, consent_display: display });
+  const pending: PendingGrant = {
+    request: { client: review.client },
+    review: JSON.parse(JSON.stringify(review)) as PendingGrant["review"],
+    reviewRevision: detail.approval_review_revision,
+    consentDisplay: display,
+  };
+  const hosted = renderPendingGrantConsentHtml(pending, detail.request_uri, null, "csrf", "DataConnect", {
+    ...hostedUi,
+    renderResultState: ({ title, body }) => hostedUi.renderResultState({ title, body }),
+  });
+  const console = render(detail);
+  const blocks = [
+    approvalLabels.identity,
+    approvalLabels.duration,
+    approvalLabels.after,
+    approvalHeldDataDisclosure("This app").summary[1]!,
+    approvalHeldDataLabel,
+    approvalLabels.read,
+    approvalReviewNote,
+    "1 data source",
+    "Top artists",
+    approvalLabels.technical,
+    // Until the person ticks, both pages say why Allow waits; the line that sums up what Allow does comes after the tick.
+    approvalConfirmFirst,
+    `>${approvalLabels.allow}</button>`,
+    `>${approvalLabels.deny}</button>`,
+  ];
+  for (const markup of [hosted, console]) {
+    let after = 0;
+    for (const block of blocks) {
+      const at = markup.indexOf(block, after);
+      assert.ok(at >= 0, `missing or out of order after offset ${after}: ${block}`);
+      after = at + block.length;
+    }
+  }
+});
+
+test("approval copy uses typographic apostrophes for the negative choice", () => {
+  assert.equal(approvalLabels.deny, "Don’t allow");
+  assert.match(approvalReviewNote, /or don’t allow it\.$/u);
+});
 
 test("single consent review links authority evidence and offers Allow in one step", () => {
   const html = render(consent());
@@ -474,6 +525,8 @@ test("a request for one named account shows that account under the source name",
     const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
     assert.ok(label, "the visible account name remains intact with word-break hints");
     assert.equal(label.querySelectorAll("wbr").length, 2);
+    // React adds an inline script for forms; the check is on what a person can read, so script elements are left out.
+    for (const script of doc.querySelectorAll("script")) script.remove();
     assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);
     assert.equal(doc.querySelector('a[href^="javascript:"], a[href^="data:"]'), null);
   } finally {

@@ -184,7 +184,7 @@ test("the page reads demo state only through the production-gated resolver", () 
 
 test("connector marks use shared display resolution and explicit connector provenance", () => {
   assert.match(CLIENT_SOURCE, /import \{ ConnectorMark \} from "@\/app\/\(console\)\/components\/connector-mark\.tsx"/);
-  assert.match(CLIENT_SOURCE, /<ConnectorMark connectorId=\{source\.connectorId \?\? ""\} icon=\{source\.icon \?\? null\}/);
+  assert.match(CLIENT_SOURCE, /<ConnectorMark connectorId=\{source\.connectorId \?\? ""\} fallback=\{<ApprovalSourceStandIn \/>\} icon=\{source\.icon \?\? null\}/);
   assert.doesNotMatch(CLIENT_SOURCE, /connectorId=\{source\.id\}/, "Core source identity is not connector identity");
   assert.doesNotMatch(CLIENT_SOURCE, /readFileSync|\.svg["']/, "must not read icon assets from disk");
   assert.equal(existsSync(join(COMPONENT_DIR, "icons")), false, "no page-local icon directory may exist");

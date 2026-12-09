@@ -23,7 +23,7 @@ for (const hosted of [false, true]) {
 				else await page.goto("/consent?demo=picker");
 
 				const allow = page.getByRole("button", { name: "Allow", exact: true });
-				const deny = page.getByRole("button", { name: "Don't allow", exact: true });
+				const deny = page.getByRole("button", { name: "Don’t allow", exact: true });
 				const disclosure = hosted ? null : page.getByRole("button", { name: "What happens to data it has read", exact: true });
 				const inputs = page.locator(fieldsSelector).filter({ visible: true });
 				const bar = page.locator(hosted ? ".hosted-ui-decision-actions" : ".rr-g-page__submit[data-sticky]");
@@ -131,7 +131,7 @@ for (const hosted of [false, true]) {
 						if (landmark !== -1) order.push(landmark);
 						if (landmark === landmarks.length - 1) break;
 					}
-					expect.soft(order, "tab order: last choice, Allow, Don't allow, Technical details").toEqual([0, 1, 2, 3]);
+					expect.soft(order, "tab order: last choice, Allow, Don’t allow, Technical details").toEqual([0, 1, 2, 3]);
 				}
 			});
 		}
