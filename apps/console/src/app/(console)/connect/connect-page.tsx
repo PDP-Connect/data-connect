@@ -21,7 +21,6 @@ import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
-
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
