@@ -56,7 +56,6 @@ import {
 	dismissSignInHelpNotice,
 	issueSignInHelpLink,
 	newSignInHelpDeviceSecret,
-	ADDRESS_CHANGED,
 	type HelpBrowser,
 	type NotThisBrowser,
 	OTHER_BROWSER,
@@ -250,9 +249,6 @@ async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Pro
  */
 const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 
-/** The design lead's ruled sentence for the recovery code; both versions of the page say it, word for word. */
-const RECOVER_WITH_CODE = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
-
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
 const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-surface">
   <h2>Ask the person who manages this DataConnect</h2>
@@ -350,14 +346,15 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const words = FORGOT_PASSWORD_WORDS;
 		const codeWay = ways.code
 			? `<h2 class="pdpp-heading">${words.recoveryCode}</h2>
-<p>${RECOVER_WITH_CODE}</p>
+<p>${words.recoverWithCode}</p>
 <form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
-  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" aria-describedby="r-code-help" required /><p id="r-code-help" class="hosted-ui-muted">${words.recoveryCodeHelp}</p></div>
-  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">${words.resetEffect}</p></div>
-  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
+  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
+  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">${words.newPasswordHelp(OWNER_PASSWORD_MIN_LENGTH)}</p></div>
+  <p id="r-effect" class="pdpp-body">${words.resetEffect}</p>
+  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary" aria-describedby="r-effect">Set new password</button></div>
 </form>`
 			: problem
 				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`
@@ -1010,13 +1007,13 @@ ${elsewhere}
 	}
 
 	function unavailableHelpLink(res: S, link: NotThisBrowser | null): void {
-		if (link === OTHER_BROWSER) {
-			// The admin holds the link too: only the browser where the person turned help on can use it.
-			error(res, 403, "sign_in_help_other_browser", "Only the browser where sign-in help was turned on can use this link.");
-			return;
-		}
-		if (link === ADDRESS_CHANGED) {
-			error(res, 403, "sign_in_help_address_changed", "This server's address is not the one sign-in help was turned on at.");
+		if (link) {
+			// Only the browser where the person turned help on, at the address it used, can use the link. The page
+			// sends the person to their recovery code only when they have one.
+			const [code, message] = link.refused === OTHER_BROWSER
+				? ["sign_in_help_other_browser", "Only the browser where sign-in help was turned on can use this link."]
+				: ["sign_in_help_address_changed", "This server's address is not the one sign-in help was turned on at."];
+			res.status(403).setHeader("Content-Type", "application/json").json({ error: { code, message }, hasRecoveryCode: link.hasRecoveryCode });
 			return;
 		}
 		error(res, 404, "sign_in_help_link_unavailable", "This link can't be used any more. Ask for a new one.");
@@ -1029,7 +1026,7 @@ ${elsewhere}
 	/** The link's person, only while the link can be used in this browser and their password is the app's own. */
 	async function usableHelpLink(req: R, token: string) {
 		const link = await previewSignInHelpLink(token, helpBrowser(req));
-		if (link === null || typeof link === "string") return link;
+		if (link === null || "refused" in link) return link;
 		const person = await deps.people.findBySubject(link.subjectId);
 		return person && deps.credentialSourceFor(person) === "app" ? link : null;
 	}
@@ -1037,7 +1034,7 @@ ${elsewhere}
 	post("/owner/sign-in-help/preview", async (req, res) => {
 		if (!(await mayUseHelpLink(req, res))) return;
 		const link = await usableHelpLink(req, field(req, "token"));
-		if (link === null || typeof link === "string") {
+		if (link === null || "refused" in link) {
 			unavailableHelpLink(res, link);
 			return;
 		}
@@ -1048,7 +1045,7 @@ ${elsewhere}
 		if (!(await mayUseHelpLink(req, res))) return;
 		const token = field(req, "token");
 		const link = await usableHelpLink(req, token);
-		if (link === null || typeof link === "string") {
+		if (link === null || "refused" in link) {
 			unavailableHelpLink(res, link);
 			return;
 		}
@@ -1068,7 +1065,7 @@ ${elsewhere}
 		}));
 		if (outcome === null) return;
 		const { used } = outcome;
-		if (used === null || typeof used === "string") {
+		if (used === null || "refused" in used) {
 			unavailableHelpLink(res, used);
 			return;
 		}

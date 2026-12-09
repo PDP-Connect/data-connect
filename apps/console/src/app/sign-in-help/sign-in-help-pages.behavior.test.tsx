@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The words a person reads about admin help, on the real pages, against a real server: the setting in
-// Settings › Password and sign-in, and the page a help link opens when it is opened in another browser or at an
+// Settings › My sign-in, and the page a help link opens when it is opened in another browser or at an
 // address the server no longer uses. Only the browser around the link page is a stand-in (JSDOM); its calls go to
 // the real server with the cookie and the address that browser would send.
 import assert from "node:assert/strict";
@@ -124,15 +124,6 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
   const bBrowser = turnedOn.headers.getSetCookie().find((value) => value.startsWith("pdpp_sign_in_help_device_"))?.split(";", 1)[0];
   assert.ok(bBrowser);
 
-  await t.test("with help on, Settings shows the ruled On text, and sends to the recovery code only once one exists", async () => {
-    const withoutCode = await settingsText();
-    assert.ok(withoutCode.includes(ON_WITHOUT_CODE), withoutCode.slice(0, 600));
-    assert.ok(!withoutCode.includes("use your recovery code"), "B has no recovery code yet");
-    const made = await post("/owner/recovery-code", { currentPassword: B_PASSWORD }, world.people.B.sessionCookie);
-    assert.ok(made.status < 400, `B makes a recovery code (${made.status})`);
-    assert.ok((await settingsText()).includes(ON_WITH_CODE));
-  });
-
   const roster = await (await fetch(new URL("/owner/people?view=management", world.asUrl), {
     headers: { Accept: "application/json", Cookie: world.people.A.sessionCookie },
   })).json() as { people: { id: string; signInName: string | null }[] };
@@ -141,6 +132,29 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
   const made = await post(`/owner/people/${encodeURIComponent(b.id)}/sign-in-help`, { answersAt: [here] }, world.people.A.sessionCookie);
   assert.equal(made.status, 201);
   const { link } = await made.json() as { link: string };
+
+
+  // With no recovery code yet, the link pages point to the other ways back in, not to a code.
+  const otherWays = [{ href: "/owner/recover", label: "Other ways back in" }];
+  await t.test("with no recovery code yet, the link pages send the person to the other ways back in, never to a code", async () => {
+    const elsewhere = await openLink(world, link, here, "");
+    assert.ok(elsewhere.text.includes("This link works only in the browser where you turned on sign-in help. Open it there."), elsewhere.text);
+    assert.ok(!elsewhere.text.includes("recovery code"), elsewhere.text);
+    assert.deepEqual(elsewhere.actions, otherWays);
+    const moved = await openLink(world, link, "https://a-new-address.example", bBrowser);
+    assert.ok(moved.text.includes("This link no longer works, because this server’s address has changed."), moved.text);
+    assert.ok(!moved.text.includes("recovery code"), moved.text);
+    assert.deepEqual(moved.actions, otherWays);
+  });
+
+  await t.test("with help on, Settings shows the ruled On text, and sends to the recovery code only once one exists", async () => {
+    const withoutCode = await settingsText();
+    assert.ok(withoutCode.includes(ON_WITHOUT_CODE), withoutCode.slice(0, 600));
+    assert.ok(!withoutCode.includes("use your recovery code"), "B has no recovery code yet");
+    const made = await post("/owner/recovery-code", { currentPassword: B_PASSWORD }, world.people.B.sessionCookie);
+    assert.ok(made.status < 400, `B makes a recovery code (${made.status})`);
+    assert.ok((await settingsText()).includes(ON_WITH_CODE));
+  });
 
   const onlyRecovery = [{ href: "/owner/recover", label: words.LINK_USE_RECOVERY_CODE }];
   await t.test("opened in another browser: the ruled sentence and one way on, the recovery code", async () => {

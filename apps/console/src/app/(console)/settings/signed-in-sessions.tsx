@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { revokeAllOwnerSessionsAction, revokeOtherOwnerSessionsAction, revokeOwnerSessionAction } from "./owner-sessions-actions.ts";
 import type { OwnerSessionView } from "./owner-sessions-data.ts";
-import { buildSignedInModel, signInsActive } from "./signed-in-model.ts";
+import { buildSignedInModel, signedInDevices } from "./signed-in-model.ts";
 import { Button } from "../components/button.tsx";
 import { useDesktopWebview } from "../components/use-desktop-webview.ts";
 export function SignedInSessions({ sessions, practice = false }: { sessions: OwnerSessionView[]; practice?: boolean }) {
@@ -37,7 +37,7 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     finally { setBusy(false); }
   }
   return <div className="grid gap-3">
-    <Text as="p" color="muted">{signInsActive(model.total, language)}</Text>
+    <Text as="p" color="muted">{signedInDevices(model.total, language)}</Text>
     <div className="flex flex-wrap gap-2">
       {model.otherCount ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("others")} type="button">Sign out everywhere else</Button> : null}
       {model.total ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("all")} type="button">Sign out all devices</Button> : null}
@@ -52,6 +52,6 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
       <Text as="p" color="muted" size="small">Last seen {formatRelative(row.lastSeenAt * 1000, now, { language, zone })} · signed in {personDate(row.createdAt * 1000, zone, language, now)}{row.ipAddress ? ` · ${row.ipAddress}` : ""}</Text></div>
       {!row.current ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm(row.id)} type="button">Sign out</Button> : null}
     </div>)}
-    {!showAll && model.total > 5 ? <Button tone="quiet" className="justify-self-start" onClick={() => setShowAll(true)} type="button">Show all {formatCount(model.total, language)}</Button> : null}
+    {model.hidden > 0 ? <Button tone="quiet" className="justify-self-start" onClick={() => setShowAll(true)} type="button">Show all {formatCount(model.total, language)}</Button> : null}
   </div>;
 }

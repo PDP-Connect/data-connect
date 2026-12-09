@@ -39,7 +39,7 @@ export function SignInHelpNotice({
       <p>{sentence}</p>
       <div className="rr-g-buttons">
         <Link href={SIGN_IN_HELP_PATH} prefetch={false}>
-          Password and sign-in
+          My sign-in
         </Link>
         <Button disabled={busy} onClick={() => void onDismiss()} tone="outlined" type="button">
           Dismiss

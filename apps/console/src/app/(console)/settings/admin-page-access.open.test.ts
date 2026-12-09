@@ -128,7 +128,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   };
   assert.deepEqual(nameControl(password), { named: 1, tag: "INPUT", type: "text", value: "Maya Chen" });
   assert.match(password, /href="\/settings\/how-people-sign-in"/);
-  await t.test("with sign-in off, Settings and Password and sign-in offer no password reveal", () => {
+  await t.test("with sign-in off, Settings and My sign-in offer no password reveal", () => {
     assert.doesNotMatch(settings, /Show password/);
     assert.doesNotMatch(password, /Show password|id="owner-password"/);
   });

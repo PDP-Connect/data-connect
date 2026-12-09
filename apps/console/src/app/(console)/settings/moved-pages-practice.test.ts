@@ -75,8 +75,11 @@ for (const demo of settingsPracticeNames) {
     assert.match(text, /My sign-in/);
     assert.match(text, /Signed-in devices/);
     assert.doesNotMatch(text, /Password and sign-in|Where you.re signed in/);
-    assert.match(text, /\d+ sign-ins? active/);
-    if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
+    // The count is every signed-in device; the list shows five and offers the rest under "Show all <count>".
+    const total = Number(/(\d+) signed-in devices?/.exec(text)?.[1] ?? (/No signed-in devices/.test(text) ? 0 : Number.NaN));
+    assert.ok(Number.isInteger(total), "the page says how many devices are signed in");
+    assert.equal((text.match(/Show all \d+/g) ?? []).join(), total > 5 ? `Show all ${total}` : "", "Show all appears exactly when rows are hidden");
+    if (demo === "sessions-thirteen") assert.equal(total, 13);
     if (demo === "desktop-fresh") {
       assert.match(text, /You haven’t set a password/);
       assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Set a password"));
