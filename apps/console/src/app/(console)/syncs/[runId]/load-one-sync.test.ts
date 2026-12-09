@@ -115,8 +115,10 @@ test("each finished-run place and both finished headlines read in the ruled word
   const pendingNone = text({ ...base, kinds: [], total: 0, retryArmed: true, knownGaps: [{ kind: "detail_gap", reason: "rate_limited", stream: "messages", recovery_hint: { retryable: true } }] });
   assert.match(pendingNone, /Still to come/);
   assert.match(pendingNone, /Finished\. It took /, "a kind still to come does not make the run incomplete");
+  assert.doesNotMatch(pendingNone, /Nothing to copy/, "a run with a kind still to come does not say there was nothing to copy");
   const notCopied = text({ ...base, kinds: [], total: 0, knownGaps: [{ kind: "stream_gap", reason: "upstream_error", stream: "attachments", recovery_hint: { retryable: true } }] });
   assert.match(notCopied, /Not copied this time/);
   assert.match(notCopied, />Try again</);
+  assert.doesNotMatch(notCopied, /Nothing to copy/, "a run with a kind not copied does not say there was nothing to copy");
   for (const page of [clean, needsYou, partial, pendingNone, notCopied]) assert.doesNotMatch(page, /with gaps|Didn.t come|the next sync/i);
 });
