@@ -355,11 +355,11 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   if (!checked) {
     return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
   }
-  if (setUpOnServer) return identityWords(`${label} · set up on this server`);
   // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
   const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
   const address = !returnHost ? noAppAddressSentence : !place ? returnAddressUnreadable
     : place.thisComputer ? "After you approve, you come back to this computer." : `After you approve, you go back to ${place.host}.`;
+  if (setUpOnServer) return identityWords(`${label} · set up on this server`, returnHost ? address : "");
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
@@ -390,27 +390,36 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
   return place ? [connectedAppAddress(place), connections].filter(Boolean).join(" · ") : noAppAddress;
 }
 
+function registeredAppReturn(host: string): string {
+  return `It is registered to return to ${host}.`;
+}
+
 /**
  * What a saved app's page says about it. A saved app has no request in flight, so it never says where a sign-in goes
  * now: only what DataConnect checked, and whether its registration names one place to return to.
  */
-export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
+export function appIdentityDescription({ verifiedHost, place, registeredReturnHost, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
   verifiedHost: string | null;
   place: string | null;
+  /** The single place named by the app's registered web callbacks, not its verified identity address. */
+  registeredReturnHost?: string | null;
   grouped: boolean;
   returnsToVerifiedOrigin: boolean;
   /** False when the name shown was made from the app's address, not given by the app. */
   nameGiven?: boolean;
 }): string {
-  if (verifiedHost) return `DataConnect checked this app’s details at ${verifiedHost}.`;
+  if (verifiedHost) {
+    const checked = `DataConnect checked this app’s details at ${verifiedHost}.`;
+    return registeredReturnHost ? `${checked} ${registeredAppReturn(registeredReturnHost)}` : checked;
+  }
   const remove = "If you don't recognize it, remove its access.";
   const named = nameGiven ? "This app gave its own name." : "This app gave no name.";
   if (place === "this computer") {
     const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
-    return `${named} It is registered to return to this computer. ${localRemove}`;
+    return `${named} ${registeredAppReturn("this computer")} ${localRemove}`;
   }
   if (!place) return `${named.replace(/\.$/u, "")} and no address. ${remove}`;
-  const address = `It is registered to return to ${place}.`;
+  const address = registeredAppReturn(place);
   return returnsToVerifiedOrigin ? address : `${named} ${address} ${remove}`;
 }
 

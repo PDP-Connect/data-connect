@@ -23,6 +23,18 @@ test("a verified app's check and its return address are two facts: 'verified at'
   assert.deepEqual([unknown.title, unknown.address], ["Notes · verified at notes.example", ""]);
 });
 
+test("an app set up on this server shows only the return address for this request", () => {
+  const prepared = client({ set_up_on_server: true, verified_domain: "identity.example.test" });
+  const checking = pendingClientIdentity("Notes", { ...prepared, return_host: "return.example.test" });
+  assert.equal(checking.title, "Notes · set up on this server");
+  assert.equal(checking.address, "After you approve, you go back to return.example.test.");
+  assert.equal(pendingClientIdentity("Notes", { ...prepared, return_host: "this computer" }).address,
+    "After you approve, you come back to this computer.");
+  assert.equal(pendingClientIdentity("Notes", prepared).address, "");
+  assert.equal(pendingClientIdentity("Notes", { ...prepared, return_host: "return.example.test" }, true).address,
+    "DataConnect can't tell where you go after you approve.");
+});
+
 test("a return to this computer says where the browser returns, never who runs the app", () => {
   for (const host of ["this computer", "localhost", "127.0.0.1", "[::1]"]) {
     const identity = pendingClientIdentity("Notes", client({ return_host: host }));
@@ -64,6 +76,8 @@ test("a saved app's page says what was checked and whether a registered return i
   const page = (over: Partial<Parameters<typeof appIdentityDescription>[0]> = {}) =>
     appIdentityDescription({ verifiedHost: null, place: null, grouped: false, returnsToVerifiedOrigin: false, ...over });
   assert.equal(page({ verifiedHost: "notes.example" }), "DataConnect checked this app’s details at notes.example.");
+  assert.equal(page({ verifiedHost: "notes.example", registeredReturnHost: "return.example.test" }),
+    "DataConnect checked this app’s details at notes.example. It is registered to return to return.example.test.");
   assert.equal(page({ place: "notes.example" }), "This app gave its own name. It is registered to return to notes.example. If you don't recognize it, remove its access.");
   assert.equal(page({ place: "this computer" }), "This app gave its own name. It is registered to return to this computer. If you don't recognize it, remove its access.");
   assert.equal(page({ place: "notes.example", nameGiven: false }), "This app gave no name. It is registered to return to notes.example. If you don't recognize it, remove its access.");

@@ -21,7 +21,7 @@ import { addFindings, applyRecheck, groundEntry, type Ledger } from "./ledger/le
 import { observe, readAnswer } from "./ledger/verify.ts"
 import { redact } from "./walk/model.ts"
 import { classify, faultVerdict } from "./walk/walk.ts"
-import { installRecord } from "./world/facts.ts"
+import { type ConnectorFacts, installRecord, type Known, type SourceFacts, type WorldFacts } from "./world/facts.ts"
 
 const scratch = () => mkdtempSync(join(process.env.TEST_TMPDIR ?? join(homedir(), ".tmp"), "scenes-review-c-"))
 const UNKNOWN = { unknown: "could not read" }
@@ -99,8 +99,22 @@ const connector = (key: string, version: string | null, digest: string | null, l
   installed: digest === null ? null : { digest, version },
   serverCatalogueLatest: latest ? { digest: latest[1], version: latest[0] } : null,
 })
-const facts = (overrides: Record<string, unknown>) => ({ apps: [], connectors: [], sources: [], ...overrides }) as any
-const run = (id: string, before: unknown, after: unknown, answer = "", seen: Seen = none) => findJob(id)!.outcome(before as any, after as any, answer, seen)
+type JudgeFactsFixture = {
+  readonly apps?: Known<readonly {
+    readonly client?: string
+    readonly name: Known<string | null>
+    readonly grants: readonly { readonly status: string }[]
+  }[]>
+  readonly connectors?: Known<readonly Pick<ConnectorFacts, "connector" | "installed" | "serverCatalogueLatest">[]>
+  readonly password?: Pick<WorldFacts["password"], "verifierUpdatedAt">
+  readonly serverPendingApprovals?: WorldFacts["serverPendingApprovals"]
+  readonly sources?: Known<readonly (Pick<SourceFacts, "connector" | "records" | "status"> & { readonly schedule?: { readonly enabled: boolean } })[]>
+  readonly storage?: Pick<WorldFacts["storage"], "serverSemantic">
+}
+
+// These fixtures deliberately supply only the facts a job's assertions may read.
+const facts = (overrides: JudgeFactsFixture): JudgeFactsFixture => ({ apps: [], connectors: [], sources: [], ...overrides })
+const run = (id: string, before: JudgeFactsFixture, after: JudgeFactsFixture, answer = "", seen: Seen = none) => findJob(id)!.outcome(before as WorldFacts, after as WorldFacts, answer, seen)
 
 test("update-one: needs a known starting version behind the catalogue, the latest digest after, and nothing else changed", () => {
   const before = facts({ connectors: [connector("amazon", "1.0.0", "d1", ["1.1.0", "d2"]), connector("steam", "0.1.0", "s1", ["0.1.0", "s1"])] })

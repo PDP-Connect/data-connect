@@ -168,6 +168,7 @@ export function AppPage({
   const identity = reading ? appIdentityDescription({
     verifiedHost: app.verifiedHost,
     place: knownAppPlace(app.place),
+    registeredReturnHost: app.registeredReturnHost ?? null,
     grouped: local && joined,
     returnsToVerifiedOrigin: app.returnsToVerifiedOrigin === true,
     nameGiven: app.nameGiven !== false,
