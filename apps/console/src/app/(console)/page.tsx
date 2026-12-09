@@ -1,3 +1,4 @@
+import { productPageNames } from "@pdpp/display/product-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
@@ -255,7 +256,7 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
 }
 
 function HomePending() {
-  return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
+  return <ListPage title={productPageNames.today} summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
     <div className="rr-g-split">
       <div className="rr-g-split__lead">
         <RowGroup label={NEEDS_YOU}><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>

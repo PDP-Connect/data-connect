@@ -10,7 +10,7 @@ export const productNouns = {
   dataSource: { one: "data source", other: "data sources" },
 } as const;
 
-/** The labels a person sees in the app's menu and setup. */
+/** The labels a person sees in the app's menu and page headings. */
 export const productPageNames = {
   activity: "Activity",
   addDataSource: `Add a ${productNouns.dataSource.one}`,
@@ -25,4 +25,5 @@ export const productPageNames = {
   settings: "Settings",
   setup: "Set up DataConnect",
   syncHistory: "Sync history",
+  today: "Today",
 } as const;
