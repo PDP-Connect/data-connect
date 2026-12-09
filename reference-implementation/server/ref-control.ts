@@ -9103,6 +9103,11 @@ function summaryAccountLabels(
   return labels;
 }
 
+/** The `archive` field: present only on an archived entry. */
+function archiveField(archive: ArchivedEntryFacts | undefined): { archive?: ArchivedEntryFacts } {
+  return archive ? { archive } : {};
+}
+
 /** Each archived entry's surviving facts among the person's `bindings`, told apart within its own service. */
 async function summaryArchives(
   bindings: readonly ConnectorInstanceRow[],
@@ -9154,7 +9159,7 @@ async function projectConnectorIdentityInventoryPage(
     return [
       {
         connection_id: instance.connectorInstanceId,
-        ...(archives.has(instance.connectorInstanceId) ? { archive: archives.get(instance.connectorInstanceId) } : {}),
+        ...archiveField(archives.get(instance.connectorInstanceId)),
         connection_account_label: accountLabels.get(instance.connectorInstanceId) ?? "",
         connector_display_name: connectorDisplayName,
         connector_id: instance.connectorId,
