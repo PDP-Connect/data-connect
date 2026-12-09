@@ -12,8 +12,7 @@ import {
   shouldFanoutRenderedVerdict,
 } from "./notification-policy.ts";
 import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
-import type { PersonScope } from "./person-scope.ts";
-import { requirePersonScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import type { DnsLookupAll } from "./ssrf-guard.ts";
 import { createPinnedHttpsAgent, resolveAllowedAddresses } from "./ssrf-guard.ts";
 
