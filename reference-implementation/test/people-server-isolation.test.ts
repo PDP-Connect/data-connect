@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { postgresFoldRunSummariesByIds } from "../lib/postgres-spine.ts";
 import {
   emitSpineEvent,
@@ -26,6 +24,7 @@ import { postgresQuery } from "../server/postgres-storage.ts";
 import { runRunHistoryBackfillRound } from "../server/stores/run-history-backfill-stage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
+import { focusedProofFaults } from "./helpers/people/focused-proofs.ts";
 import { redDrift, sameRefusal } from "./helpers/people/server-isolation.ts";
 import {
   assertResourceServerTripwire,
@@ -363,43 +362,15 @@ test("person session cannot reach protected resource server routes without their
   });
 });
 
-/** Runs one focused test file on the active backend and returns the titles of the tests that passed (none skipped). */
-function passedTestTitles(file: string): Set<string> {
-  const run = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-reporter=tap", fileURLToPath(new URL(`./${file.replace(/^test\//, "")}`, import.meta.url))], {
-    encoding: "utf8",
-    env: process.env,
-    timeout: 600_000,
+test("every focused proof names a real route and runs: a passed leaf per configured store", () => {
+  const faults = focusedProofFaults({
+    registry: focusedProofs,
+    routeKeys: serverKeys,
+    unproven: [unprovenControls.both, unprovenControls.sqlite, unprovenControls.postgres],
+    testDir: new URL("./", import.meta.url),
+    postgresConfigured: backend === "postgres",
   });
-  assert.equal(run.status, 0, `${file} must pass:\n${run.stdout.slice(-2000)}${run.stderr.slice(-500)}`);
-  const titles = new Set<string>();
-  for (const line of run.stdout.split("\n")) {
-    const ok = /^\s*ok \d+ - (.*?)(?: # (SKIP|TODO).*)?$/.exec(line);
-    if (ok?.[1] && !ok[2]) titles.add(ok[1].trim());
-  }
-  return titles;
-}
-
-test("every focused proof names a real route and runs: a passed test titled with it, on this backend", () => {
-  const files = new Map<string, string[]>();
-  for (const [key, file] of Object.entries(focusedProofs)) {
-    assert.ok(serverKeys.includes(key), `${key}: a focused proof names a route the access manifest no longer lists`);
-    for (const list of [unprovenControls.both, unprovenControls.sqlite, unprovenControls.postgres]) {
-      assert.equal(Object.hasOwn(list, key), false, `${key}: proven by ${file}, so it leaves every unproven list`);
-    }
-    const source = readFileSync(new URL(`./${file.replace(/^test\//, "")}`, import.meta.url), "utf8");
-    // A passing title is not enough. The file must set up two people and use the shared assertions that compare them.
-    // That the test would fail if the route stopped checking the person is a review question, not a string check.
-    assert.ok(/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source), `${file}: set up two people with the shared people helpers`);
-    assert.ok(/sameRefusal|hashPersonRows|mintReadAuthority|redDrift/.test(source), `${file}: assert with sameRefusal, hashPersonRows or mintReadAuthority`);
-    assert.equal(/backend\s*[:=]+\s*"(sqlite|postgres)"/.test(source), false, `${file}: do not pin one backend; the runner supplies both`);
-    files.set(file, [...(files.get(file) ?? []), key]);
-  }
-  for (const [file, keys] of files) {
-    const passed = passedTestTitles(file);
-    for (const key of keys) {
-      assert.ok(passed.has(key), `${file}: no passed, unskipped test titled "${key}" on ${backend}`);
-    }
-  }
+  assert.deepEqual(faults, []);
 });
 
 test("every server manifest entry has a person-isolation outcome and red can only shrink", async (t) => {

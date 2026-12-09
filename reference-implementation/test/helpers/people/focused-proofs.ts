@@ -1,0 +1,97 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The guard for routes the generic sweep cannot drive. Such a route is proven by a focused test file that registers
+ * itself in `server-focused-proofs.json` (route key -> file). The file must put the route key through `eachBackend`, so
+ * each store gets its own leaf test titled `<key> (SQLite)` and `<key> (PostgreSQL)`.
+ *
+ * The guard checks what a program can check: the key is a real route, it left every unproven list, the file uses the
+ * shared two-person helpers, and a real run of the file passed the leaf for each store the runner configured, not skipped.
+ * That the test would fail if the route stopped checking the person is a review question.
+ */
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+export interface FocusedProofInput {
+	registry: Record<string, string>;
+	routeKeys: readonly string[];
+	/** The unproven lists, so a proven route cannot stay in one. */
+	unproven: readonly Record<string, string>[];
+	/** Folder the registry's file names are relative to (the `test/` folder). */
+	testDir: URL;
+	/** True when the runner supplied a dedicated PostgreSQL listener, so the PostgreSQL leaf must run too. */
+	postgresConfigured: boolean;
+}
+
+/** Runs one test file in its own process and returns the titles of its top-level leaves that passed, none skipped. */
+export function passedLeafTitles(file: URL): Set<string> {
+	// The guard itself runs inside `node --test`, which marks its environment as a test child. A child that inherits the
+	// mark runs as a nested file and reports in the parent's binary format, so no TAP line comes back.
+	const env = { ...process.env };
+	delete env.NODE_TEST_CONTEXT;
+	const run = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-reporter=tap", fileURLToPath(file)], {
+		encoding: "utf8",
+		env,
+		timeout: 600_000,
+	});
+	const titles = new Set<string>();
+	for (const line of run.stdout.split("\n")) {
+		// Top-level leaves only: nested subtests are indented and may share a title with another file's leaf.
+		const ok = /^ok \d+ - (.*?)(?: # (SKIP|TODO).*)?$/.exec(line);
+		if (ok?.[1] && !ok[2]) titles.add(ok[1].trim());
+	}
+	if (run.status !== 0) {
+		throw new Error(`${fileURLToPath(file)} must pass:\n${run.stdout.slice(-2000)}${run.stderr.slice(-500)}`);
+	}
+	return titles;
+}
+
+/** Returns one message per fault. Empty means every registered proof holds. */
+export function focusedProofFaults(
+	input: FocusedProofInput,
+	passedLeaves: (file: URL) => Set<string> = passedLeafTitles,
+): string[] {
+	const faults: string[] = [];
+	const keysByFile = new Map<string, string[]>();
+	for (const [key, file] of Object.entries(input.registry)) {
+		if (!input.routeKeys.includes(key)) {
+			faults.push(`${key}: a focused proof names a route the access manifest no longer lists`);
+			continue;
+		}
+		if (input.unproven.some((list) => Object.hasOwn(list, key))) {
+			faults.push(`${key}: proven by ${file}, so it leaves every unproven list`);
+		}
+		const source = readFileSync(new URL(file.replace(/^test\//, ""), input.testDir), "utf8");
+		if (!/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source)) {
+			faults.push(`${file}: set up two people with the shared people helpers`);
+		}
+		if (!/sameRefusal|hashPersonRows|mintReadAuthority|redDrift/.test(source)) {
+			faults.push(`${file}: assert with sameRefusal, hashPersonRows or mintReadAuthority`);
+		}
+		if (/backend\s*[:=]+\s*"(sqlite|postgres)"/.test(source)) {
+			faults.push(`${file}: do not pin one backend; eachBackend supplies both`);
+		}
+		keysByFile.set(file, [...(keysByFile.get(file) ?? []), key]);
+	}
+	for (const [file, keys] of keysByFile) {
+		let passed: Set<string>;
+		try {
+			passed = passedLeaves(new URL(file.replace(/^test\//, ""), input.testDir));
+		} catch (error) {
+			faults.push(error instanceof Error ? error.message : String(error));
+			continue;
+		}
+		for (const key of keys) {
+			const stores = input.postgresConfigured ? ["SQLite", "PostgreSQL"] : ["SQLite"];
+			for (const store of stores) {
+				if (!passed.has(`${key} (${store})`)) {
+					faults.push(`${file}: no passed, unskipped test titled "${key} (${store})"; run the route through eachBackend`);
+				}
+			}
+		}
+	}
+	return faults;
+}
