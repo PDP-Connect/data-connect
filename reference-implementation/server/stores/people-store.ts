@@ -13,6 +13,7 @@
 
 import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, randomBytes } from "node:crypto";
+import { PERSON_REMOVAL_RETENTION_DAYS } from "@pdpp/display/person-removal";
 import type { PoolClient, QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
 import { type FenceBudget, FenceDeadlineReached, runFenceAttempts } from "../people-fence-retry.ts";
@@ -326,7 +327,8 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
-export const PERSON_REMOVAL_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+/** The days the Remove sentence says (`@pdpp/display/person-removal`) and the seconds the server counts are one number. */
+export const PERSON_REMOVAL_RETENTION_SECONDS = PERSON_REMOVAL_RETENTION_DAYS * 24 * 60 * 60;
 const ACTIVE_PERSON = "removed_at IS NULL AND paused_at IS NULL";
 const ACTIVE_ADMIN = `is_admin = 1 AND ${ACTIVE_PERSON}`;
 const LIVE_INVITE = "token_hash = ? AND expires_at > ?";

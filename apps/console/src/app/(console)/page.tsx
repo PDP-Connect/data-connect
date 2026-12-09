@@ -39,6 +39,7 @@ import { rethrowControlFlow } from "./lib/control-flow.ts";
 import { readIsInvitedPerson } from "./settings/admin-page-guard.ts";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
+import { withDistinctMarks } from "./lib/resolve-connector-icon.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
@@ -232,7 +233,7 @@ async function HomeApps({ apps, inputs, language, offset, clock }: { apps: Promi
 async function HomeOfferedSources() {
   const offered = await safeRead(
     "offered_sources",
-    async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.slice(0, 5),
+    async () => withDistinctMarks(buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows, 5),
     [],
   );
   if (offered.value.length === 0) { return null; }

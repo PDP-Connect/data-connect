@@ -170,7 +170,7 @@ export function keyStorageSettings(settings: readonly string[]): string {
 
 export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md";
 
-const chooseAnother = { href: "/data-sources/add", label: "Choose another service" } as const;
+const chooseAnother = { href: "/data-sources/add", label: "Choose another data source" } as const;
 
 /** The catalog's parenthetical qualifier distinguishes rows and has no place in prose. */
 export function sentenceName(name: string): string {

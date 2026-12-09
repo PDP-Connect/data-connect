@@ -67,14 +67,14 @@ async function accountMenuBoxes(name: string, width: number) {
   }
 }
 
-test("the account menu's arrow sits after a short name and after a long one that is cut with an ellipsis", async () => {
+test("the account menu's arrow sits after a short name and after a long one that is cut without dots", async () => {
   const short = await accountMenuBoxes("Admin", 390)
   assert.deepEqual(short.findings, [], "the arrow is not on the name")
   assert.equal(short.clipped, false)
   const long = await accountMenuBoxes("Alexandria Konstantinopoulos Featherston", 390)
   assert.deepEqual(long.findings, [], "the arrow is not on a long name")
   assert.equal(long.clipped, true, "a long name is cut")
-  assert.equal(long.ellipsis, "ellipsis")
+  assert.equal(long.ellipsis, "clip", "a name is never cut with dots")
   assert.ok(long.summaryRight - long.nameRight >= 8, `the arrow and the gap are after the cut name (${long.summaryRight - long.nameRight}px)`)
 })
 
@@ -574,6 +574,20 @@ test("only a desktop disclosure with its summary hidden and content visible is e
   assert.equal((await rules(rail(false, true), false)).has("fold-outside-technical"), true)
   assert.equal((await rules(rail(true, false), false)).has("fold-outside-technical"), true)
   assert.equal((await rules(rail(true, true), true)).has("fold-outside-technical"), true)
+})
+
+test("the product mark need not be a link to Home on an invitation page, and must be on any other", async () => {
+  const markWithoutLink = `<header><svg width="20" height="20"></svg>DataConnect</header>`
+  assert.equal((await rules(markWithoutLink, true, 390, "/invite")).has("logo-link"), false)
+  assert.equal((await rules(markWithoutLink, true, 390, "/invite/")).has("logo-link"), false)
+  assert.equal((await rules(markWithoutLink, true, 390, "/settings")).has("logo-link"), true)
+  assert.equal((await rules(markWithoutLink, true, 390, "/invited-apps")).has("logo-link"), true)
+})
+
+test("the account menu is not a fold outside Technical details, and any other fold still is", async () => {
+  const menu = `<details data-account-menu=""><summary>Maya Rivera</summary><form><button>Sign out</button></form></details>`
+  assert.equal((await rules(menu)).has("fold-outside-technical"), false)
+  assert.equal((await rules(`<details><summary>Maya Rivera</summary><form><button>Sign out</button></form></details>`)).has("fold-outside-technical"), true)
 })
 
 test("a clipped record preview needs a record link or a visible same-page full body", async () => {

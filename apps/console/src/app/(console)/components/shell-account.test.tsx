@@ -20,8 +20,9 @@ function PreferenceScopeProbe() {
   return <output>{useOwnerPreferencesScope()}</output>;
 }
 
-function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null) {
+function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kind: "open" | "signed"; preferencesScope: string } | null = { kind: "signed", preferencesScope: "scope-maya" }, answer: unknown = null, prepare?: (window: JSDOM["window"]) => void) {
   dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+  prepare?.(dom.window);
   host = dom.window.document.createElement("div");
   dom.window.document.body.append(host);
   const browserGlobals: Record<string, unknown> = {
@@ -496,3 +497,32 @@ test("without a server-rendered scope, account data cannot unlock page content",
   assert.ok(host?.querySelector('[role="status"]'));
   assert.ok(host?.querySelector('button[type="button"]'));
 });
+
+// jsdom has no layout: give each name box 100 px and each character on show 10 px, so "fits" is decided by the page's own measuring.
+function tenPixelsACharacter(window: JSDOM["window"]) {
+  const visibleCharacters = (box: Element) => [...box.childNodes].reduce((count, node) => {
+    if (node.nodeType === window.Node.TEXT_NODE) return count + (node.textContent?.length ?? 0);
+    const hidden = (node as Element).hasAttribute("class");
+    return count + (hidden ? 0 : (node.textContent?.length ?? 0));
+  }, 0);
+  Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
+  Object.defineProperty(window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return visibleCharacters(this) * 10; } });
+}
+
+for (const [name, firstOnly] of [
+  ["Maya R", false],
+  ["Maya Rivera", true],
+  ["Maya", false],
+  ["Maya Rivera-Castellanos", true],
+] as const) {
+  test(`the header shows ${name} ${firstOnly ? "as the first name, never with dots" : "whole"}`, async () => {
+    mount(async () => Response.json({ ...mayaAnswer, name }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name }, tenPixelsACharacter);
+    await flush();
+    const summary = host?.querySelector('aside[aria-label="Mobile account"] summary');
+    assert.ok(summary, "the account control is drawn");
+    // The whole name stays in the page for a screen reader either way.
+    assert.equal(summary.textContent, name);
+    assert.equal(summary.querySelector("span span")?.hasAttribute("class") ?? false, firstOnly, firstOnly ? "the rest is moved out of sight" : "nothing is moved out of sight");
+    assert.doesNotMatch(summary.textContent ?? "", /[….]/u);
+  });
+}

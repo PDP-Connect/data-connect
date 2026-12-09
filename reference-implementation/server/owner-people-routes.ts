@@ -19,6 +19,7 @@ import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
 	renderHostedDocument,
+	renderNewPasswordField,
 	renderPageIntro,
 } from "./hosted-ui.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
@@ -216,7 +217,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
   <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
-  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" required /></div>
+  ${renderNewPasswordField({ id: "r-pw", label: "New password", name: "newPassword" })}
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
 </form>`,
 		);

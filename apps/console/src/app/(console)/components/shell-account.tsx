@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
@@ -367,14 +367,40 @@ export function ShellAccountDrawerAction() {
   return <LogoutForm account={account} />;
 }
 
+/**
+ * The person's name as the account control shows it: the whole name when it fits in the room it has,
+ * the first name when it does not. A name is never cut mid-word and never ends in dots. The rest of a
+ * longer name stays in the page for a screen reader. `key` the part by name: a new name starts whole.
+ */
+function FittedName({ name, className }: { name: string; className: string }) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [firstOnly, setFirstOnly] = useState(false);
+  // Before paint, while the whole name is on show: does it overflow the box it is in?
+  useLayoutEffect(() => {
+    const box = element.current;
+    if (box && !firstOnly && box.scrollWidth > box.clientWidth) setFirstOnly(true);
+  }, [firstOnly]);
+  // A wider (or narrower) window may give the whole name room (or take it away): measure again.
+  useEffect(() => {
+    const remeasure = () => setFirstOnly(false);
+    window.addEventListener("resize", remeasure);
+    return () => window.removeEventListener("resize", remeasure);
+  }, []);
+  const [, first = name, rest = ""] = /^(\S+)(\s.*)?$/su.exec(name.trim()) ?? [];
+  return <span className={className} ref={element}>
+    {first}
+    {rest ? <span className={firstOnly ? styles.hiddenRest : undefined}>{rest}</span> : null}
+  </span>;
+}
+
 function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
   const name = account.name ?? UNNAMED_ACCOUNT_LABEL;
   if (account.csrfToken === null) {
-    return <div className={`${styles.account} ${styles.name}${header ? ` ${styles.headerName}` : ""}`}>{name}</div>;
+    return <div className={`${styles.account}${header ? ` ${styles.headerName}` : ""}`}><FittedName className={styles.name} key={name} name={name} /></div>;
   }
-  return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
+  return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account} data-account-menu="">
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <span className={styles.name}>{name}</span>
+      <FittedName className={styles.name} key={name} name={name} />
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
   </details>;

@@ -473,6 +473,9 @@ test("hosted first run stays locked until /setup claims the install once", async
       const html = await setupPage.text();
       assert.equal(setupPage.status, 200, html);
       assert.match(html, /id="setup-token"[^>]*aria-describedby="setup-token-help"/);
+      assert.match(html, /<label for="setup-password">Password<\/label>/);
+      assert.match(html, /id="setup-password" type="password"[^>]*minlength="15"/);
+      assert.match(html, /<span id="setup-password-hint">At least 15 characters\.<\/span><button [^>]*data-show-password="setup-password"[^>]*>Show<\/button>/);
       assert.match(html, /id="setup-token-help"[^>]*>Find the setup code in your server(?:'|&#39;)s log, on the line that says setupToken\./);
       assert.equal((await fetch(`${asUrl}/owner/session`)).status, 401, "owner gate is closed before claim");
       const loginBeforeClaim = await fetch(`${asUrl}/owner/login`, {

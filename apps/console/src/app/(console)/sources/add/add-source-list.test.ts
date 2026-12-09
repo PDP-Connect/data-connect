@@ -150,7 +150,7 @@ test("a catalog of blocked services shows their reasons and available actions", 
   );
   const html = render("");
   assert.equal(html.includes("No services are available"), false);
-  assert.equal(html.includes("Choose another service"), false);
+  assert.equal(html.includes("Choose another data source"), false);
   assert.ok(html.includes("Unavailable here"));
   assert.ok(html.includes("open the browser Chase needs"));
   assert.ok(html.includes("Sign-in for Amazon needs to be set up on this server"));

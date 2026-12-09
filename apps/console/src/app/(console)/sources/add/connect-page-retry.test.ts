@@ -117,7 +117,7 @@ test("an ordinary direct link to an otherwise ready development service shows a 
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
   assert.match(html, /YNAB is still in testing here\./);
-  assert.match(html, /Choose another service/);
+  assert.match(html, /Choose another data source/);
   assert.doesNotMatch(html, /getting-ready/);
 });
 

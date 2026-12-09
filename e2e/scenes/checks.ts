@@ -285,7 +285,9 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
 
   const brand = document.querySelector("header") ?? document.body
   const mark = brand.querySelector("svg,img,[class*=logo],[class*=brand]")
-  if (mark && !mark.closest("a[href='/']"))
+  // Exempt: an invitation page. Someone invited with no account yet has no Home for the mark to lead to.
+  const invitationPage = location.pathname === "/invite" || location.pathname.startsWith("/invite/")
+  if (mark && !mark.closest("a[href='/']") && !invitationPage)
     add("logo-link", "high", "B1", mark, "the product mark at the top is not a link to Home")
 
   if (mark && mark.closest("a[href='/']") && visible(mark)) {
@@ -430,6 +432,8 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       getComputedStyle(details, "::details-content").contentVisibility !== "hidden" &&
       [...details.children].some(child => child !== summaryElement && visible(child))) continue
     const summary = text(summaryElement ?? details)
+    // Exempt: the account menu (the person's name, opening to Sign out). It is the menu itself, not content folded away.
+    if (details.matches("[data-account-menu]")) continue
     if (details.closest(".rr-g-page__foot") || /^technical details/i.test(summary)) continue
     add("fold-outside-technical", "medium", "G4", details, `a fold outside "Technical details": "${summary.slice(0, 60)}"`)
   }

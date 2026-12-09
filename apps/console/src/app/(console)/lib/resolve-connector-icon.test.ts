@@ -13,7 +13,7 @@ import ts from "typescript";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { connectorIconIdentityKeys } from "./connector-icon-identity.ts";
 import corpus from "./connector-icons/sanitized-assets.json" with { type: "json" };
-import { resolveConnectorIcon, resolveSourceIcon } from "./resolve-connector-icon.ts";
+import { resolveConnectorIcon, resolveSourceIcon, withDistinctMarks } from "./resolve-connector-icon.ts";
 
 // The repository test harness transpiles source JSX with the classic runtime.
 Object.assign(globalThis, { React });
@@ -162,4 +162,26 @@ test("no two bundled connectors answer to the same identity with different marks
       }
     }
   }
+});
+
+test("withDistinctMarks keeps one connector for each mark and still fills the row from later ones", () => {
+  // Corpus entries that draw the same mark: found in the data, so no connector is named here.
+  const byMark = new Map<string, string[]>();
+  for (const entry of corpus.entries) byMark.set(entry.svg, [...(byMark.get(entry.svg) ?? []), entry.connector_key]);
+  const shared = [...byMark.values()].find((keys) => new Set(keys).size >= 2);
+  assert.ok(shared, "the bundled corpus has two connectors that share a mark");
+  const others = [...byMark.entries()]
+    .filter(([, keys]) => !shared.includes(keys[0] ?? ""))
+    .slice(0, 3)
+    .map(([svg, keys]) => ({ connector_key: keys[0] ?? "", svg }));
+  const rows = [shared[0], shared[1], ...others.map((entry) => entry.connector_key)].map((connectorKey) => ({ connectorKey }));
+  const kept = withDistinctMarks(rows, 3);
+  assert.deepEqual(kept.map((row) => row.connectorKey), [shared[0], ...others.slice(0, 2).map((entry) => entry.connector_key)]);
+  const marks = kept.map((row) => resolveConnectorIcon(row.connectorKey)?.svg);
+  assert.equal(new Set(marks).size, marks.length, "no mark twice");
+});
+
+test("withDistinctMarks treats a connector with no bundled mark as its own", () => {
+  const rows = [{ connectorKey: "unknown-a" }, { connectorKey: "unknown-b" }];
+  assert.equal(withDistinctMarks(rows, 5).length, 2);
 });

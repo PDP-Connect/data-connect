@@ -51,6 +51,25 @@ for (const entry of iconCorpus.entries) {
   }
 }
 
+/**
+ * The first `limit` connectors whose marks differ, in the order given, so a row of marks never shows one
+ * mark twice (two connectors can share a brand's mark). A connector with no bundled mark counts as
+ * its own: it is drawn from its name, which differs.
+ */
+export function withDistinctMarks<T extends { connectorKey: string }>(connectors: readonly T[], limit: number): T[] {
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const connector of connectors) {
+    const mark = resolveConnectorIcon(connector.connectorKey);
+    const identity = mark ? `${mark.svg}|${mark.color ?? ""}|${mark.backgroundColor ?? ""}` : `connector:${connector.connectorKey}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    kept.push(connector);
+    if (kept.length === limit) break;
+  }
+  return kept;
+}
+
 /** A copy of the bundled corpus indexed by every accepted identity spelling, for callers that layer it. */
 export function bundledIconIdentities(): Map<string, ConnectorIconLike> {
   return new Map(BUNDLED_ICONS_BY_IDENTITY);

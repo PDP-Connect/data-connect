@@ -21,7 +21,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
-import { HOSTED_UI_CSS_PATH } from "../server/hosted-ui.ts";
+import { JSDOM } from "jsdom";
+import { HOSTED_UI_CSS_PATH, renderHostedDocument, renderNewPasswordField } from "../server/hosted-ui.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
@@ -466,4 +467,38 @@ test("hosted-ui: consent technical facts open one step away from visible record 
     assert.match(technical, /Back to approval/);
     assert.match(technical, /action="\/consent\/review"/);
   });
+});
+
+test("hosted-ui: a new-password box says what it takes before typing, and its Show control works once a script runs", () => {
+  const html = renderHostedDocument({
+    body: `<form>${renderNewPasswordField({ id: "pw", label: "New password", name: "newPassword" })}${renderNewPasswordField({ id: "pw2", label: "Again", name: "again" })}</form>`,
+    providerName: "DataConnect",
+    title: "DataConnect - New password",
+  });
+  // Without a script the box is still complete and the control that would do nothing is not shown.
+  const bare = new JSDOM(html).window.document;
+  const bareInput = bare.querySelector<HTMLInputElement>("input#pw");
+  assert.ok(bareInput);
+  assert.equal(bareInput.type, "password");
+  assert.equal(bareInput.minLength, 15);
+  assert.equal(bareInput.autocomplete, "new-password");
+  assert.equal(bareInput.getAttribute("aria-describedby"), "pw-hint");
+  assert.equal(bare.querySelector("#pw-hint")?.textContent, "At least 15 characters.");
+  assert.equal(bare.querySelector<HTMLButtonElement>('button[data-show-password="pw"]')?.hidden, true);
+
+  const page = new JSDOM(html, { runScripts: "dangerously" }).window.document;
+  for (const id of ["pw", "pw2"]) {
+    const input = page.querySelector<HTMLInputElement>(`input#${id}`);
+    const show = page.querySelector<HTMLButtonElement>(`button[data-show-password="${id}"]`);
+    assert.ok(input && show);
+    assert.equal(show.hidden, false);
+    input.value = "maple-orbit-canyon-velvet";
+    show.click();
+    assert.equal(input.type, "text", `${id} shows what was typed after one press, so a second box on the page did not bind the first twice`);
+    assert.equal(input.value, "maple-orbit-canyon-velvet");
+    assert.equal(show.textContent, "Hide");
+    show.click();
+    assert.equal(input.type, "password");
+    assert.equal(show.getAttribute("aria-pressed"), "false");
+  }
 });

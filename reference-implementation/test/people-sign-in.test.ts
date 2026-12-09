@@ -188,6 +188,17 @@ test("sign out everywhere, and sign out the other devices, only touch the acting
 	assert.equal((await withCookie(a1, "/owner/sessions")).status, 200);
 });
 
+test("the forgot-password page says what a new password takes, before anyone types", async () => {
+	const response = await fetch(`${world.asUrl}/owner/recover`, {
+		headers: { Accept: "text/html" },
+	});
+	const html = await response.text();
+	assert.equal(response.status, 200, html);
+	assert.match(html, /<label for="r-pw">New password<\/label>/);
+	assert.match(html, /id="r-pw" type="password" name="newPassword" minlength="15"/);
+	assert.match(html, /<span id="r-pw-hint">At least 15 characters\.<\/span><button [^>]*data-show-password="r-pw"[^>]*>Show<\/button>/);
+});
+
 test("a recovery code is shown once, works once, replaces itself and ends that person's sessions", async () => {
 	const b = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 	const a = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);

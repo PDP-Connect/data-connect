@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, timingSafeEqual } from "node:crypto";
-import { escapeHtml, renderActionRow, renderHostedDocument, renderPageIntro } from "./hosted-ui.ts";
+import { escapeHtml, renderActionRow, renderHostedDocument, renderNewPasswordField, renderPageIntro } from "./hosted-ui.ts";
 import { createOwnerLoginRateLimiter, type OwnerLoginRateLimitRequest } from "./owner-login-rate-limit.ts";
 import { isBlockedOwnerPassword } from "./owner-password-blocklist.ts";
 import { createOwnerPasswordVerifier } from "./owner-password-verifier.ts";
@@ -62,12 +62,8 @@ function renderSetupPage(
     <p class="pdpp-caption" id="setup-token-help">Find the setup code in your server's log, on the line that says setupToken.</p>
     ${fieldError("token")}
   </div>
-  <div class="hosted-ui-field">
-    <label for="setup-password">Password (15 characters minimum)</label>
-    <input id="setup-password" type="password" name="password" required minlength="15"
-      autocomplete="new-password" />
-    ${fieldError("password")}
-  </div>
+  ${renderNewPasswordField({ id: "setup-password", label: "Password", name: "password" })}
+  ${fieldError("password")}
   ${error && !errorField ? `<div class="hosted-ui-error" role="alert">${escapeHtml(error)}</div>` : ""}
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Set up DataConnect</button>
