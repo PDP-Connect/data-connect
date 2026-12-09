@@ -79,10 +79,8 @@ const TH = "pdpp-eyebrow border-border/70 border-b px-3 py-2 text-left text-mute
 const TD = "pdpp-caption border-border/70 border-b px-3 py-2";
 
 const FILTER_PARAM_RE = /^filter\[(.+)\]$/;
-const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/;
-
 function isDateValue(value: unknown): value is string {
-  return typeof value === "string" && DATE_PREFIX_RE.test(value) && parseTimestampValue(value) !== null;
+  return typeof value === "string" && parseTimestampValue(value) !== null;
 }
 
 function exactCountFromPage(page: RecordsPage): number | null {

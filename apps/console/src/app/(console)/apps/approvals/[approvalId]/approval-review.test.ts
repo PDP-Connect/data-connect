@@ -89,7 +89,7 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
 }
 
 function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, canAllow = true): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, person: { language: "en-US", zone: 0 }, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
 }
 
 function visibleMarkup(html: string): string {
@@ -283,6 +283,7 @@ test("the headline names the source with the current manifest name, not a stale 
     React.createElement(ApprovalReviewView, {
       approveAction: noAction,
       confirm: false,
+      person: { language: "en-US", zone: 0 },
       denyAction: noAction,
       detail: renamed,
       nameSource: () => "Spotify Music",
@@ -372,12 +373,12 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026, 12:10 UTC\./, /may keep what it has already read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug 11, 2026, 12:10 UTC\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);
   assert.match(visible, /Fields: Name, Popularity/);
-  assert.match(visible, /1 Jan 2026/);
+  assert.match(visible, /Jan 1, 2026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
   assert.ok(visible.includes(approvalCopies("Concert Finder")));
@@ -416,4 +417,22 @@ test("a request for one named account shows that account under the source name",
   });
   const html = visibleMarkup(render(detail));
   assert.match(html, /work@example\.com/);
+});
+
+// Risk: the registered time on the technical page was worded in UTC and en-US whatever the viewer's clock said.
+test("the registered time on the technical page is worded in the viewer's own day and language", () => {
+  const technicalFor = (person: { language: string; zone: string | number }, registered_at: string) =>
+    visibleMarkup(renderToStaticMarkup(React.createElement(ApprovalReviewView, {
+      approveAction: noAction,
+      client: { display_name: null, registered_at, return_host: "tools.example", verified_domain: null },
+      confirm: false,
+      denyAction: noAction,
+      detail: consent(),
+      now: Date.parse("2026-12-08T20:00:00Z"),
+      person,
+      technical: true,
+    }))).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  assert.match(technicalFor({ language: "en-US", zone: "America/Los_Angeles" }, "2026-11-30T03:00:00Z"), /Registered Nov 29/);
+  assert.match(technicalFor({ language: "en-US", zone: 0 }, "2026-11-30T03:00:00Z"), /Registered Nov 30/);
+  assert.match(technicalFor({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), /Registered 1 Dec/);
 });

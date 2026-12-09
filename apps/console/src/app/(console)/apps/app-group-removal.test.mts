@@ -156,7 +156,7 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   }
   assert.equal(grouped.find((one) => one.clientIds.includes("cli_public"))?.sharesName, true);
   const { appRowData } = await import("./app-rows.tsx");
-  const row = appRowData(local, { now: Date.parse(now) });
+  const row = appRowData(local, { now: Date.parse(now), zone: 0 });
   assert.equal(row.title, "Codex on this computer");
   assert.equal(row.second, "8 connections");
   render(React.createElement(AppPage, { app: local }));

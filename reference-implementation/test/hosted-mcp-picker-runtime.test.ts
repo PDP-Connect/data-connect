@@ -400,7 +400,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const grants = getDb().prepare("SELECT expires_at FROM grants").all();
     assert.equal(grants.length, 1, "exactly the saved choices were granted, nothing unsaved");
     const expiresAt = new Date(String(grants[0]?.expires_at));
-    const cutoff = new Intl.DateTimeFormat("en-GB", {
+    const cutoff = new Intl.DateTimeFormat("en-US", {
       day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
     }).format(expiresAt);
     assert.ok(confirmationText.includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
@@ -841,7 +841,7 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
     assert.equal(actual, expected, "browser digest must match the AS recomputation payload");
     const review = mustExist(p.document.querySelector("[data-hosted-mcp-review-scope]"), "visible selection");
     assert.match(review.textContent ?? "", /3 of \d+ fields/);
-    assert.match(review.textContent ?? "", /From 1 Jan 2025.*Through 31 Jan 2025/);
+    assert.match(review.textContent ?? "", /From Jan 1, 2025.*Through Jan 31, 2025/);
   } finally {
     await p.close();
   }
