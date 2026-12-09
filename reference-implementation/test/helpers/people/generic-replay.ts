@@ -1221,8 +1221,8 @@ async function seedTargets(
 	// Marking rewrote the rows the stored dataset figures are measured from, and the figure rows themselves. The
 	// figures are derived, so they are measured again from the marked rows: the answers the replay compares
 	// against what the seeded rows give then agree with them.
-	await rebuildPersonalRetainedSize(world.people.A.subject);
-	await rebuildPersonalRetainedSize(world.people.B.subject);
+	await rebuildPersonalRetainedSize(personScopeFromCheckedSubject(world.people.A.subject, "owner_session"));
+	await rebuildPersonalRetainedSize(personScopeFromCheckedSubject(world.people.B.subject, "owner_session"));
 	for (const person of [world.people.A, world.people.B])
 		await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(person.subject, "owner_session"));
 	const witnessesA = witnessValues(markedA.skipped);
