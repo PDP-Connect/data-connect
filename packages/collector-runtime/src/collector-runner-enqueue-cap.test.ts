@@ -46,13 +46,16 @@ test("only a larger configured enqueue cap lets a run past an acknowledged scan-
     queue.enqueue({
       id: "cap-test-gap",
       kind: "gap",
-      payload: buildCollectorGapPayload({
-        connectorId,
-        details: `enqueued ${recordedCap} batches >= run batch limit ${recordedCap}`,
-        reason: "policy_budget",
-        retryable: true,
-        sourceInstanceId,
-      }, "2026-01-01T00:00:00.000Z"),
+      payload: buildCollectorGapPayload(
+        {
+          connectorId,
+          details: `enqueued ${recordedCap} batches >= run batch limit ${recordedCap}`,
+          reason: "policy_budget",
+          retryable: true,
+          sourceInstanceId,
+        },
+        "2026-01-01T00:00:00.000Z"
+      ),
       sourceInstanceId,
     });
     const [claim] = queue.claimReady({ holder: "cap-test", leaseMs: 10_000, sourceInstanceId });
@@ -90,10 +93,13 @@ test("only a larger configured enqueue cap lets a run past an acknowledged scan-
   process.env[CAP_SETTING] = String(recordedCap + 1);
   await assert.rejects(runCollectorConnector(config), STATE_READ_REACHED);
   process.env[CAP_SETTING] = String(recordedCap);
-  await assert.rejects(runCollectorConnector({
-    ...config,
-    outboxPolicy: { maxEnqueuedBatchesPerRun: recordedCap + 1 },
-  }), STATE_READ_REACHED);
+  await assert.rejects(
+    runCollectorConnector({
+      ...config,
+      outboxPolicy: { maxEnqueuedBatchesPerRun: recordedCap + 1 },
+    }),
+    STATE_READ_REACHED
+  );
   assert.equal(stateRead.mock.callCount(), 2);
 
   const heartbeats = heartbeat.mock.callCount();

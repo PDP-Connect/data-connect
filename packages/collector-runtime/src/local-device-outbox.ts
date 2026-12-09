@@ -965,7 +965,7 @@ export class LocalDeviceOutbox {
    *   updated on error.
    */
   pruneSent(input: LocalDeviceOutboxPruneSentInput = {}): LocalDeviceOutboxPruneSentResult {
-    this.#validatePruneSent(input);
+    validatePruneSent(input);
     const { whereClause, params } = this.#pruneSentWhere(input);
 
     const countRow = this.#db
@@ -980,18 +980,6 @@ export class LocalDeviceOutbox {
     const ids = this.#selectPruneSentIds(whereClause, params);
     const pruned = ids.length === 0 ? 0 : this.#deletePruneSentIds(ids);
     return { matched, pruned };
-  }
-
-  #validatePruneSent(input: LocalDeviceOutboxPruneSentInput): void {
-    if (input.keepCount !== undefined && (!Number.isSafeInteger(input.keepCount) || input.keepCount < 0)) {
-      throw new Error("pruneSent keepCount must be a non-negative safe integer");
-    }
-    if (input.keepBytes !== undefined && (!Number.isSafeInteger(input.keepBytes) || input.keepBytes < 0)) {
-      throw new Error("pruneSent keepBytes must be a non-negative safe integer");
-    }
-    if (input.keepBytes !== undefined && input.keepCount === undefined) {
-      throw new Error("pruneSent keepBytes requires keepCount");
-    }
   }
 
   #pruneSentWhere(input: LocalDeviceOutboxPruneSentInput): { whereClause: string; params: (string | number)[] } {
@@ -2033,4 +2021,16 @@ function isOutboxKind(value: unknown): value is LocalDeviceOutboxKind {
 
 function isOutboxStatus(value: unknown): value is LocalDeviceOutboxStatus {
   return value === "ready" || value === "leased" || value === "succeeded" || value === "dead_letter";
+}
+
+function validatePruneSent(input: LocalDeviceOutboxPruneSentInput): void {
+  if (input.keepCount !== undefined && (!Number.isSafeInteger(input.keepCount) || input.keepCount < 0)) {
+    throw new Error("pruneSent keepCount must be a non-negative safe integer");
+  }
+  if (input.keepBytes !== undefined && (!Number.isSafeInteger(input.keepBytes) || input.keepBytes < 0)) {
+    throw new Error("pruneSent keepBytes must be a non-negative safe integer");
+  }
+  if (input.keepBytes !== undefined && input.keepCount === undefined) {
+    throw new Error("pruneSent keepBytes requires keepCount");
+  }
 }

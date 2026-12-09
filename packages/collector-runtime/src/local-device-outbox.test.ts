@@ -1797,8 +1797,14 @@ test("pruneSent keeps only a newest UTF-8 byte prefix and protects unsent rows a
   const olderPayload = { blob: "old" };
   const largePayload = { blob: "🌲".repeat(4096) };
   // The old small row could still fit after the first overflow; do not backfill it.
-  const keepBytes = 2 * Buffer.byteLength(JSON.stringify(largePayload)) + Buffer.byteLength(JSON.stringify(olderPayload));
-  function enqueueSucceeded(id: string, source: string, payload: unknown, kind: "record_batch" | "gap" = "record_batch") {
+  const keepBytes =
+    2 * Buffer.byteLength(JSON.stringify(largePayload)) + Buffer.byteLength(JSON.stringify(olderPayload));
+  function enqueueSucceeded(
+    id: string,
+    source: string,
+    payload: unknown,
+    kind: "record_batch" | "gap" = "record_batch"
+  ) {
     outbox.enqueue({ id, kind, payload, sourceInstanceId: source });
     const [claimed] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId: source });
     assert.equal(claimed?.id, id);
