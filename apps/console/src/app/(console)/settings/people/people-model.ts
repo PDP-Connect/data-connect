@@ -9,6 +9,8 @@ const person = z.object({
   id: z.string().min(1),
   current: z.boolean(),
   canRestore: z.boolean(),
+  /** The person turned on admin help, has their own password and is active (people-sign-in-help.ts on the server). */
+  canHelpSignIn: z.boolean(),
   name: z.string(),
   signInName: z.string().nullable(),
   signInContact: z.string().nullable(),
@@ -60,6 +62,12 @@ export const createdInvitation = z.object({
 export type CheckFirstInviteResult =
   | ({ ok: true } & z.infer<typeof firstInviteOutcome>)
   | { ok: false; message: string };
+export const signInHelpLink = z.object({
+  link: z.url(),
+  expiresAt: z.number().int().nonnegative(),
+});
+export type HelpSignInResult = ({ ok: true } & z.infer<typeof signInHelpLink>) | { ok: false; message: string };
+
 export type CreateInvitationResult =
   | ({ ok: true } & z.infer<typeof createdInvitation>)
   | { ok: false; message: string };

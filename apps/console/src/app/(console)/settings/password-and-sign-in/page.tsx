@@ -13,6 +13,9 @@ import { ProviderPasswordSetting } from "../provider-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
+import { setSignInHelpAction } from "../sign-in-help/sign-in-help-actions.ts"
+import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
+import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
 import { settingsTrail } from "../settings-trail.ts"
 import { TurnOnServerSignIn } from "../turn-on-server-sign-in.tsx"
 import { saveYourName } from "../your-name-actions.ts"
@@ -25,11 +28,12 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   const query = await searchParams
   const practice = settingsPracticeFor(query?.demo)
   const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory("/settings/password-and-sign-in")
-  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
-    ? [practice.revealProof, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true, signInName: null }, practice.passwordSet] as const
+  // Admin help is offered only with sign-in on, to a person whose password is their own here; a sign-in service handles its own way back in.
+  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet, signInHelp] = practice
+    ? [practice.revealProof, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true, signInName: null }, practice.passwordSet, null] as const
     : ownerSessions.enabled
-      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
-      : [false, null, false] as const
+      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet(), loadSignInHelp()])
+      : [false, null, false, null] as const
   const passwordOutcome = typeof query?.password === "string" ? query.password : undefined
   // Each person names themself here: the signed-in person, or with sign-in off the install's only person. The account
   // view decides who that is and has no answer when nobody can be chosen; the practice pages have no person to name.
@@ -66,6 +70,11 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         ) : null}
         {/* Linking asks for this person’s password and their session: with sign-in off there is neither. */}
         {practice || !ownerSessions.enabled ? null : <ProviderLinkSetting outcome={typeof query?.link === "string" ? query.link : undefined} />}
+        {signInHelp?.available ? (
+          <RowGroup id="sign-in-help" label="Recovery">
+            <SignInHelpSetting on={signInHelp.on} setHelp={setSignInHelpAction} />
+          </RowGroup>
+        ) : null}
         {ownerSessions.enabled ? (
           <RowGroup label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />

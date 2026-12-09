@@ -13,6 +13,15 @@
  *   POST /owner/me/name                    signed in (or the only person, with sign-in off): change your own name; takes no person id
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
+ *
+ * Admin help getting back in (people-sign-in-help.ts), only for a person who turned it on:
+ *   GET  /owner/sign-in-help                    the signed-in person's own choice and notice
+ *   POST /owner/sign-in-help                    turn it on (current password) or off
+ *   POST /owner/sign-in-help/notice/dismiss     dismiss the "reset your sign-in" notice
+ *   GET  /owner/sign-in-help/activity           links the signed-in person made, or that were for them
+ *   POST /owner/people/:personId/sign-in-help   admin: make a one-use link for that person
+ *   POST /owner/sign-in-help/preview            is this link still usable?
+ *   POST /owner/sign-in-help/use                link + new password; ends that person's sessions and tokens
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
@@ -40,6 +49,16 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { fenceGaveUp } from "./people-fence-retry.ts";
+import {
+	dismissSignInHelpNotice,
+	issueSignInHelpLink,
+	listPeopleWhoCanBeHelped,
+	listSignInHelpActivity,
+	previewSignInHelpLink,
+	readSignInHelp,
+	setSignInHelp,
+	useSignInHelpLink,
+} from "./people-sign-in-help.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
@@ -164,6 +183,9 @@ function error(res: Res, status: number, code: string, message: string): void {
 /** What each action that waits on the people fence tells the person when the fence could not finish in time. */
 const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
 const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
+const SIGN_IN_HELP_BUSY_MESSAGE = "That change couldn’t be saved. Try again.";
+const HELP_LINK_BUSY_MESSAGE = "Could not make a link for this person. Try again.";
+const HELP_LINK_USE_BUSY_MESSAGE = "Couldn’t set your new password. Try again.";
 
 /**
  * Run `action`; if the people fence could not finish before its deadline, answer 503 with
@@ -190,6 +212,13 @@ async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Pro
  * invitation learns only that the name is unavailable (DESIGN §4.4).
  */
 const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
+
+/** The last two ways on the "Forgot password?" page of a server with several people. Names nobody. */
+/** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
+const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-surface">
+  <h2>Ask the person who manages this DataConnect</h2>
+  <p>If you turned on help, ask them for a link to choose a new password.</p>
+</section>`;
 
 function unavailableInvite(res: Res): void {
 	error(res, 404, "invite_unavailable", "This invite can't be used any more.");
@@ -308,6 +337,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			words.stillSignedIn,
 			`${codeWay}
 ${serviceWay}
+${askName ? RECOVER_ADMIN_HELP_WAY : ""}
 ${elsewhere}
 <details class="hosted-ui-details"><summary>${words.cantGetBackIn}</summary><p class="pdpp-body">${words.whatIsLost}</p></details>`,
 		);
@@ -520,13 +550,15 @@ ${elsewhere}
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
 			: personScopeFromCheckedSubject(subjectId, "read_authority");
-		const [people, totals, invites, activeProvider] = await Promise.all([
+		const [people, totals, invites, activeProvider, canBeHelped] = await Promise.all([
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
 			listPeopleRetainedBytes(rosterScope),
 			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
+			// With sign-in off the roster is the administrator's own row, and nobody can be helped.
+			rosterScope.kind === "system" ? listPeopleWhoCanBeHelped() : new Set<string>(),
 		]);
 		// Rule joins are shown on the signed-in roster only; the open roster reads the administrator's own row.
 		const [providerContacts, joinedByRule] = activeProvider
@@ -541,6 +573,8 @@ ${elsewhere}
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
 			current: person.personId === actor?.personId,
+			// The person turned on admin help, has their own password and is active; never the admin's own row.
+			canHelpSignIn: person.personId !== actor?.personId && canBeHelped.has(person.personId) && deps.credentialSourceFor(person) === "app",
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
@@ -567,7 +601,7 @@ ${elsewhere}
 			res.status(200).json({
 				people: entries.map((person) => ({
 					...(management ? {
-						id: person.id, current: person.current, canRestore: person.canRestore,
+						id: person.id, current: person.current, canRestore: person.canRestore, canHelpSignIn: person.canHelpSignIn,
 						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
 						// The name of the sign-in service this person signs in through, if any.
 						signInService: person.signInService,
@@ -791,8 +825,180 @@ ${elsewhere}
 			});
 	});
 
+	// Admin help getting back in (people-sign-in-help.ts). Each person's own choice; the admin only makes a link.
+
+	/** The signed-in person, when their password is the app's own (a link could reset nothing else). */
+	async function signedInWithAppPassword(req: R, res: S): Promise<PersonRecord | null> {
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return null;
+		const person = await deps.people.findBySubject(current.sub);
+		if (!person || deps.credentialSourceFor(person) !== "app") {
+			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
+			return null;
+		}
+		return person;
+	}
+
+	get("/owner/sign-in-help", async (req, res) => {
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		const person = await deps.people.findBySubject(current.sub);
+		const state = person ? await readSignInHelp(person) : null;
+		res.setHeader("Cache-Control", "no-store").status(200).json({
+			object: "sign_in_help",
+			available: Boolean(person && state?.available && deps.credentialSourceFor(person) === "app"),
+			on: state?.on ?? false,
+			notice: state?.notice ?? null,
+		});
+	});
+
+	post("/owner/sign-in-help", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const on = req.body?.on;
+		if (typeof on !== "boolean") {
+			error(res, 400, "invalid_sign_in_help", "Say whether admin help is on.");
+			return;
+		}
+		const person = await signedInWithAppPassword(req, res);
+		if (!person) return;
+		// Turning help on gives an admin a way in, so it takes the person's password, as a new recovery code does.
+		// Turning it off only takes that way away, so a signed-in session is enough.
+		if (on) {
+			const retryAfter = deps.loginRateLimiter.check(req as never);
+			if (retryAfter !== null) {
+				res.setHeader("Retry-After", String(retryAfter));
+				error(res, 429, "owner_login_rate_limited", "Too many attempts. Retry after the indicated delay.");
+				return;
+			}
+			if (!(await deps.passwordMatches(person, field(req, "currentPassword"))).matched) {
+				error(res, 401, "owner_password_invalid", "Current password is incorrect.");
+				return;
+			}
+			deps.loginRateLimiter.recordSuccess(req as never);
+		}
+		const changed = await orBusy(res, SIGN_IN_HELP_BUSY_MESSAGE, () => setSignInHelp(person, on));
+		if (changed === null) return;
+		if (changed === "unavailable") {
+			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
+			return;
+		}
+		res.status(204).end();
+	});
+
+	post("/owner/sign-in-help/notice/dismiss", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		const person = await deps.people.findBySubject(current.sub);
+		if (person && (await orBusy(res, SIGN_IN_HELP_BUSY_MESSAGE, async () => { await dismissSignInHelpNotice(person); return true; })) === null) return;
+		res.status(204).end();
+	});
+
+	get("/owner/sign-in-help/activity", async (req, res) => {
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		const person = await deps.people.findBySubject(current.sub);
+		res.setHeader("Cache-Control", "no-store").status(200).json({
+			object: "sign_in_help_activity",
+			events: (person ? await listSignInHelpActivity(person) : []) as unknown as Record<string, unknown>[],
+		} as Record<string, unknown>);
+	});
+
+	/** A link is used signed out, like an invitation: nobody's session is in the browser that sets the password. */
+	async function mayUseHelpLink(req: R, res: S): Promise<boolean> {
+		res.setHeader("Cache-Control", "no-store");
+		if (!deps.enabled) {
+			error(res, 404, "owner_auth_disabled", "Owner sign-in is disabled.");
+			return false;
+		}
+		if (!deps.csrfAuthorized(req, res)) return false;
+		if (!(await deps.readSession(req))) return true;
+		error(res, 409, "already_signed_in", "Sign out to use this link.");
+		return false;
+	}
+
+	function unavailableHelpLink(res: S): void {
+		error(res, 404, "sign_in_help_link_unavailable", "This link can't be used any more. Ask for a new one.");
+	}
+
+	/** The link's person, only while the link can be used and their password is the app's own. */
+	async function usableHelpLink(token: string) {
+		const link = await previewSignInHelpLink(token);
+		if (!link) return null;
+		const person = await deps.people.findBySubject(link.subjectId);
+		return person && deps.credentialSourceFor(person) === "app" ? link : null;
+	}
+
+	post("/owner/sign-in-help/preview", async (req, res) => {
+		if (!(await mayUseHelpLink(req, res))) return;
+		const link = await usableHelpLink(field(req, "token"));
+		if (!link) {
+			unavailableHelpLink(res);
+			return;
+		}
+		res.status(200).json({ object: "sign_in_help_link", helperName: link.helperName, signInName: link.signInName });
+	});
+
+	post("/owner/sign-in-help/use", async (req, res) => {
+		if (!(await mayUseHelpLink(req, res))) return;
+		const token = field(req, "token");
+		if (!(await usableHelpLink(token))) {
+			unavailableHelpLink(res);
+			return;
+		}
+		const newPassword = field(req, "newPassword");
+		if (Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) {
+			error(res, 400, "owner_password_too_short", `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`);
+			return;
+		}
+		if (isBlockedOwnerPassword(newPassword)) {
+			error(res, 400, "owner_password_too_common", OWNER_PASSWORD_TOO_COMMON_MESSAGE);
+			return;
+		}
+		// The fenced write checks the link again: it may have been used, cancelled or taken away meanwhile.
+		const newVerifier = await createOwnerPasswordVerifier(newPassword);
+		const outcome = await orBusy(res, HELP_LINK_USE_BUSY_MESSAGE, async () => ({ used: await useSignInHelpLink({ token, newVerifier }) }));
+		if (outcome === null) return;
+		const { used } = outcome;
+		if (!used) {
+			unavailableHelpLink(res);
+			return;
+		}
+		// No session is made here, for anyone: the person signs in with the password they just chose.
+		res.status(200).json({ object: "sign_in_help_used", signInName: used.signInName });
+	});
+
 	const resolvePublicOrigin = deps.resolvePublicOrigin;
 	if (!resolvePublicOrigin) return;
+
+	post("/owner/people/:personId/sign-in-help", requireAdmin, async (req, res: S) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const personId = req.params?.personId ?? "";
+		const people = await deps.people.list();
+		const target = people.find((person) => person.personId === personId);
+		const helper = people.find((person) => person.subjectId === adminSubject(req));
+		// The same answer for "no such person" and "did not turn help on": the route exists only for those who did.
+		if (!target || !helper || deps.credentialSourceFor(target) !== "app") {
+			res.sendNotFound();
+			return;
+		}
+		// The fenced write checks again that the reader is an active admin and the person still has help on.
+		const issued = await orBusy(res, HELP_LINK_BUSY_MESSAGE, () => issueSignInHelpLink(helper, target));
+		if (issued === null) return;
+		if (issued.kind !== "issued") {
+			res.sendNotFound();
+			return;
+		}
+		// Like an invitation, the token travels in the fragment, so it never reaches a server log.
+		const link = new URL("/sign-in-help", resolvePublicOrigin(req));
+		link.hash = new URLSearchParams({ token: issued.token }).toString();
+		res.setHeader("Cache-Control", "no-store").status(201).json({
+			object: "sign_in_help_link",
+			expiresAt: issued.expiresAt,
+			link: link.href,
+			name: issued.name,
+		});
+	});
 
 	get("/owner/people/invites", requireAdmin, async (_req, res: S) => {
 		res.setHeader("Cache-Control", "no-store").status(200).json({ invites: await listPeopleInvites() });

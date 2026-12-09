@@ -3115,6 +3115,9 @@ async function bootstrapPostgresSchemaOnce({
       );
       ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_on SMALLINT NOT NULL DEFAULT 0;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_notice_link_id TEXT;
 
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
@@ -3130,6 +3133,21 @@ async function bootstrapPostgresSchemaOnce({
         name       TEXT NOT NULL,
         expires_at BIGINT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS people_sign_in_help_links (
+        link_id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        helper_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        help_revision BIGINT NOT NULL,
+        issued_at BIGINT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        used_at BIGINT,
+        ended_at BIGINT,
+        ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('turned_off', 'replaced', 'access_ended', 'admin_role_removed', 'restored'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_person ON people_sign_in_help_links(person_id);
+      CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_helper ON people_sign_in_help_links(helper_id);
 
       CREATE TABLE IF NOT EXISTS people_oidc_config (
         slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),

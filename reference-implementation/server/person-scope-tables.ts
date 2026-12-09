@@ -177,6 +177,8 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   people_oidc_not_let_back: "sign-in service identities of removed people that the rule for who can join keeps out; admin-only",
   people_oidc_turned_away: "recent sign-ins through the service that were not let in (name sent, when, why); admin-only",
   people_invites: "invitations an admin issued to join the install",
+  people_sign_in_help_links:
+    "one-use links an admin made for a person who turned on admin help; read only by the two people named on the row (people-sign-in-help.ts), admin-only to make",
   pairwise_identity_deployment: "pairwise identifier keys",
   pairwise_identity_issuer_migrations: "pairwise identifier key migrations",
   pairwise_identity_legacy_backfills: "pairwise identifier backfill state",

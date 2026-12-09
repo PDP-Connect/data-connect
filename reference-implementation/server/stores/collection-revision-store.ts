@@ -506,6 +506,7 @@ export async function issueCollectionRunSequence(input: {
  * before the step no longer match the current epoch, so no pre-restore proof
  * can be current until a run issued after the step commits one. A restored
  * invite may have been used or cancelled since the backup, so drop all invites.
+ * An unused admin help link may have been used since too, so it is cancelled.
  * Run it after restoring the database and before the server serves requests
  * (scripts/mark-storage-restored.ts).
  */
@@ -514,7 +515,9 @@ export async function beginStorageEpochAfterRestore(): Promise<{ readonly connec
     "UPDATE connector_instances SET storage_epoch = storage_epoch + 1",
     "UPDATE connector_instance_config_current SET storage_epoch = storage_epoch + 1",
     "DELETE FROM people_invites",
+    "UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'restored' WHERE used_at IS NULL AND ended_at IS NULL",
   ] as const;
+  const now = Math.floor(Date.now() / 1000);
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
       const handle = client as unknown as {
@@ -523,6 +526,7 @@ export async function beginStorageEpochAfterRestore(): Promise<{ readonly connec
       const connections = await handle.query(statements[0], []);
       await handle.query(statements[1], []);
       await handle.query(statements[2], []);
+      await handle.query(statements[3].replace("?", "$1"), [now]);
       return { connections: Number(connections.rowCount ?? 0) };
     });
   }
@@ -531,6 +535,7 @@ export async function beginStorageEpochAfterRestore(): Promise<{ readonly connec
     const connections = db.prepare(statements[0]).run() as { changes: number | bigint };
     db.prepare(statements[1]).run();
     db.prepare(statements[2]).run();
+    db.prepare(statements[3]).run(now);
     return { connections: Number(connections.changes) };
   });
 }

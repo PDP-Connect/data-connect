@@ -314,4 +314,5 @@ export const routesWithoutScene: Readonly<Record<string, { readonly none: string
   "/webhooks/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
   "/apps/grant-packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
   "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
+  "/sign-in-help": notYet("a person turns on admin help with her password and an admin makes her a link; no world has a second person with her own password, and the scene format has no step for either"),
 }

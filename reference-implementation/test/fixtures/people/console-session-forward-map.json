@@ -287,7 +287,8 @@
 		"console action (console)/settings/people/people-actions.ts#changePerson": [
 			"AS GET /owner/session",
 			"AS POST /owner/people/:personId/access",
-			"AS POST /owner/people/:personId/role"
+			"AS POST /owner/people/:personId/role",
+			"AS POST /owner/people/:personId/sign-in-help"
 		],
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
 			"AS GET /owner/people/first-invite",
@@ -303,6 +304,14 @@
 			"AS POST /owner/people/invites",
 			"RS GET /v1/owner/reachability/state"
 		],
+		"console action (console)/settings/people/people-actions.ts#helpSignIn": [
+			"AS GET /owner/login",
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"AS POST /owner/people/:personId/sign-in-help",
+			"RS GET /v1/owner/reachability/state"
+		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
@@ -314,6 +323,15 @@
 			"AS GET /owner/session",
 			"AS POST /owner/login",
 			"RS POST /v1/owner/recovery-kit/export"
+		],
+		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#dismissSignInHelpNoticeAction": [
+			"AS GET /owner/session",
+			"AS POST /owner/sign-in-help/notice/dismiss"
+		],
+		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#setSignInHelpAction": [
+			"AS GET /owner/session",
+			"AS GET /owner/sign-in-help",
+			"AS POST /owner/sign-in-help"
 		],
 		"console action (console)/settings/your-name-actions.ts#saveYourName": [
 			"AS GET /owner/session",
@@ -579,9 +597,12 @@
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"AS POST /owner/sign-in-help",
+			"AS POST /owner/sign-in-help/notice/dismiss",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -596,6 +617,7 @@
 			"AS GET /_ref/connectors",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help/activity",
 			"AS POST /owner/logout"
 		],
 		"console page /activity/:traceId": [
@@ -1034,11 +1056,13 @@
 			"AS GET /owner/login",
 			"AS GET /owner/provider",
 			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help",
 			"AS POST /owner/invite/accept",
 			"AS POST /owner/invite/preview",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
-			"AS POST /owner/provider/invite"
+			"AS POST /owner/provider/invite",
+			"AS POST /owner/sign-in-help"
 		],
 		"console page /notifications": [
 			"AS DELETE /_ref/web-push/subscriptions",
@@ -1197,6 +1221,7 @@
 			"AS GET /owner/provider",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS GET /owner/sign-in-help",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS POST /owner/me/name",
@@ -1207,6 +1232,7 @@
 			"AS POST /owner/sessions/:publicId/revoke",
 			"AS POST /owner/sessions/revoke-all",
 			"AS POST /owner/sessions/revoke-others",
+			"AS POST /owner/sign-in-help",
 			"RS GET /v1/owner/credential/reveal"
 		],
 		"console page /settings/people": [
@@ -1221,6 +1247,7 @@
 			"AS POST /owner/logout",
 			"AS POST /owner/people/:personId/access",
 			"AS POST /owner/people/:personId/role",
+			"AS POST /owner/people/:personId/sign-in-help",
 			"AS POST /owner/people/first-invite",
 			"AS POST /owner/people/invites",
 			"AS POST /owner/people/invites/:inviteId/cancel",
@@ -1240,6 +1267,12 @@
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
+		],
+		"console page /sign-in-help": [
+			"AS GET /owner/login",
+			"AS POST /owner/login",
+			"AS POST /owner/sign-in-help/preview",
+			"AS POST /owner/sign-in-help/use"
 		],
 		"console page /stream-playground": [
 			"AS GET /owner/login",
@@ -1581,6 +1614,10 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console action (console)/settings/people/people-actions.ts#helpSignIn": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
@@ -2361,6 +2398,14 @@
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
+		"console action (console)/settings/people/people-actions.ts#helpSignIn": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
+		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
@@ -2369,6 +2414,14 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@1",
 			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@2"
+		],
+		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#dismissSignInHelpNoticeAction": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1"
+		],
+		"console action (console)/settings/sign-in-help/sign-in-help-actions.ts#setSignInHelpAction": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1"
 		],
 		"console action (console)/settings/your-name-actions.ts#saveYourName": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -2595,11 +2648,14 @@
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/(console)/lib/show-on-today.ts#request@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1"
 		],
 		"console page /activity": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1"
 		],
 		"console page /activity/:traceId": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -2889,6 +2945,8 @@
 			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1",
+			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1",
 			"app/(console)/settings/your-name-actions.ts#saveYourName@1",
 			"app/(console)/settings/your-name-data.ts#loadYourName@1"
 		],
@@ -2912,6 +2970,7 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
+		"console page /sign-in-help": [],
 		"console page /stream-playground": [
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",

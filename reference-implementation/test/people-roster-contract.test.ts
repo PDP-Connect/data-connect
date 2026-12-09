@@ -31,6 +31,7 @@ test("the management roster has only the targets an admin needs", async () => {
     const member = people.find((p) => p.id === person.personId);
     assert.ok(member);
     assert.deepEqual(Object.keys(member).sort(), [
+      "canHelpSignIn",
       "canRestore",
       "current",
       "id",

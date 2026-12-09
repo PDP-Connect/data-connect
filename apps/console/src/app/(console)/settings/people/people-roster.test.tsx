@@ -18,6 +18,7 @@ test("people roster renders identity, sign-in method, space and separate invitat
         id: "owner",
         current: true,
         canRestore: false,
+        canHelpSignIn: false,
         name: "Sam Rivera",
         signInName: "sam",
         signInContact: null,
@@ -30,6 +31,7 @@ test("people roster renders identity, sign-in method, space and separate invitat
         id: "member",
         current: false,
         canRestore: false,
+        canHelpSignIn: false,
         name: "Maya Rivera",
         signInName: null,
         signInContact: "maya@household.invalid",
@@ -42,6 +44,7 @@ test("people roster renders identity, sign-in method, space and separate invitat
         id: "removed",
         current: false,
         canRestore: true,
+        canHelpSignIn: false,
         name: "Jo Rivera",
         signInName: "jo",
         signInContact: "jo",
@@ -58,6 +61,7 @@ test("people roster renders identity, sign-in method, space and separate invitat
       <PeopleRoster
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
+        helpSignIn={async () => ({ ok: false, message: "unused" })}
         inviteAction={<button type="button">Invite someone</button>}
         roster={roster}
       />
@@ -94,6 +98,7 @@ test("a person who joined through the service by the rule says so, and says when
   const base = {
     current: false,
     canRestore: false,
+    canHelpSignIn: false,
     signInName: null,
     signInMethod: "Hearth",
     role: "person" as const,
@@ -122,6 +127,7 @@ test("a person who joined through the service by the rule says so, and says when
       <PeopleRoster
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
+        helpSignIn={async () => ({ ok: false, message: "unused" })}
         inviteAction={<button type="button">Invite someone</button>}
         roster={roster}
       />
@@ -144,6 +150,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
         id: "owner",
         current: true,
         canRestore: false,
+        canHelpSignIn: false,
         name: "Sam Rivera",
         signInName: "sam",
         signInContact: null,
@@ -160,6 +167,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
       <PeopleRoster
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
+        helpSignIn={async () => ({ ok: false, message: "unused" })}
         inviteAction={<button type="button">Invite someone</button>}
         roster={{ ...parsed, now: 1_000_000 }}
       />

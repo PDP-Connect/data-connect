@@ -137,6 +137,11 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
     record("DELETE FROM people_oidc_last_groups WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)", [subject]);
     record("DELETE FROM people_oidc_rule_joins WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)", [subject]);
     record(
+      `DELETE FROM people_sign_in_help_links
+       WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?) OR helper_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
+      [subject, subject]
+    );
+    record(
       `UPDATE people_oidc_config SET tested_person_id = NULL, tested_oidc_subject = NULL,
          tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL
        WHERE tested_person_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
@@ -146,6 +151,7 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
     // this also preserves the link to the install's adoption record.
     record(
       `UPDATE people SET name = '', sign_in_name = NULL, verifier_json = NULL, recovery_code_hash = NULL,
+                         sign_in_help_on = 0, sign_in_help_notice_link_id = NULL,
                          last_signed_in_at = NULL, is_admin = 0, purged_at = ?
        WHERE subject_id = ?`,
       [now, subject]

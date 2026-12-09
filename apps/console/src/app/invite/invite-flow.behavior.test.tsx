@@ -805,3 +805,97 @@ test("the recovery step gives the approved sentence, says the code is shown once
     }
   );
 });
+
+/** Accept the invite with a password and land on the recovery-code step. */
+async function reachRecoveryStep(container: HTMLElement, password: string) {
+  await act(async () => button(container, "Continue").click());
+  await act(async () => button(container, "Set a password").click());
+  const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
+  const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
+  assert.ok(signInName && passwordField);
+  signInName.value = "maya";
+  passwordField.value = password;
+  await act(async () => button(container, "Continue").click());
+}
+
+function checkbox(container: HTMLElement, words: string) {
+  const label = Array.from(container.querySelectorAll("label")).find((candidate) => candidate.textContent?.includes(words));
+  const input = label?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  assert.ok(input, `Expected the checkbox "${words}"`);
+  return input;
+}
+
+test("admin help is offered on the recovery step, off unless ticked, and turned on with the password she chose", async () => {
+  const password = "a synthetic password for the invite";
+  const calls: { path: string; body: unknown }[] = [];
+  await withInvite(
+    (path, body) => {
+      calls.push({ path, body });
+      if (path === previewPath) return Response.json(preview);
+      if (path === acceptPath) return Response.json({ recoveryCode: "CODE", signedIn: true, signInName: "maya" }, { status: 201 });
+      assert.equal(path, "/owner/sign-in-help");
+      return new Response(null, { status: 204 });
+    },
+    async (container) => {
+      await reachRecoveryStep(container, password);
+      const help = checkbox(container, "Also let Sam help if I lose this code.");
+      assert.equal(help.checked, false, "off by default");
+      assert.match(
+        container.textContent ?? "",
+        /Sam could then reset my sign-in\. You’d see a notice the next time you sign in, and so would every device you use\./
+      );
+      await act(async () => checkbox(container, "I saved").click());
+      assert.ok(container.querySelector('a[href="/"]'), "without the tick, Continue only moves on");
+      assert.equal(calls.some((call) => call.path === "/owner/sign-in-help"), false);
+
+      await act(async () => help.click());
+      await act(async () => button(container, "Continue").click());
+      assert.deepEqual(calls.at(-1), { path: "/owner/sign-in-help", body: { on: true, currentPassword: password } });
+    }
+  );
+});
+
+test("if turning on admin help fails, the step says so and still lets her continue with it off", async () => {
+  await withInvite(
+    (path) => {
+      if (path === previewPath) return Response.json(preview);
+      if (path === acceptPath) return Response.json({ recoveryCode: "CODE", signedIn: true, signInName: "maya" }, { status: 201 });
+      return Response.json({ error: { code: "owner_password_invalid" } }, { status: 401 });
+    },
+    async (container) => {
+      await reachRecoveryStep(container, "a synthetic password for the invite");
+      await act(async () => checkbox(container, "I saved").click());
+      await act(async () => checkbox(container, "Also let Sam help").click());
+      await act(async () => button(container, "Continue").click());
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t turn on admin help/);
+      assert.equal(checkbox(container, "Also let Sam help").checked, false);
+      assert.ok(container.querySelector('a[href="/"]'));
+    }
+  );
+});
+
+test("admin help is not offered when joining did not sign her in", async () => {
+  await withInvite(
+    (path) => {
+      if (path === previewPath) return Response.json(preview);
+      return Response.json({ recoveryCode: "CODE", signedIn: false, signInName: "maya" }, { status: 201 });
+    },
+    async (container) => {
+      await reachRecoveryStep(container, "a synthetic password for the invite");
+      assert.ok(!(container.textContent ?? "").includes("Also let Sam help"));
+    }
+  );
+});
+
+test("admin help is not offered when the invitation no longer names who sent it", async () => {
+  await withInvite(
+    (path) => {
+      if (path === previewPath) return Response.json({ ...preview, invitedBy: null });
+      return Response.json({ recoveryCode: "CODE", signedIn: true, signInName: "maya" }, { status: 201 });
+    },
+    async (container) => {
+      await reachRecoveryStep(container, "a synthetic password for the invite");
+      assert.ok(!(container.textContent ?? "").includes("help if I lose this code"));
+    }
+  );
+});
