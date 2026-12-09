@@ -443,6 +443,70 @@ function createConnectorSummaryStore() {
 }
 
 /**
+ * The person-scoped write path: `markDirty` filters by the connection-owner
+ * join so only connections belonging to `scope.personId` are updated.
+ * Used by `markConnectorSummaryEvidenceDirtyForPerson`; kept separate from
+ * `createConnectorSummaryStore` so the legacy unscoped write stays honest in
+ * the ratchet until every caller holds a PersonScope.
+ */
+function createPersonScopedMarkDirtyStore(scope: PersonScope) {
+  if (isPostgresStorageBackend()) {
+    return {
+      async markDirty({
+        connectorInstanceId,
+        sanitized,
+        sourceEventSeq,
+      }: {
+        connectorInstanceId?: string | null;
+        sanitized?: string | null;
+        sourceEventSeq?: unknown;
+      }) {
+        const boundSourceEventSeq = normalizeSourceEventSeq(sourceEventSeq);
+        const person = postgresPersonConnectionFilter(scope, 4);
+        await postgresQuery(
+          `UPDATE connector_summary_evidence
+              SET dirty = 1,
+                  state = 'stale',
+                  last_error = $2,
+                  canonical_evidence_revision = canonical_evidence_revision + 1,
+                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
+                  source_event_seq = COALESCE($3, source_event_seq)
+            WHERE connector_instance_id = $1
+              AND ${person.sql}`,
+          [connectorInstanceId, sanitized, boundSourceEventSeq, person.param]
+        );
+      },
+    };
+  }
+  return {
+    markDirty({
+      connectorInstanceId,
+      sanitized,
+      sourceEventSeq,
+    }: {
+      connectorInstanceId?: string | null;
+      sanitized?: string | null;
+      sourceEventSeq?: unknown;
+    }) {
+      const person = sqlitePersonConnectionFilter(scope);
+      getDb()
+        .prepare(
+          `UPDATE connector_summary_evidence
+              SET dirty = 1,
+                  state = 'stale',
+                  last_error = ?,
+                  canonical_evidence_revision = canonical_evidence_revision + 1,
+                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
+                  source_event_seq = COALESCE(?, source_event_seq)
+            WHERE connector_instance_id = ?
+              AND ${person.sql}`
+        )
+        .run(sanitized, normalizeSourceEventSeq(sourceEventSeq), connectorInstanceId, ...person.binds);
+    },
+  };
+}
+
+/**
  * Install-wide maintenance reads and marks over every person's evidence rows.
  * The scope is required once, here, and covers every method below.
  */
@@ -1054,15 +1118,42 @@ export function shapeEvidenceRow(row: Row) {
 // ---------------------------------------------------------------------------
 
 /**
- * Mark one connection's evidence dirty. Best-effort: a marker failure is
- * non-fatal because the canonical state (connector_instances + retained_size_*)
- * is untouched and a subsequent reconcile/rebuild repairs the row. Same
- * dirty-on-failure contract as the retained-size projection.
+ * Mark one connection's evidence dirty — scoped form. Best-effort: a marker
+ * failure is non-fatal because the canonical state (connector_instances +
+ * retained_size_*) is untouched and a subsequent reconcile/rebuild repairs the
+ * row. Same dirty-on-failure contract as the retained-size projection.
  *
  * `sourceEventSeq`, when provided, records the monotonic seq of the event that
  * dirtied the row so a later reconcile can detect it is acting on the freshest
  * cause. It is advisory metadata, never load-bearing for correctness.
+ *
+ * Callers that do not yet hold a PersonScope use the unscoped shim
+ * `markConnectorSummaryEvidenceDirty` until their own conversion lands.
  */
+export async function markConnectorSummaryEvidenceDirtyForPerson(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    reason,
+    sourceEventSeq,
+  }: {
+    connectorInstanceId?: string | null;
+    reason?: unknown;
+    sourceEventSeq?: unknown;
+  } = {}
+) {
+  if (!connectorInstanceId) {
+    return;
+  }
+  const sanitized = reason ? sanitizeProjectionError(reason) : null;
+  try {
+    const store = createPersonScopedMarkDirtyStore(scope);
+    await store.markDirty({ connectorInstanceId, sanitized, sourceEventSeq });
+  } catch {
+    // Best-effort marker; rebuild/reconcile will repair.
+  }
+}
+
 export async function markConnectorSummaryEvidenceDirty({
   connectorInstanceId,
   reason,
