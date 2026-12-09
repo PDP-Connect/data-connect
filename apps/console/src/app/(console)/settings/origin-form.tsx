@@ -4,6 +4,8 @@
 // The one form for a way that asks the person for the HTTPS address they already run. It has one
 // field, one sentence and one button. What the host's consent data says about the step is still
 // sent with the approval, but none of that data is printed here: the words are ours.
+import { REMOTE_ACCESS_SIGN_IN_NOTICE } from "./remote-access-words.ts";
+import { Input } from "@pdpp/operator-ui/ui/input";
 import { useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
@@ -40,7 +42,7 @@ export function OriginForm({ action, draft, busy, onAllow, onRetry }: {
   return (
     <section aria-label="Your own address" className="grid gap-3">
       <Field id="own-address-field" label="Your HTTPS address">
-        <input
+        <Input
           autoComplete="off"
           id="own-address-field"
           name={field?.id}
@@ -54,7 +56,7 @@ export function OriginForm({ action, draft, busy, onAllow, onRetry }: {
         DataConnect checks that this address reaches this computer. It changes nothing on your side.
       </p>
       <ul className="rr-g-stack" aria-label="What is true before any check">
-        <li className="rr-g-text-body">People who open the address must sign in with your password. Apps also need your permission.</li>
+        <li className="rr-g-text-body">{REMOTE_ACCESS_SIGN_IN_NOTICE}</li>
         <li className="rr-g-text-body">DataConnect charges nothing for this. Your own domain and hosting cost whatever you pay for them.</li>
       </ul>
       {complete ? null : (

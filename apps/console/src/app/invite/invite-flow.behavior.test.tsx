@@ -8,7 +8,7 @@ import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { InviteFlow } from "./invite-flow.tsx";
 
-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
+const preview = { name: "Maya", invitedBy: "Sam", expiresAt: Date.parse("2000-01-20T12:00:00Z") / 1000 };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
 const expectedCopy2 = /Your name and password/;
@@ -110,7 +110,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(dom.window.location.hash, "");
       assert.deepEqual(calls, [previewPath]);
       assert.match(container.textContent ?? "", expectedCopy1);
-      assert.match(container.textContent ?? "", /This invite expires on/);
+      assert.match(container.textContent ?? "", /This invite expires on Jan 2[01], 2000\./);
       assert.equal(dom.window.sessionStorage.length, 0);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);

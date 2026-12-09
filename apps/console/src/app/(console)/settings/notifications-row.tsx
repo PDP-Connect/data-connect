@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { Button } from "../components/button.tsx";
 import { useEffect, useState } from "react";
 import { useDesktopWebview } from "../components/use-desktop-webview.ts";
 import { Row } from "../components/row.tsx";
@@ -69,7 +70,7 @@ export function NotificationsRow({ practice = false }: { practice?: boolean }) {
   const shown: Check = practice ? "off" : check;
   const tryAgain = () => { setCheck("checking"); setAttempt(count => count + 1); };
   const retry = shown === "unknown" || shown === "failed"
-    ? <button className="rr-g-text-small text-primary hover:underline" onClick={tryAgain} type="button">Try again</button>
+    ? <Button className="rr-g-text-small text-primary hover:underline" tone="link" onClick={tryAgain} type="button">Try again</Button>
     : undefined;
   return <Row action={retry} href="/notifications" name="Notifications" second={notificationsWords(shown, desktop)} />;
 }

@@ -1276,6 +1276,16 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
   }
 });
 
+test("Home groups record totals using the request language", () => {
+  const source = statusSource(19, "Library", { total_records: 12_345, total_records_state: "known", stream_records: [] });
+  const data = buildHomeViewModel({
+    ...base({ sourcePage: { kind: "ok", hasMore: false, sources: [source] } }),
+    language: "de-DE",
+  });
+  assert.equal(data.recordCount, "12.345");
+  assert.equal(data.subtitle, "1 data source · 12.345 records");
+});
+
 test("pending Home records use available sizing counts without changing displayed facts", () => {
   for (const count of [0, 1, 3, 8, 20]) {
     const data = buildHomeViewModel({ ...(base({ summary: null, sourcePage: { kind: "ok", hasMore: false, sources: [statusSource(19, "Steam", { total_records: count, total_records_state: "known", stream_records: [] })] } })), language: "en-US" });

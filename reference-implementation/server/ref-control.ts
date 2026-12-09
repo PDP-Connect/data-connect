@@ -12,6 +12,7 @@
 // reference implementation exposes for its own dashboard. Clients must
 // not depend on the response shape.
 
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { labelsForConnectionBindings } from "./account-labels.ts";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
@@ -350,6 +351,7 @@ type ConnectorManifest = {
   runtime_requirements?: {
     bindings?: Record<string, unknown>;
   };
+  source?: { display?: { name?: unknown } | null } | null;
   streams?: ManifestStream[];
   version?: string;
 } & Record<string, unknown>;
@@ -7260,7 +7262,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ),
   };
   const initialConnectionHealth = projectConnectorSummaryConnectionHealth(healthInput);
-  const connectorDisplayName = manifest.display_name || connectorId;
+  const connectorDisplayName = dataSourceServiceName(manifest, connectorId);
   const baseCollectionReport = projectCollectionReport({
     connectionHealth: initialConnectionHealth,
     lastRun: authoritativeLastRun,
@@ -9124,14 +9126,14 @@ async function projectConnectorIdentityInventoryPage(
     connectorRows.map((row) => [row.connector_id, resolveSummaryManifest(row.manifest).manifest])
   );
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
-  const serviceNames = new Map(serviceIds.map(id => [id, manifestsByConnectorId.get(id)?.display_name || id]));
+  const serviceNames = new Map(serviceIds.map(id => [id, dataSourceServiceName(manifestsByConnectorId.get(id), id)]));
   const accountLabels = summaryAccountLabels(bindings, serviceNames);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
     if (!manifest) {
       return [];
     }
-    const connectorDisplayName = manifest.display_name || instance.connectorId;
+    const connectorDisplayName = dataSourceServiceName(manifest, instance.connectorId);
     const evidence = evidenceByInstanceId.get(instance.connectorInstanceId) ?? null;
     const streams = evidence
       ? [
@@ -9370,7 +9372,7 @@ async function projectConnectorRetainedCountSummaryPage(
     if (!manifest) {
       return [];
     }
-    const connectorDisplayName = manifest.display_name || instance.connectorId;
+    const connectorDisplayName = dataSourceServiceName(manifest, instance.connectorId);
     const evidence = evidenceByInstanceId.get(instance.connectorInstanceId) ?? null;
     const measured = liveCounts.get(instance.connectorInstanceId) ?? null;
     const totalRecords = measured?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? evidence?.total_records ?? 0;
