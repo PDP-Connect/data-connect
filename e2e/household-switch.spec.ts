@@ -266,6 +266,7 @@ async function openConsent(page: Page, path: string) {
   await page.goto(`${BASE}${path}`)
   await expect(page.locator('[data-hydrated="true"]')).toBeVisible()
   await page.getByRole("checkbox", { name: "Gmail", exact: true }).check()
+  await page.getByRole("checkbox", { name: "This is what I want to share." }).check()
   const allow = page.getByRole("button", { name: "Allow", exact: true })
   await expect(allow).toBeEnabled()
   return allow

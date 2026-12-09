@@ -56,7 +56,9 @@ import {
 } from "./postgres-migration-ledger.ts";
 import {
   assertTestDatabase,
+  assertTestDatabaseMarker,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
+  testDatabaseAdmissionRequired,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
@@ -1843,6 +1845,12 @@ export async function initExistingPostgresRepairStorage(
   if (config?.backend !== "postgres") {
     throw new Error("existing PostgreSQL repair storage requires a PostgreSQL database URL");
   }
+  // A repair opens a populated database on purpose, so this checks the marker
+  // only, not that `records` is empty. It needs the same refusal as
+  // initPostgresStorage: a test or scratch caller must name a marked database.
+  if (testDatabaseAdmissionRequired()) {
+    await assertTestDatabaseMarker(config.databaseUrl);
+  }
   if (pool) {
     await closePostgresStorage();
   }
@@ -1921,10 +1929,13 @@ export async function initPostgresStorage(
   // where a test can be stopped before it writes into a real database. A test
   // lane must prove its target is a provisioned scratch database; an unmarked
   // database (production included) is refused loudly. Product/production boots
-  // do not set the test env vars and are untouched.
+  // do not set the test env vars, and the server's entry point declares itself
+  // (declareProductionServerProcess), so they are untouched. A caller that is
+  // neither a test lane nor a declared production or owner process -- a scratch
+  // or repro script -- is held to the same marker check.
   // See server/postgres-test-database-guard.ts for why this is a sentinel
   // rather than a production-URL blacklist.
-  if (testDatabaseGuardActive()) {
+  if (testDatabaseAdmissionRequired()) {
     if (testOnlyAlreadyAdmittedChildAttachment === undefined) {
       await assertTestDatabase(config.databaseUrl);
     } else {
@@ -2106,6 +2117,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         connector_id TEXT PRIMARY KEY,
         manifest JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+      );
+
+      ALTER TABLE connectors ADD COLUMN IF NOT EXISTS definition_incarnation TEXT NOT NULL DEFAULT gen_random_uuid()::text;
+
+      CREATE TABLE IF NOT EXISTS connector_definition_origins (
+        connector_id TEXT PRIMARY KEY REFERENCES connectors(connector_id) ON DELETE CASCADE,
+        origin TEXT NOT NULL CHECK (origin IN ('shipped', 'added_on_server'))
       );
 
       CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
@@ -4663,6 +4681,23 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at     TEXT NOT NULL,
         PRIMARY KEY (identity_group, logical_key)
       );
+
+      CREATE TABLE IF NOT EXISTS connector_definition_app_settings (
+        identity_group TEXT NOT NULL,
+        logical_key TEXT NOT NULL,
+        connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+        PRIMARY KEY (identity_group, logical_key),
+        FOREIGN KEY (identity_group, logical_key) REFERENCES provider_app_config(identity_group, logical_key) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS connector_definition_removals (
+        id TEXT PRIMARY KEY,
+        actor_person_id TEXT REFERENCES people(person_id) ON DELETE SET NULL,
+        display_name TEXT NOT NULL,
+        occurred_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_connector_definition_removals_history
+        ON connector_definition_removals(occurred_at DESC, id DESC);
     `);
 
     await ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(scope, client);
@@ -6016,8 +6051,6 @@ export async function stopRunHistoryIndexBuilds(): Promise<void> {
 async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: StorageLog): Promise<void> {
   const client = new Client({ connectionString: handle.databaseUrl });
   client.on("error", () => undefined);
-  let lockHeld = false;
-  let bootstrapExclusionHeld = false;
   try {
     await client.connect();
     handle.client = client;
@@ -6027,7 +6060,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     await client.query("SET statement_timeout = 0");
     await client.query(`SET client_connection_check_interval = ${POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL_MS}`).catch(() => undefined);
     const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
-    lockHeld = lock.rows[0]?.locked === true;
+    const lockHeld = lock.rows[0]?.locked === true;
     if (!lockHeld) {
       log("[PDPP] read index maintenance: builder already owned by another process");
       return;
@@ -6036,7 +6069,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
       "SELECT pg_try_advisory_lock_shared($1, $2) AS locked",
       POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK
     );
-    bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
+    const bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
     if (!bootstrapExclusionHeld) {
       log("[PDPP] read index maintenance: schema bootstrap in progress; will retry on next start");
       return;

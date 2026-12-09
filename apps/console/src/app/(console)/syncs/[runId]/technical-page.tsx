@@ -733,7 +733,7 @@ function KnownGapsSection({
  * and no missing-source entry, the summary below states that separate fact;
  * recorded skip reasons still appear there.
  */
-function NoMissingSourcesClaim({ skipped, sourceName }: { skipped: SkippedStreamSummary; sourceName: string }) {
+function NoMissingSourcesClaim({ skipped }: { skipped: SkippedStreamSummary; sourceName: string }) {
   if (skipped.count === 0) {
     return (
       <p className="pdpp-caption text-muted-foreground">

@@ -14,6 +14,8 @@
  * and never reaches a live AS/RS.
  */
 
+import type { RecordPlacement } from "@pdpp/display";
+
 export interface SourceObject {
   id: string;
   kind: "connector" | "provider_native";
@@ -90,6 +92,7 @@ export interface ExploreTimelineRecord {
   data: unknown;
   emitted_at: string;
   object: "timeline_record";
+  placement?: RecordPlacement | null;
   record_key: string;
   /**
    * The authoritative SEMANTIC time the server ORDERED this record by
@@ -329,6 +332,13 @@ export interface RefConnectorIdentitySummary {
   display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   membership_state: "complete" | "pending";
+  /**
+   * Only on an archived entry: what survives of the removed data source (`@pdpp/display`'s `ArchivedEntryFacts`, spelled
+   * out because this file imports nothing). `name_detail` tells it apart where its name stands alone.
+   */
+  archive?: { name_detail?: string | null; record_count: number | null; saved_from: string | null; saved_until: string | null } | null | undefined;
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  source_visibility?: "active" | "archived" | "hidden_from_sources" | "setup_failed" | null | undefined;
   streams: string[];
 }
 

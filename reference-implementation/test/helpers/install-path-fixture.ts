@@ -28,7 +28,8 @@ const FIXTURE_RECORD_SCHEMA = {
  * The collection profile both releases carry. The two releases differ only in
  * their code layer, so this manifest is byte-identical across them: a
  * republished version with new bytes is the case the artifact digest, not the
- * version, has to catch.
+ * version, has to catch. The store-evidence extension is independent of the
+ * 0.1.0 base profile these fixture releases declare.
  *
  * The source and the stream schema, selection and semantics are what the
  * builder needs to compute the source declaration it puts in every release. The
@@ -39,7 +40,7 @@ export const INSTALL_PATH_PROFILE = {
   connector_key: INSTALL_PATH_CONNECTOR_KEY,
   display_name: "Claude Code (install-path journey fixture)",
   protocol_capabilities: ["RUN_COVERAGE_V1"],
-  protocol_version: "0.2.0",
+  protocol_version: "0.1.0",
   source: { display: { name: "Claude Code" }, id: "https://registry.pdpp.dev/sources/claude_code" },
   streams: [
     {

@@ -22,6 +22,7 @@ import {
 	REMOVE_ERASE_LABEL,
 	REMOVE_ERASE_SUBMIT_LABEL,
 	REMOVE_KEEP_CHOICE,
+	REMOVE_RECORDS_QUESTION,
 	removeSourceConsequence,
 	removeSourceLabel,
 } from "./source-detail-copy.ts";
@@ -158,11 +159,14 @@ function ActionRow({
 
 function ActionQuestion({
 	label,
+	question = `${label}?`,
 	sentence,
 	onCancel,
 	children,
 }: {
 	label: string;
+	/** What the panel asks. The row above it already carries `label` as its heading, so a panel can ask something else. */
+	question?: string;
 	sentence: string;
 	onCancel: () => void;
 	children: ReactNode;
@@ -180,7 +184,7 @@ function ActionQuestion({
 			tabIndex={-1}
 		>
 			<p className="rr-g-value" id={`${id}-title`}>
-				{label}?
+				{question}
 			</p>
 			<p className="rr-g-second" id={`${id}-sentence`}>
 				{sentence}
@@ -259,6 +263,9 @@ function ResetSourceForm({
 
 type RemoveChoice = "keep" | "erase";
 
+/** Shown under the greyed delete button: the one thing that turns it on. */
+export const removeConfirmReason = (name: string) => `Type ${name} above to turn this on.`;
+
 function KeepRecordsConsequence({ appNames, language, name }: { appNames: Promise<readonly string[] | null>; language: string; name: string }) {
 	return sourceRemovalCopy.disconnect(name, use(appNames), language);
 }
@@ -289,6 +296,7 @@ function RemoveForm({
 }) {
 	const [open, setOpen] = useState(initialOpen);
 	const [typed, setTyped] = useState("");
+	const whyNotYetId = useId();
 	const [removalError, setRemovalError] = useState<string | null>(null);
 	async function remove(formData: FormData) {
 		setRemovalError(null);
@@ -341,7 +349,7 @@ function RemoveForm({
 	return (
 		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)}>
 			{open ? (
-				<ActionQuestion label={label} sentence={sentence} onCancel={close}>
+				<ActionQuestion label={label} question={keepOffered ? REMOVE_RECORDS_QUESTION : undefined} sentence={sentence} onCancel={close}>
 					{removalError ? <p role="alert">{removalError}</p> : null}
 					{erasing ? (
 						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
@@ -359,7 +367,8 @@ function RemoveForm({
 									value={typed}
 								/>
 							</Field>}
-							<QuestionButtons onCancel={close}><PendingButton tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+							<QuestionButtons onCancel={close}><PendingButton aria-describedby={confirmed ? undefined : whyNotYetId} tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+							{confirmed ? null : <p className="rr-g-second" id={whyNotYetId}>{removeConfirmReason(displayName)}</p>}
 						</form>
 					) : (
 						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>

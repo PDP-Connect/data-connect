@@ -11,11 +11,14 @@ import type { ConnectStatus } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 
 mock.module("next/link", {
-  defaultExport: ({ href, children, onClick }: { href: string; children: React.ReactNode; onClick?: React.MouseEventHandler }) =>
-    React.createElement("a", { href, onClick }, children),
+  defaultExport: ({ href, children, onClick, className }: { href: string; children: React.ReactNode; onClick?: React.MouseEventHandler; className?: string }) =>
+    React.createElement("a", { className, href, onClick }, children),
 });
 const require = createRequire(import.meta.url);
 require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
+// The stay-on notice reads remote access on its own and has its own tests (settings/stay-on-status.test.tsx).
+// Here it would take this page's fetch answers and keep polling, so it renders nothing.
+mock.module(new URL("../settings/stay-on-notice.tsx", import.meta.url).href, { namedExports: { StayOnNotice: () => null } });
 const provider = import("../components/live-provider.tsx");
 const component = import("./refresh-connect.tsx");
 const initial: ConnectModel = {
@@ -38,13 +41,11 @@ const pending: ConnectStatus = {
       created_at: "2026-11-28T00:00:00Z",
     },
   ],
-  approvalClients: {},
   approvalNames: { "request-1": "ChatGPT" },
 };
 const connected: ConnectStatus = {
   appId: "chatgpt",
   approvals: [],
-  approvalClients: {},
   approvalNames: {},
   access: [
     {
@@ -90,6 +91,7 @@ test("an approval completed outside the page between polls updates the waiting p
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
     assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
     assert.equal(dom.window.document.querySelector('a[href="/apps"]')?.textContent, "See it in Apps");
+    assert.match([...dom.window.document.querySelectorAll('a[href="/apps"]')].find((link) => link.textContent === "See it in Apps")?.className ?? "", /pdpp-btn/, "See it in Apps looks pressable");
     assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
     assert.ok(!dom.window.document.body.textContent?.includes("Waiting for Another app"));
   } finally {
@@ -318,13 +320,13 @@ test("returning with a request loads its outcome and start again clears it", asy
       root.render(React.createElement(LiveProvider, providerProps, connect));
       await new Promise((resolve) => setImmediate(resolve));
     });
-    assert.match(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+    assert.match(dom.window.document.body.textContent ?? "", /You did not allow this app/);
     const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent === "Start again");
     assert.ok(link);
     assert.equal(link.getAttribute("href"), "/connect-an-app?app=chatgpt");
     link.addEventListener("click", (event) => event.preventDefault());
     await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
-    assert.doesNotMatch(dom.window.document.body.textContent!, /You did not allow Example/);
+    assert.doesNotMatch(dom.window.document.body.textContent!, /You did not allow this app/);
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
 
@@ -361,7 +363,7 @@ test("a waiting request refreshes its outcome after the existing status refresh"
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); await Promise.resolve(); });
     assert.ok(urls.includes("/api/connect-status?app=chatgpt&request=appr_0000000000000001"));
     assert.equal(outcomeReads, 2);
-    assert.match(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+    assert.match(dom.window.document.body.textContent ?? "", /You did not allow this app/);
   } finally {
     await act(async () => root.unmount());
     t.mock.timers.reset();
@@ -432,7 +434,7 @@ test("redirected or non-JSON outcome responses do not become terminal outcomes",
         root.render(React.createElement(LiveProvider, providerProps, connect));
         await Promise.resolve();
       });
-      assert.doesNotMatch(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+      assert.doesNotMatch(dom.window.document.body.textContent ?? "", /You did not allow this app/);
     } finally {
       await act(async () => root.unmount());
       dom.window.close();

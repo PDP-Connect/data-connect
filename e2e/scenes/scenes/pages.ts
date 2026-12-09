@@ -276,7 +276,8 @@ export const pageScenes = [
     id: "add-file-rejected",
     journey: "add-source",
     pages: [{
-      expect: "This file doesn’t match the format of a supported export from Strava.",
+      also: ["You chose: activities.csv"],
+      expect: "This isn’t a Strava account export.",
       file: { mimeType: "text/csv", name: "activities.csv", text: "Date,Description\n2026-11-24,Practice ride\n" },
       path: "/connect/manual-upload/strava",
       press: "Import",
@@ -421,7 +422,13 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/apps" }],
+    // The revoked app sits in the closed "No longer have access" group: open it, then see the app there and none reading.
+    pages: [{
+      actions: [{ name: "1 app no longer has access", role: "button" }],
+      also: ["No app can read your data now.", { in: "No longer have access", text: "Scene Assistant" }],
+      expect: "Scene Assistant",
+      path: "/apps",
+    }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],
     title: "Apps that can read: the owner revoked an app's access",

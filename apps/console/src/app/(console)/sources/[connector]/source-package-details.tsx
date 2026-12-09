@@ -4,7 +4,7 @@
 import { Row, RowGroup } from "../../components/row.tsx";
 import { personDate, type PersonZone } from "../../history/day-cut.ts";
 import { autoUpdateFor, type ConnectorAutoUpdateView } from "../../lib/connector-auto-update-contract.ts";
-import { mayBeCauseDetails, rolledBackDetails, updatedOn } from "../../lib/connector-auto-update-words.ts";
+import { mayBeCauseDetails, rolledBackDetails, skippedUpdateRow, updatedOn } from "../../lib/connector-auto-update-words.ts";
 import { getConnectorAutoUpdate, listConnectorInstallStatus } from "../../lib/connector-install-client.ts";
 import type { ConnectorInstallStatus } from "../../lib/connector-install-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
@@ -31,10 +31,14 @@ export function buildPackageDetails(input: {
   // The skipped release is the one that was rolled back; the sentence stays while the marker does.
   // On a shared server only the person whose own sync stopped is told so: the sentence would otherwise tell everyone
   // else that someone's sync failed.
-  const sentence = auto?.skipped?.affectsYou
-    ? rolledBackDetails(input.sourceName, input.formatDate(auto.skipped.at))
+  const warningDate = (at: string | null) => at === null ? null : input.formatDate(at);
+  const skipped = auto?.skipped;
+  const sentence = skipped?.affectsYou
+    ? skipped.cause === "two_tries"
+      ? skippedUpdateRow(warningDate(skipped.at), skipped.cause)
+      : rolledBackDetails(input.sourceName, warningDate(skipped.at))
     : auto?.mayBeCause?.affectsYou
-      ? mayBeCauseDetails(input.sourceName, input.formatDate(auto.mayBeCause.at))
+      ? mayBeCauseDetails(input.sourceName, warningDate(auto.mayBeCause.at))
       : null;
   return {
     sentence,

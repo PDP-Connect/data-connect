@@ -10,9 +10,15 @@ export { declaredRecordContentFields, RECORD_TEXT_SPACE };
 
 export const BROWSE_TEXT_HEADER = "x-dc-browse-text";
 export const BROWSE_TEXT_INTERNAL = Symbol("console browse text");
+export const BROWSE_PLACEMENT_HEADER = "x-dc-browse-placement";
+export const BROWSE_PLACEMENT_INTERNAL = Symbol("console browse placement");
 
 export function browseTextRequested(params: object): boolean {
   return Object.getOwnPropertyDescriptor(params, BROWSE_TEXT_INTERNAL)?.value === true;
+}
+
+export function browsePlacementRequested(params: object): boolean {
+  return Object.getOwnPropertyDescriptor(params, BROWSE_PLACEMENT_INTERNAL)?.value === true;
 }
 
 /** Bind declaration data as data, never as SQL syntax or interpolated JSON paths. */

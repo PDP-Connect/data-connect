@@ -370,9 +370,13 @@ function createStagedPackageJson(projectRoot, stageRoot) {
   )
   dependencies.tsx = rootPackage.devDependencies?.tsx || "^4.23.13"
   // Workspace-relative archives move one directory deeper in the staged runtime.
+  // Archives the reference implementation takes from the repository's root
+  // vendor/ folder keep that root-relative path (copyRuntimeSources copies them).
   for (const [name, specifier] of Object.entries(dependencies)) {
     const archive = /^file:(?:\.\/)?(vendor\/.*)$/.exec(specifier)?.[1]
     if (archive) dependencies[name] = `file:reference-implementation/${archive}`
+    const rootArchive = rootVendorArchive(specifier)
+    if (rootArchive) dependencies[name] = `file:${rootArchive}`
   }
   // A dev dependency of the reference implementation that the runtime still
   // loads: connector manifests and the conformance roster that lets the owner
@@ -391,11 +395,28 @@ function createStagedPackageJson(projectRoot, stageRoot) {
   }
 }
 
+// A reference-implementation dependency on a tarball in the root vendor/ folder.
+function rootVendorArchive(specifier) {
+  return /^file:\.\.\/(vendor\/[^/]+\.tgz)$/.exec(specifier)?.[1]
+}
+
 function copyRuntimeSources(projectRoot, stageRoot) {
   copyTree(
     join(projectRoot, "reference-implementation"),
     join(stageRoot, "reference-implementation")
   )
+  const riPackage = JSON.parse(
+    readFileSync(join(projectRoot, "reference-implementation", "package.json"), "utf8")
+  )
+  for (const specifier of Object.values({
+    ...riPackage.dependencies,
+    ...riPackage.optionalDependencies,
+  })) {
+    const rootArchive = rootVendorArchive(specifier)
+    if (!rootArchive) continue
+    mkdirSync(join(stageRoot, "vendor"), { recursive: true })
+    copyFileSync(join(projectRoot, rootArchive), join(stageRoot, rootArchive))
+  }
   for (const [, sourceRelativePath] of LOCAL_PACKAGES) {
     const source = join(projectRoot, sourceRelativePath)
     const destination = join(
@@ -563,11 +584,25 @@ function copyRebuiltPackages(fromModules, toModules) {
 //    them, pnpm would fetch the published copy of the same name instead.
 //  - the install scripts the rebuild step runs on purpose (REBUILT_PACKAGES); the
 //    install itself runs with --ignore-scripts.
+//  - the workspace's release-age policy. The stage installs from the
+//    workspace's lock, so it must accept and refuse the same packages; without
+//    the named exclusions a package the workspace allows on purpose is refused.
+const RELEASE_AGE_SETTINGS = [
+  "minimumReleaseAge",
+  "minimumReleaseAgeExclude",
+  "minimumReleaseAgeStrict",
+]
+
 export function createStagedWorkspaceYaml(projectRoot) {
   const workspace = load(
     readFileSync(join(projectRoot, "pnpm-workspace.yaml"), "utf8")
   )
   return dump({
+    ...Object.fromEntries(
+      RELEASE_AGE_SETTINGS.filter(key => workspace[key] !== undefined).map(
+        key => [key, workspace[key]]
+      )
+    ),
     packages: ["."],
     nodeLinker: "hoisted",
     overrides: {

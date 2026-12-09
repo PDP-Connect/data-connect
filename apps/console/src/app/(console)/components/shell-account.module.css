@@ -40,16 +40,24 @@
   .summary { min-height: 44px; }
 }
 
+/* A name is shown whole, or as the first name (shell-account.tsx, FittedName); it never ends in dots. */
 .name {
+  display: block;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
 }
 
+/* The header gives the name the room the brand and the menu button leave: the viewport less the
+   header's side padding (2 x 16px), the brand (about 128px), the gaps (16px, 8px) and the 44px button. */
 .headerName,
 .headerSummary {
-  max-width: clamp(4rem, 24vw, 9rem);
+  max-width: calc(100vw - 14.5rem);
+}
+
+.headerAccount, .headerName {
+  font-size: inherit;
 }
 
 .headerName {

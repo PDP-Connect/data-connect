@@ -137,8 +137,12 @@ function tauriHookFixture() {
   writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
   writeFileSync(
     join(root, "reference-implementation", "package.json"),
-    JSON.stringify({ dependencies: {} })
+    JSON.stringify({
+      dependencies: { "root-archive": "file:../vendor/root-archive-0123.tgz" },
+    })
   )
+  mkdirSync(join(root, "vendor"), { recursive: true })
+  writeFileSync(join(root, "vendor", "root-archive-0123.tgz"), "fixture tarball")
   mkdirSync(join(root, "node_modules", ".bin"), { recursive: true })
   writeFileSync(join(root, "node_modules", ".bin", "tsx"), "")
 
@@ -781,6 +785,11 @@ describe("reference stack staging contract", () => {
         })
 
         expect(explicitStage.reused).toBe(false)
+        // A dependency on a root vendor/ tarball is copied into the stage at
+        // the same root-relative path the staged package.json points at.
+        expect(
+          readFileSync(join(explicitStage.root, "vendor", "root-archive-0123.tgz"), "utf8")
+        ).toBe("fixture tarball")
         expect(
           existsSync(
             join(
@@ -944,6 +953,7 @@ describe("reference stack staging contract", () => {
           "portable-archive": "file:vendor/portable.tgz",
           "@ngrok/ngrok": "1.7.0",
           "existing-archive": "file:./vendor/existing.tgz",
+          "root-archive": "file:../vendor/root-archive-0123.tgz",
         },
         optionalDependencies: { "@opendatalabs/remote-surface": "^1.5.2" },
       })
@@ -960,6 +970,9 @@ describe("reference stack staging contract", () => {
         "linkWorkspacePackages: deep",
         "overrides:",
         "  qs: ^6.16.1",
+        "minimumReleaseAge: 2880",
+        "minimumReleaseAgeExclude:",
+        "  - fresh-package@1.0.0",
         "",
       ].join("\n")
     )
@@ -1020,6 +1033,7 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     expect(install).toBeDefined()
     expect(install.packageJson.dependencies["portable-archive"]).toBe("file:reference-implementation/vendor/portable.tgz")
     expect(install.packageJson.dependencies["existing-archive"]).toBe("file:reference-implementation/vendor/existing.tgz")
+    expect(install.packageJson.dependencies["root-archive"]).toBe("file:vendor/root-archive-0123.tgz")
     expect(install.packageJson.dependencies["@ngrok/ngrok"]).toBe("1.7.0")
     expect(install.packageJson.dependencies["@pdpp/polyfill-connectors"]).toBe(
       "file:reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz"
@@ -1043,6 +1057,12 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     expect(stageWorkspace.overrides["@pdpp/mcp-server"]).toBe(
       "file:vendor-packages/mcp-server"
     )
+    // The stage installs from the workspace's lock, so it keeps the workspace's
+    // release-age policy: the same minimum age and the same named exclusions.
+    expect(stageWorkspace.minimumReleaseAge).toBe(2880)
+    expect(stageWorkspace.minimumReleaseAgeExclude).toEqual([
+      "fresh-package@1.0.0",
+    ])
     // The rebuild runs the install scripts of the native packages on purpose.
     const rebuild = invocations.find(
       invocation => invocation.args[0] === "rebuild"

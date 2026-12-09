@@ -3,7 +3,7 @@
 
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcInput, IcTimestamp } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { approvalHeadline, approvalLabels, couldNotCheckWhy, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
@@ -28,7 +28,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
-import { pendingClientIdentity } from "../../app-access-words.ts";
+import { pendingClientHeadlineName, pendingClientIdentity } from "../../app-access-words.ts";
 import { safeHref } from "../../safe-href.ts";
 import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
 
@@ -268,7 +268,7 @@ export function ApprovalReview({
   error,
   technical = false,
   client,
-  clientUnreadable = false,
+  identityUnreadable = false,
   connectorDetailsUnavailable = false,
   connectorIcons = {},
   connectorManifests = [],
@@ -286,8 +286,8 @@ export function ApprovalReview({
   technical?: boolean;
   /** Who is asking, from the approvals list; absent when that read failed. */
   client?: PendingApprovalClient | null;
-  /** True when the approvals list could not be read, as opposed to the request not being on it. */
-  clientUnreadable?: boolean;
+  /** The page could not check who is asking (requestIdentityUnreadable): no name or address is presented as checked. */
+  identityUnreadable?: boolean;
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
   connectorManifests?: readonly ConnectorManifest[];
@@ -308,6 +308,7 @@ export function ApprovalReview({
       return (
         <TechnicalPage title="Approval technical details" trail={navTrail("/apps", { href: reviewHref, label: "Review request" })}>
           <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
+          {identityUnreadable ? <p>{couldNotCheckWhy}</p> : null}
           {client?.registered_at && Number.isFinite(Date.parse(client.registered_at)) ? (
             <p>Registered {formatRelative(client.registered_at, now, person)}</p>
           ) : null}
@@ -317,7 +318,7 @@ export function ApprovalReview({
     }
     // One design for choosing and reviewing: a single-source request is the consent screen in review
     // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
-    const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource });
+    const reviewed = reviewedConsent({ client, connectorIcons, detail, identityUnreadable, nameSource });
     if (reviewed) {
       return (
         <>
@@ -338,7 +339,7 @@ export function ApprovalReview({
   }
   const givenName = detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : client?.display_name;
   const appName = pendingApprovalAppName(givenName, "This app");
-  const identity = pendingClientIdentity(givenName ?? null, client);
+  const identity = pendingClientIdentity(givenName ?? null, client, identityUnreadable);
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
@@ -373,7 +374,7 @@ export function ApprovalReview({
                 <IcInput autoComplete="off" name="typed_code" required type="text" />
               </label>
             ) : null}
-            <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
+            <PendingButton tone="filled" size="large" type="submit" pendingLabel="Working…">
               {approvalLabels.allow}
             </PendingButton>
           </form>
@@ -397,7 +398,7 @@ export function ApprovalReview({
     <TaskPage
       submit={decisionControl}
       technical={artifact ? technicalHref : undefined}
-      title={detail.kind === "consent" ? approvalHeadline(appName, sourceNames) : `${appName} wants control of this device`}
+      title={detail.kind === "consent" ? approvalHeadline(pendingClientHeadlineName(givenName ?? null, client, identityUnreadable), sourceNames) : `${appName} wants control of this device`}
     >
       {error ? (
         <p role="alert">

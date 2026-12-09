@@ -31,19 +31,25 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
+import { SourceName } from "../source-name.tsx";
 import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
   approvalRefused,
   approvalCopies,
+  approvalHeldDataLabel,
   connectionAccountLabels,
   approvalPurpose,
   approvalDuration,
   approvalEndSentence,
   HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
+  approvalHeadlineName,
+  approvalSentenceName,
   approvalLabels,
   approvalCheckDates,
+  approvalConfirmFirst,
+  approvalConfirmation,
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
@@ -60,15 +66,22 @@ import {
   approvalReviewNote,
   approvalSummaryLine,
   recordIdentifierDisclosure,
+  approvalSourceCount,
+  approvalSourceMatches,
+  approvalSourceSearchFrom,
+  approvalSourceWords,
+  approvalNothingCopied,
+  approvalTypeCount,
+  groupApprovalSources,
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { IcInput, Monogram } from "@pdpp/brand-react";
+import { APPROVAL_SOURCE_STAND_IN, BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { formatCount } from "@pdpp/display/plain-words";
 import { personInstant, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
@@ -78,6 +91,9 @@ import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts"
 import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
+
+/** The review's own form, so the tick (drawn at the end of the page) posts with it. */
+const REVIEW_FORM_ID = "console-approval-review";
 import type {
   ConsentActionResult,
   ConsentDecision,
@@ -207,19 +223,29 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   );
 }
 
+/** What this server vouches for about the app. The headline and the identity section both read this, and only this. */
+function clientTrustFacts(client: ConsentScreenModel["client"]) {
+  return { setUpOnServer: client.trust === "verified", verifiedHost: client.trust === "domain" ? client.domain : null };
+}
+
+/** The name the headline may use: none unless this server vouches for the app. Sentences about what the app may do use the same answer. */
+function vouchedAppName(client: ConsentScreenModel["client"], checked: boolean): string | null {
+  return approvalHeadlineName({ name: client.nameNotice ? null : client.name, ...clientTrustFacts(client), checked });
+}
+
 /** The app identity and return address backed by this approval request. */
-function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
+function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenModel["client"]; purpose?: string; unchecked?: { claimedName: string | null } }) {
   const identity = approvalIdentity({
-    name: client.nameNotice ? null : client.name,
-    verifiedHost: client.trust === "domain" ? client.domain : null,
-    setUpOnServer: client.trust === "verified",
+    // When who is asking was not checked, the only name the page may show is the one the request gave.
+    name: unchecked ? unchecked.claimedName : client.nameNotice ? null : client.name,
+    ...clientTrustFacts(client),
     returnHost: client.returnTo,
+    checked: !unchecked,
   });
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
         <Row name={<bdi>{identity.title}</bdi>} second={identity.address ? <bdi>{identity.address}</bdi> : undefined} />
-        {note ? <p className="rr-g-second">{note}</p> : null}
         {identity.warning ? <p><StateMark tone="attention" className="rr-g-state--sentence">{identity.warning}</StateMark></p> : null}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
@@ -314,6 +340,7 @@ function StreamRow({
           <label className={styles.kindLabel} htmlFor={tickId}>
             <span id={labelId}><bdi>{stream.label}</bdi></span>
             <bdi className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</bdi>
+            {stream.nothingCopied ? <span className={styles.kindDescription} data-nothing-copied>{approvalNothingCopied}</span> : null}
           </label>
           {descriptionClamped || descriptionExpanded ? <Button tone="link"
             aria-controls={descriptionId}
@@ -490,13 +517,16 @@ function SourceRow({
   // row would hide the very stream text that matched the query.
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   const expanded = isOpen || Boolean(searchQuery);
-  const rowLabel = grouped ? shownAccount || "Account" : source.name;
+  // An archived entry is always named by its service and the account it had ("GitHub · scene-account"), even among
+  // its service's accounts, with its line beside it: what it saved and when. Its checkbox names both.
+  const rowLabel = source.archived ? source.name : grouped ? shownAccount || "Account" : source.name;
+  const archiveLine = source.archived ? shownAccount : "";
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           {/* Layout in CSS, not inline: the account handle can only truncate
@@ -512,7 +542,7 @@ function SourceRow({
             }}
           >
             <input
-              aria-label={rowLabel}
+              aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
               checked={allSelected}
               disabled={!source.streams.some(stream => !stream.inventoryOnly)}
               onChange={(e) => onToggleSource(e.target.checked)}
@@ -523,8 +553,9 @@ function SourceRow({
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
-            <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} types{limited ? " · some limited" : ""}</span>
+            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
+            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
+            <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>
           </label>
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
@@ -582,19 +613,19 @@ function ReviewSourceRow({
   const [isOpen, setIsOpen] = useState(!collapsible);
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
-  const label = grouped ? shownAccount || "Account" : source.name;
+  const label = source.archived ? source.name : grouped ? shownAccount || "Account" : source.name;
   // One type of data needs no count: the ticked one below it is the whole list.
   const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} types of data${limited ? " · some limited" : ""}`;
   return (
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
-            {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
+            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
@@ -614,6 +645,12 @@ function ReviewSourceRow({
       </div>
     </section>
   );
+}
+
+function ApprovalSourceStandIn() {
+  return <span className="pdpp-connector-icon" aria-hidden="true" data-approval-source-stand-in="">
+    <svg viewBox={APPROVAL_SOURCE_STAND_IN.viewBox}><path d={APPROVAL_SOURCE_STAND_IN.path} fill="currentColor" /></svg>
+  </span>;
 }
 
 function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
@@ -702,16 +739,17 @@ type ConsentScreenProps = {
  * What the app said the request is for, worded as its claim (`approvalPurpose`). Only a purpose the
  * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
  */
-function purposeLine(model: ConsentScreenModel): string | undefined {
+function purposeLine(model: ConsentScreenModel, vouchedName: string | null): string | undefined {
   const { purpose } = model;
   if (!purpose.declared) {
     return undefined;
   }
-  return approvalPurpose(model.client.name, purpose.description, purpose.code) || undefined;
+  return approvalPurpose(approvalSentenceName(vouchedName), purpose.description, purpose.code) || undefined;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
   const { language } = usePersonDate();
+  const vouchedName = vouchedAppName(inputModel.client, review?.facts.identityChecked !== false);
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
   // unchanged: the technical-list fold below only moves lists, it never adds to or removes from what can be chosen.
   const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
@@ -734,6 +772,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
   const submitting = useRef(false);
+  // The person's own tick on "This is what I want to share." It starts unticked and nothing else sets it. It holds the
+  // choice the tick was given for, so it stands for that choice only: see `confirmed`, derived after the choice is known.
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -917,6 +958,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
    * the whole approval for an empty stream set.
    */
   function buildDecision(): ConsentDecision {
+    return { ...buildChoice(), confirmed };
+  }
+
+  /** What the person has chosen, without the tick. The tick is bound to this exact value. */
+  function buildChoice(): Omit<ConsentDecision, "confirmed"> {
     const sources = chosenSources.map(({ source, streams }) => ({
       sourceId: source.id,
       streamIds: streams.map(stream => stream.id),
@@ -1016,11 +1062,18 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } catch {
       submitting.current = false;
       setSubmitState("failed");
-      setSubmitError(`This request could not be completed. Go back to ${model.client.name} and try again.`);
+      setSubmitError(`This request could not be completed. Go back to ${approvalSentenceName(vouchedName, "middle")} and try again.`);
     }
   }
 
   const nothingChosen = chosenSources.length === 0;
+  // The tick counts only for the choice on screen. Any change to the sources, fields, dates or length makes a new
+  // choice, so Allow waits for a fresh tick instead of carrying an old one over.
+  const choiceKey = JSON.stringify(buildChoice());
+  const confirmed = confirmedFor === choiceKey;
+  // A tick left over from a different choice is dropped, so undoing an edit does not bring the old tick back.
+  // React allows this guarded update while rendering; it re-renders at once, before anything is shown.
+  if (confirmedFor !== null && confirmedFor !== choiceKey) setConfirmedFor(null);
   const busy = submitState === "submitting";
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
@@ -1045,9 +1098,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     : durationChoice === "custom" ? customEnd ? approvalEndOfDay(expiry, !endZone) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
-  const searchFrom = reviewing ? 12 : 8;
+  const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
-  const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
+  const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
   let summary = "";
   if (model.sources.length) {
     const count = chosenSources.length;
@@ -1057,19 +1110,20 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       summary = approvalChooseEndDate;
     } else if (invalidRange) {
       summary = approvalCheckDates;
+    } else if (!confirmed) {
+      summary = approvalConfirmFirst;
     } else {
       summary = approvalSummaryLine(count, durationSentence);
     }
   }
 
   if (completed) {
-    return <ConsentFinished allowed={completed === "accept"} appName={model.client.name} />;
+    return <ConsentFinished allowed={completed === "accept"} appName={vouchedName} />;
   }
 
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
   const allow = (
     <PendingButton
-      aria-label={review ? `Allow ${model.client.name}` : undefined}
       disabled={busy || allowBlocked}
       onClick={review ? undefined : () => submit("accept")}
       pendingLabel="Working…"
@@ -1086,8 +1140,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
-          <form action={review.approveAction}>
-            <input name="approval_confirmation" type="hidden" value="approve" />
+          <form action={review.approveAction} id={REVIEW_FORM_ID}>
             <input name="approval_id" type="hidden" value={review.facts.approvalId} />
             <input name="kind" type="hidden" value="consent" />
             <input name="request_uri" type="hidden" value={review.facts.requestUri} />
@@ -1119,28 +1172,29 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const afterYouAllow = model.sources.length ? (
     <RowGroup label={approvalLabels.after}>
-      <p>{approvalCopies(model.client.name)}</p>
-      {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, model.client.name)}</bdi></p> : null}
+      <p>{approvalCopies(approvalSentenceName(vouchedName))}</p>
+      {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, approvalSentenceName(vouchedName))}</bdi></p> : null}
       {model.afterGrant ? <div className={styles.endNotes}>
         {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
-        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
+        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />{approvalHeldDataLabel}</Button>
         <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
       </div> : null}
     </RowGroup>
   ) : null;
-  const services = Array.from(Map.groupBy(model.sources, source => source.connectorId || source.name));
+  const services = groupApprovalSources(model.sources, source => source.connectorId || source.name)
+    .map(accounts => [accounts[0]!.connectorId || accounts[0]!.name, accounts] as const);
   const search_ = model.sources.length > searchFrom ? (
     <>
       <div className={styles.searchRow}>
         <IcInput
-          aria-label="Find a data source"
+          aria-label={approvalSourceWords.find}
           ref={searchRef}
           onChange={(e) => {
             setSearch(e.target.value);
             setActiveIndex(-1);
           }}
           onKeyDown={onSearchKeyDown}
-          placeholder="Find a data source"
+          placeholder={approvalSourceWords.find}
           type="search"
           value={search}
         />
@@ -1159,19 +1213,19 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${ordinaryListsChosen(activeSource, selection[activeSource.id]) ? "unticks" : "ticks"} it.` : ""}
       </span>
       {query ? <div className={styles.searchCount}>
-        {formatCount(visibleSources.length, language)} of {formatCount(model.sources.length, language)} data sources match
+        {approvalSourceMatches(visibleSources.length, model.sources.length, language)}
       </div> : null}
     </>
   ) : null;
   // One service with several data sources already says its count beside its name; a second line would repeat it.
   const singleService = services.length === 1 && services[0]![1].length > 1;
-  const dataSourceCount = singleService ? null : countWords(model.sources.length, { one: "data source", other: "data sources" }, language);
+  const dataSourceCount = singleService ? null : approvalSourceCount(model.sources.length, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{formatCount(accounts.length, language)} data sources</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} fallback={<ApprovalSourceStandIn />} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>
-      No data sources match &ldquo;{search}&rdquo;. Clear the search to see everything.
+      {approvalSourceWords.noMatch.before}{search}{approvalSourceWords.noMatch.after}
     </div>
   ) : null;
 
@@ -1183,7 +1237,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       <section aria-label="Data sources" className={styles.recordsSection}>
         {model.sources.length === 0 ? (
           <div className={styles.searchEmpty}>
-            <p>You have no data sources yet, so there is nothing to share.</p>
+            <p>{approvalSourceWords.empty}</p>
             <div className="rr-g-buttons">
               <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
                 Add a data source
@@ -1195,7 +1249,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           <>
             {search_}
             {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-            {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
+            {dataSourceCount ? <div className={styles.listHeading}><span className={styles.sourceCount} data-approval-source-count="">{dataSourceCount}</span></div> : null}
             {noMatch}
             {services.map(([service, accounts]) => (
               <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
@@ -1292,7 +1346,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   // Identity stays outside the disabled form controls, including when a decision is pending.
   const [identity, ...controls] = approvalSections<ReactNode>({
-    identity: <WhoIsAsking key="identity" client={model.client} note={review?.facts.askingNote} purpose={purposeLine(model)} />,
+    identity: <WhoIsAsking key="identity" client={model.client} purpose={purposeLine(model, vouchedName)} unchecked={review && !review.facts.identityChecked ? { claimedName: review.facts.claimedName } : undefined} />,
     duration: model.sources.length ? <Fragment key="duration">{duration}</Fragment> : null,
     after: afterYouAllow ? <Fragment key="after">{afterYouAllow}</Fragment> : null,
     read: <Fragment key="read">{read}</Fragment>,
@@ -1308,7 +1362,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
-        title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
+        title={approvalHeadline(vouchedName, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
         {failure ? (
           <p role="alert" ref={failureRef}>
@@ -1318,6 +1372,19 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {identity}
         <fieldset disabled={busy} className={styles.controls}>
           {controls}
+          {model.sources.length > 0 ? (
+            <label className={styles.confirmTick}>
+              <input
+                checked={confirmed}
+                form={review ? REVIEW_FORM_ID : undefined}
+                name="confirm_reviewed_decision"
+                onChange={(event) => setConfirmedFor(event.target.checked ? choiceKey : null)}
+                type="checkbox"
+                value="1"
+              />{" "}
+              {approvalConfirmation}
+            </label>
+          ) : null}
         </fieldset>
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>
@@ -1368,19 +1435,22 @@ function BackToApps() {
   return <a className={buttonClass({ tone: "outlined" })} href="/apps">Apps</a>;
 }
 
+/** `appName` is the name this server vouches for, or null: the page then says "this app" and repeats no claimed name. */
 export function ConsentFinished({ appName, allowed, reopened }: {
-  appName: string;
+  appName: string | null;
   allowed: boolean;
   reopened?: { refusedByOwner: boolean };
 }) {
+  const middle = approvalSentenceName(appName, "middle");
+  const start = approvalSentenceName(appName);
   const title = allowed
-    ? reopened ? approvalAllowed(appName) : `Done. ${appName} can now read what you chose.`
-    : approvalRefused(appName, reopened?.refusedByOwner === true);
+    ? reopened ? approvalAllowed(middle) : `Done. ${start} can now read what you chose.`
+    : approvalRefused(reopened?.refusedByOwner === true ? middle : start, reopened?.refusedByOwner === true);
   return (
     <main className={styles.page}>
       <DataConnectMark />
       <TaskPage
-        intro={reopened ? undefined : allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}
+        intro={reopened ? undefined : allowed ? `You can close this page and go back to ${middle}.` : "You can close this page."}
         submit={reopened ? <BackToApps /> : undefined}
         title={title}
       />
@@ -1392,7 +1462,7 @@ function DataConnectMark({ host }: { host?: string }) {
   return (
     <header className={styles.railFooter}>
       <a className={styles.railFooter} href="/">
-        <img alt="" height={20} src="/icon" width={20} />
+        <BrandMark />
         <span>DataConnect</span>
       </a>
       {host ? <span className="pdpp-caption">{host}</span> : null}

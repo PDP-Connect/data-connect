@@ -30,7 +30,8 @@ export function FilePicker({
 	id: string;
 	multiple?: boolean;
 	name: string;
-	onChange?: () => void;
+	/** Told how many files are chosen after each change. */
+	onChange?: (fileCount: number) => void;
 	replacementLabel?: string | undefined;
 	required?: boolean;
 }) {
@@ -46,8 +47,9 @@ export function FilePicker({
 				multiple={multiple}
 				name={name}
 				onChange={(event) => {
-					setNames(Array.from(event.currentTarget.files ?? [], (file) => file.name));
-					onChange?.();
+					const chosen = Array.from(event.currentTarget.files ?? [], (file) => file.name);
+					setNames(chosen);
+					onChange?.(chosen.length);
 				}}
 				onClick={(event) => {
 					if (replacementLabel) {

@@ -545,8 +545,9 @@ test("default initial and final approval show duration and the app’s promise a
         ">For how long</h2>",
         "Until you remove it.",
         ">After you allow</h2>",
-        "Removing access stops new reads. Frozen approval client may keep what it has already read.",
-        "Frozen approval client promises to delete its copy after 30 days.",
+        // A pre-registered client proved no address, so the sentences about it say "This app", as the headline says "An app".
+        "Removing access stops new reads. This app may keep what it has already read.",
+        "This app promises to delete its copy after 30 days.",
         ">What it can read</h2>",
         ">Allow</button>",
       ];
@@ -881,9 +882,9 @@ for (const batch of [false, true]) {
       const requestUri = await stage(asUrl, batch ? [selection("One"), selection("Two")] : [selection("One")]);
       await finalizeJsonReview(asUrl, requestUri, batch ? { approved_source_indexes: [0, 1] } : {});
       const html = await defaultPage(asUrl, requestUri);
-      const disclosure = buildHostedMcpHeldDataDisclosure("Frozen approval client", "");
-      assert.ok(!html.includes("Frozen approval client did not say how long"));
-      assert.ok(html.includes("<details><summary>What happens to data it has read</summary>"));
+      const disclosure = buildHostedMcpHeldDataDisclosure("This app", "");
+      assert.ok(!html.includes("This app did not say how long"));
+      assert.ok(html.includes('<details class="hosted-ui-details"><summary>What happens to data it has read</summary>'));
       for (const text of [...disclosure.summary, ...disclosure.details]) {
         assert.ok(html.includes(text), `Missing held-data disclosure: ${text}`);
       }

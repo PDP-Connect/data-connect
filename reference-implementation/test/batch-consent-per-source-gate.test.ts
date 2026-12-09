@@ -501,13 +501,30 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
     const actionPair = html.slice(actionStart, policyStart);
     assert.equal((actionPair.match(/<button\b/g) || []).length, 2, "only Allow and Don't allow are visible actions");
     assert.match(actionPair, /data-variant="primary"[^>]*>Allow<\/button>/);
-    assert.match(actionPair, /data-variant="ghost"[^>]*>Don&#39;t allow<\/button>|data-variant="ghost"[^>]*>Don't allow<\/button>/);
+    assert.match(actionPair, /data-variant="ghost"[^>]*>Don’t allow<\/button>/);
     assert.match(html, /data-hosted-consent-summary/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i,
       "server-consent.md #2: protocol terms stay folded under Details"
     );
+  });
+});
+
+test("batch consent gate: the note that approve-all is withheld says types of data, not streams", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    const body = unwrapBody(
+      await par(asUrl, [
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+      ])
+    );
+    const html = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(body.request_uri))}`)).text();
+    const note = html.match(/<div class="hosted-ui-warning" role="note">[\s\S]*?Per-source confirmation required[\s\S]*?<\/div>/)?.[0];
+    assert.ok(note, "the page says why one approve-all is withheld");
+    const words = note.replace(/<[^>]*>/g, " ");
+    assert.match(words, /continuous access to all types of data/);
+    assert.doesNotMatch(words, /\bstreams?\b/i, "`stream` is a protocol noun the person never agreed to learn");
   });
 });
 

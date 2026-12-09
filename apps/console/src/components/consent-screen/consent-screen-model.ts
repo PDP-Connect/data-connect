@@ -46,6 +46,8 @@ export interface ConsentStreamModel {
   readonly name: string;
   /** Console-only presentation hint; never changes the granted stream or its fields. */
   readonly inventoryOnly?: true;
+  /** Set only when this type's copied-record count was read and is zero; an unread count leaves it unset. */
+  readonly nothingCopied?: true;
   /** Opaque server encoding; the console echoes it, never parses it. */
   readonly selectionValue: string;
   readonly selected: boolean;
@@ -61,6 +63,8 @@ export interface ConsentStreamModel {
 
 export interface ConsentSourceModel {
   readonly account: string;
+  /** Records saved from a data source that was removed: its row shows the archive sentence even when alone. */
+  readonly archived?: boolean;
   readonly accountLabel?: string;
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
@@ -122,8 +126,10 @@ export interface ConsentReviewFacts {
   readonly approvalId: string;
   /** What "everything" means for a request that asks for all kinds today; empty when it does not. */
   readonly breadth: string;
-  /** An additional explanation if requester details could not be loaded. */
-  readonly askingNote: string;
+  /** False when who is asking could not be read: the page then claims no address and no name outside "Says it is". */
+  readonly identityChecked: boolean;
+  /** The name the request gave for the app, kept only for "Says it is <name>." when who is asking was not checked. */
+  readonly claimedName: string | null;
   /** When the request ends, or null when its saved review states no end. */
   readonly expiresAt: string | null;
   /** The exact limits per kind (fields, specific records, dates), by `ConsentStreamModel.id`; empty when none. */
@@ -152,6 +158,8 @@ export interface ConsentSelectedSource {
  */
 export interface ConsentDecision {
   readonly accessMode: string;
+  /** True only while the person's own tick on "This is what I want to share." is set. Nothing else makes it true. */
+  readonly confirmed: boolean;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;
   /** The person's named zone the picked day ends in; absent when no day was picked or the zone is not known (UTC). */

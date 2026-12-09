@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 mock.module("server-only", { namedExports: {} });
@@ -29,9 +29,40 @@ test("a cut-off sync's page says the cut-off sentence once", async () => {
 
 test("a cut-off sync's page still shows a different current line", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
-  const model = await cutOffModel({ currentSource: { currentState: "Now: Sync again to copy the rest. See Northwind for the next step.", currentAnswer: { action: null } } });
+  const model = await cutOffModel({ currentSource: { currentState: "Now: Sync again to copy the rest.", currentAnswer: { action: null } } });
   const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   assert.match(textOf(html), /Sync again to copy the rest/);
+});
+
+test("a cut-off sync does not offer a newer run's retry", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const base = await cutOffModel();
+  const model: typeof base = { ...base, currentSource: {
+    id: "fixture-source", name: base.name, connector: base.connector,
+    lastRunId: "newer-sync", currentState: "Now: Sync again to copy the rest.",
+    currentAnswer: { row: 16, tone: "plain", words: "Sync again to copy the rest.", needsYou: false, problem: true,
+      sentence: { slot: null, text: "Sync again to copy the rest." }, action: { kind: "sync_now", label: "Try again", filled: true } },
+  } };
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
+  const body = textOf(html);
+  assert.equal(times(body, CUT_OFF_BY_CLOSE), 1, body);
+  assert.match(body, /Sync again to copy the rest/);
+  assert.doesNotMatch(body, /Try again/);
+});
+
+test("the page of a cut-off sync does not show a newer run as saving", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const base = await cutOffModel();
+  const model: typeof base = { ...base, currentSource: {
+    id: "fixture-source", name: base.name, connector: base.connector,
+    lastRunId: "newer-sync", currentState: `Now: ${WAITING_FOR_SAVE}`,
+    currentAnswer: { row: 11, tone: "plain", words: WAITING_FOR_SAVE, needsYou: false, problem: false,
+      sentence: { slot: null, text: WAITING_FOR_SAVE }, action: null },
+  } };
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
+  const body = textOf(html);
+  assert.equal(times(body, CUT_OFF_BY_CLOSE), 1, body);
+  assert.equal(times(body, WAITING_FOR_SAVE), 0, body);
 });
 
 test("the count line is hidden when there is no true count to say", async () => {
