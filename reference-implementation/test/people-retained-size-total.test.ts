@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { writeTransaction } from "../lib/db.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
-import { deleteConnectionRecordRowsPostgres, ingestRecord } from "../server/records.ts";
+import { deleteConnectionRecordRowsPostgres, deleteConnectionRecordRowsSqlite, ingestRecord } from "../server/records.ts";
 import { mountRefDatasetSummary } from "../server/routes/ref-dataset.ts";
 import {
   applyRetainedSizeBlobDelta,
@@ -257,6 +258,54 @@ async function blobOwnerMarker(dialect: Dialect) {
   await check("after a full rebuild");
   await reconcilePersonalRetainedSize(scope, {});
   await check("after a reconcile");
+}
+
+/**
+ * A source stored a file, then stopped using it; a second source still used the same bytes. Deleting the second
+ * source deletes the file, so the first source's stored-by figure loses its bytes, in SQLite as in PostgreSQL.
+ */
+async function reclaimDebitsFormerUploader(dialect: Dialect) {
+  await insertConnector(dialect);
+  await seedConnection(dialect, "cin_u_stored", "person_u");
+  await seedConnection(dialect, "cin_u_last", "person_u2");
+  await exec(
+    dialect,
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised, measured_at, measured_bytes,
+       blob_owned_bytes, generation, measured_generation)
+     VALUES (?, ?, 0, 1, ?, 0, ?, 1, 1), (?, ?, 0, 1, ?, 0, 0, 1, 1)`,
+    ["cin_u_stored", CONNECTOR_ID, NOW, 130, "cin_u_last", CONNECTOR_ID, NOW]
+  );
+  await exec(dialect,
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES(?, ?, ?, 'items', 'k', 'text/plain', 100, 'abc')",
+    ["blob_u_shared", CONNECTOR_ID, "cin_u_stored"]);
+  await exec(dialect,
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES(?, ?, ?, 'items', 'kept', 'text/plain', 30, 'def')",
+    ["blob_u_kept", CONNECTOR_ID, "cin_u_stored"]);
+  await exec(dialect,
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES(?, ?, ?, 'items', 'k')",
+    ["blob_u_shared", CONNECTOR_ID, "cin_u_last"]);
+  await exec(dialect,
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES(?, ?, ?, 'items', 'kept')",
+    ["blob_u_kept", CONNECTOR_ID, "cin_u_stored"]);
+
+  if (dialect === "postgres") {
+    await withPostgresTransaction((client) => deleteConnectionRecordRowsPostgres(client as never, "cin_u_last"));
+  } else {
+    writeTransaction(() => deleteConnectionRecordRowsSqlite("cin_u_last"));
+  }
+
+  const select = "SELECT blob_id FROM blobs WHERE connector_instance_id = ";
+  const left = dialect === "postgres"
+    ? (await postgresQuery<{ blob_id: string }>(select + "$1", ["cin_u_stored"])).rows
+    : getDb().prepare(select + "?").all<{ blob_id: string }>("cin_u_stored");
+  assert.deepEqual(left.map((row) => row.blob_id), ["blob_u_kept"], "the file no source uses is deleted");
+  const ownedSelect = "SELECT blob_owned_bytes, dirty FROM retained_size_connection WHERE connector_instance_id = ";
+  const owned = dialect === "postgres"
+    ? (await postgresQuery<{ blob_owned_bytes: string; dirty: number }>(ownedSelect + "$1", ["cin_u_stored"])).rows[0]
+    : getDb().prepare(ownedSelect + "?").get<{ blob_owned_bytes: number; dirty: number }>("cin_u_stored");
+  assert.equal(Number(owned?.blob_owned_bytes), 30, "the source that stored it no longer counts its bytes");
+  assert.equal(Number(owned?.dirty), 0, "an exact change, not a recount");
+  assert.equal(await readServerStoredBytes(systemScope("test: the server's stored total")), 30);
 }
 
 async function streamTotal(dialect: Dialect, id: string): Promise<number> {
@@ -879,6 +928,7 @@ for (const [name, body] of [
   ["the server's total waits while an owned source awaits its recount", totalWaitsForRecount],
   ["a normal reconcile publishes a full measurement", normalPath],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
+  ["deleting the last source to use a file takes it off the figure of the source that stored it", reclaimDebitsFormerUploader],
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
   ["a pass that began before a rebuild cannot publish into the rows the rebuild wrote", rebuildFence],
   ["a bounded call that loses its publish reports work left, and its retry brings the size up to date", lostPublishSignalsRetry],
