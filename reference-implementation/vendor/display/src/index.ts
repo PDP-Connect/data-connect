@@ -154,6 +154,8 @@ export {
   formatInstantAbsolute,
   formatRelative,
   formatTimestampTitle,
+  formatWallTimestamp,
+  formatRelativeTimestamp,
   HOUR,
   MINUTE,
   parseTimestampValue,

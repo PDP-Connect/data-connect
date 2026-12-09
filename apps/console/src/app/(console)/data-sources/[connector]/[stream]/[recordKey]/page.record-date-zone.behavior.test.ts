@@ -63,8 +63,8 @@ test("the header date, a date field and a part row read the same day, in the per
   const html = renderToStaticMarkup(element as React.ReactElement);
   const count = (day: string) => html.split(day).length - 1;
   assert.equal(count(AT_TODAYS_OFFSET), 0, "no date is read at today's fixed offset");
-  // Header ("Updated"), the Due at field, and the part row's own title.
-  assert.equal(count(IN_ZONE), 3, `header, field and part row each read ${IN_ZONE}`);
+  // Header ("Updated"), the Due at field, and the part row's own title and its time (a date from 7 days).
+  assert.equal(count(IN_ZONE), 4, `header, field and part row each read ${IN_ZONE}`);
 });
 
 test("a record date is the same text on the server and after hydration: the zone is an input, the browser's zone is not read", async () => {
