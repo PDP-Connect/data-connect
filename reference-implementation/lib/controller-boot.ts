@@ -394,6 +394,7 @@ async function reconcilePostgres(epoch: BootEpoch): Promise<ReconcileResult> {
         AND NOT EXISTS (
           SELECT 1 FROM spine_events t
           WHERE t.run_id = s.run_id
+            AND (t.connector_instance_id = s.connector_instance_id OR t.connector_instance_id IS NULL OR s.connector_instance_id IS NULL)
             AND t.event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled', 'run.abandoned')
         )
         AND NOT EXISTS (
@@ -467,6 +468,7 @@ function reconcileSqlite(epoch: BootEpoch): Promise<ReconcileResult> {
       AND NOT EXISTS (
         SELECT 1 FROM spine_events t
         WHERE t.run_id = s.run_id
+          AND (t.connector_instance_id = s.connector_instance_id OR t.connector_instance_id IS NULL OR s.connector_instance_id IS NULL)
           AND t.event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled', 'run.abandoned')
       )
       AND NOT EXISTS (
@@ -529,10 +531,10 @@ async function emitRunAbandoned(
         event_id, event_type, occurred_at, recorded_at,
         scenario_id, trace_id, actor_type, actor_id,
         object_type, object_id, status, run_id,
-        data_json, version
+        data_json, version, connector_instance_id
       )
       VALUES ($1, 'run.abandoned', $2, $2, $3, $4, 'runtime', $5,
-              'run', $6, 'abandoned', $7, $8::jsonb, 'v1')
+              'run', $6, 'abandoned', $7, $8::jsonb, 'v1', $9)
       `,
       [
         eventId,
@@ -543,6 +545,7 @@ async function emitRunAbandoned(
         orphan.run_id ?? orphan.event_id,
         orphan.run_id,
         dataJson,
+        orphan.connector_instance_id,
       ]
     );
     await projectAbandonedRunHistoryPostgres(client, orphan, occurredAt, dataJson);
@@ -589,9 +592,9 @@ function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolea
         event_id, event_type, occurred_at, recorded_at,
         scenario_id, trace_id, actor_type, actor_id,
         object_type, object_id, status, run_id,
-        data_json, version
+        data_json, version, connector_instance_id
       )
-      VALUES (?, 'run.abandoned', ?, ?, ?, ?, 'runtime', ?, 'run', ?, 'abandoned', ?, ?, 'v1')
+      VALUES (?, 'run.abandoned', ?, ?, ?, ?, 'runtime', ?, 'run', ?, 'abandoned', ?, ?, 'v1', ?)
       `
     );
     stmt.run(
@@ -603,7 +606,8 @@ function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolea
       orphan.actor_id,
       orphan.run_id ?? orphan.event_id,
       orphan.run_id,
-      dataJson
+      dataJson,
+      orphan.connector_instance_id
     );
     projectAbandonedRunHistorySqlite(orphan, occurredAt, dataJson);
     return true;
