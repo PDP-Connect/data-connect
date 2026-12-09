@@ -18,7 +18,11 @@ import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
 
-/** The relay library's documented maximum session lifetime (2147483647 ms, about 24.8 days). */
+/**
+ * The relay library's documented maximum session lifetime: 2147483647 ms, about 24.8 days, the longest delay Node
+ * allows. It is not "no timer": a session still ends at that time, and it also ends when the controller process
+ * (DataConnect) stops.
+ */
 const MAX_SESSION_LIFETIME_MS = 2_147_483_647;
 
 function known<T>(value: T) {
@@ -200,7 +204,7 @@ export async function startDesktopReachability(input: {
     passwordSet: passwordReady,
     usage(kind) {
       if (kind === "attached") return { kind };
-      // No timer ends an address: the largest lifetime the relay library accepts (its documented maximum).
+      // Not the one-hour end any more: the longest lifetime the library accepts, about 24.8 days, while DataConnect runs.
       if (kind === "session") return { kind, lifetimeMs: MAX_SESSION_LIFETIME_MS };
       throw new ReachabilityError("host_runtime_unavailable");
     },
