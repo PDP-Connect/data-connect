@@ -535,6 +535,12 @@ const floorHour = (time: string) => {
 	return date;
 };
 
+/** A stored time text as the chart route writes it: an ISO instant with milliseconds. */
+function instantText(text: string): string {
+	const at = new Date(text);
+	return Number.isNaN(at.getTime()) ? text : at.toISOString();
+}
+
 /**
  * The dense hourly chart a person's own records give: one bucket per hour from the first record's hour to the last,
  * zero where nothing happened, and the extent of the records themselves. Other granularities are not derived here.
@@ -570,7 +576,8 @@ async function hourlyBuckets(subject: string, request: string) {
 		buckets.push({ count: counts.get(at) ?? 0, end: new Date(at + 3_600_000).toISOString(), start: new Date(at).toISOString() });
 	return {
 		buckets,
-		extent: { count: times.length, end: times.at(-1), start: times[0] },
+		// The route returns the extent as an ISO instant with milliseconds, whatever form the record's own time text has.
+		extent: { count: times.length, end: instantText(times.at(-1) as string), start: instantText(times[0] as string) },
 		granularity,
 		object: "explore_record_buckets",
 		time_zone: "UTC",
