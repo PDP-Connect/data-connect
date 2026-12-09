@@ -26,7 +26,7 @@ export function helpLinkAddressGone(name: string): string {
 export function joinHelpLabel(admin: string): string {
   return `Also let ${admin} help if I lose this code.`;
 }
-export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under My sign-in.";
+export const JOIN_HELP_FAILED = "Couldn’t turn on sign-in help. You can turn it on later in Settings, under My sign-in.";
 
 /** Settings › My sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
@@ -110,7 +110,7 @@ function endWords(event: SignInHelpEvent): string {
   const other = event.otherName || "someone who was removed";
   switch (event.reason) {
     case "turned_off":
-      return event.role === "person" ? "you turned off admin help" : `${other} turned off admin help`;
+      return event.role === "person" ? "you turned off sign-in help" : `${other} turned off sign-in help`;
     case "replaced":
       return "a newer link replaced it";
     case "access_ended":

@@ -986,7 +986,7 @@ ${elsewhere}
 		if (!current) return null;
 		const person = await deps.people.findBySubject(current.sub);
 		if (!person || deps.credentialSourceFor(person) !== "app") {
-			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
+			error(res, 409, "sign_in_help_unavailable", "Sign-in help is only for people who sign in with a password here.");
 			return null;
 		}
 		return person;
@@ -1015,7 +1015,7 @@ ${elsewhere}
 		if (!person) return;
 		const on = req.body?.on;
 		if (typeof on !== "boolean") {
-			error(res, 400, "invalid_sign_in_help", "Say whether admin help is on.");
+			error(res, 400, "invalid_sign_in_help", "Say whether sign-in help is on.");
 			return;
 		}
 		// Turning help on gives an admin a way in, so it takes the person's password, as a new recovery code does.
@@ -1040,7 +1040,7 @@ ${elsewhere}
 			setSignInHelp(person, deviceSecret ? { on: true, deviceSecret, origin: requestOrigin(req) } : { on: false }));
 		if (changed === null) return;
 		if (changed === "unavailable") {
-			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
+			error(res, 409, "sign_in_help_unavailable", "Sign-in help is only for people who sign in with a password here.");
 			return;
 		}
 		deps.setSignInHelpDevice(req, res, person, deviceSecret);
