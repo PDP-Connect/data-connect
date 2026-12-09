@@ -123,6 +123,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-summary-fold-fleet-scope-contamination.test.ts",
   "test/connector-summary-fold-page-scope-zero-history-reproduction.test.ts",
   "test/connector-summary-read-model.test.ts",
+  // Recount mark after a connector update: Postgres is a fixture for the evidence row it marks and clears, not schema bootstrap.
+  "test/connector-summary-recount-after-update-postgres.test.ts",
   "test/connector-summary-repair-backoff-postgres.test.ts",
   "test/connector-summary-repair-prescan-ordering-postgres.test.ts",
   "test/connector-summary-stream-facts-monotonic-postgres.test.ts",
@@ -205,6 +207,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
   "test/record-field-window-substrate.test.ts",
+  "test/record-first-copied-time.test.ts",
   "test/record-live-counts.test.ts",
   "test/record-rejection-store.test.ts",
   "test/record-reset-generation-checkpoint.test.ts",
@@ -241,6 +244,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Counts statements over seeded records; Postgres is a fixture, not the schema-bootstrap subject.
   "test/explore-browse-badge-query-cost.test.ts",
   "test/explore-new-records-cap.test.ts",
+  "test/explore-placement-index-fallback.test.ts",
+  "test/explore-undated-count-cap.test.ts",
+  // Drops one column from a booted schema to model an older database; the boot it checks starts from that.
+  "test/records-placement-columns-boot-lock.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",

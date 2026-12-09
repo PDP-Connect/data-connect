@@ -8,12 +8,50 @@ import { readConfigurationDraft } from "../server/reachability/draft-read.ts";
 import { ConfigurationDraftSession, configurationFromSetup } from "../server/reachability/drafts.ts";
 import { hostCapability, observationText, routePresentation } from "../server/reachability/presentation.ts";
 import { createHostSecretBackend } from "../server/reachability/secret-backend.ts";
-import { projectRoute } from "../server/reachability/projection.ts";
+import { projectDraft, projectRoute } from "../server/reachability/projection.ts";
 import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import fixture from "./fixtures/reachability/configuration.json" with { type: "json" };
 
 const draft = fixture as Draft;
 const action = draft.configuration.actions[0]!;
+
+test("the setup response sends only credential-free HTTPS source URLs", () => {
+  const marker = "fixture-source-private";
+  const source = "https://example.test/caf%C3%A9?q=a%20b";
+  for (const candidate of [
+    source,
+    `https://owner:${marker}@example.test/profile`,
+    `https://${marker}@example.test/profile`,
+    `https://:${marker}@example.test/profile`,
+    `http://example.test/${marker}`,
+    `data:text/plain,${marker}`,
+    `javascript:void("${marker}")`,
+    `/profile/${marker}`,
+    `https://exa mple.test/${marker}`,
+  ]) {
+    const consent = action.consent!;
+    const projected = projectDraft({
+      ...draft,
+      configuration: {
+        ...draft.configuration,
+        actions: [{
+          ...action,
+          obtainUrl: candidate,
+          consent: { ...consent, disclosures: { action: { ...consent.disclosures.action, obtainUrl: candidate } } },
+        }],
+        inputRequirements: [{
+          id: "name", actionId: action.id, label: "Name", kind: "text", help: "", secret: false,
+          required: true, obtainUrl: candidate, validation: "syntax-only",
+        }],
+      },
+    });
+    const expected = candidate === source ? source : undefined;
+    assert.doesNotMatch(JSON.stringify(projected), new RegExp(marker));
+    assert.equal(projected.configuration.actions[0]!.obtainUrl, expected);
+    assert.equal(projected.configuration.inputRequirements[0]!.obtainUrl, expected);
+    assert.equal(JSON.stringify(projected).split('"obtainUrl":').length - 1, expected ? 3 : 0);
+  }
+});
 
 test("host rejects route approval at setup before any effect", () => {
   let effects = 0;

@@ -1452,6 +1452,7 @@ function FeedControls({
   showTimeSort: boolean;
   warnings: readonly ExplorerWarning[];
 }) {
+  const restartedMessage = warnings.find((warning) => warning.code === "explore_restarted")?.message ?? null;
   return (
     <div className="rr-x-controls">
       <div className="rr-x-searchrow">
@@ -1496,6 +1497,8 @@ function FeedControls({
       </div>
 
       {warnings.some(warning => ["partial_fan_in", "partial_fan_in_error", "peek_unreachable"].includes(warning.code)) ? <StateMark tone="attention">Some records could not be loaded.</StateMark> : null}
+      {/* The page restarted Explore from the top because its old position no longer applied (page.tsx); say so once. */}
+      {restartedMessage ? <StateMark>{restartedMessage}</StateMark> : null}
 
     </div>
   );
@@ -3595,7 +3598,8 @@ export function ExploreCanvas({
           showTimeSort={showTimeSort}
           streamCounts={streamCountsMap}
           streamSuggestions={streamSuggestions}
-          warnings={feedStateOnly ? [] : data.warnings}
+          // A view with nothing to show still says it restarted from the top; other warnings belong to a feed.
+          warnings={feedStateOnly ? data.warnings.filter((warning) => warning.code === "explore_restarted") : data.warnings}
         />
 
         {/* ── Descriptor-driven search header (escape ramps + recall-honest sort) ── */}
