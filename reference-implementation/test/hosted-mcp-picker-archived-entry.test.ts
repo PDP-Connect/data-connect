@@ -14,6 +14,7 @@ import test from "node:test";
 import { ARCHIVED_SOURCE_SENTENCE } from "@pdpp/display";
 import { getDb } from "../server/db.ts";
 import { settleBeforeFirstMember } from "../server/people-upgrade.ts";
+import { isGrantableArchivedEntry } from "../server/recovered-fragment.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
@@ -262,7 +263,11 @@ onBothStores("after recovery, two archived entries of one service that read alik
     // The three data source rows are lost with their records kept; recovery, before the first person joins, gives each
     // back as an archived entry. The test server's owner is its one person, an admin.
     await write(`DELETE FROM connector_instances WHERE connector_instance_id IN (?, ?, ?)`, [...twins, different]);
-    assert.equal(await settleBeforeFirstMember(createPeopleStore()), 3, "recovery gave the three removed data sources back");
+    await settleBeforeFirstMember(createPeopleStore());
+    for (const id of [...twins, different]) {
+      const entry = await createRequestConnectorInstanceStore().get(id);
+      assert.ok(entry?.ownerSubjectId === "owner_local" && isGrantableArchivedEntry(entry, connectorId), `recovery gave ${id} back as the owner's archived entry`);
+    }
 
     const client = await registerAuthCodeClient(asUrl);
     const rows = (await fetchPickerConsentModelFor({ asUrl, clientId: client.client_id })).sources.filter((row) => row.connectorId === connectorId);
