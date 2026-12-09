@@ -10,10 +10,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
-import { getDb } from "../server/db.ts";
+import { __setSqlitePrepareObserverForTest, getDb } from "../server/db.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
-import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { getPostgresPool, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
@@ -111,6 +111,107 @@ function addSource(person: { connectorId: string; subject: string }, connectorIn
 // People are found by sign-in name: the roster words a default name for display ("Admin" shows as "Account").
 const entryOf = (body: Listing, signInName: string | null) => body.people.find((entry) => entry.signInName === signInName);
 const bytesOf = (body: Listing, signInName: string | null) => entryOf(body, signInName)?.storageBytes;
+
+// These match the two existing storage statements, whether they go through the pool or one client.
+function isPeopleFiguresSql(sql: string): boolean {
+  return sql.includes("SELECT ci.owner_subject_id AS subject_id") && sql.includes("AS measured_bytes");
+}
+
+function isServerFiguresSql(sql: string): boolean {
+  return sql.includes("AS counted_without_person") && sql.includes("AS uncounted_without_source");
+}
+
+test("admin People and server figures share a snapshot across a recount", async (t) => {
+  const { A } = world.people;
+  await rebuildRetainedSize();
+  if (!isPostgresStorageBackend()) {
+    // SQLite runs this route's reads synchronously. Observe both first prepares inside a read transaction;
+    // use the first admin listing of the world so these statements have not been cached yet.
+    const reads: Array<[string, boolean]> = [];
+    __setSqlitePrepareObserverForTest((sql) => {
+      if (isPeopleFiguresSql(sql)) reads.push(["people", getDb().inTransaction]);
+      if (isServerFiguresSql(sql)) reads.push(["server", getDb().inTransaction]);
+    });
+    try {
+      await listing(A.sessionCookie);
+      assert.deepEqual(reads, [["people", true], ["server", true]]);
+    } finally {
+      __setSqlitePrepareObserverForTest(null);
+    }
+    return;
+  }
+
+  const source = "cin_storage_snapshot_fixture";
+  const actor = await people.findBySubject(A.subject);
+  assert.ok(actor);
+  await addSource(A, source);
+  try {
+    const before = (await listing(A.sessionCookie)).body;
+    const pool = getPostgresPool();
+    let peopleRead: (read: boolean) => void = () => undefined;
+    const readCommittedRows = new Promise<boolean>((resolve) => { peopleRead = resolve; });
+    const events: string[] = [];
+    const recounted = readCommittedRows.then(async (read) => {
+      if (!read) return;
+      assert.equal((await ingestRecord({ connectorId: A.connectorId, connectorInstanceId: source }, {
+        stream: "items", key: "recounted", data: { id: "recounted" }, emitted_at: "2026-05-20T12:00:00.000Z",
+      })).accepted, true);
+      await rebuildRetainedSize();
+      events.push("recount committed");
+    });
+
+    // Gate both old pool reads and new transaction client reads. The writer runs after the first
+    // statement has returned its old rows, but before the server statement is sent to the database.
+    const watch = (query: (...args: never[]) => unknown) => (...args: unknown[]) => {
+      const [sql] = args;
+      const run = () => Reflect.apply(query, undefined, args);
+      if (typeof sql !== "string") return run();
+      if (isPeopleFiguresSql(sql)) {
+        return Promise.resolve(run()).then((rows) => {
+          events.push("people read");
+          peopleRead(true);
+          return rows;
+        });
+      }
+      if (isServerFiguresSql(sql)) {
+        return recounted.then(() => {
+          events.push("server read");
+          return run();
+        });
+      }
+      return run();
+    };
+    const connect = pool.connect.bind(pool);
+    t.mock.method(pool, "query", watch(pool.query.bind(pool)));
+    t.mock.method(pool, "connect", (...args: unknown[]) => {
+      // The pool's own queries acquire a callback-based connection.
+      if (args.length > 0) return Reflect.apply(connect, undefined, args);
+      return connect().then((client) => {
+        const query = watch(client.query.bind(client));
+        return new Proxy(client, {
+          get: (target, key) => key === "query" ? query : Reflect.get(target, key, target),
+        });
+      });
+    });
+    let during: Listing;
+    try {
+      during = (await listing(A.sessionCookie)).body;
+    } finally {
+      t.mock.restoreAll();
+      peopleRead(false);
+      await recounted;
+    }
+    assert.deepEqual(events, ["people read", "recount committed", "server read"]);
+    const after = (await listing(A.sessionCookie)).body;
+    assert.ok(Number(bytesOf(after, actor.signInName)) > Number(bytesOf(before, actor.signInName)));
+    assert.ok(Number(after.serverStorageBytes) > Number(before.serverStorageBytes));
+    assert.equal(bytesOf(during, actor.signInName), bytesOf(before, actor.signInName));
+    assert.equal(during.serverStorageBytes, before.serverStorageBytes);
+  } finally {
+    assert.equal((await deleteSource(A, source)).status, 200);
+    await rebuildRetainedSize();
+  }
+});
 
 test("a member gets no one's total and no server total", async () => {
   const { A, B } = world.people;

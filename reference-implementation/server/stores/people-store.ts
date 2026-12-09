@@ -15,7 +15,7 @@ import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
-import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "../person-scope.ts";
 import { type FenceBudget, FenceDeadlineReached, runFenceAttempts } from "../people-fence-retry.ts";
 import { runFenceOnClient } from "../people-fence-transaction.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
@@ -25,6 +25,7 @@ import {
 	getPostgresPool,
 	isPostgresStorageBackend,
 	postgresQuery,
+	withPostgresSnapshotRead,
 	withPostgresTransaction,
 } from "../postgres-storage.ts";
 import {
@@ -39,6 +40,7 @@ import {
 	storedGroups,
 	UPSERT_LAST_GROUPS_SQL,
 } from "./people-admission-sql.ts";
+import { EMPTY_UNMEASURED_CONNECTION_SQL } from "./retained-size-predicates.ts";
 
 /** The name an adopted install owner carries until they choose one. */
 export const PLACEHOLDER_ADMIN_NAME = "Admin";
@@ -162,6 +164,157 @@ export async function sqlAll<T extends QueryResultRow>(
 	return getDb()
 		.prepare(sql)
 		.all<T>(...params);
+}
+
+/**
+ * A person's size is the sum of their connections' last full measurements, and only once every one of their
+ * connections has one: a sum over just the measured ones would be a misleading partial number. The mutable
+ * read-model columns can move independently (or hold only a first delta), so they are not used here. A connection
+ * that holds nothing and a person with no connection store nothing: a known 0, not "never measured", so adding an
+ * empty source keeps the person's size without a pass.
+ */
+function peopleRetainedBytesSql(personOnly: boolean): string {
+	return `SELECT ci.owner_subject_id AS subject_id,
+            CASE WHEN COUNT(*) = SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END)
+                 THEN COALESCE(SUM(r.measured_bytes), 0) END AS measured_bytes
+       FROM connector_instances ci
+       LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+       WHERE ci.owner_subject_id IS NOT NULL${personOnly ? " AND ci.owner_subject_id = ?" : ""}
+       GROUP BY ci.owner_subject_id
+     UNION ALL
+     SELECT p.subject_id AS subject_id, 0 AS measured_bytes
+       FROM people p
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)${personOnly ? " AND p.subject_id = ?" : ""}`;
+}
+
+type PeopleRetainedBytesRow = { subject_id: string; measured_bytes: number | string | null };
+
+function toPeopleRetainedBytes(rows: readonly PeopleRetainedBytesRow[]): Map<string, number | null> {
+	return new Map(rows.map((row) => [
+		row.subject_id, row.measured_bytes == null ? null : Number(row.measured_bytes),
+	]));
+}
+
+export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
+	requireSystemScope(scope);
+	return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(false)));
+}
+
+export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<string, number | null>> {
+	const { personId } = requirePersonScope(scope);
+	return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(true), [personId, personId]));
+}
+
+type ServerStorageFiguresRow = {
+	stored_bytes: number | string | null;
+	counted_without_person: boolean | number;
+	uncounted_without_source: boolean | number;
+};
+
+type ServerStorageFigures = {
+	serverStorageBytes: number | null;
+	countedWithoutPerson: boolean;
+	uncountedWithoutSource: boolean;
+};
+
+const STORED_RECORD_BYTES_SQL = `r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes`;
+const STORED_BYTES_SQL = `${STORED_RECORD_BYTES_SQL} + r.blob_owned_bytes`;
+// A blob is already in someone's size if one of their sources binds it, regardless of which source stored it.
+// Check owned blobs by source and bindings by blob; only a positive stored blob can make the notice true.
+// An unmatched record key is either the first record key, or the first key strictly past a known source.
+// Seek the covering records index (connector_instance_id first) at most once per known source, plus its first key.
+// This avoids walking every record to prove the usual case: no uncounted data.
+const SERVER_STORAGE_FIGURES_SQL =
+	`WITH totals AS (
+       SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN (r.measured_at IS NOT NULL AND r.dirty = 0) OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
+                   THEN COALESCE(SUM(${STORED_BYTES_SQL}), 0) END AS stored_bytes
+         FROM connector_instances ci
+         LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+        WHERE ci.owner_subject_id IS NOT NULL
+     )
+     SELECT totals.stored_bytes,
+            CASE WHEN totals.stored_bytes IS NULL THEN FALSE ELSE EXISTS (
+              SELECT 1
+                FROM connector_instances ci
+                JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+               WHERE ci.owner_subject_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM people p WHERE p.subject_id = ci.owner_subject_id AND p.purged_at IS NULL)
+                 AND (
+                   (${STORED_RECORD_BYTES_SQL}) > 0
+                   OR (r.blob_owned_bytes > 0 AND EXISTS (
+                     SELECT 1 FROM blobs b
+                      WHERE b.connector_instance_id = ci.connector_instance_id AND b.size_bytes > 0
+                        AND NOT EXISTS (
+                          SELECT 1
+                            FROM blob_bindings bb
+                            JOIN connector_instances bc ON bc.connector_instance_id = bb.connector_instance_id
+                            JOIN people bp ON bp.subject_id = bc.owner_subject_id AND bp.purged_at IS NULL
+                           WHERE bb.blob_id = b.blob_id
+                        )
+                   ))
+                 )
+            ) END AS counted_without_person,
+            (EXISTS (
+              SELECT 1
+                FROM (SELECT connector_instance_id FROM records ORDER BY connector_instance_id LIMIT 1) first_record
+               WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = first_record.connector_instance_id)
+            ) OR EXISTS (
+              SELECT 1 FROM connector_instances source
+               WHERE EXISTS (
+                 SELECT 1
+                   FROM (SELECT r.connector_instance_id FROM records r
+                          WHERE r.connector_instance_id > source.connector_instance_id
+                          ORDER BY r.connector_instance_id LIMIT 1) next_record
+                  WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = next_record.connector_instance_id)
+               )
+            )) AS uncounted_without_source
+       FROM totals`;
+
+function toServerStorageFigures(row: ServerStorageFiguresRow | undefined): ServerStorageFigures {
+	return {
+		serverStorageBytes: row?.stored_bytes == null ? null : Number(row.stored_bytes),
+		countedWithoutPerson: Boolean(row?.counted_without_person),
+		uncountedWithoutSource: Boolean(row?.uncounted_without_source),
+	};
+}
+
+/**
+ * What the server stores, each stored thing once: every connection with a recorded owner contributes its records,
+ * history and rejections, plus only the blobs it stored itself (`blob_owned_bytes`). The total can include storage
+ * whose recorded owner is no longer on the People roster. Content-addressed blobs can count for more than one person.
+ * The total is unknown while an owned connection with data has not been measured or needs a recount. An empty source
+ * counts as zero. Only the signed-in administrator's install-wide Storage read gets these facts.
+ */
+export async function readServerStorageFigures(scope: SystemScope): Promise<ServerStorageFigures> {
+	requireSystemScope(scope);
+	const [row] = await sqlAll<ServerStorageFiguresRow>(SERVER_STORAGE_FIGURES_SQL);
+	return toServerStorageFigures(row);
+}
+
+/** The administrator's people and server figures must not straddle a recount commit. */
+export async function readPeopleStorageSnapshot(scope: SystemScope): Promise<{
+	totals: Map<string, number | null>;
+	serverStorage: ServerStorageFigures;
+}> {
+	requireSystemScope(scope);
+	const peopleSql = peopleRetainedBytesSql(false);
+	if (isPostgresStorageBackend()) {
+		return withPostgresSnapshotRead(async (client) => {
+			const { rows } = await client.query<PeopleRetainedBytesRow>(peopleSql);
+			const { rows: [server] } = await client.query<ServerStorageFiguresRow>(SERVER_STORAGE_FIGURES_SQL);
+			return { totals: toPeopleRetainedBytes(rows), serverStorage: toServerStorageFigures(server) };
+		});
+	}
+	const db = getDb();
+	return db.transaction(() => {
+		const rows = db.prepare(peopleSql).all<PeopleRetainedBytesRow>();
+		const server = db.prepare(SERVER_STORAGE_FIGURES_SQL).get<ServerStorageFiguresRow>();
+		return { totals: toPeopleRetainedBytes(rows), serverStorage: toServerStorageFigures(server) };
+	})();
+}
+
+export async function readServerStoredBytes(scope: SystemScope): Promise<number | null> {
+	return (await readServerStorageFigures(scope)).serverStorageBytes;
 }
 
 /** The fingerprint of the identity file this database was first started with, or null before the first start. */
