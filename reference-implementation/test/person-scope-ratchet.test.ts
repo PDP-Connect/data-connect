@@ -257,7 +257,14 @@ test("the detached binding batch proves only its exact SQLite registry call", ()
     }
     write(query, sql);
     write(store, source);
+    const staticLookup = "type TerminalEventQuery = typeof referenceQueries.spineGetRunTerminalEvent;";
+    write("lib/spine.ts", staticLookup);
     assert.equal(scanPersonScope(root).unscopedPersonalSql[`${query}#(file)`], undefined);
+
+    // Runtime typeof of the whole registry must still void the exemption.
+    write("lib/spine.ts", `${staticLookup}\nconst registryKind = typeof referenceQueries;`);
+    assertRejected();
+    write("lib/spine.ts", staticLookup);
 
     // Recognizing the private guarded occurrence must not bless another direct use.
     const adjacent = `${source}\nfunction unguarded() { exec(referenceQueries.${key}, ["[]"]); }\n`;

@@ -545,6 +545,8 @@ export function scanRegistryUses(file: string, source: string): Record<string, R
     if (ts.isIdentifier(node) && node.text === "referenceQueries" && file !== REGISTRY_MODULE) {
       const parent = node.parent;
       const keyed = ts.isPropertyAccessExpression(parent) && parent.expression === node;
+      // A direct qualified member in a type query is erased; it cannot use the registry at runtime.
+      const staticTypeLookup = ts.isQualifiedName(parent) && parent.left === node && ts.isTypeQueryNode(parent.parent);
       // A renamed import or export (`referenceQueries as q`) hides its uses under another name.
       // lib/db.ts takes the registry under another name only to export it as `referenceQueries` again.
       const renamed =
@@ -555,7 +557,7 @@ export function scanRegistryUses(file: string, source: string): Record<string, R
       const named =
         !renamed &&
         (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || (ts.isVariableDeclaration(parent) && parent.name === node));
-      if (!keyed && !named) {
+      if (!keyed && !staticTypeLookup && !named) {
         // `referenceQueries[key]`, or the registry handed on: any query may be used here.
         (uses[ANY_REGISTRY_KEY] ??= { installWide: 0, other: 0 }).other += 1;
       }
