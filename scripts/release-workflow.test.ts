@@ -25,6 +25,7 @@ import {
 import { load } from "js-yaml"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { compilePatterns, workflowPatterns } from "./ci/changed-paths.mjs"
 
 const releaseWorkflowPath = resolve(
   process.cwd(),
@@ -37,11 +38,18 @@ function readReleaseWorkflow() {
 
 type ReleaseWorkflow = {
   on: {
-    pull_request: { paths: string[] }
     push: { branches: string[]; paths: string[] }
   }
   concurrency: { group: string; "cancel-in-progress": boolean }
   jobs: { build: { steps: { run?: string; "working-directory"?: string }[] } }
+}
+
+// What a pull request or merge group must change for the installers to build:
+// the path list of the workflow's changed-paths job.
+function pullRequestPaths() {
+  const paths = workflowPatterns(load(readReleaseWorkflow()) as never)
+  if (paths === null) throw new Error("release.yml has no changed-paths step")
+  return paths
 }
 
 // npm runs these package.json scripts around `npm ci`.
@@ -175,18 +183,9 @@ function filesRunByInstallerBuild() {
   return [...seen].sort()
 }
 
-// GitHub's `paths` rule: patterns apply in order, a `!` pattern excludes what
-// earlier patterns included, and a file is included if the last pattern that
-// matches it is positive.
+// A file the path list includes, matched as the changed-paths job matches it.
 function includedByPaths(file: string, paths: readonly string[]) {
-  let included = false
-  for (const pattern of paths) {
-    const negated = pattern.startsWith("!")
-    if (matchesGlob(file, negated ? pattern.slice(1) : pattern)) {
-      included = !negated
-    }
-  }
-  return included
+  return compilePatterns([...paths])(file)
 }
 
 function readWorkflowStep(workflow: string, name: string) {
@@ -446,10 +445,7 @@ describe("release workflow", () => {
 
   // Walking the TypeScript build graph can exceed five seconds inside the mutation sandbox.
   it("builds installers on a pull request only when it changes a file the build uses", { timeout: 15_000 }, () => {
-    const { pull_request: pullRequest } = (
-      load(readReleaseWorkflow()) as ReleaseWorkflow
-    ).on
-    const { paths } = pullRequest
+    const paths = pullRequestPaths()
     const files = filesRunByInstallerBuild()
 
     // A command, an import, an npm script, an install hook, a child process
@@ -522,7 +518,7 @@ describe("release workflow", () => {
     // because that list cannot see a helper reached only through a child
     // process.
     expect(outsideScripts(on.push.paths)).toEqual(
-      outsideScripts(on.pull_request.paths)
+      outsideScripts(pullRequestPaths())
     )
     expect(on.push.paths.filter(path => path.startsWith("scripts/"))).toEqual([
       "scripts/**",
@@ -601,12 +597,13 @@ describe("release workflow", () => {
   it("keeps pull-request installer builds fast without changing release builds", () => {
     const workflow = readReleaseWorkflow()
 
-    // Intel macOS is skipped on pull requests only; every other event builds it.
+    // Intel macOS is skipped on pull requests and merge groups only; every other
+    // event builds it.
     const intelLeg = workflow.match(
-      /^ {10}- \$\{\{ github\.event_name == 'pull_request' && fromJSON\('\{"artifact_key":"macos-arm64"\}'\) \|\| fromJSON\('(.*)'\) \}\}$/m
+      /^ {10}- \$\{\{ \(github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'\) && fromJSON\('\{"artifact_key":"macos-arm64"\}'\) \|\| fromJSON\('(.*)'\) \}\}$/m
     )
     expect(workflow).toContain(
-      `        artifact_key: \${{ fromJSON(github.event_name == 'pull_request' && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}\n`
+      `        artifact_key: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}\n`
     )
     expect(intelLeg).not.toBeNull()
     expect(JSON.parse(intelLeg?.[1] ?? "")).toMatchObject({
@@ -616,16 +613,16 @@ describe("release workflow", () => {
       pkg_target: "node22-macos-x64",
     })
     // The Windows installer is packed with zlib, and Linux bundles only the
-    // AppImage, on pull requests only.
+    // AppImage, on pull requests and merge groups only.
     const build = readWorkflowStep(workflow, "Build unsigned Tauri app")
     expect(build).toContain(
-      "${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}"
+      "${{ matrix.os_family == 'linux' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && ' --bundles appimage' || '' }}"
     )
     expect(build).toContain(
       "${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}"
     )
     expect(build).toContain(
-      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}"
+      "${{ matrix.os_family == 'windows' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && ' --no-bundle' || '' }}"
     )
     // Every event compiles the app at the release profile: opt-level 1 on
     // pull requests measured no faster (run 48191132410).
@@ -638,11 +635,11 @@ describe("release workflow", () => {
       expect.arrayContaining(["dmg", "app", "nsis", "appimage", "deb"])
     )
 
-    // Pull requests skip the DMG and the deb; the verifier is told so, and
+    // Pull requests and merge groups skip the DMG and the deb; the verifier is told so, and
     // every other event keeps both and verifies them.
     const finalize = readWorkflowStep(workflow, "Finalize platform bundles")
     expect(finalize).toContain(
-      `PR_BUILD="\${{ github.event_name == 'pull_request' }}"`
+      `PR_BUILD="\${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}"`
     )
     expect(finalize).toMatch(
       /if \[ "\$PR_BUILD" != "true" \]; then\n\s+version=[\s\S]*?node scripts\/create-macos-dmg\.mjs[^\n]*\n\s+fi\n\s+done/
@@ -806,7 +803,7 @@ describe("release workflow", () => {
     const cacheActionPath =
       ".github/actions/dependency-download-cache/action.yml"
 
-    expect(on.pull_request.paths).toContain(cacheActionPath)
+    expect(pullRequestPaths()).toContain(cacheActionPath)
     expect(on.push.paths).toContain(cacheActionPath)
     expect(setupNode).toContain(`architecture: \${{ matrix.node_arch }}`)
     expect(setupNode).not.toContain("cache: npm")
@@ -890,20 +887,20 @@ describe("release workflow", () => {
     expect(at("Setup Node.js")).toBeLessThan(order[0] ?? -1)
 
     // The workflow runs the verify script; a change to it starts the build.
-    expect(on.pull_request.paths).toContain(
+    expect(pullRequestPaths()).toContain(
       "scripts/verify-installed-dependencies.mjs"
     )
     expect(steps["Verify restored dependencies"]).toContain(
       "run: node scripts/verify-installed-dependencies.mjs"
     )
 
-    // Restore on pull requests and integration pushes; a release or a manual
+    // Restore on pull requests, merge groups and integration pushes; a release or a manual
     // run installs. The key is exact (no restore-keys) and names the platform,
     // Node version, every lockfile an install reads, and the connector lock.
     const restore = steps["Restore installed dependencies"]
     expect(restore).toContain("uses: actions/cache/restore@")
     expect(restore).toContain(
-      "if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
+      "if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
     )
     expect(restore).not.toContain("restore-keys")
     // A restore error falls back to a full install instead of failing the job,
@@ -1412,10 +1409,11 @@ describe("release workflow", () => {
     type Trigger = { event: string; releaseTag?: string; publishTag?: string }
     // Evaluates the simple ==, !=, &&, || job gates this workflow uses.
     const runs = (job: string, trigger: Trigger) => {
-      const gate = new RegExp(`\\n  ${job}:\\n(?:    #.*\\n)*    if: (.*)\\n`)
+      const gate = new RegExp(`\\n  ${job}:\\n(?:    #.*\\n)*(?:    needs: .*\\n)?    if: (.*)\\n`)
       const match = workflow.match(gate)
       if (!match) return true
       const expression = match[1]
+        .replaceAll("needs.changes.outputs.run == 'true'", "true")
         .replaceAll("github.event_name", "event")
         .replaceAll("inputs.release_tag", "releaseTag")
         .replaceAll("inputs.publish_tag", "publishTag")
@@ -1433,6 +1431,7 @@ describe("release workflow", () => {
       [{ event: "workflow_dispatch", releaseTag: "v2.4.0" }, ["clean-install"]],
       [{ event: "workflow_dispatch", releaseTag: "" }, ["build"]],
       [{ event: "pull_request" }, ["build"]],
+      [{ event: "merge_group" }, ["build"]],
       [{ event: "push" }, ["build"]],
       [
         { event: "workflow_run", publishTag: "v1.2.3" },
@@ -1470,7 +1469,13 @@ describe("release workflow", () => {
       expect(cleanInstall).toContain(`          - platform: ${platform}\n`)
     }
     expect(cleanInstall.match(/          - platform: /g)).toHaveLength(3)
-    expect(cleanInstall).not.toMatch(/needs:|write|gh release upload|docker\//)
+    // It waits only for the changed-paths job, which says run on a dispatch,
+    // never for a build.
+    const { jobs: releaseJobs } = load(workflow) as {
+      jobs: Record<string, { needs?: unknown }>
+    }
+    expect(releaseJobs["clean-install"].needs).toBe("changes")
+    expect(cleanInstall).not.toMatch(/write|gh release upload|docker\//)
     expect(cleanInstall).toContain("if: always()")
     expect(readWorkflowStep(workflow, "Upload evidence")).toContain(
       "if: always()"
