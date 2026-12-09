@@ -534,7 +534,7 @@ describe("release workflow", () => {
     ).toBe(true)
   })
 
-  it("queues integration builds one at a time and cancels a pull request's superseded runs", () => {
+  it("queues integration builds and coalesces duplicate checks of a pull request checkout", () => {
     const { concurrency } = load(readReleaseWorkflow()) as unknown as {
       concurrency: { group: string; "cancel-in-progress": string }
     }
@@ -547,20 +547,20 @@ describe("release workflow", () => {
       pullRequest?: number,
       publishTag = ""
     ) => {
-      const expression = template
-        .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
-        .replaceAll("inputs.publish_tag", "publishTag")
-        .replaceAll("github.event.pull_request.number", "pullRequest")
-        .replaceAll("github.event_name", "eventName")
-        .replaceAll("github.run_id", "runId")
-        .replace(/format\('([^']*)', ([^)]*)\)/g, "`$1`.replace('{0}', $2)")
-      return new Function(
-        "eventName",
-        "runId",
-        "pullRequest",
-        "publishTag",
-        `return ${expression}`
-      )(eventName, runId, pullRequest, publishTag)
+      const expression = template.replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+      const github = {
+        event_name: eventName,
+        run_id: runId,
+        run_attempt: 1,
+        base_ref: "integration",
+        ref: `refs/pull/${pullRequest}/merge`,
+        sha: "checkout",
+      }
+      const format = (pattern: string, ...values: unknown[]) =>
+        pattern.replace(/\{(\d+)\}/g, (_, index) => String(values[Number(index)]))
+      return new Function("github", "inputs", "format", `return ${expression}`)(
+        github, { publish_tag: publishTag }, format
+      )
     }
     const group = (
       eventName: string,
@@ -575,7 +575,7 @@ describe("release workflow", () => {
     // is never cancelled and the newest head waits behind it.
     expect(cancels("push")).toBe(false)
     expect(group("push", 1)).toBe(group("push", 2))
-    // A pull request's runs share a group and a newer push cancels the older.
+    // Duplicate initial checks of a pull request checkout share a group.
     expect(cancels("pull_request")).toBe(true)
     expect(group("pull_request", 1, 7)).toBe(group("pull_request", 2, 7))
     expect(group("pull_request", 1, 7)).not.toBe(group("pull_request", 1, 8))
@@ -624,12 +624,11 @@ describe("release workflow", () => {
       "${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}"
     )
     expect(build).toContain(
-      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
+      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}"
     )
-    const prConfig = JSON.parse(
-      readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
-    )
-    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "zlib" } } } })
+    // Every event compiles the app at the release profile: opt-level 1 on
+    // pull requests measured no faster (run 48191132410).
+    expect(build).not.toContain("opt-level")
     const releaseConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
     )
@@ -652,6 +651,9 @@ describe("release workflow", () => {
     )
     expect(finalize).toMatch(
       /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-deb\)\n\s+fi/
+    )
+    expect(finalize).toMatch(
+      /verification_args\+=\(--skip-installer --unpacked-root "\$unpacked_root"\)/
     )
     // Both verifier shortcuts run the verifier on the produced bundle.
     expect(finalize).toContain(
@@ -710,7 +712,7 @@ describe("release workflow", () => {
       "verification_args=(--platform linux --bundle-root"
     )
     expect(workflow).toContain(
-      "verify-bundled-personal-server.mjs --platform windows"
+      "verification_args=(--platform windows --bundle-root"
     )
     expect(workflow).toContain(
       "verification_args=(--platform macos --expected-arch"

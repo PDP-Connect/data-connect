@@ -8,7 +8,7 @@ import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { InviteFlow } from "./invite-flow.tsx";
 
-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
+const preview = { name: "Maya", invitedBy: "Sam", expiresAt: Date.parse("2000-01-20T12:00:00Z") / 1000 };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
 const expectedCopy2 = /Your name and password/;
@@ -110,7 +110,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(dom.window.location.hash, "");
       assert.deepEqual(calls, [previewPath]);
       assert.match(container.textContent ?? "", expectedCopy1);
-      assert.match(container.textContent ?? "", /This invite expires on/);
+      assert.match(container.textContent ?? "", /This invite expires on Jan 2[01], 2000\./);
       assert.equal(dom.window.sessionStorage.length, 0);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
@@ -308,6 +308,23 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
     },
     "",
     () => assert.fail("A page without an invitation fragment must not read provider metadata")
+  );
+});
+
+test("names the person who invited them, and reads plainly when that person has no name yet", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect.");
+    }
+  );
+  await withInvite(
+    () => Response.json({ ...preview, invitedBy: null }),
+    async (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "You are invited to DataConnect.");
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+    }
   );
 });
 

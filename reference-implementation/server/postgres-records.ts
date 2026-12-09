@@ -68,6 +68,7 @@ import {
 } from "./record-filters.ts";
 import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
+  firstCopiedAtNow,
   getChangeHistoryLimit,
   nowIso,
   RecordIngestRunTerminalError,
@@ -1946,8 +1947,8 @@ async function writePostgresIngestMutation({
   } else {
     const stored = await client.query(
       `INSERT INTO records
-         (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, deleted_at, cursor_value, primary_key_text, semantic_time)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, FALSE, NULL, $8, $9, $10)
+         (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, deleted_at, cursor_value, primary_key_text, semantic_time, first_copied_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, FALSE, NULL, $8, $9, $10, $11)
        ON CONFLICT (connector_instance_id, stream, record_key) DO UPDATE
          SET connector_id = EXCLUDED.connector_id,
              record_json = EXCLUDED.record_json,
@@ -1970,6 +1971,9 @@ async function writePostgresIngestMutation({
         storedCursorValue,
         storedPrimaryKeyText,
         storedSemanticTime,
+        // first_copied_at is this server's clock at the first copy, never the envelope's emitted_at.
+        // Only the INSERT branch writes it; DO UPDATE keeps the stored value.
+        firstCopiedAtNow(effectiveEmittedAt),
       ]
     );
     nextRecordJsonBytes = Number(stored.rows[0]?.record_json_bytes || 0);

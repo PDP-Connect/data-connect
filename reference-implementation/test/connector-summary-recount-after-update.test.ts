@@ -23,6 +23,7 @@ import { registerConnector } from "../server/auth.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { getConnectorSummaryForRoute, invalidateConnectorSummariesCache } from "../server/ref-control.ts";
 import { recountRenderCounts } from "./fixtures/recount-render-counts.ts";
 import { readRecountSummary, recountManifest, recordEmptyFullInventorySync } from "./helpers/recount-summary.ts";
@@ -70,7 +71,7 @@ async function seedConnection(): Promise<void> {
 async function seedCountedConnection(records: number): Promise<void> {
 	await seedConnection();
 	addRecords(0, records);
-	await reconcileConnectorSummaryEvidence(null);
+	await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null);
 }
 
 function addRecords(from: number, count: number): void {
@@ -97,7 +98,7 @@ async function summary() {
 async function failRecount(): Promise<void> {
 	getDb().exec("ALTER TABLE records RENAME TO records_unreadable");
 	try {
-		assert.equal((await reconcileConnectorSummaryEvidence(null)).failed, 1);
+		assert.equal((await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null)).failed, 1);
 	} finally {
 		getDb().exec("ALTER TABLE records_unreadable RENAME TO records");
 	}
@@ -148,7 +149,7 @@ test("the recount ends the stale state and the number changes when it changed", 
 			"records written meanwhile are not counted until the recount",
 		);
 
-		await reconcileConnectorSummaryEvidence(null);
+		await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null);
 
 		const after = await summary();
 		assert.equal(after.total_records, 5, "the number follows the new count");
@@ -170,7 +171,7 @@ test("a source whose first count failed is never counted, not a stale zero", () 
 test("an update keeps a successfully scanned but unobserved count unobserved", () =>
 	withTempDb(async () => {
 		await seedConnection();
-		assert.equal((await reconcileConnectorSummaryEvidence(null)).repaired, 1);
+		assert.equal((await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null)).repaired, 1);
 		assert.equal((await summary()).total_records_state, "unobserved");
 
 		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), {
@@ -191,7 +192,7 @@ test("a measured zero that is then marked for a recount stays a stale zero", () 
 			stream: "messages",
 		});
 		await deleteRecord(target, "messages", "m-1");
-		await reconcileConnectorSummaryEvidence(null);
+		await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null);
 		const measured = await summary();
 		assert.equal(measured.total_records, 0);
 		assert.equal(measured.total_records_state, "known_zero");
@@ -208,7 +209,7 @@ test("a measured zero that is then marked for a recount stays a stale zero", () 
 test("a manifest-proven zero stays visible on both profiles during a recount", () =>
 	withTempDb(async () => {
 		await seedConnection();
-		assert.equal((await reconcileConnectorSummaryEvidence(null)).repaired, 1);
+		assert.equal((await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null)).repaired, 1);
 		await recordEmptyFullInventorySync(INSTANCE_ID, CONNECTOR_ID);
 		const measured = await getConnectorSummaryForRoute(INSTANCE_ID);
 		assert.equal(measured?.total_records, 0);
@@ -223,7 +224,7 @@ test("a failed recount keeps the last measured count on both profiles", () =>
 	withTempDb(async () => {
 		await seedConnection();
 		addRecords(0, 3);
-		await reconcileConnectorSummaryEvidence(null);
+		await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null);
 		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), { backfillRetrievalIndexes: false });
 
 		await failRecount();
@@ -235,7 +236,7 @@ test("a failed recount keeps the last measured count on both profiles", () =>
 test("a failed recount adds no count to a never-measured source on either profile", () =>
 	withTempDb(async () => {
 		await seedConnection();
-		await reconcileConnectorSummaryEvidence(null);
+		await reconcileConnectorSummaryEvidence(systemScope("reconcile connector summary evidence in recount test"), null);
 		await registerConnector(recountManifest(CONNECTOR_ID, "2.0.0", "at"), { backfillRetrievalIndexes: false });
 
 		await failRecount();

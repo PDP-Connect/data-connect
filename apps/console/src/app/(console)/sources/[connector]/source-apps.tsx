@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatCount } from "@pdpp/display/plain-words";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { historyRange, personDate } from "../../history/day-cut.ts";
@@ -11,7 +12,7 @@ import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appOriginLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { appIdentityLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
 import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
@@ -79,7 +80,7 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, lang
         key={hrefId}
         label="app"
         name={app.name}
-        second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
+        second={appSecondLine(app, [appIdentityLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
       />
     );
   };
@@ -89,7 +90,7 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, lang
         <>
           {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
           {allowed.length >= SOURCE_APPS_PREVIEW ? (
-            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${allowed.length.toLocaleString("en-US")} apps`} />
+            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
           ) : null}
         </>
       ) : (

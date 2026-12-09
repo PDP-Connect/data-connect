@@ -12,6 +12,7 @@ import { useActionState, useState } from "react";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
 import { Button } from "../components/button.tsx";
+import { Row } from "../components/row.tsx";
 import { collectorSetupRequirements, type CollectorRuntimeRequirements } from "../lib/collector-setup-requirements.ts";
 
 
@@ -109,14 +110,20 @@ export function EnrollmentForm({
           {requirements ? (
             <section className="rounded-md border border-attention/40 bg-attention/10 px-3 py-2">
               <h2 className="pdpp-eyebrow">What this needs</h2>
-              <ul>
+              <ul className="rr-g-group__body">
                 {requirements.tools.map((tool) => (
-                  <li className="pdpp-caption" key={tool.name}>
-                    <strong>{tool.name}</strong>: {tool.purpose}{tool.install_hint ? ` ${tool.install_hint}` : null}
+                  <li key={tool.name}>
+                    <Row
+                      label="required-tool"
+                      name={tool.name}
+                      second={<>{tool.purpose}{tool.install_hint ? ` ${tool.install_hint}` : null}</>}
+                    />
                   </li>
                 ))}
                 {requirements.paths.map((path) => (
-                  <li className="pdpp-caption" key={path}>Reads <code>{path}</code></li>
+                  <li key={path}>
+                    <Row label="required-path" name={<>Reads <code>{path}</code></>} />
+                  </li>
                 ))}
               </ul>
             </section>
@@ -180,13 +187,13 @@ export function EnrollmentForm({
           </div>
 
           <div>
-            <button
+            <Button tone="link"
               className="pdpp-caption text-foreground underline underline-offset-2"
               onClick={() => setShowOtherConnectors((prev) => !prev)}
               type="button"
             >
               {showOtherConnectors ? "Hide" : "Show"} run commands for other data sources
-            </button>
+            </Button>
             {showOtherConnectors ? (
               <div className="mt-3 space-y-2">
                 {collectorConnectorIds.filter((connectorId) => connectorId !== state.code.connector_id).map(

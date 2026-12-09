@@ -24,6 +24,9 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/failure-persistence-pg";
@@ -79,7 +82,7 @@ async function cleanup() {
 
 async function listBypassCache() {
   invalidateConnectorSummariesCache();
-  const summaries = await listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
   invalidateConnectorSummariesCache();
   return summaries;
 }
@@ -134,8 +137,8 @@ test("real PostgreSQL probe 3: simultaneous fold failure AND terminal-facts-fail
     // eliminating the fleet contamination and giving this test the same
     // genuinely-isolated starting state the SQLite sibling gets for free
     // from its temp database.
-    await reconcileConnectorSummaryEvidence([INSTANCE_ID]);
-    await reconcileDirtyConnectorSummaryEvidence([INSTANCE_ID]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
     const [before] = (
       await postgresQuery(
         "SELECT terminal_facts_state, dirty, state, stream_facts_event_seq FROM connector_summary_evidence WHERE connector_instance_id = $1",
@@ -225,7 +228,7 @@ test("real PostgreSQL probe 3: simultaneous fold failure AND terminal-facts-fail
     // already carries the read-only-GET half of this fix.
     let outcome: Awaited<ReturnType<typeof reconcileDirtyConnectorSummaryEvidence>>;
     try {
-      outcome = await reconcileDirtyConnectorSummaryEvidence([INSTANCE_ID]);
+      outcome = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
     } finally {
       await postgresQuery(`DROP TRIGGER IF EXISTS ${foldTrigger} ON connector_summary_evidence`);
       await postgresQuery(`DROP TRIGGER IF EXISTS ${markerTrigger} ON connector_summary_evidence`);
@@ -304,7 +307,7 @@ test("real PostgreSQL probe 4: simultaneous discovery failure AND discovery-fail
     // every run that has ever touched it, so an unscoped fold call would
     // stamp this brand-new connection with an unrelated fleet-wide
     // checkpoint instead of its own genuine zero-history state.
-    const first = await reconcileDirtyConnectorSummaryEvidence([INSTANCE_ID]);
+    const first = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
     assert.equal(first.failed, 0);
     const [before] = (
       await postgresQuery(
@@ -348,7 +351,7 @@ test("real PostgreSQL probe 4: simultaneous discovery failure AND discovery-fail
     // never observe it, since GET performs zero reconciliation.
     let outcome: Awaited<ReturnType<typeof reconcileDirtyConnectorSummaryEvidence>>;
     try {
-      outcome = await reconcileDirtyConnectorSummaryEvidence([INSTANCE_ID]);
+      outcome = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
     } finally {
       await postgresQuery(`DROP TRIGGER IF EXISTS ${markerTrigger} ON connector_summary_evidence`);
       await postgresQuery(`DROP FUNCTION IF EXISTS ${markerFn}()`);

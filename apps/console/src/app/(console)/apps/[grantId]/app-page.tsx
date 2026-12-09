@@ -1,6 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { APP_UNCONFIRMED, appAccessEndLine, appAccessKindLine, appNameSharedLine, appOriginLine, appOriginUnconfirmedLine } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, knownAppPlace } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -10,8 +10,10 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
-import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
-import { approvalEnd } from "@pdpp/display";
+import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
+import { appConnectionsLine, appIdentityDescription, appNameSharedLine, approvalEnd, localAppName } from "@pdpp/display";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
@@ -46,6 +48,9 @@ export function AppPage({
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const zone = recent?.timeZone ?? offset;
   const { language } = usePersonDate();
+  const [shownAt] = useState(() => Date.now());
+  const now = recent?.now ?? shownAt;
+  const relativeOptions = { language, now, zone };
   // The loader's clock, not the render's: with no clock every date shows its year, so the server and the browser agree.
   const date = (value: string) => recent?.now === undefined ? personDateWithYear(personDay(value, zone), language, true) : personDate(value, zone, language, recent.now);
   const removal = useAppRemoval(
@@ -130,9 +135,9 @@ export function AppPage({
       <span>
         No longer has access.
         {justRemoved
-          ? " You removed it just now."
+          ? ` You removed it ${relativeTime(now, relativeOptions)}.`
           : app.stoppedAt
-            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${formatAppLastRead(app.stoppedAt)}.`
+            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${relativeTime(app.stoppedAt, relativeOptions)}.`
             : ""}
       </span>
     );
@@ -140,7 +145,6 @@ export function AppPage({
   // A row that joins several registrations lists them, and removes them one by one or all at once.
   const joined = connections.length > 1;
   const local = app.localSignIns === true;
-  const signInsCount = `${connections.length.toLocaleString("en-US")} sign-in${connections.length === 1 ? "" : "s"}`;
   const removeAllLabel = joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
@@ -155,20 +159,21 @@ export function AppPage({
       {failure("all", () => void removal.remove("all"))}
     </>
   );
-  // An app DataConnect could not confirm says "remove its access" first, so the action sits right under that sentence.
-  // An app that returns to a verified address is not doubted: it says where it returns, and "Remove" keeps its place lower.
+  // A removal prompt in the identity sentence keeps the page-level action beside it.
   const unrecognized = reading && !app.verified && !app.returnsToVerifiedOrigin;
-  const unconfirmedLine = reading && app.returnsToVerifiedOrigin ? `${appOriginUnconfirmedLine(app)}.` : "";
-  // A verified app says what DataConnect checked, and its removal action keeps its place lower on the page.
-  const origin = reading && app.verified ? appOriginLine(app) : "";
+  const identity = reading ? appIdentityDescription({
+    verifiedHost: app.verifiedHost,
+    place: knownAppPlace(app.place),
+    grouped: local && joined,
+    returnsToVerifiedOrigin: app.returnsToVerifiedOrigin === true,
+  }) : "";
   const approvals = appApprovals(app, offset);
   const approvalLabel = (day: string, count: number) =>
-    `Allowed ${date(day)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+    `Allowed ${date(day)}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
   return (
     <ThingPage
-      state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unconfirmedLine ? <span className="rr-g-second">{unconfirmedLine}</span> : null}{reading && app.sharesName ? <span className="rr-g-second">{appNameSharedLine(app.name)}</span> : null}{unrecognized ? (
+      state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
         <>
-          <span className="rr-g-second">{APP_UNCONFIRMED} {local ? "If you don’t recognize a sign-in, remove it below." : "If you don’t recognize it, remove its access."}</span>
           {!local ? <>
             <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
               {removeAllLabel}
@@ -178,7 +183,7 @@ export function AppPage({
         </>
       ) : null}</>}
       technical={`/apps/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
-      title={local ? `${app.name} on this computer` : app.name}
+      title={!app.verifiedHost && app.place === "this computer" ? localAppName(app.name) : app.name}
       trail={navTrail("/apps", { label: app.name })}
     >
       {app.state !== "waiting" && !reading ? (
@@ -208,8 +213,8 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
-                second={[appAccessKindLine(source), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · ")}
+                name={sourceHref ? <Link href={sourceHref}>{joinList(source.accountNames ?? [], language) || name}</Link> : joinList(source.accountNames ?? [], language) || name}
+                second={[appAccessKindLine(source, language), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
@@ -226,33 +231,33 @@ export function AppPage({
         </RowGroup>
       )}
       {joined || (local && connections.length > 0) ? (
-        <RowGroup label={local ? signInsCount : `${connections.length.toLocaleString("en-US")} connections`}>
+        <RowGroup label={appConnectionsLine(connections.length)}>
           {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
             const name = connection.since
-              ? `${local ? "Signed in" : "Connected"} ${date(connection.since)}`
-              : local ? "Sign-in" : "Connection";
+              ? `Connected ${date(connection.since)}`
+              : "Connection";
             return (
               <Row
                 action={
                   <Menu.Root>
                     <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
                     <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{local ? "Remove this sign-in" : "Remove this connection"}</Menu.Item>
+                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove this connection</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 }
                 key={key}
-                label={local ? "sign-in" : "connection"}
+                label="connection"
                 name={name}
-                second={[connection.sources.join(", "), connection.lastRead ? `${local ? "Last used" : "Read"} ${formatAppLastRead(connection.lastRead)}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
+                second={[joinList(connection.sources, language), connection.lastRead ? `${local ? "Last used" : "Read"} ${relativeTime(connection.lastRead, relativeOptions)}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
                   `Remove ${app.name}'s ${name.toLowerCase()}?`,
-                  local ? "That sign-in will no longer be able to read your data. It keeps anything it already read." : "That connection will no longer be able to read your data. It keeps anything it already read.",
+                  "That connection will no longer be able to read your data. It keeps anything it already read.",
                   () => void removal.remove(key, undefined, [connection.clientId]),
-                  local ? "Remove sign-in" : "Remove connection"
+                  "Remove connection"
                 )}
                 {failure(key, () => void removal.remove(key, undefined, [connection.clientId]))}
               </Row>
@@ -261,7 +266,7 @@ export function AppPage({
           {connections.length > CONNECTIONS_SHOWN ? (
             <Row
               expanded={connectionsOpen}
-              name={connectionsOpen ? "Show fewer" : `Show all ${connections.length.toLocaleString("en-US")}`}
+              name={connectionsOpen ? "Show fewer" : `Show all ${formatCount(connections.length, language)}`}
               onClick={() => setConnectionsOpen(!connectionsOpen)}
             />
           ) : null}
@@ -275,7 +280,7 @@ export function AppPage({
           {approvals.length > 1 ? (
             <Row
               expanded={approvalsOpen}
-              name={approvalsOpen ? "Hide earlier approvals" : `${approvals.length - 1} earlier approval${approvals.length === 2 ? "" : "s"}`}
+              name={approvalsOpen ? "Hide earlier approvals" : countWords(approvals.length - 1, { one: "earlier approval", other: "earlier approvals" }, language)}
               onClick={() => setApprovalsOpen(!approvalsOpen)}
             />
           ) : null}

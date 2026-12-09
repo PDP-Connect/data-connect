@@ -122,8 +122,8 @@ permissions:
 # a push, and must never wait in, be replaced in, or be cancelled with either
 # of the groups above.
 concurrency:
-  group: ${{ inputs.publish_tag != '' && format('installers-publish-{0}', github.run_id) || github.event_name == 'push' && 'installers-integration' || github.event_name == 'pull_request' && format('installers-pr-{0}', github.event.pull_request.number) || format('installers-{0}', github.run_id) }}
-  cancel-in-progress: ${{ inputs.publish_tag == '' && github.event_name == 'pull_request' }}
+  group: ${{ inputs.publish_tag != '' && format('release-run-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'push' && 'installers-integration' || inputs.publish_tag == '' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('release-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('release-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ inputs.publish_tag == '' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -402,8 +402,27 @@ jobs:
         working-directory: personal-server
         run: node scripts/verify-artifact-relocatable.js
 
+      # Native packages the reference stack rebuilds from source for the bundled
+      # Node (over a minute on Windows). The directory keys each set by package
+      # versions, Node version and platform, so a restore from an older
+      # lockfile is used only where it still matches. The key also covers the
+      # sidecar's Node version (scripts/stage-pdpp-node.mjs), so a new Node
+      # gets a new entry that is saved. Saved by integration pushes only, like
+      # the other caches.
+      - name: Restore rebuilt native packages
+        id: native-rebuild
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/native-rebuild
+          key: native-rebuild-v1-${{ matrix.artifact_key }}-${{ hashFiles('package-lock.json', 'scripts/stage-pdpp-node.mjs') }}
+          restore-keys: native-rebuild-v1-${{ matrix.artifact_key }}-
+
       - name: Stage reference-stack roots
         shell: bash
+        env:
+          NATIVE_REBUILD_CACHE_DIR: ${{ runner.temp }}/native-rebuild
         run: |
           set -euo pipefail
           node_binary="src-tauri/binaries/pdpp-node-${{ matrix.target }}"
@@ -415,6 +434,14 @@ jobs:
             --target "${{ matrix.target }}" \
             --profile release
           node scripts/ensure-console-stack.js --profile release
+
+      - name: Save rebuilt native packages
+        if: github.event_name == 'push' && steps.native-rebuild.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/native-rebuild
+          key: ${{ steps.native-rebuild.outputs.cache-primary-key }}
 
       - name: Smoke staged reference and Console stacks
         shell: bash
@@ -490,13 +517,13 @@ jobs:
           # and verified is the root that ships.
           PDPP_REUSE_STAGED_STACKS: "1"
         with:
-          # Pull requests only need to prove that the app bundles and that the
-          # bundle verifies, so they skip packaging work nobody consumes:
-          # the Windows installer is packed with zlib (LZMA takes about 17
-          # minutes on this bundle; stored uncompressed it exceeds NSIS's
-          # 2 GB limit), and Linux builds the AppImage only, not the deb.
+          # Pull requests only need to prove that the app builds with every
+          # resource in place, so they skip packaging work nobody consumes:
+          # Windows builds no installer (packing it takes 5 to 7 minutes; the
+          # verifier checks the unpacked app instead), and Linux builds the
+          # AppImage only, not the deb.
           # Releases and the merge-candidate build keep all of it.
-          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}
+          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}
 
       - name: Finalize platform bundles
         shell: bash
@@ -573,11 +600,16 @@ jobs:
           fi
 
           if [ "${{ matrix.os_family }}" = "windows" ]; then
+            verification_args=(--platform windows --bundle-root "$bundle_root")
             if [ "$stack_verification_enabled" = "true" ]; then
-              node scripts/verify-bundled-personal-server.mjs --platform windows --bundle-root "$bundle_root" --verify-reference-stacks
-            else
-              node scripts/verify-bundled-personal-server.mjs --platform windows --bundle-root "$bundle_root"
+              verification_args+=(--verify-reference-stacks)
             fi
+            if [ "$PR_BUILD" = "true" ]; then
+              # tauri-build copies the resources under Cargo's build directory.
+              unpacked_root="${CARGO_BUILD_BUILD_DIR:-src-tauri/target}/${{ matrix.target }}/release"
+              verification_args+=(--skip-installer --unpacked-root "$unpacked_root")
+            fi
+            node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"
           fi
 
       - name: Stage verified release artifacts

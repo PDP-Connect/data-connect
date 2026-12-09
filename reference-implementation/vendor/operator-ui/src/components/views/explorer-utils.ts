@@ -9,6 +9,7 @@
  * from here; call-sites do not need to change their import paths.
  */
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import type { RecordKind, RecordPreview } from "@pdpp/display";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
@@ -232,7 +233,9 @@ export interface ExplorerWarning {
     | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
-    | "search_cursor_unavailable";
+    | "search_cursor_unavailable"
+    // Explore restarted from the top because the server refused the page position (the console's restart redirect).
+    | "explore_restarted";
   message: string;
 }
 
@@ -827,7 +830,7 @@ export function buildPeekFields(
 }
 
 export function exactWindowSummaryText(window: { earliestAt: string | null; latestAt: string | null; total: number }) {
-  const count = window.total.toLocaleString();
+  const count = formatCount(window.total, COUNT_LANGUAGE);
   if (window.earliestAt && window.latestAt) {
     return `exact for loaded streams: ${count} records from ${window.earliestAt.slice(0, 10)} to ${window.latestAt.slice(0, 10)}`;
   }
@@ -891,7 +894,7 @@ export function feedCountLabel(count: number, fromSearch: boolean, truncated: bo
     noun = singular ? "match" : "matches";
   }
   const suffix = truncated ? "+" : "";
-  return `${count.toLocaleString()}${suffix} ${noun}`;
+  return `${formatCount(count, COUNT_LANGUAGE)}${suffix} ${noun}`;
 }
 
 export function feedDescription(lens: ExplorerLens): string {

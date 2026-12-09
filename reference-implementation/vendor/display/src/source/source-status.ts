@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isActiveRunStatus } from "./run-status.ts";
 /**
  * The ONE derivation of a source's owner-facing status.
  *
@@ -116,11 +117,9 @@ export interface SourceStatusInput {
   readonly terminal_setup_disposition?: SourceTerminalSetupDisposition | null;
 }
 
-const ACTIVE_RUN_SUMMARY_STATUSES = new Set(["pending", "started", "in_progress"]);
-
 /** Connector-summary liveness from ref-control's `isActiveRunSummaryStatus`. */
 export function isActiveSourceRunStatus(status: string): boolean {
-  return ACTIVE_RUN_SUMMARY_STATUSES.has(status);
+  return isActiveRunStatus(status);
 }
 
 export function isRevokedSource(connector: SourceStatusInput): boolean {

@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+export const UNNAMED_ACCOUNT_LABEL = "Account";
+
 export function labelOwnerSession(userAgent: string | null): string {
   if (!userAgent) return "Unknown browser";
   const browser = /Firefox\//u.test(userAgent)

@@ -26,6 +26,9 @@ import {
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-08-12T18:00:00.000Z";
 const TARGET_ID = "cin_projection_oracle_target";
@@ -71,7 +74,7 @@ function seedFixture(): void {
 }
 
 async function summaryFor(connectorInstanceId: string) {
-  const summaries = await listConnectorSummaries();
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
   const summary = summaries.find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, `expected summary for ${connectorInstanceId}`);
   return summary;
@@ -81,7 +84,7 @@ test(
   "dirty evidence is Not measured before repair and reliable after the existing barrier",
   withTempDb(async () => {
     seedFixture();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await markConnectorSummaryEvidenceDirty({
       connectorInstanceId: TARGET_ID,
@@ -105,7 +108,7 @@ test(
     assert.equal(siblingProjectionBefore.status, "true");
     assert.deepEqual(siblingBefore.connection_health.unknown_reasons, []);
 
-    await reconcileDirtyConnectorSummaryEvidence(null);
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const after = await summaryFor(TARGET_ID);
     const projectionAfter = after.connection_health.conditions.find(
