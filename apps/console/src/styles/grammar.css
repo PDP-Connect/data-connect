@@ -793,6 +793,12 @@ button.rr-g-row {
   outline: var(--focus-width) solid var(--ring);
   outline-offset: var(--focus-width);
 }
+@media (forced-colors: active) {
+  /* Forced colors suppress the gradient that marks the selected option. */
+  .rr-g-check input[type="radio"] {
+    appearance: auto;
+  }
+}
 
 /* ─── State mark: a dot, then the words ─────────────────────────────── */
 .rr-g-state {
