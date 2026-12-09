@@ -20,6 +20,7 @@ import {
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { createPeopleStore } from "./stores/people-store.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -289,11 +290,13 @@ export async function listActiveBindingsForGrant({
  *     read; request-time selectors may only narrow it.
  *
  * Returns `{ bindings: [...], warnings: [...] }`. The closed grant ids are
- * the most a read can reach: current instance rows cannot widen that set. They
- * do narrow it to the connections the person still owns: an id whose
- * connection row is gone, or that another owner id now holds (one that names
- * no person, or another person), belongs to no one the grant speaks for, and
- * is read for no one.
+ * the most a read can reach: current instance rows cannot widen that set. On
+ * a server that has had people (the fact server/person-scope.ts reads) they
+ * narrow it to the connections the person still owns: an id whose connection
+ * row is gone, or that another owner id now holds (one that names no person,
+ * or another person), belongs to no one the grant speaks for, and is read for
+ * no one. On a server that has only ever had one person, every id the grant
+ * names is that person's, as before.
  */
 export async function resolveFanInBindings({
   ownerSubjectId,
@@ -323,10 +326,15 @@ export async function resolveFanInBindings({
   const store = isPostgresStorageBackend()
     ? createPostgresConnectorInstanceStore()
     : createSqliteConnectorInstanceStore();
+  // The same fact the person filter reads (server/person-scope.ts): two or more people rows, kept for removed people.
+  const hasHadPeople = (await createPeopleStore().count()) > 1;
   const owned = await Promise.all(
     [...new Set(authorizedInstanceIds)].map(async (connectorInstanceId) => {
       const instance = await store.get(connectorInstanceId);
-      if (!instance || (ownerSubjectId != null && instance.ownerSubjectId !== ownerSubjectId)) {
+      if (!hasHadPeople && !instance) {
+        return { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };
+      }
+      if (!instance || (hasHadPeople && ownerSubjectId != null && instance.ownerSubjectId !== ownerSubjectId)) {
         return null;
       }
       return {

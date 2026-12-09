@@ -233,21 +233,32 @@ export function systemScope(purpose: string): SystemScope {
 
 // --- SQL filters for tables that reach a person through connector_instance_id. ---
 
+function personConnectionSql(column: string, person: string): string {
+  const owned = `${column} IN (SELECT own.connector_instance_id FROM connector_instances AS own WHERE own.owner_subject_id = ${person})`;
+  const heldBySomeone = "SELECT held.connector_instance_id FROM connector_instances AS held WHERE held.owner_subject_id IS NOT NULL";
+  return `(${owned} OR ((SELECT COUNT(*) FROM people) < 2 AND ${column} NOT IN (${heldBySomeone})))`;
+}
+
 /**
- * The rows of a table keyed by `connector_instance_id` that a person may see:
- * those of the connections the person owns, and nothing else.
+ * The rows of a table keyed by `connector_instance_id` that a person may see.
  *
- * A row whose connection id has no `connector_instances` row, or whose
- * connection is owned by an id that names no person, belongs to no one and
- * is returned to no one, the administrator included. `records` and the tables
- * beside it have no foreign key to `connector_instances`, so such rows can
- * exist (a data source removed before the server had people). On a server
- * that has only ever had one person, "Make them mine" on the before-invite
- * page gives them back an owner (server/people-upgrade.ts).
+ * On a server that has had people (two or more `people` rows; a removed or
+ * purged person keeps theirs, so the fact never goes back): the rows of the
+ * connections the person owns, and nothing else. A row whose connection id
+ * has no `connector_instances` row, or whose connection has no owner or an
+ * owner id that names no person, belongs to no one and is returned to no
+ * one, the administrator included. `records` and the tables beside it have
+ * no foreign key to `connector_instances`, so such rows can exist (a data
+ * source removed before the server had people).
  *
- * The subquery is uncorrelated: both databases evaluate it once per
- * statement (SQLite as a temporary index, PostgreSQL as a hashed subplan),
- * and it holds only the person's own connections.
+ * On a server that has only ever had one person, everything that is not held
+ * by another owner id is that person's, as before: their own connections, the
+ * ones with no owner, and rows with no connection row. Hiding those would take
+ * away what the only person here saw the day before; the before-invite check
+ * gives them an owner before anyone else can join (server/people-upgrade.ts).
+ *
+ * Every subquery is uncorrelated: both databases evaluate each once per
+ * statement (SQLite as a temporary index, PostgreSQL as a hashed subplan).
  */
 export function sqlitePersonConnectionFilter(
   scope: PersonScope,
@@ -256,7 +267,7 @@ export function sqlitePersonConnectionFilter(
   const { personId } = requirePersonScope(scope);
   return {
     binds: [personId],
-    sql: `${column} IN (SELECT own.connector_instance_id FROM connector_instances AS own WHERE own.owner_subject_id = ?)`,
+    sql: personConnectionSql(column, "?"),
   };
 }
 
@@ -269,6 +280,6 @@ export function postgresPersonConnectionFilter(
   const { personId } = requirePersonScope(scope);
   return {
     param: personId,
-    sql: `${column} IN (SELECT own.connector_instance_id FROM connector_instances AS own WHERE own.owner_subject_id = $${parameterIndex})`,
+    sql: personConnectionSql(column, `$${parameterIndex}`),
   };
 }
