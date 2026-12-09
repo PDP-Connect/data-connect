@@ -13,6 +13,7 @@ import {
   resetVectorIndexForTests,
   semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
+import { TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import {
   isSearchIndexScopeDirty,
   listDirtySearchIndexScopes,
@@ -101,7 +102,7 @@ test("G2: backend-unavailable vector-only cleanup debt cannot be acknowledged", 
   try {
     await registerConnector(m);
     await seed(connectorId, instance);
-    await semanticIndexBackfillForManifest({
+    await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
       manifest: { ...m, storage_binding: { connector_instance_id: instance } },
       orphanStreamCleanup: false,
     });

@@ -134,7 +134,7 @@ test("a repair-candidate upsert failure with a checkpoint that already moved for
       key: "msg_seed",
       stream: STREAM,
     });
-    await deleteRecord(storageTarget(), STREAM, "msg_seed");
+    await deleteRecord(defaultOwnerScope, storageTarget(), STREAM, "msg_seed");
     const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
     const beforeSummary = summaryFor(await listBypassCache());

@@ -47,6 +47,7 @@ import { execReturningOne, referenceQueries } from "../lib/db.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/version-allocation";
 const CONNECTOR_INSTANCE_ID = "cin_test_version_allocation";
@@ -204,7 +205,7 @@ test("changed writes for the same (connector_id, stream) allocate distinct incre
     await ingestRecord(CONNECTOR_ID, makeUpsert("a", { v: 1 }));
     await ingestRecord(CONNECTOR_ID, makeUpsert("b", { v: 1 }));
     await ingestRecord(CONNECTOR_ID, makeUpsert("a", { v: 2 }));
-    await deleteRecord(CONNECTOR_ID, STREAM, "b");
+    await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "b");
 
     const versions = readChangeVersions();
     assert.deepEqual(
@@ -247,11 +248,11 @@ test("repeated direct delete does not call the allocator (counter unchanged)", a
   setup();
   try {
     await ingestRecord(CONNECTOR_ID, makeUpsert("a", { v: 1 }));
-    await deleteRecord(CONNECTOR_ID, STREAM, "a");
+    await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a");
     const counterAfterDelete = readVersionCounter();
     const versionsAfterDelete = readChangeVersions();
 
-    const repeat = await deleteRecord(CONNECTOR_ID, STREAM, "a");
+    const repeat = await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "a");
     assert.equal(repeat, 0);
 
     assert.equal(readVersionCounter(), counterAfterDelete, "counter must not advance for a repeated direct delete");
@@ -268,7 +269,7 @@ test("changes_since change-log sequence is contiguous across mixed writes", asyn
     await ingestRecord(CONNECTOR_ID, makeUpsert("b", { v: 1 })); // v=2
     await ingestRecord(CONNECTOR_ID, makeUpsert("a", { v: 1 })); // no-op
     await ingestRecord(CONNECTOR_ID, makeDelete("b")); // v=3 (ingest delete)
-    await deleteRecord(CONNECTOR_ID, STREAM, "b"); // already-deleted no-op
+    await deleteRecord(defaultOwnerScope, CONNECTOR_ID, STREAM, "b"); // already-deleted no-op
     await ingestRecord(CONNECTOR_ID, makeUpsert("c", { v: 1 })); // v=4
 
     const versions = readChangeVersions();

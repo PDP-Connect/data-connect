@@ -302,12 +302,12 @@ import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import {
   type PersonScope,
+  personScopeForConnectionOwner,
   personScopeFromBearer,
   requirePersonScope,
   personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
   personScopeFromReadAuthority,
-  personScopeForConnectionOwner,
   detachFromRequest,
   systemScope,
 } from "./person-scope.ts";
@@ -395,7 +395,7 @@ import {
   ingestRecords,
   listAllStreams,
   listStreamsAcrossBindings,
-  maintainRecordIndexes,
+  maintainRecordIndexesForConnectionOwner,
   prepareDeviceFinalRecords,
   putSyncState,
   queryRecordsAcrossBindings,
@@ -1593,7 +1593,8 @@ async function runRetrievalStartupBackfill({
       });
       const semanticBackend = getSemanticBackend();
       if (semanticBackend?.available()) {
-        await semanticIndexBackfillForManifest({
+        // The startup pass walks every connection on the install, whoever owns it.
+        await semanticIndexBackfillForManifest(systemScope("rebuild the search index for every connection at startup"), {
           generation,
           log: (msg) => logger.info(msg),
           manifest: manifest as never,
@@ -2666,10 +2667,10 @@ function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
 }
 
-type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
+type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[2], "purge">;
 
-function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwnedConnectionOptions) {
-  return createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
+function deleteOwnedConnection(scope: PersonScope, connectorInstanceId: string, options: DeleteOwnedConnectionOptions) {
+  return createRequestConnectorInstanceStore().deleteConnection(scope, connectorInstanceId, {
     ...options,
     purge: {
       deleteRecordRejectionsPostgres: (client, id, ownerSubjectId) =>
@@ -2705,7 +2706,13 @@ export async function sweepExpiredPeople({
       // Only the exact connection's profile can be attributed to this person.
       const profile = await purgeBrowserProfile({ connectorInstanceId, connectorKey });
       if (profile.status === "failed") throw new Error(profile.error_code);
-      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId });
+      // The sweep holds no request. `ownerSubjectId` is the owner the purge read
+      // from the connection's row before anything was deleted.
+      const scope = personScopeForConnectionOwner(
+        systemScope("purge an expired person's connections"),
+        ownerSubjectId
+      );
+      await deleteOwnedConnection(scope, connectorInstanceId, { ownerSubjectId });
     },
   });
 }
@@ -6356,8 +6363,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       createRequestConnectorInstanceStore().clearDefaultAccountTombstone(input),
     createRequestConnectorInstanceStore,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      deleteOwnedConnection(connectorInstanceId, {
+    deleteConnection: (scope: PersonScope, connectorInstanceId: string, options: unknown) =>
+      deleteOwnedConnection(scope, connectorInstanceId, {
         ...(options as DeleteOwnedConnectionOptions),
         importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
       }),
@@ -7056,7 +7063,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hashDeviceSecret,
     ingestRecord,
     isDeviceSemanticAttemptSupported: supportsDeviceSemanticAttemptDeadline,
-      maintainRecordIndexes,
+      maintainRecordIndexes: maintainRecordIndexesForConnectionOwner,
     makeConnectorInstanceSourceBindingKey,
     pdppError,
     prepareDeviceFinalRecords,
@@ -8454,8 +8461,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     AmbiguousConnectionError,
     canonicalConnectorKey,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      deleteOwnedConnection(connectorInstanceId, {
+    deleteConnection: (scope: PersonScope, connectorInstanceId: string, options: unknown) =>
+      deleteOwnedConnection(scope, connectorInstanceId, {
         ...(options as DeleteOwnedConnectionOptions),
         importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
       }),

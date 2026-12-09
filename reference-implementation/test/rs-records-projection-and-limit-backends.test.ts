@@ -29,6 +29,7 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 
 interface Backend {
   databaseUrl?: string;
@@ -420,7 +421,7 @@ async function runScenario(backend: Backend): Promise<void> {
     assert.equal(baseline.body.data.length, 2);
     assert.ok(baseline.body.next_changes_since, "the terminal baseline page must carry next_changes_since");
 
-    await deleteRecord(storageTarget, "notes", "n2");
+    await deleteRecord(defaultOwnerScope, storageTarget, "notes", "n2");
     await assertSparseTombstone(rsUrl, clientToken, String(baseline.body.next_changes_since), backend.name);
   } finally {
     await closeServer(server);

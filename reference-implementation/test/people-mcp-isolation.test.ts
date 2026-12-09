@@ -23,6 +23,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 
+import { settleSearchIndexDirtySelfHealForTests } from "../server/search-index-reconcile.ts";
 import { seedAndMark, type Targets } from "./helpers/people/generic-replay.ts";
 import {
 	type McpAnswer,
@@ -118,6 +119,8 @@ const bThings = () => ({
 interface Verdict {
 	readonly call: string;
 	readonly changed: readonly string[];
+	/** Tables of the victim's rows that differ once the background repair has finished. */
+	readonly changedAfterSettle: readonly string[];
 	readonly credential: McpCredentialName;
 	readonly leaked: readonly string[];
 	readonly outcome: McpAnswer["outcome"];
@@ -142,10 +145,14 @@ async function call(
 	const before = await hashOf(victim);
 	const answer = await rpc(world, tokenOf(who, credential), mcpCase.method, mcpCase.params);
 	const after = await hashOf(victim);
+	// A search starts a repair of the search index in the background. Hash again once it has finished: a write it makes to the victim's rows after the first comparison still counts.
+	await settleSearchIndexDirtySelfHealForTests();
+	const settled = await hashOf(victim);
 	return {
 		answer,
 		call: mcpCase.label,
 		changed: changedTables(before, after),
+		changedAfterSettle: changedTables(before, settled),
 		credential,
 		leaked: needlesHeldBeyondRequest(answer, mcpCase, needlesOf(victim)),
 		outcome: answer.outcome,
@@ -370,6 +377,7 @@ test("an assistant, with any credential that can be served, reads none of the ot
 				if (verdict.outcome === "credential_refused") problems.push(`${label}: the credential was refused (${verdict.status}), so the call never reached the tools`);
 				if (verdict.leaked.length > 0) problems.push(`${label}: answer holds ${victim}'s ${verdict.leaked}`);
 				if (verdict.changed.length > 0) problems.push(`${label}: changed ${victim}'s rows in ${verdict.changed}`);
+				if (verdict.changedAfterSettle.length > 0) problems.push(`${label}: the repair it started changed ${victim}'s rows in ${verdict.changedAfterSettle}`);
 				// A count over the stream, with no connection named, counts the caller's own records and no others.
 				if (mcpCase.proof === "count" && answer.outcome === "success" && aggregateCount(answer) !== expectedCount)
 					problems.push(`${label}: counted ${String(aggregateCount(answer))} records, the caller has ${expectedCount}`);
@@ -391,6 +399,7 @@ test("an owner's bearer and a call with no credential are refused at /mcp for ev
 				problems.push(`${credential} ${verdict.call}: answered ${verdict.status} (${verdict.outcome}), not a refusal`);
 			if (verdict.leaked.length > 0) problems.push(`${credential} ${verdict.call}: holds A's ${verdict.leaked}`);
 			if (verdict.changed.length > 0) problems.push(`${credential} ${verdict.call}: changed A's rows in ${verdict.changed}`);
+			if (verdict.changedAfterSettle.length > 0) problems.push(`${credential} ${verdict.call}: the repair it started changed A's rows in ${verdict.changedAfterSettle}`);
 		}
 	}
 	assert.deepEqual(problems, []);

@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../../server/auth.ts";
 import { deleteAllRecords, ingestRecord } from "../../server/records.ts";
+import { defaultOwnerScope } from "./people/default-owner-scope.ts";
 import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconcile.ts";
 import { listDirtySearchIndexScopes, markStartupSearchIndexFailure } from "../../server/stores/search-index-dirty-store.ts";
@@ -515,7 +516,7 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
         },
       });
       await parked.promise;
-      await deleteAllRecords({ connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID }, "items");
+      await deleteAllRecords(defaultOwnerScope, { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID }, "items");
       await ingestOne("n0", "new 0");
       await ingestOne("n1", "new 1");
       await lexicalPass();

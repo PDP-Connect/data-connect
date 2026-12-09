@@ -70,6 +70,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -779,7 +780,7 @@ test("shared-blob connection deletion rolls back the full SQLite cascade after t
     const store = createSqliteConnectorInstanceStore();
     await assert.rejects(
       () =>
-        store.deleteConnection(target, {
+        store.deleteConnection(scopeForOwner(OWNER_SUBJECT_ID), target, {
           now: NOW,
           ownerSubjectId: OWNER_SUBJECT_ID,
           purge: {

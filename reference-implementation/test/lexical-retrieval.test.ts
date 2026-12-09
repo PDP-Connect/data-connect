@@ -34,6 +34,7 @@
  *  - "advertisement is reachable without a grant"
  */
 
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1660,20 +1661,20 @@ test("buildSearchPlanForGrant honors declared ∩ authorized; parseSearchParams 
     ],
   };
   const grantAllPosts = { streams: [{ name: "posts" }] };
-  const planAll = buildSearchPlanForGrant({ grant: grantAllPosts, manifest, streamsFilter: null });
+  const planAll = buildSearchPlanForGrant(defaultOwnerScope, { grant: grantAllPosts, manifest, streamsFilter: null });
   assert.deepEqual(planAll, [{ searchableFields: ["title", "selftext"], streamName: "posts" }]);
 
   const grantTitleOnly = { streams: [{ fields: ["title"], name: "posts" }] };
-  const planSubset = buildSearchPlanForGrant({ grant: grantTitleOnly, manifest, streamsFilter: null });
+  const planSubset = buildSearchPlanForGrant(defaultOwnerScope, { grant: grantTitleOnly, manifest, streamsFilter: null });
   assert.deepEqual(planSubset, [{ searchableFields: ["title"], streamName: "posts" }]);
 
   const grantUnrelatedFields = { streams: [{ fields: ["id"], name: "posts" }] };
-  const planEmpty = buildSearchPlanForGrant({ grant: grantUnrelatedFields, manifest, streamsFilter: null });
+  const planEmpty = buildSearchPlanForGrant(defaultOwnerScope, { grant: grantUnrelatedFields, manifest, streamsFilter: null });
   assert.deepEqual(planEmpty, []);
 
   // Streams filter narrows to a single participating stream
   const grantBoth = { streams: [{ name: "posts" }, { name: "comments" }] };
-  const planFiltered = buildSearchPlanForGrant({ grant: grantBoth, manifest, streamsFilter: ["comments"] });
+  const planFiltered = buildSearchPlanForGrant(defaultOwnerScope, { grant: grantBoth, manifest, streamsFilter: ["comments"] });
   assert.deepEqual(planFiltered, [{ searchableFields: ["body"], streamName: "comments" }]);
 
   // parseSearchParams: q required

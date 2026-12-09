@@ -42,7 +42,8 @@ import {
   drainConnectorInstanceIndexWork,
   ingestRecord,
 } from "../server/records.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
@@ -182,7 +183,7 @@ test("deleting an absent record is a no-op that advances neither the checkpoint 
     // Delete a record that was never ingested — records.js's
     // `deleteRecordWithinCoordinator` returns `{ kind: 'noop' }` for
     // `!current`.
-    const outcome = await deleteRecord(target, "messages", "never_existed");
+    const outcome = await deleteRecord(defaultOwnerScope, target, "messages", "never_existed");
     assert.equal(outcome, 0, "deleting an absent record is a genuine no-op");
 
     const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
@@ -207,14 +208,14 @@ test("repeated delete of the same record is a no-op on the second call and advan
       key: "msg_1",
       stream: "messages",
     });
-    const firstDelete = await deleteRecord(target, "messages", "msg_1");
+    const firstDelete = await deleteRecord(defaultOwnerScope, target, "messages", "msg_1");
     assert.equal(firstDelete, 1, "fixture premise: the first delete is a genuine change");
     await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const checkpointAfterFirstDelete = checkpointFor("cin_repeated_delete");
 
     // Deleting the already-deleted record a second time: `current.deleted`
     // is true, so `deleteRecordWithinCoordinator` returns a no-op again.
-    const secondDelete = await deleteRecord(target, "messages", "msg_1");
+    const secondDelete = await deleteRecord(defaultOwnerScope, target, "messages", "msg_1");
     assert.equal(secondDelete, 0, "deleting an already-deleted record is a genuine no-op");
 
     const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);

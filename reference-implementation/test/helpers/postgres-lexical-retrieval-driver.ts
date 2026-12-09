@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { defaultOwnerScope } from "./people/default-owner-scope.ts";
 import type { LexicalIdentity } from "./lexical-retrieval-conformance.ts";
 
 /**
@@ -99,7 +100,7 @@ export function createPostgresLexicalRetrievalDriver({ databaseUrl }: { database
       searchableFields: string[];
       q: string;
     }): Promise<LexicalHit[]> {
-      const rows = await postgresLexicalSearch({ connectorId, limit: 200, q, searchableFields, stream });
+      const rows = await postgresLexicalSearch(defaultOwnerScope, { connectorId, limit: 200, q, searchableFields, stream });
       // Collapse per-(record_key) to the hit shape the conformance suite reads:
       // { recordKey, score, snippet?: { field, text }, matchedFields }. The
       // production function returns one row per matching (record, field); the

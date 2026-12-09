@@ -19,6 +19,7 @@
  * against the old unconditional delete-and-reinsert and prove nothing.
  */
 
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { postgresLexicalIndexPublishWithClient, postgresLexicalSearch } from "../server/postgres-search.ts";
@@ -198,7 +199,7 @@ if (POSTGRES_URL) {
       ]
     );
 
-    const hits = await postgresLexicalSearch({
+    const hits = await postgresLexicalSearch(defaultOwnerScope, {
       connectorId: CONNECTOR_ID,
       connectorInstanceId: INSTANCE_ID,
       limit: 10,

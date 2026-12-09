@@ -11,6 +11,7 @@ import {
   semanticIndexUpsert,
   semanticWorkStatsForTests,
 } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE } from "./helpers/search-semantic-scopes.ts";
 
 function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
   const holder: { resolve: ((value: T) => void) | undefined } = { resolve: undefined };
@@ -34,7 +35,7 @@ function restoreEnv(name: string, previous: string | undefined): void {
 }
 
 function upsert(recordKey: string, text: string) {
-  return semanticIndexUpsert({
+  return semanticIndexUpsert(TEST_PERSON_SCOPE, {
     connectorId: "semantic-admission",
     connectorInstanceId: "cin_semantic_admission",
     data: { text },

@@ -116,7 +116,7 @@ async function seedProvenZeroStream(connectorId: string, instanceId: string): Pr
     key: "msg_seed",
     stream: "messages",
   });
-  await deleteRecord(storageTarget(connectorId, instanceId), "messages", "msg_seed");
+  await deleteRecord(defaultOwnerScope, storageTarget(connectorId, instanceId), "messages", "msg_seed");
 }
 
 async function listBypassCache() {

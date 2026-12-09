@@ -16,6 +16,7 @@ import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/post
 import { ingestRecord } from "../server/records.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import { computeSemanticEntries, makeStubBackend } from "../server/search-semantic.ts";
+import { TEST_PERSON_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { queueStartupSearchIndexRetry } from "../server/startup-search-index-retry.ts";
 import { bumpStorageGeneration, currentStorageGeneration } from "../server/storage-generation.ts";
 import {
@@ -148,7 +149,7 @@ test("actual startup timeout queues retained work and maintenance converges with
     const round = await runSearchIndexDirtyReconcileRound();
     assert.equal(round.succeeded, 1);
     assert.equal((await listDirtySearchIndexScopes(25)).length, 0);
-    const computed = await computeSemanticEntries({
+    const computed = await computeSemanticEntries(TEST_PERSON_SCOPE, {
       connectorId: manifest.connector_id,
       connectorInstanceId: "cin_startup_retry",
       data: { id: "k1", subject: "retained synthetic subject" },

@@ -31,6 +31,7 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { deleteAllRecords, deleteAllRecordsForConnector, ingestRecord } from "../server/records.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -103,7 +104,7 @@ test("per-stream reset advances the generation by 1 when a version_counter row e
     });
     assert.equal(readGenerationSqlite(instanceId), 0, "generation starts at zero");
 
-    await deleteAllRecords(storageTargetFor(instanceId), SPOTIFY_STREAM);
+    await deleteAllRecords(defaultOwnerScope, storageTargetFor(instanceId), SPOTIFY_STREAM);
 
     assert.equal(readGenerationSqlite(instanceId), 1, "reset with a live counter row advances by exactly 1");
   } finally {
@@ -139,7 +140,7 @@ test("per-stream reset advances the generation for a counterless live record (AB
       .get(instanceId, SPOTIFY_STREAM);
     assert.equal(counterRow, undefined, "fixture precondition: no counter row exists");
 
-    await deleteAllRecords(storageTargetFor(instanceId), SPOTIFY_STREAM);
+    await deleteAllRecords(defaultOwnerScope, storageTargetFor(instanceId), SPOTIFY_STREAM);
 
     assert.equal(
       readGenerationSqlite(instanceId),
@@ -158,7 +159,7 @@ test("reset with neither a counter nor a live record is a checkpoint no-op", asy
     seedInstanceSqlite({ connectorInstanceId: instanceId });
     assert.equal(readGenerationSqlite(instanceId), 0);
 
-    await deleteAllRecords(storageTargetFor(instanceId), SPOTIFY_STREAM);
+    await deleteAllRecords(defaultOwnerScope, storageTargetFor(instanceId), SPOTIFY_STREAM);
 
     assert.equal(readGenerationSqlite(instanceId), 0, "a reset touching no input is a checkpoint no-op");
   } finally {
@@ -267,7 +268,7 @@ test("reinsertion after reset can never reproduce the earlier composite checkpoi
       .get(instanceId, SPOTIFY_STREAM);
     const generationBefore = readGenerationSqlite(instanceId);
 
-    await deleteAllRecords(storageTargetFor(instanceId), SPOTIFY_STREAM);
+    await deleteAllRecords(defaultOwnerScope, storageTargetFor(instanceId), SPOTIFY_STREAM);
     await ingestRecord(storageTargetFor(instanceId), {
       data: { id: "rec_1_reinserted" },
       emitted_at: NOW,
@@ -326,7 +327,7 @@ test("real disposable PostgreSQL reset-generation matches the SQLite union-rule 
       [connectorId, instanceId, SPOTIFY_STREAM, "rec_orphaned", JSON.stringify({ id: "rec_orphaned" }), NOW]
     );
 
-    await deleteAllRecords({ connector_id: connectorId, connector_instance_id: instanceId }, SPOTIFY_STREAM);
+    await deleteAllRecords(defaultOwnerScope, { connector_id: connectorId, connector_instance_id: instanceId }, SPOTIFY_STREAM);
 
     const result = await postgresQuery(
       "SELECT record_reset_generation FROM connector_instances WHERE connector_instance_id = $1",

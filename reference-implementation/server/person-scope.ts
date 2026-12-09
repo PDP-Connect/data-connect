@@ -198,6 +198,14 @@ export function detachFromRequest<T>(work: () => T): T {
   return handlingRequest.exit(work);
 }
 
+/** Requires install-wide work to start outside a request's authority. */
+export function requireServerWorkScope(scope: SystemScope): void {
+  requireSystemScope(scope);
+  if (handlingRequest.getStore()) {
+    throw new TypeError("a request cannot start install-wide maintenance");
+  }
+}
+
 /**
  * The owner of a connection, for work the server starts on its own behalf: a
  * scheduled sync, a queued repair, a sweep that acts on one connection at a

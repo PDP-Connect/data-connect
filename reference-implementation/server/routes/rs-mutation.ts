@@ -86,6 +86,7 @@ import {
   type RejectionReceipt,
 } from "../../operations/rs-records-ingest/index.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -403,8 +404,13 @@ export interface MountRsMutationContext {
   // convert permanent single-record failures into the operation layer's
   // typed line-error shape without importing records.ts here.
   readonly classifyIngestFailure: (err: unknown) => { code: string; message: string; retryable: boolean };
-  readonly deleteAllRecords: (target: StorageTargetLike, streamName: string) => Promise<unknown>;
-  readonly deleteRecord: (target: StorageTargetLike, streamName: string, recordId: string) => Promise<unknown>;
+  readonly deleteAllRecords: (scope: PersonScope, target: StorageTargetLike, streamName: string) => Promise<unknown>;
+  readonly deleteRecord: (
+    scope: PersonScope,
+    target: StorageTargetLike,
+    streamName: string,
+    recordId: string
+  ) => Promise<unknown>;
   readonly emitMutationEvent: (
     req: RouteRequest,
     ctx: MutationContext,
@@ -969,6 +975,7 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
       });
       try {
         let storageNamespace: ConnectorNamespaceLike | null = null;
+        const scope = personScopeFromOwnerToken(req);
         const dependencies: RecordsDeleteStreamDependencies = {
           deleteAllRecords: async (cid: string, streamName: string) => {
             const namespace =
@@ -978,6 +985,7 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
               }));
             // ctx.deleteAllRecords is untyped (.js host); it returns the deleted count.
             return ctx.deleteAllRecords(
+              scope,
               ctx.storageTargetForConnectorNamespace(namespace),
               streamName
             ) as Promise<number>;
@@ -1075,6 +1083,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
               }));
             // ctx.deleteRecord is untyped (.js host); it returns the deleted count.
             return ctx.deleteRecord(
+              personScopeFromOwnerToken(req),
               ctx.storageTargetForConnectorNamespace(namespace),
               streamName,
               recordId

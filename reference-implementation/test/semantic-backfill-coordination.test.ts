@@ -18,6 +18,7 @@ import {
   makeStubBackend,
   semanticIndexBackfillForManifest as semanticIndexBackfillForManifestUntyped,
 } from "../server/search-semantic.ts";
+import { TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 async function withCoordinatorEnvironment<T>(
@@ -50,14 +51,14 @@ async function withCoordinatorEnvironment<T>(
 // backfill function: import the real export and cast it to a signature
 // matching how the production function is actually called (a manifest with
 // a connector id and stream-level semantic search config).
-type SemanticBackfillOptions = NonNullable<Parameters<typeof semanticIndexBackfillForManifestUntyped>[0]>;
+type SemanticBackfillOptions = NonNullable<Parameters<typeof semanticIndexBackfillForManifestUntyped>[1]>;
 type SemanticIndexBackfillForManifestFn = (
   args: SemanticBackfillOptions & {
     manifest: NonNullable<SemanticBackfillOptions["manifest"]>;
   }
 ) => Promise<void>;
 const semanticIndexBackfillForManifest: SemanticIndexBackfillForManifestFn = (args) =>
-  semanticIndexBackfillForManifestUntyped(args);
+  semanticIndexBackfillForManifestUntyped(TEST_SYSTEM_SCOPE, args);
 
 function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
   const holder: { resolve: ((value: T) => void) | undefined } = { resolve: undefined };

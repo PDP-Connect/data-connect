@@ -17,6 +17,7 @@ import {
   makeStubBackend,
   semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
+import { TEST_SYSTEM_SCOPE } from "./helpers/search-semantic-scopes.ts";
 import {
   isSearchIndexScopeDirty,
   listDirtySearchIndexScopes,
@@ -98,7 +99,7 @@ test("G2 PostgreSQL: backend-unavailable vector-only debt retains dirty until ph
           { deferIndexes: true },
         );
         assert.equal(ingested.accepted, true);
-        await semanticIndexBackfillForManifest({
+        await semanticIndexBackfillForManifest(TEST_SYSTEM_SCOPE, {
           manifest: {
             ...semanticManifest,
             storage_binding: { connector_instance_id: instance },

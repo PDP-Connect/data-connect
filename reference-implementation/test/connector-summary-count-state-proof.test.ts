@@ -183,7 +183,7 @@ test("a genuinely observed stream emptied by deletes still reads known_zero — 
       key: "msg_1",
       stream: "messages",
     });
-    await deleteRecord(storageTargetFor(connectorId, "cin_proven_zero"), "messages", "msg_1");
+    await deleteRecord(defaultOwnerScope, storageTargetFor(connectorId, "cin_proven_zero"), "messages", "msg_1");
     await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const { entry } = await streamEntryFor("cin_proven_zero", "messages");

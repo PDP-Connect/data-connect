@@ -257,7 +257,7 @@ test("a declared stream reads known_zero independent of collection coverage rema
       key: "msg_1",
       stream: "messages",
     });
-    await deleteRecord(storageTargetFor(connectorId, "cin_no_coverage"), "messages", "msg_1");
+    await deleteRecord(defaultOwnerScope, storageTargetFor(connectorId, "cin_no_coverage"), "messages", "msg_1");
 
     // Terminal-gate revision (2026-07-29): `connector_summary_evidence` rows
     // are materialized ONLY by the maintenance sweep (startup + periodic —
