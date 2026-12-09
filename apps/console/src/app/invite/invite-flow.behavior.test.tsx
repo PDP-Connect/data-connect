@@ -131,7 +131,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
 
       await act(async () => button(container, "Continue").click());
       // No sign-in service is set up, so there is nothing to choose: straight to name and password.
-      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
       assert.equal(container.querySelector('[role="status"]'), null);
       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
@@ -186,7 +186,7 @@ test("offers provider sign-in through a native same-origin form when configured"
       assert.equal(form.querySelector('button[type="submit"]')?.textContent?.trim(), "Continue with Vana");
       assert.equal(button(container, "Set a password").getAttribute("data-tone"), "outlined");
       await act(async () => button(container, "Set a password").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
     },
     `#token=${token}`,
     () => {
@@ -289,7 +289,7 @@ test("a retry that finds no sign-in service moves on to name and password", asyn
       await act(async () => button(container, "Continue").click());
       assert.match(container.textContent ?? "", /Couldn’t check/);
       await act(async () => button(container, "Try again").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
     },
     `#token=${token}`,
     () => {
@@ -500,7 +500,7 @@ test("treats exact provider-origin errors as unavailable", async () => {
       `#token=${token}`,
       () => Response.json({ error: { code } }, { status })
     );
-    assert.equal(result?.title, "Set a password", "no sign-in service: the method step is skipped");
+    assert.equal(result?.title, "Your name and password", "no sign-in service: the method step is skipped");
     assert.equal(result?.statusText, null, `HTTP ${status} ${code} should not show a provider error`);
     assert.equal(result?.providerForm, false);
     assert.equal(result?.passwordField, true);
