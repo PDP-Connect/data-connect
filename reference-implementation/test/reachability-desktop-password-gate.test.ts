@@ -43,7 +43,6 @@ function policy(over: Partial<Parameters<typeof desktopRoutePolicy>[0]> = {}) {
       probed.push("console");
       return { port: 4311 };
     },
-    socketHomeUsable: () => undefined,
     ...over,
   });
   return { ...built, probed };
@@ -126,20 +125,17 @@ async function startedHost(t: test.TestContext, env: Record<string, string>) {
 
 const passwordKnown = async (host: Awaited<ReturnType<typeof startDesktopReachability>>) => {
   assert.ok(host?.service);
-  const settings = await host.service.hostSettings();
-  assert.ok(settings.known);
-  return settings.value.password;
+  const settings = await host.hostSettings!.read();
+  return settings.password;
 };
 
 test("the started desktop host reports a password only when the owner chose one", async (t) => {
   const { dataDir } = await startedHost(t, { PDPP_OWNER_PASSWORD_SOURCE: "desktop_generated" });
   const input = { bindHost: "127.0.0.1", dataDir, owner: "owned-fixture", passwordConfigured: true };
   const before = await startDesktopReachability(input);
-  t.after(() => before?.service?.closeObservers());
   assert.deepEqual(await passwordKnown(before), { known: true, value: false }, "the generated credential is not the owner's choice");
   await writeFile(join(dataDir, OWNER_PASSWORD_OWNER_SET_MARKER_FILE), "{}");
   assert.deepEqual(await passwordKnown(before), { known: true, value: true }, "the owner's choice is read at each call, not at start");
   const unconfigured = await startDesktopReachability({ ...input, passwordConfigured: false });
-  t.after(() => unconfigured?.service?.closeObservers());
   assert.deepEqual(await passwordKnown(unconfigured), { known: true, value: false }, "a server started with no password never reports one");
 });

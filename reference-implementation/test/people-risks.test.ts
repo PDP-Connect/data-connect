@@ -77,17 +77,14 @@ let notifyStopped = () => {};
 const reachabilityService = {
 	publishedOrigins: () => [],
 	mayCarryOutsideRequests: () => false,
-	routeReference: (id: string, generation: number) => ({ id, generation, kind: "durable" }),
-	authorizeDisconnect: async () => {},
 	stop: async () => { remoteEnabled = false; notifyStopped(); },
-	reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
 };
 
 before(async () => {
 	autostartDir = await mkdtemp(join(tmpdir(), "people-autostart-"));
 	world = await startPeopleWorld({
 		autostartStore: createAutostartStore(autostartDir, () => {}, { pollIntervalMs: 10, timeoutMs: 3000 }),
-		reachability: { service: reachabilityService as never, usage: () => { throw new Error("unused"); } },
+		reachability: { service: reachabilityService as never },
 		appConfigStore: appConfigStore as never,
 	});
 	consoleHarness = await startConsoleHarness(world);
@@ -1254,8 +1251,8 @@ peopleTest("console-connector-install-requires-admin", async () => {
 });
 peopleTest("console-reachability-requires-admin", async () => {
 	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<{ status: number }> };
-	const path = "/routes/test-route/stop";
-	const body = { generation: 1, acknowledgeDisconnect: true };
+	const path = "/stop";
+	const body = {};
 	remoteEnabled = true;
 	const stopped = new Promise<void>((resolve) => { notifyStopped = resolve; });
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());

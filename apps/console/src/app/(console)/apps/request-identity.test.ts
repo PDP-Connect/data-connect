@@ -26,9 +26,9 @@ test("an owner-device request carries no app facts by design, so it is never unr
   assert.equal(requestIdentityUnreadable({ client: null, client_id: "owner_cli", kind: "owner_device" }, true), false);
 });
 
-test("the Don't allow confirmation repeats the app's name only when who is asking was checked", () => {
-  assert.deepEqual(denyDialogWords("Notes", false), { label: "Don't allow Notes?", text: "Don't allow Notes? It will not get access to your data." });
+test("the Don’t allow confirmation repeats the app's name only when who is asking was checked", () => {
+  assert.deepEqual(denyDialogWords("Notes", false), { label: "Don’t allow Notes?", text: "Don’t allow Notes? It will not get access to your data." });
   const unchecked = denyDialogWords("Notes", true);
-  assert.equal(unchecked.label, "Don't allow this app?");
-  assert.equal(unchecked.text, "Don't allow this app? It will not get access to your data.");
+  assert.equal(unchecked.label, "Don’t allow this app?");
+  assert.equal(unchecked.text, "Don’t allow this app? It will not get access to your data.");
 });

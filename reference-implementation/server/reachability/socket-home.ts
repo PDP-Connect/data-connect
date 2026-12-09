@@ -1,16 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-// Where the desktop keeps Gozar's state home, and how long that path may be.
+// Where the desktop keeps Gozar's state home.
 //
-// Gozar binds two Unix sockets under its home and offers no option to put them elsewhere:
-// `<home>/resolver-<12 hex>.sock` and `<home>/attached/att_<16 hex>/control.sock`. macOS limits an
-// AF_UNIX path to 103 bytes (sun_path is 104 with its NUL); Linux allows 107. The control socket is
-// the longer one, adding 43 bytes, so on macOS the home may be at most 60 bytes. The data folder is
-// not short: on macOS it is `/Users/<name>/Library/Application Support/dev.dataconnect/unified`, which
-// alone is 59 + len(name) bytes. So the home cannot live under it.
+// Gozar keeps its sockets in its own socket folder, not under this home, and refuses a socket folder
+// whose path is too long itself; this file does not check the home's length for that. The placement
+// below still prefers a short home outside the data folder, because installs have recorded homes
+// chosen by that rule and must find them again. `socketHomeFit` and `socketHomeLimit` serve only that
+// placement and the move of an earlier install's folder.
 //
 // Gozar's home also holds the install's identity keys and setup, which must survive a reboot, so it
-// cannot go in a runtime or temporary folder either.
+// cannot go in a runtime or temporary folder.
 //
 // This file imports only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -19,7 +18,7 @@ import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-/** `/attached/att_<16 hex>/control.sock`: the longest thing Gozar adds under its home. */
+/** `/attached/att_<16 hex>/control.sock`: the room the placement rule leaves under a home. */
 export const SOCKET_TAIL_BYTES = Buffer.byteLength("/attached/att_0123456789abcdef/control.sock");
 
 /** The longest AF_UNIX path, in bytes, the system binds. */
@@ -27,12 +26,12 @@ export function socketPathLimit(platform: NodeJS.Platform = process.platform): n
   return platform === "darwin" ? 103 : 107;
 }
 
-/** The longest Gozar home, in bytes, that leaves room for every socket inside it. */
+/** The longest home, in bytes, the placement rule chooses. */
 export function socketHomeLimit(platform: NodeJS.Platform = process.platform): number {
   return socketPathLimit(platform) - SOCKET_TAIL_BYTES;
 }
 
-/** The variable that names a different home when the default one is too long. */
+/** The variable that names a different home. */
 export const REACHABILITY_HOME_ENV = "PDPP_REACHABILITY_HOME";
 /** The `code` of the error a start throws for a hand-set home it cannot use. */
 export const HOME_UNUSABLE = "reachability_home_unusable";

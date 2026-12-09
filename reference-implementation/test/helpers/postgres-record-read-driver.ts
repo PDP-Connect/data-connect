@@ -46,6 +46,7 @@
 import { Client } from "pg";
 import type { ReadPage, ReadRecord } from "./record-read-conformance.ts";
 import { CONFORMANCE_MANIFEST, CONFORMANCE_STREAM } from "./record-read-conformance.ts";
+import { assertTestDatabaseMarker } from "../../server/postgres-test-database-guard.ts";
 
 const SCHEMA_PREFIX = "pdpp_recread_";
 const DEFAULT_EMITTED_AT = "2026-04-28T12:00:00.000Z";
@@ -580,6 +581,7 @@ export function createPostgresRecordReadDriver({ connectionString }: { connectio
       }
     },
     async setup() {
+      await assertTestDatabaseMarker(connectionString);
       client = new Client({ connectionString });
       await client.connect();
       await exec(`CREATE SCHEMA ${q(schema)}`);

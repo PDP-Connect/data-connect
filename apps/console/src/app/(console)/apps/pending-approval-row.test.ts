@@ -11,7 +11,7 @@ import { PendingApprovalRow } from "./pending-approval-row.tsx";
 
 (globalThis as { React?: typeof React }).React = React;
 
-const DENY_LABEL_RE = /Don(?:&#x27;|')t allow/;
+const DENY_LABEL_RE = /Don’t allow/;
 const NO_APPROVAL_RE = />Approve<|issue grant/;
 const REVIEW_LABEL_RE = />Review</;
 
@@ -19,7 +19,7 @@ function noAction(): void {
   // Rendering proof only.
 }
 
-test("pending approval queue renders Review and a confirmed Don't allow action, never approval", () => {
+test("pending approval queue renders Review and a confirmed Don’t allow action, never approval", () => {
   const approval: PendingApproval = {
     approval_id: "apr_queue_only",
     batch: false,

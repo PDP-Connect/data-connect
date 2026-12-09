@@ -340,7 +340,7 @@ test("failed PAR restaging clears the previous request before the edited draft i
 	assert.equal(workspace?.stagedRequest, null);
 	assert.equal(workspace?.lastError, "PAR staging returned an invalid response.");
 	await assert.rejects(
-		producer.approveGrantRequestWorkspace(PERSON_SCOPE, workspaceId, "urn:previous-request"),
+		producer.approveGrantRequestWorkspace(PERSON_SCOPE, workspaceId, "urn:previous-request", true),
 		/No staged request is available yet/,
 	);
 	assert.equal(fetchMock.mock.callCount(), 2);

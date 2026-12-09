@@ -3762,9 +3762,11 @@ function readNekoStatusSnapshot(payload: unknown): NekoStatusSnapshot {
   };
 }
 
-async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> {
+export async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> {
   const response = await fetch(statusPath, { credentials: "same-origin" });
   if (!response.ok) {
+    // Release the connection without waiting on a body that may never finish: the caller's fallback must not depend on it.
+    void response.body?.cancel().catch(() => undefined);
     return {
       page: null,
       pageCdpAvailable: null,
