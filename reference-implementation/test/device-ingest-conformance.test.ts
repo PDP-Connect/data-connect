@@ -2497,7 +2497,7 @@ async function assertM2GenerationFinal(
       changes: expectedChanges,
       cursor: "2026-07-16T14:00:00.000Z",
       primary: expectedPrimary,
-      semanticTime: "2026-07-16T14:00:00.000Z",
+      semanticTime: "2026-07-16T12:00:00.000Z", // the declared event time is `timestamp`; M2 re-declares only the cursor and consent fields
       version: expectedChanges,
     }
   );
@@ -2764,7 +2764,7 @@ async function runManifestRegistrationOracle(driver: Driver): Promise<void> {
     {
       cursor: "2026-07-16T14:00:00.000Z",
       primary: "manifest-mid-suffix",
-      semanticTime: "2026-07-16T14:00:00.000Z",
+      semanticTime: "2026-07-16T12:00:01.000Z",
       version: 2,
     }
   );
