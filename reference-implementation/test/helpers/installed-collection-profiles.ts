@@ -23,15 +23,17 @@ export function readCollectionProfileFixture(connectorKey: string): Record<strin
 }
 
 /**
- * Installs each manifest through the real install service into a
- * file-backed store under `dataDir`, so every record carries real byte
+ * Installs each manifest through the real install service, with its
+ * artifacts under `dataDir`, into `store` (by default a file-backed store
+ * under `dataDir`), so every record carries real byte
  * digests and passes the same verification production reads apply. Only
  * the OCI fetch is replaced: the artifact is written locally, with a
  * placeholder entrypoint.
  */
 export async function installCollectionProfiles(
   dataDir: string,
-  manifests: readonly Record<string, unknown>[]
+  manifests: readonly Record<string, unknown>[],
+  store: ConnectorInstallStore = createFileConnectorInstallStore(dataDir)
 ): Promise<{ records: ConnectorInstallRecord[]; store: ConnectorInstallStore }> {
   const bytesByKey = new Map<string, string>();
   const entries: ConnectorCatalogEntry[] = manifests.map((manifest) => {
@@ -50,7 +52,6 @@ export async function installCollectionProfiles(
       version: typeof manifest.version === "string" ? manifest.version : "0.0.0",
     };
   });
-  const store = createFileConnectorInstallStore(dataDir);
   const service = createConnectorInstallService({
     catalogLoader: async () => entries,
     dataDir,
