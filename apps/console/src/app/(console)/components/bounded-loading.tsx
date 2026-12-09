@@ -3,8 +3,9 @@
 
 import type { ReactNode } from "react";
 import { buttonClass } from "./button.tsx";
+import { STILL_LOADING_DELAY_MS } from "./loading-deadline.ts";
 
-export const STILL_LOADING_DELAY_MS = 8_000;
+export { STILL_LOADING_DELAY_MS };
 export const BROWSER_OPENING_DELAY_MS = 60_000;
 
 /** The document explains a stalled read even if its page bundles never load. */
