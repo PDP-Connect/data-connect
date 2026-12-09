@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalCopies, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalHeadline, approvalLabels, approvalSelectionLimits, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -1549,13 +1549,13 @@ test("picker shows the facts it states before Allow even when the selected data 
 // ─── A review of a request that cannot be changed ──────────────────────────
 const { buildConsentDemoReviewFacts } = await import("./consent-screen-demo.ts");
 
-function renderReview(state, edit = (reviewModel) => reviewModel) {
+function renderReview(state, edit = (reviewModel) => reviewModel, editFacts = (facts) => facts) {
   const reviewModel = edit(structuredClone(buildConsentDemoModel(state)));
   const form = async () => {};
   return render(
     createElement(ConsentScreen, {
       model: reviewModel,
-      review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null },
+      review: { approveAction: form, denyAction: form, facts: editFacts(buildConsentDemoReviewFacts(reviewModel), reviewModel), technical: null },
     })
   );
 }
@@ -1749,6 +1749,30 @@ test("a custom date preview uses the saved end instant in the owner's time zone"
     assert.ok(view.getByText("Until 4 Mar 2027, 12:59."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
     assert.ok(bar?.textContent?.includes("until 4 Mar 2027, 12:59"));
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("an approval review uses the same date style for the data limit and the access end", async () => {
+  const savedZone = process.env.TZ;
+  try {
+    process.env.TZ = "UTC";
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T12:00:00Z") });
+    const view = renderReview("review", (model) => model, (facts, model) => ({
+      ...facts,
+      expiresAt: "2027-03-04T12:00:00Z",
+      limits: {
+        [model.sources[0].streams[0].id]: approvalSelectionLimits({ time_constraint: { since: "2027-03-04" } }),
+      },
+    }));
+    await act(async () => {});
+    const screen = view.container.textContent;
+    assert.match(screen, /From 4 Mar 2027/);
+    assert.match(screen, /Until 4 Mar 2027/);
+    assert.doesNotMatch(screen, /Mar 4, 2027/);
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
