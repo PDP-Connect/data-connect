@@ -83,14 +83,14 @@ async function mounted(
   try {
     await act(async () =>
       root.render(
-        createElement(MayChangePackagesProvider, { value: mayChangePackages }, createElement(SyncNowButton, {
+        createElement(MayChangePackagesProvider, { value: mayChangePackages, children: createElement(SyncNowButton, {
           connectionId: "cin_chase",
           connectorId: "chase",
           displayName: "Chase",
           idleLabel: "Refresh now",
           initialRunning: false,
           ...props,
-        }))
+        }) })
       )
     );
     await run(container);
