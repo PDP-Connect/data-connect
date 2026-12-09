@@ -54,6 +54,8 @@ export interface AppAccess {
     kindNames?: string[];
     accountNames?: string[];
     neverRead?: boolean;
+    /** The row reads an archived entry: records saved from a data source that was removed. */
+    archived?: boolean;
   })[];
   sources: string[];
   sourceCount?: number;
@@ -377,7 +379,9 @@ export function groupGrantAccessByApp(
   now = Date.now(),
   pending: readonly import("../lib/ref-client.ts").PendingApproval[] = [],
   inventory: ReadonlyMap<string, string> | undefined = undefined,
-  { namePendingSource = appSourceName }: {
+  { archivedSources = new Set<string>(), namePendingSource = appSourceName }: {
+    /** Inventory ids that are archived entries: records saved from a removed data source, never a connected one. */
+    archivedSources?: ReadonlySet<string>;
     namePendingSource?: AppSourceNamer;
   } = {}
 ): AppAccess[] {
@@ -523,8 +527,8 @@ export function groupGrantAccessByApp(
     app.state = current.length ? "reading" : "stopped";
     app.status = current.length ? null : "Removed";
     const connections = appConnectionIds(app);
-    app.readsAllSources =
-      sourceNames.size > 0 && [...sourceNames.keys()].every(id => connections.has(id));
+    const connectedSources = [...sourceNames.keys()].filter(id => !archivedSources.has(id));
+    app.readsAllSources = connectedSources.length > 0 && connectedSources.every(id => connections.has(id));
     if (inventory) {
       const expanded = app.sourceAccess.flatMap(row => {
         const ids = row.all_accounts ? (row.connection_ids ?? []).filter(id => sourceNames.has(id)) : [];
@@ -560,6 +564,7 @@ export function groupGrantAccessByApp(
     }
     for (const row of app.sourceAccess) {
       row.name = sourceLabel(row);
+      row.archived = archivedSources.has(row.source.connection_id ?? "");
     }
     // Time labels come from the rows that survived the inventory filter above, so a dropped removed source cannot shift them.
     const surviving = app.sourceAccess.filter((source) => source.in_force);

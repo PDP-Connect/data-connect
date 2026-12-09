@@ -11,7 +11,7 @@ const revalidated: string[] = [];
 const action = (async () => {
   mock.module("next/cache", { exports: { revalidatePath: (path: string) => revalidated.push(path) } });
   mock.module("../lib/owner-token.ts", {
-    exports: { ReferenceServerUnreachableError: FakeUnreachableError },
+    exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError: FakeUnreachableError },
   });
   mock.module("../lib/operator-runs.ts", {
     exports: {

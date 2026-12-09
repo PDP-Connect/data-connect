@@ -22,7 +22,7 @@ import {
   resolve,
   sep,
 } from "node:path"
-import { load } from "js-yaml"
+import { load, loadAll } from "js-yaml"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { compilePatterns, workflowPatterns } from "./ci/changed-paths.mjs"
@@ -52,7 +52,7 @@ function pullRequestPaths() {
   return paths
 }
 
-// npm runs these package.json scripts around `npm ci`.
+// pnpm runs these package.json scripts around `pnpm install --frozen-lockfile`.
 const NPM_INSTALL_HOOKS = [
   "preinstall",
   "install",
@@ -66,8 +66,8 @@ const NPM_INSTALL_HOOKS = [
 type BuildCommand = { dir: string; text: string }
 
 // Every shell command the installer build runs: the `run:` steps, Tauri's
-// beforeBuildCommand, and the package.json scripts they reach (`npm run x`
-// with its pre and post hooks, and the install hooks that `npm ci` runs),
+// beforeBuildCommand, and the package.json scripts they reach (`pnpm run x`
+// with its pre and post hooks, and the install hooks that `pnpm install --frozen-lockfile` runs),
 // each resolved against the package.json of the directory it runs in.
 function commandsRunByInstallerBuild(workflow: ReleaseWorkflow) {
   const tauriConfig = JSON.parse(
@@ -90,12 +90,12 @@ function commandsRunByInstallerBuild(workflow: ReleaseWorkflow) {
       expanded.add(key)
       pending.push({ dir: command.dir, text: scripts[name] })
     }
-    for (const match of command.text.matchAll(/\bnpm\s+run\s+([\w:-]+)/g)) {
+    for (const match of command.text.matchAll(/\bpnpm\s+run\s+([\w:-]+)/g)) {
       expand(`pre${match[1]}`)
       expand(match[1])
       expand(`post${match[1]}`)
     }
-    if (/\bnpm\s+ci\b/.test(command.text)) NPM_INSTALL_HOOKS.forEach(expand)
+    if (/\bpnpm\s+install\b/.test(command.text)) NPM_INSTALL_HOOKS.forEach(expand)
   }
   return commands
 }
@@ -460,8 +460,8 @@ describe("release workflow", () => {
     expect(files).toContain(
       "personal-server/scripts/verify-artifact-relocatable.js"
     )
-    expect(files).toContain("scripts/check-startup-asset.mjs") // npm run build
-    expect(files).toContain("scripts/sync-skills.js") // postinstall of npm ci
+    expect(files).toContain("scripts/check-startup-asset.mjs") // pnpm run build
+    expect(files).toContain("scripts/sync-skills.js") // postinstall of pnpm install --frozen-lockfile
     expect(files).toContain("scripts/resolve-connectors.js") // spawned
     expect(files).toContain("scripts/parent-lifeline.mjs") // copied into the stage
     expect(files).toContain("scripts/lockstep-packages.ts") // type-checked
@@ -498,7 +498,8 @@ describe("release workflow", () => {
     // The packaging inputs outside scripts/ still start it.
     for (const file of [
       "package.json",
-      "package-lock.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
       "src-tauri/tauri.conf.json",
       "src-tauri/src/main.rs",
       ".github/workflows/release.yml",
@@ -715,14 +716,14 @@ describe("release workflow", () => {
     expect(workflow).toContain(
       "verification_args=(--platform macos --expected-arch"
     )
-    expect(workflow).toContain("npm ci")
+    expect(workflow).toContain("pnpm install --frozen-lockfile")
     expect(workflow).toContain('node-version: "24.22.1"')
     expect(workflow).toContain("Stage Node.js runtime sidecar")
     expect(workflow).toContain(
       'node scripts/stage-pdpp-node.mjs --target "${{ matrix.target }}"'
     )
     expect(workflow).toContain(
-      "npm run build -- --require-browser --target ${{ matrix.pkg_target }}"
+      "pnpm run build --require-browser --target ${{ matrix.pkg_target }}"
     )
     expect(workflow).toContain("Install PDPP runtime dependencies")
     expect(workflow).toContain("node scripts/ensure-pdpp-runtime.js")
@@ -807,13 +808,14 @@ describe("release workflow", () => {
     expect(on.push.paths).toContain(cacheActionPath)
     expect(setupNode).toContain(`architecture: \${{ matrix.node_arch }}`)
     expect(setupNode).not.toContain("cache: npm")
+    expect(setupNode).toContain("package-manager-cache: false")
     expect(restoreCaches).toContain(
       "uses: ./.github/actions/dependency-download-cache"
     )
     expect(saveCaches).toContain("if: github.event_name == 'push'")
     expect(saveCaches).toContain("save: 'true'")
     expect(cacheAction).toContain(
-      `node-cache-\${{ runner.os }}-\${{ steps.npm-settings.outputs.arch }}-npm-\${{ hashFiles('package-lock.json') }}`
+      `pnpm-store-v1-\${{ runner.os }}-\${{ steps.pnpm-settings.outputs.arch }}-\${{ hashFiles('pnpm-lock.yaml') }}`
     )
     expect(cacheAction).toContain(
       `connector-release-archives-v2-\${{ runner.os }}-\${{ hashFiles('connectors/lock.json') }}`
@@ -829,7 +831,7 @@ describe("release workflow", () => {
       step.uses?.startsWith("actions/cache/save@")
     )
     expect(cacheSaveSteps.map((step) => step.name)).toEqual([
-      "Save npm downloads",
+      "Save pnpm store downloads",
       "Save connector release archives",
     ])
     for (const step of cacheSaveSteps) {
@@ -897,10 +899,11 @@ describe("release workflow", () => {
     // Restore on pull requests, merge groups and integration pushes; a release or a manual
     // run installs. The key is exact (no restore-keys) and names the platform,
     // Node version, every lockfile an install reads, and the connector lock.
+    // Windows never restores or saves the tree: the cache tar drops pnpm's links there.
     const restore = steps["Restore installed dependencies"]
     expect(restore).toContain("uses: actions/cache/restore@")
     expect(restore).toContain(
-      "if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
+      "if: runner.os != 'Windows' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
     )
     expect(restore).not.toContain("restore-keys")
     // A restore error falls back to a full install instead of failing the job,
@@ -914,16 +917,17 @@ describe("release workflow", () => {
       "run: node scripts/verify-installed-dependencies.mjs --discard"
     )
     expect(partial).not.toContain("continue-on-error")
-    // The onnxruntime install switch changes which binaries npm ci fetches.
+    // The onnxruntime install switch changes which binaries pnpm install fetches.
     expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
     expect(restore).toContain(
-      "installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
+      "installer-dependencies-v3-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
     )
     for (const input of [
-      "package-lock.json",
-      "playwright-runner/package-lock.json",
-      "personal-server/package-lock.json",
-      "pdpp-runtime/package-lock.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "playwright-runner/pnpm-lock.yaml",
+      "personal-server/pnpm-lock.yaml",
+      "pdpp-runtime/pnpm-lock.yaml",
       "connectors/lock.json",
     ]) {
       expect(restore, input).toContain(`'${input}'`)
@@ -939,7 +943,7 @@ describe("release workflow", () => {
     const save = steps["Save installed dependencies"]
     expect(save).toContain("uses: actions/cache/save@")
     const list = steps["List installed files"]
-    expect(list).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(list).toContain("if: runner.os != 'Windows' && github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
     expect(list).toContain("continue-on-error: true")
     expect(list).toContain(
       "run: node scripts/verify-installed-dependencies.mjs --write-installed-files"
@@ -950,8 +954,8 @@ describe("release workflow", () => {
     expect(on.push.branches).toEqual(["integration"])
     expect(workflow).not.toMatch(/uses: actions\/cache@/)
 
-    // The cached paths are the trees npm ci leaves, the stamp the PDPP runtime
-    // script reads, and every nested node_modules the root lockfile lists.
+    // The cached paths are the trees pnpm install leaves, the stamp the PDPP runtime
+    // script reads, and the node_modules of every project the root lockfile lists.
     const printed = execFileSync(
       process.execPath,
       ["scripts/verify-installed-dependencies.mjs", "--print-cache-paths"],
@@ -968,19 +972,16 @@ describe("release workflow", () => {
     ]) {
       expect(printed, path).toContain(path)
     }
-    const lock = JSON.parse(
-      readFileSync(resolve(process.cwd(), "package-lock.json"), "utf8")
-    ) as { packages: Record<string, unknown> }
-    const nested = new Set(
-      Object.keys(lock.packages).flatMap(key => {
-        const match = /^(.+?)\/node_modules\//.exec(key)
-        return match && !key.startsWith("node_modules/")
-          ? [`${match[1]}/node_modules`]
-          : []
-      })
-    )
-    expect(nested.size).toBeGreaterThan(0)
-    for (const path of nested) expect(printed, path).toContain(path)
+    // The pinned pnpm's own packages come first as a document of their own; the
+    // project's lock is the last one.
+    const lock = loadAll(
+      readFileSync(resolve(process.cwd(), "pnpm-lock.yaml"), "utf8")
+    ).at(-1) as { importers: Record<string, unknown> }
+    const projects = Object.keys(lock.importers).filter(key => key !== ".")
+    expect(projects.length).toBeGreaterThan(0)
+    for (const project of projects) {
+      expect(printed, project).toContain(`${project}/node_modules`)
+    }
     // Nothing tracked is cached: only node_modules, the stamp and connector
     // directories that postinstall writes.
     for (const path of printed) {
@@ -990,11 +991,11 @@ describe("release workflow", () => {
     }
 
     // A miss, a restore the verifier rejects, or a restored tree that fails to
-    // finish runs the same commands, with the npm downloads restored.
+    // finish runs the same commands, with the pnpm store downloads restored.
     for (const [name, command] of [
-      ["Install frontend dependencies", "run: npm ci"],
-      ["Install playwright-runner dependencies", "run: npm ci"],
-      ["Install personal-server dependencies", "run: npm ci"],
+      ["Install frontend dependencies", "run: pnpm install --frozen-lockfile"],
+      ["Install playwright-runner dependencies", "run: pnpm install --frozen-lockfile"],
+      ["Install personal-server dependencies", "run: pnpm install --frozen-lockfile"],
     ] as const) {
       expect(steps[name], name).toContain(`if: ${ready} != 'true'`)
       expect(steps[name], name).toContain(command)
@@ -1006,7 +1007,7 @@ describe("release workflow", () => {
       "working-directory: personal-server"
     )
     expect(workflow).not.toContain(`${valid} != 'true'`)
-    // A hit still does what npm ci does besides unpacking. A failure there
+    // A hit still does what pnpm install does besides unpacking. A failure there
     // falls back to the installs instead of failing the job; `ready` is set
     // only after every command succeeded.
     const finish = steps["Finish restored frontend dependencies"]
@@ -1014,7 +1015,7 @@ describe("release workflow", () => {
     expect(finish).toContain(`if: ${valid} == 'true'`)
     expect(finish).toContain("continue-on-error: true")
     expect(finish).toMatch(
-      /npm run prepare --workspaces --if-present\n\s+npm run postinstall\n\s+echo "ready=true" >> "\$GITHUB_OUTPUT"\n/
+      /pnpm --recursive --if-present run prepare\n\s+pnpm run postinstall\n\s+echo "ready=true" >> "\$GITHUB_OUTPUT"\n/
     )
     // The PDPP runtime script checks its own stamp, so it runs every time.
     expect(steps["Install PDPP runtime dependencies"]).not.toContain("if:")
@@ -1022,8 +1023,8 @@ describe("release workflow", () => {
     // Tests and builds run on every path.
     const testAndBuild = steps["Test and build personal-server"]
     expect(testAndBuild).not.toContain("if:")
-    expect(testAndBuild).toContain("npm run test:security")
-    expect(testAndBuild).toContain("npm run build")
+    expect(testAndBuild).toContain("pnpm run test:security")
+    expect(testAndBuild).toContain("pnpm run build")
     expect(steps["Build playwright-runner"]).not.toContain("if:")
     expect(steps["Build playwright-runner"]).toContain("--require-browser")
 
@@ -1031,26 +1032,26 @@ describe("release workflow", () => {
     // the tree on macOS and Windows. Linux keeps saving it: the reference test
     // lanes read the same key. A run that restored a tree never saves it.
     expect(steps["Restore dependency download caches"]).toContain(
-      `npm-downloads: \${{ ${ready} != 'true' }}`
+      `store-downloads: \${{ ${ready} != 'true' }}`
     )
     const saveDownloads = readWorkflowStep(
       workflow,
       "Save dependency download caches"
     )
     expect(saveDownloads).toContain(
-      `npm-downloads: \${{ matrix.os_family == 'linux' && ${ready} != 'true' }}`
+      `store-downloads: \${{ matrix.os_family == 'linux' && ${ready} != 'true' }}`
     )
     const cacheAction = readFileSync(
       resolve(process.cwd(), ".github/actions/dependency-download-cache/action.yml"),
       "utf8"
     )
-    expect(cacheAction).toContain("if: inputs.npm-downloads != 'false'")
+    expect(cacheAction).toContain("if: inputs.store-downloads != 'false'")
     expect(cacheAction).toContain(
-      "inputs.save == 'true' && inputs.npm-downloads != 'false' && steps.npm-cache.outputs.cache-hit != 'true'"
+      "inputs.save == 'true' && inputs.store-downloads != 'false' && steps.pnpm-cache.outputs.cache-hit != 'true'"
     )
   })
 
-  it("puts Windows Cargo and npm caches on a Dev Drive", () => {
+  it("puts Windows Cargo caches on a Dev Drive", () => {
     const workflow = readReleaseWorkflow()
     const devDrive = readWorkflowStep(workflow, "Setup Windows Dev Drive")
     const targetLink = readWorkflowStep(
@@ -1066,7 +1067,9 @@ describe("release workflow", () => {
     expect(devDrive).toContain(
       "CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\\t"
     )
-    expect(devDrive).toContain("NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\\npm-cache")
+    // pnpm's store stays on the workspace drive: it hard-links packages into
+    // node_modules, and a store on another drive makes it copy them instead.
+    expect(devDrive).not.toContain("NPM_CONFIG_CACHE")
     expect(targetLink).toContain("New-Item -ItemType Junction")
   })
 

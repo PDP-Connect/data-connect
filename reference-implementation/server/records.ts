@@ -177,6 +177,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
 import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
@@ -3870,7 +3871,8 @@ function sqliteTopLevelJsonExpr(field: string): string {
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
 ): void {
   const constraint = effective.timeConstraint;
   if (!constraint) {
@@ -3883,12 +3885,23 @@ function appendSqliteGrantTimeConstraint(
   whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${julianExpr} IS NOT NULL`);
   if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(?)`);
-    whereBinds.push(constraint.since);
+    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
   }
   if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(?)`);
-    whereBinds.push(constraint.until);
+    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
+  }
+}
+
+export function appendSqliteGrantVisibilityClauses(
+  whereParts: string[],
+  whereBinds: BindValue[],
+  effective: EffectiveReadScope,
+  placeholder: (index: number) => string = () => "?",
+): void {
+  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective, placeholder);
+  if (effective.resources && effective.resources.length > 0) {
+    const placeholders = effective.resources.map((resource) => placeholder(whereBinds.push(resource)));
+    whereParts.push(`record_key IN (${placeholders.join(", ")})`);
   }
 }
 
@@ -4085,12 +4098,7 @@ function fetchVisibleRecordRowsInMemory({
   // without ORDER BY / LIMIT / cursor-seek.
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
@@ -4150,12 +4158,7 @@ function buildPaginatedSqlParts(
 
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds: BindValue[] = [connectorInstanceId, stream];
-  appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective);
-  if (effective.resources && effective.resources.length > 0) {
-    const placeholders = effective.resources.map(() => "?").join(", ");
-    whereParts.push(`record_key IN (${placeholders})`);
-    whereBinds.push(...effective.resources);
-  }
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
 
   let seekSql = "";
   const seekBinds: BindValue[] = [];
@@ -6500,15 +6503,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
-          exec(referenceQueries.recordsDeleteDeleteBlobBindingsByStream, [connectorInstanceId, stream]);
-          // Reclaim blobs the binding delete above just orphaned. Refcount-gated
-          // (see delete-blobs-by-stream.sql) because content-addressed blob rows
-          // are shared across connections and the FK cascades. Postgres parity:
-          // the same pair runs in `postgresDeleteAllRecordsForConnector` -- but
-          // only the Postgres arm keys candidates on the just-unbound ids; this
-          // arm still keys on the first uploader. See the KNOWN GAP note in
-          // `deleteConnectionRecordRowsSqlite`.
-          exec(referenceQueries.recordsDeleteDeleteBlobsByStream, [connectorInstanceId, stream]);
+          deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
         }
         crashPoint("connector-teardown:before-commit");
       });
@@ -6830,19 +6825,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   const count = countRow?.count || 0;
   exec(referenceQueries.recordsDeleteDeleteRecordChangesByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteVersionCounterByInstance, [connectorInstanceId]);
-  exec(referenceQueries.recordsDeleteDeleteBlobBindingsByInstance, [connectorInstanceId]);
-  // Blob rows are content-addressed and can have a binding from a sibling
-  // connection. The registered delete query removes only unreferenced rows,
-  // after this connection's bindings are gone, so the sibling binding remains
-  // valid under SQLite's blob_bindings foreign key.
-  //
-  // KNOWN GAP (Postgres arm repaired, SQLite arm not): candidates are keyed on
-  // `blobs.connector_instance_id`, which names the FIRST uploader of globally
-  // content-addressed bytes. A row this connection was the LAST to reference
-  // but did not upload is left with zero bindings and no way to ever be seen
-  // again. Repairing this needs a returning-many read primitive the bounded
-  // `lib/db.ts` layer does not expose yet.
-  exec(referenceQueries.recordsDeleteDeleteBlobsByInstance, [connectorInstanceId]);
+  deleteSqliteBlobBindingsAndOrphans(connectorInstanceId);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
   return count;
@@ -7922,7 +7905,7 @@ function malformedFanInToken(): Error & { code: string } {
 }
 
 function parseFanInState(internalCursor: string): Record<string, unknown> {
-  let state: unknown = null;
+  let state: unknown;
   try {
     state = JSON.parse(internalCursor);
   } catch {

@@ -5,7 +5,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
 import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
@@ -92,6 +92,12 @@ export type HomeReads = {
     sources: RefConnectorSummary[];
   };
   serverUnreachable?: boolean;
+  /**
+   * The Server checks headline for this server, read by the page when Home's
+   * empty state would otherwise say nothing needs the person. Null or absent
+   * is unknown: it is never read as ready.
+   */
+  serverChecksHeadline?: string | null;
 } & (
   | { summaryState: "not-read"; summary?: never; summaryFailed?: never }
   | { summaryState?: never; summary: DatasetSummary | null; summaryFailed: boolean }
@@ -207,6 +213,8 @@ export interface HomeData {
   recordPlaceholderRows: number;
   summaryError: boolean;
   serverUnreachable?: boolean;
+  /** See `HomeReads.serverChecksHeadline`: null is unknown, never ready. */
+  serverChecksHeadline?: string | null;
   reloadHref: string;
   sourcesHref: string;
   showMoreSources: boolean;
@@ -227,6 +235,10 @@ export type HomeInputs = HomeReads & {
   reloadHref: string;
   offset?: number | null;
   clock?: PersonClock | null;
+  /** Whether an update is ready for a connector; read only when a source's stop needs one. */
+  updateReadyFor?: (connectorId: string) => boolean | undefined;
+  /** Whether the person reading may update connectors for everyone; absent means no (see `SourceStatusOptions`). */
+  viewerCanUpdateConnectors?: boolean;
   /** The person's own zone from the request (named zone, else offset), for every time Home words. Left out: the clock's zone, else the offset. */
   zone?: PersonZone;
 };
@@ -280,7 +292,7 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
@@ -291,7 +303,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
-    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone }),
+    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id), viewerCanUpdateConnectors }),
   }));
 }
 
@@ -417,7 +429,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
   const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
@@ -435,6 +447,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     (source) => source.status.row !== 1 && source.status.row !== 3,
   );
   const needingSources = preparedSources.filter((source) => source.status.needsYou);
+  // "N data sources" counts connected data sources. An archived entry keeps records from a removed data source: its
+  // records still count, the entry does not.
+  const connectedSources = preparedSources.filter(({ source }) => countsAsConnectedSource(source));
   // Only what began needing the person in the last week leads Home; older needs are counted in one quiet line.
   const nowMs = input.now.getTime();
   const recentSources = needingSources.filter((row) => isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
@@ -512,17 +527,17 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     !reads.tracesHaveMore;
   // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
-    !firstRun && sourceReadComplete && preparedSources.length === 0 && !anyNeed && !needsReadIncomplete;
+    !firstRun && sourceReadComplete && connectedSources.length === 0 && !anyNeed && !needsReadIncomplete;
 
   // A refreshing summary still carries the last known total; rebuilding,
   // stale, failed or unknown states do not.
   // The server counts connections in the same projection as records, so a
   // stale summary can say 0 while the full source list shows three. Without a
   // current summary, count the source list when it was read in full.
-  const dataSourceTotal = sourceReadComplete ? preparedSources.length : null;
+  const dataSourceTotal = sourceReadComplete ? connectedSources.length : null;
   const offset = input.offset ?? 0;
   const today = input.offset === null ? null : personDay(input.now.getTime(), offset);
-  const syncedTodayCount = today === null ? null : preparedSources.filter((source) => {
+  const syncedTodayCount = today === null ? null : connectedSources.filter((source) => {
     const at = lastSuccessfulSync(source.source);
     return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, offset) === today;
   }).length;
@@ -554,7 +569,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
     sourceReadComplete && sortedDataSources.length > HOME_SOURCE_LIMIT
-      ? `All ${countWords(preparedSources.length, { one: "data source", other: "data sources" }, language)}`
+      ? `All ${countWords(connectedSources.length, { one: "data source", other: "data sources" }, language)}`
       : null;
   return {
     activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
@@ -582,7 +597,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     noSources,
     now: input.now.getTime(),
     sourcesSummary: sourceReadComplete
-      ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
+      ? homeSourcesSummary(connectedSources.length, syncedTodayCount)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
       ? (firstRun || noSources ? "No data sources yet." : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
@@ -599,6 +614,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     subtitle,
     summaryError,
     serverUnreachable: input.serverUnreachable,
+    serverChecksHeadline: input.serverChecksHeadline ?? null,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
           ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0) }] : []),

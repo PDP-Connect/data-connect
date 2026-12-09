@@ -12,9 +12,11 @@
  *   3. drift from the binding-derived modality the backend intent route uses.
  */
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
+import { readShippedManifests } from "../../../../../../reference-implementation/test/helpers/shipped-manifests.ts";
 import {
   browserBoundRunbookEntries,
   browserCollectorEntries,
@@ -119,16 +121,9 @@ function canonicalKeyFromManifestId(connectorId: string): string {
 }
 
 async function loadCommittedManifests(): Promise<CatalogManifestLike[]> {
-  const manifestsDir = resolveCommittedManifestsDirForTests();
-  const files = await readdir(manifestsDir);
-  const jsonFiles = files.filter((file) => file.endsWith(".json"));
-  const parsed = await Promise.all(
-    jsonFiles.map(async (file) => {
-      const raw = await readFile(`${manifestsDir}/${file}`, "utf8");
-      return JSON.parse(raw) as CatalogManifestLike;
-    })
-  );
-  return parsed.filter((m) => m.connector_id);
+  return readShippedManifests()
+    .map(({ manifest }) => manifest as CatalogManifestLike)
+    .filter((manifest) => manifest.connector_id);
 }
 
 function ownerTemplate(
@@ -585,8 +580,12 @@ test("requested-connector reachability: Steam/Jellyfin/Apple Contacts/GroupMe ne
   // deliberately curated subset (see its own package.json) vendored for
   // @pdpp/local-collector's build only, not a general-purpose mirror of the
   // full @pdpp/polyfill-connectors package, and does not carry this file.
-  const staticSecretInjectionModule = "@pdpp/polyfill-connectors/static-secret-injection";
-  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(staticSecretInjectionModule);
+  // The reference implementation declares the package, so pnpm links it only
+  // into that package: resolve from there, as way-selection.test.ts does for gozar.
+  const staticSecretInjectionPath = createRequire(
+    new URL("../../../../../../reference-implementation/package.json", import.meta.url)
+  ).resolve("@pdpp/polyfill-connectors/static-secret-injection");
+  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(pathToFileURL(staticSecretInjectionPath).href);
   for (const key of ["steam", "jellyfin", "apple-contacts"]) {
     const entry = catalog.find((e) => e.connectorKey === key);
     assert.ok(entry, `${key} must be in the catalog`);

@@ -27,7 +27,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
-import { ForwardAnalyzer, diskFiles } from "./console-forward.ts";
+import { CONSOLE_SERVER_FETCH, ForwardAnalyzer, diskFiles } from "./console-forward.ts";
 import { consoleKeys } from "./inventory.ts";
 import { startConsoleHarness } from "./console-harness.ts";
 import type { PeopleWorld } from "./world.ts";
@@ -411,6 +411,8 @@ export function consoleSiteOf(stack: string | undefined, sendAt: (file: string, 
 		if (!frame) continue;
 		const file = resolve((frame[1] as string).startsWith("file://") ? fileURLToPath(frame[1] as string) : (frame[1] as string));
 		if (!file.startsWith(`${join(CONSOLE, "src")}${sep}`) || /\.(test|harness)\.[a-z]+$/.test(file)) continue;
+		// The console's server fetch is the transport, not a send site: the send is the frame that called it.
+		if (line.includes(` ${CONSOLE_SERVER_FETCH} (`)) continue;
 		return sendAt(file, Number(frame[2]));
 	}
 	return null;

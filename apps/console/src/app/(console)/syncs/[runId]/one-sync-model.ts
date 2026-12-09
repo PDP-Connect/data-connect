@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countWords } from "@pdpp/display/plain-words";
+import { needsYouOf } from "@pdpp/display/standing-words";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { clockLabel, sentenceDayLabel, personDay, type PersonZone } from "../../history/day-cut.ts";
 import { sourcePresentationName } from "../../lib/connection-display-name.ts";
@@ -19,7 +20,10 @@ export interface OneSyncModel {
   kindNames?: Record<string,string>;
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
-  missing: { name: string; canRetry: boolean; stream?: string | null }[];
+  /** The server's whole-run rejection total. Unknown on old runs and in practice. */
+  permanentlyRejected?: number | null;
+  /** `reason`: the plain cause DataConnect knows for this kind not copying, or null when it does not know. */
+  missing: { name: string; canRetry: boolean; stream?: string | null; reason?: string | null }[];
   /** Raw own-run evidence plus a confirmed retry schedule on the same exact latest run. */
   knownGaps?: unknown;
   retryArmed?: boolean;
@@ -35,10 +39,109 @@ export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" 
   const source = model.currentSource?.presentation ?? sourcePresentationName({
     id: model.connection ?? "", serviceId: model.connector, service: model.name,
   });
+  // The line stands alone under the title, so it starts with a capital like every other line there.
   const time = model.at && Number.isFinite(Date.parse(model.at))
-    ? `${sentenceDayLabel(personDay(model.at, zone), zone, language, now)} at ${clockLabel(model.at, zone)}`
+    ? sentenceCase(`${sentenceDayLabel(personDay(model.at, zone), zone, language, now)} at ${clockLabel(model.at, zone)}`)
     : null;
   return { ...source, time };
+}
+
+function sentenceCase(words: string): string {
+  return words.charAt(0).toLocaleUpperCase() + words.slice(1);
+}
+
+/** Who started the sync, as the start of its one sentence; null when the run does not say. */
+function startedBy(trigger: string | null, viewerIsRunOwner: boolean): string | null {
+  if (trigger === "manual") return viewerIsRunOwner ? "You started this sync" : "This sync was started by hand";
+  if (trigger === "scheduled") return "DataConnect started this sync on schedule";
+  if (trigger === "retry") return "DataConnect started this sync again after a failure";
+  return null;
+}
+
+/**
+ * Who asked for a sync that never started, in words that do not call it started; null when the run does not say. `but`
+ * is the same fact with the failure joined to it, for when no cause sentence says that DataConnect could not start it.
+ */
+function askedBy(trigger: string | null, viewerIsRunOwner: boolean): { alone: string; but: string } | null {
+  if (trigger === "manual") {
+    return viewerIsRunOwner
+      ? { alone: "You asked for this sync.", but: "You asked for this sync, but DataConnect could not start it." }
+      : { alone: "This sync was asked for by hand.", but: "This sync was asked for by hand, but DataConnect could not start it." };
+  }
+  if (trigger === "scheduled") return { alone: "DataConnect scheduled this sync.", but: "This sync was scheduled, but DataConnect could not start it." };
+  if (trigger === "retry") return { alone: "DataConnect tried this sync again after a failure.", but: "DataConnect tried this sync again after a failure, but could not start it." };
+  return null;
+}
+
+export interface OneSyncSentenceFacts {
+  outcome: OneSyncModel["outcome"];
+  trigger: string | null;
+  viewerIsRunOwner: boolean;
+  /** How long it ran, in words, when both ends are known. */
+  took: string | null;
+  finishedWithGaps: boolean;
+  /** What a finished sync says in place of "finished" when the server rejected records, or null. */
+  rejectionWarning?: string | null;
+  /** The cause as `resolveSyncCause` read it. */
+  cause: { sentence: string; known: boolean; stoppedByYou?: true; stopHead: string | null };
+  /** The words for a sync that waits for the person, when the source has them. */
+  waiting: string | null;
+  /** "3 minutes ago", for a sync still running. */
+  startedAgo: string | null;
+  /** The words for a stop the table has none of its own for: this sync was stopped. */
+  genericStop: string;
+}
+
+/** The one sentence for a sync that never started; the sync's page and the day's rows both say it. */
+export const COULD_NOT_START_SYNC = "DataConnect could not start this sync.";
+
+/**
+ * The one sentence under the page's title: who started the sync and how it ended, in the same order for every end
+ * state. Said once: the cause rides in this sentence, never in a second line under it.
+ */
+export function oneSyncSentence(f: OneSyncSentenceFacts): string {
+  const starter = startedBy(f.trigger, f.viewerIsRunOwner);
+  // With a starter the ending speaks of "it"; without one, of "this sync".
+  const it = starter ? "It" : "This sync";
+  const then = (ending: string) => (starter ? `${starter}. ${ending}` : ending);
+  switch (f.outcome) {
+    case "finished":
+      if (f.rejectionWarning) return `${starter ? `${starter} and it finished` : `${it} finished`}. ${f.rejectionWarning}`;
+      return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
+    case "syncing":
+      // With a starter the time rides in its sentence ("You started this sync 3 minutes ago."), so "started" is said once.
+      if (starter) return `${starter}${f.startedAgo ? ` ${f.startedAgo}` : ""}. Syncing now.`;
+      return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
+    case "needs_you":
+      return then(f.waiting ?? `${needsYouOf(it)} to finish signing in.`);
+    case "could_not_start": {
+      // "Could not start" is said once: by the cause when its own ruled sentence says it, otherwise by the starter's sentence.
+      const asked = askedBy(f.trigger, f.viewerIsRunOwner);
+      const causeSaysIt = f.cause.known && /could not start/.test(f.cause.sentence);
+      if (causeSaysIt) return asked ? `${asked.alone} ${f.cause.sentence}` : f.cause.sentence;
+      return `${asked ? asked.but : COULD_NOT_START_SYNC} ${f.cause.known ? f.cause.sentence : "DataConnect doesn’t know why."}`;
+    }
+    case "interrupted":
+      return then(CUT_OFF_BY_CLOSE);
+    case "stopped": {
+      if (f.cause.stoppedByYou) {
+        return starter === "You started this sync" ? "You started this sync and stopped it before it finished." : then("You stopped it before it finished.");
+      }
+      const head = f.cause.stopHead && f.cause.stopHead !== f.genericStop ? f.cause.stopHead : null;
+      return then(head ?? `${it} was stopped before it finished.`);
+    }
+    default:
+      return then(f.cause.known ? `${it} could not finish: ${f.cause.sentence}` : `${it} could not finish. DataConnect doesn’t know why.`);
+  }
+}
+
+/**
+ * Why one kind did not copy: the cause the run recorded for it, said as recorded. A kind with no recorded cause says
+ * DataConnect does not know why, on a stopped sync too: the saved history drops per-kind causes, and a kind may have
+ * been rate-limited or skipped before the person stopped the run.
+ */
+export function missingRowReason(reason: string | null | undefined): string {
+  return reason ?? "DataConnect doesn’t know why.";
 }
 
 export function durationWords(started: string | null, completed: string | null, language = "en-US"): string | null {
@@ -68,11 +171,30 @@ export function storedSourceCountSentence(model: OneSyncModel, language = "en-US
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
 
-/** A run says what happened once, in its headline: a failure its cause, a cut-off run the cut-off sentence. The source's current line is shown only when it says something else. */
-export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], causeSentence: string, currentState: string): boolean {
-  if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(currentState)) return false;
-  const saidAbove = outcome === "failed" ? causeSentence : outcome === "interrupted" ? CUT_OFF_BY_CLOSE : null;
-  return !(saidAbove && currentState.includes(saidAbove));
+/**
+ * What the source says now, beyond what the sync's own sentence already says. `said` is the typed cause that sentence
+ * carries (a failed run's cause, a stop's head, the cut-off sentence), never a guess from the composed text. When this
+ * run is the source's newest, its present line opens with that same cause and goes on to say what happens next, so only
+ * the part after the cause is new. For an older run the present line is another fact; it is dropped only when it is the
+ * same sentence. Null when there is nothing to add.
+ */
+export function currentStateBeyond(
+  outcome: OneSyncModel["outcome"],
+  said: string | null,
+  currentState: string,
+  sameRun: boolean,
+): string | null {
+  const line = currentState.replace(/^Now: /, "").trim();
+  if (!line) return null;
+  if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(line)) return null;
+  const saidAbove = outcome === "failed" || outcome === "stopped" || outcome === "interrupted" ? said : null;
+  if (!saidAbove) return line;
+  if (line === saidAbove) return null;
+  if (sameRun && line.startsWith(saidAbove)) {
+    const rest = line.slice(saidAbove.length).trim();
+    return rest || null;
+  }
+  return line;
 }
 
 /** What a run copied, as a clause. A cut-off run's count is only what was reported before the cut, so it is a floor. */
@@ -131,7 +253,7 @@ export function oneSyncSections(m: OneSyncModel) {
       : current.length ? "informational" : "not_retried";
     if (gap === "informational") continue;
     const prior = items.get(kind);
-    items.set(kind, { ...prior, kind, name: item.name, count: prior?.count ?? 0, gap, canRetry: item.canRetry });
+    items.set(kind, { ...prior, kind, name: item.name, count: prior?.count ?? 0, gap, canRetry: item.canRetry, ...(item.reason ? { reason: item.reason } : {}) });
   }
   const rows = Array.from(items.values());
   return {
@@ -141,4 +263,14 @@ export function oneSyncSections(m: OneSyncModel) {
     notCopied: rows.filter(row => row.count === 0 && row.gap === "not_retried"),
     incomplete: rows.some(row => row.gap === "not_retried"),
   };
+}
+
+/**
+ * The saved-record count as its own fact beside the sync's sentence. A failed sync keeps the count it saved before it
+ * stopped; with none saved it says nothing, since "nothing to copy" would be a claim about the source.
+ */
+export function runCountFact(outcome: OneSyncModel["outcome"], total: number | null, language = "en-US"): string | null {
+  if (total === null) return null;
+  if (outcome === "finished" || outcome === "stopped" || outcome === "interrupted") return runCountSentence(outcome, total, language);
+  return total > 0 ? runCountSentence(outcome, total, language) : null;
 }

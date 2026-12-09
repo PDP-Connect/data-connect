@@ -15,18 +15,29 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countOfWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import { archivesForConnectionBindings, labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import {
   connectionAccountLabels,
+  isApprovalOfferedKind,
   approvalAppName,
   approvalBreadth,
   approvalConfirmation,
   approvalCheckDates,
+  approvalChooseEndDate,
   approvalConfirmFirst,
   approvalCopies,
+  approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalBrowserZone,
+  approvalEndDayBounds,
+  approvalEndDayPrefill,
+  approvalEndOfDay,
   approvalEnd,
   humanizeFieldLabel,
   approvalDuration,
@@ -48,7 +59,11 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalTypeLabel,
   recordIdentifierDisclosure,
+  archivedEntryLine,
+  archivedEntryName,
+  type ArchivedEntryFacts,
 } from "@pdpp/display";
+import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import {
   approvalNothingCopied,
@@ -63,6 +78,11 @@ import {
 } from "../../vendor/display/src/identity/approval-sources.ts";
 import { createHash } from "node:crypto";
 import {
+  GRANT_END_DATE_FIELD,
+  GRANT_EXPIRY_MAX_DAYS,
+  GRANT_EXPIRY_ZONE_FIELD,
+  grantExpiryDateBounds,
+  HOSTED_MCP_CUSTOM_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
   HOSTED_MCP_GRANT_DURATION_CHOICES,
@@ -87,6 +107,9 @@ import {
 } from "../hosted-mcp-stream-scope.ts";
 import { isConnectorKey } from "../connector-key.ts";
 import { base64UrlSha256 } from "../oauth-substrate/primitives.ts";
+
+/** Every value the length radios post, in the order they are shown: the fixed lengths, then "Pick a date". */
+const GRANT_DURATION_IDS = [...HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => choice.id), HOSTED_MCP_CUSTOM_GRANT_DURATION_ID];
 
 // Hosted-UI rendering surface (injected to avoid importing .js directly).
 
@@ -122,6 +145,11 @@ export interface ConsentPickerCapabilities {
     ownerSubjectId: string;
     connectorId: string;
   }) => Promise<ConsentPickerBinding[]>;
+  /**
+   * Every one of the owner's connections of the connector, archived entries included (records saved from a data
+   * source that was removed). It names accounts, and it is where the picker finds the archived entries it offers
+   * (see `isGrantableArchivedEntry`). Absent: no archived entry is offered.
+   */
   listBindingsForLabels?: (opts: {
     ownerSubjectId: string;
     connectorId: string;
@@ -137,6 +165,10 @@ export interface ConsentPickerCapabilities {
     connectorInstanceId: string | null;
     streamNames: readonly string[];
   }) => Promise<string[]>;
+  /** The types of data this archived entry holds records for. Used only to decide whether an archived entry is offered at all. */
+  listStreamsWithRecords: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
+  /** What survives of these archived entries (see `readArchivedEntryFacts`). Absent: nothing is known of them. */
+  readArchivedEntryFacts?: (connectorInstanceIds: readonly string[]) => Promise<ReadonlyMap<string, ArchivedEntryFacts>>;
   projectBindingForWire: (
     conn: ConsentPickerBinding
   ) => { display_name?: string | null; connection_id?: string | null } | null;
@@ -205,6 +237,8 @@ export class ActiveBindingLookupError extends Error {
 // Picker row shape.
 
 export interface HostedMcpPickerRow {
+  /** An archived entry: records saved from a data source that was removed. Both choosers show its sentence. */
+  archived?: true;
   connectionId: string | null;
   connectionName: string | null;
   connectorId: string;
@@ -346,32 +380,15 @@ interface ClientWithRedirectUris {
   readonly metadata?: { redirect_uris?: string[] } | null;
 }
 
-const IPV4_OCTET_RE = /^\d{1,3}$/;
-
 function normalizeLoopbackHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^\[|\]$/g, "");
-}
-
-function isIpv4LoopbackHost(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4 || parts[0] !== "127") {
-    return false;
-  }
-  return parts.every((part) => {
-    if (!IPV4_OCTET_RE.test(part)) {
-      return false;
-    }
-    const n = Number(part);
-    return Number.isInteger(n) && n >= 0 && n <= 255;
-  });
 }
 
 function isHttpLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
   }
-  const host = normalizeLoopbackHost(url.hostname);
-  return host === "localhost" || host === "::1" || isIpv4LoopbackHost(host);
+  return isThisDeviceHost(url.hostname);
 }
 
 function parseRedirectUri(value: string): URL | null {
@@ -973,6 +990,7 @@ export async function buildHostedMcpConsentChallengeModel(
     afterGrant: buildHostedMcpHeldDataDisclosure(sentenceSubject),
     reviewDigest: computeHostedMcpPickerSnapshotDigest(rows, clientDisplay),
     sources: rows.map((row) => ({
+      ...(row.archived ? { archived: true } : {}),
       account: row.connectionName ?? "",
       accountLabel: row.connectionName ?? "",
       connectionId: row.connectionId,
@@ -1044,12 +1062,12 @@ async function buildConnectorPickerRows(
   const connectorMetaToken = ownerFacingConnectorKey(connectorId, caps);
   const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorMetaToken);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
-  const manifestStreams = Array.isArray(manifest.streams) ? manifest.streams : [];
-  // The manifest list stays the full grantable catalog for the checkbox rows
-  // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a
-  // stream that has no data yet, and hiding it here would silently shrink
-  // what a continuous grant can ever cover. The count on a row is ticked of
+  // Every type of data the manifest declares that an approval page offers (`isApprovalOfferedKind`, the rule the
+  // app's picker also reads). It stays the full grantable catalog for the checkbox rows
+  // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a stream that has no data yet, and hiding it
+  // here would silently shrink what a continuous grant can ever cover. The count on a row is ticked of
   // this offered list, on both approval pages.
+  const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
   const streamSummaries = manifestStreams.map((stream) => ({
     description: typeof stream.description === "string" ? stream.description : null,
     ...(stream.display ? { display: stream.display } : {}),
@@ -1064,14 +1082,20 @@ async function buildConnectorPickerRows(
     scope: resolveStreamScopeCapability(stream),
   }));
   let connections: ConsentPickerBinding[];
+  let inventory: readonly ConsentPickerBinding[] | undefined;
   try {
-    connections = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
+    [connections, inventory] = await Promise.all([
+      caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId }),
+      caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }),
+    ]);
   } catch {
     // Do not render an empty picker as though a failed storage lookup proved
     // that the owner has no active connection.
     throw new ActiveBindingLookupError();
   }
-  if (connections.length === 0) {
+  // The owner's own archived entries: an app may be given one only by choosing it (see `isGrantableArchivedEntry`).
+  const archived = (inventory ?? []).filter((row) => row.ownerSubjectId === ownerSubjectId && isGrantableArchivedEntry(row, connectorId));
+  if (connections.length === 0 && archived.length === 0) {
     // No active connection for this connector at all: the owner has never
     // held any of its data, and the AS has no eligible instance to satisfy a
     // grant against it. Rendering a row here (and letting it into
@@ -1083,12 +1107,24 @@ async function buildConnectorPickerRows(
     // holdings.
     return [];
   }
-  const accountInventory = await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }) ?? connections;
+  const accountInventory = inventory ?? connections;
   const labels = labelsForConnectionBindings(connectorId, connectorLabel, accountInventory, caps.projectBindingForWire);
-  return await Promise.all(
-    connections.map(async (conn) => {
+  const archivedWords = await archivedEntryWords(manifest, archived, labels, caps);
+  const offered = [
+    ...connections.map((conn) => ({ conn, isArchived: false })),
+    ...archived.map((conn) => ({ conn, isArchived: true })),
+  ];
+  const rows = await Promise.all(
+    offered.map(async ({ conn, isArchived }) => {
       const projected = caps.projectBindingForWire(conn);
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
+      const words = isArchived ? archivedWords.get(conn.connectorInstanceId ?? "") : undefined;
+      const connectionName = words ? words.line : connectionId ? labels.get(connectionId) || null : null;
+      if (isArchived) {
+        // An archived entry is offered only while it holds records: with none it has nothing to give an app.
+        const held = new Set(await caps.listStreamsWithRecords({ connectorId, connectorInstanceId: connectionId ?? null }).catch(() => [] as string[]));
+        if (!manifestStreams.some((stream) => held.has(stream.name))) return null;
+      }
       // A failed read leaves every type unmarked: an unread count is never zero.
       const emptyNames = new Set(
         await caps
@@ -1098,12 +1134,12 @@ async function buildConnectorPickerRows(
           })
           .catch(() => [] as string[])
       );
-      const connectionName = connectionId ? labels.get(connectionId) || null : null;
-      return {
+      const row: HostedMcpPickerRow = {
+        ...(isArchived ? { archived: true as const } : {}),
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
-        connectorTypeLabel: connectorLabel,
+        connectorTypeLabel: words ? words.name : connectorLabel,
         icon: manifest.icon?.svg ? {
           backgroundColor: hexColorOrNull(manifest.brand?.background_color),
           color: manifest.icon.color ?? null,
@@ -1117,8 +1153,76 @@ async function buildConnectorPickerRows(
           emptyNames.has(stream.name) ? { ...stream, knownEmpty: true } : stream
         ),
       };
+      return { isArchived, row };
     })
   );
+  const offeredRows = rows.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  // Both choosers show an archived entry's name and its line: what it saved and over which days. Two entries that
+  // still read exactly alike are not offered: the person could give an app the wrong one of their own removed data
+  // sources. No account name, date or number is made up to tell them apart.
+  const looks = ({ row }: (typeof offeredRows)[number]) => JSON.stringify(archivedRowFacts(row));
+  const archivedLooks = new Map<string, number>();
+  for (const entry of offeredRows) {
+    if (entry.isArchived) archivedLooks.set(looks(entry), (archivedLooks.get(looks(entry)) ?? 0) + 1);
+  }
+  return offeredRows.filter((entry) => !(entry.isArchived && (archivedLooks.get(looks(entry)) ?? 0) > 1)).map(({ row }) => row);
+}
+
+/**
+ * What both choosers (the hosted page and the Console) show of an archived row, and so all a person can tell two
+ * apart by: its name (service and account) and its line (the sentence, its record count and the days it saved them).
+ * The hosted page also shows how many kinds a row holds; the Console does not, so it is not one of these. A fact joins
+ * this list only when both choosers render it.
+ */
+function archivedRowFacts(row: HostedMcpPickerRow): readonly string[] {
+  return [row.connectorTypeLabel, row.connectionName ?? ""];
+}
+
+/** An archived entry as every approval step shows it: its name, then its line under it. */
+export interface ArchivedEntryWords {
+  /** The service and the account it had, e.g. "GitHub · scene-account". */
+  readonly name: string;
+  /** What it saved and when, e.g. "Saved from a data source that was removed. 1,204 records, saved Jun 9, 2025." */
+  readonly line: string;
+}
+
+/**
+ * The words for each of these archived entries of one service, by connector instance id. `labels` are the account
+ * labels over the person's whole list of that service. Dates are written in UTC and US English, as the account labels
+ * beside them are, so the hosted chooser, the Console and the final confirmation all show the same words.
+ */
+async function archivedEntryWords(
+  manifest: ConsentPickerManifest,
+  archived: readonly ConsentPickerBinding[],
+  labels: ReadonlyMap<string, string>,
+  caps: Pick<ConsentPickerCapabilities, "projectBindingForWire" | "readArchivedEntryFacts">,
+): Promise<Map<string, ArchivedEntryWords>> {
+  const service = archivedSourceName(manifest);
+  const now = Date.now();
+  const facts = await archivesForConnectionBindings(service, archived, labels, caps.readArchivedEntryFacts ?? (async () => new Map()), now)
+    .catch(() => new Map<string, ArchivedEntryFacts>());
+  return new Map(archived.map((binding) => {
+    const id = binding.connectorInstanceId ?? "";
+    const connectionId = caps.projectBindingForWire(binding)?.connection_id || id;
+    const words = {
+      line: archivedEntryLine(facts.get(id), { language: "en-US", now, zone: "UTC" }),
+      name: archivedEntryName(service, labels.get(connectionId)),
+    };
+    return [id, words] as const;
+  }));
+}
+
+/** The words the final confirmation shows for one chosen archived entry: the same as its row on the chooser. */
+export async function archivedChoiceWords(
+  connectorId: string,
+  manifest: ConsentPickerManifest,
+  inventory: readonly ConsentPickerBinding[],
+  choice: ConsentPickerBinding,
+  caps: ConsentPickerCapabilities,
+): Promise<ArchivedEntryWords | null> {
+  const label = ownerFacingConnectorLabel(manifest.display_name || manifest.name, ownerFacingConnectorKey(connectorId, caps));
+  const labels = labelsForConnectionBindings(connectorId, label, inventory, caps.projectBindingForWire);
+  return (await archivedEntryWords(manifest, [choice], labels, caps)).get(choice.connectorInstanceId ?? "") ?? null;
 }
 
 function ownerFacingConnectorKey(connectorId: string, caps: ConsentPickerCapabilities): string {
@@ -1465,6 +1569,8 @@ function renderConsentBreadth(display: ConsentDeclarationDisplay | undefined, ui
 interface ConsentSummarySource {
   name: string;
   service?: string | null | undefined;
+  /** Shown under the whole name in place of an account (an archived entry's line). */
+  line?: string | undefined;
   streams: StreamItem[];
   display?: ConsentDeclarationDisplay | undefined;
   index?: number;
@@ -1479,10 +1585,10 @@ function renderConsentSourceMark(name: string, iconSvg: string | null | undefine
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
-  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg }) => {
+  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg, line }) => {
     const servicePrefix = service ? `${service} · ` : "";
-    const account = servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null;
-    const source = account ? service || name : name;
+    const account = line ?? (servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null);
+    const source = account && !line ? service || name : name;
     const mark = renderConsentSourceMark(service || source, iconSvg, ui);
     const types = streams.map(stream => {
       const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
@@ -2428,7 +2534,7 @@ ${streamRows}</details>`;
 }
 
 const APPROVE_ALL_SUPPRESSION_LABELS: Record<string, string> = {
-  continuous_all_streams: "a source requests continuous access to all of its streams",
+  continuous_all_streams: "a source requests continuous access to all types of data",
   sensitive_no_time_bound: "a sensitive source has no time bound",
   three_or_more_sensitive_sources: "three or more sources are sensitive",
 };
@@ -3724,8 +3830,8 @@ export async function renderHostedMcpSourceSelection(
   // `decision=cancel`; formaction keeps it on the same form without nesting.
   // The no-script fallback cannot know the owner's time zone. The page script
   // replaces these lengths with prospective local end dates when it can.
-  const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
-    (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
+  const noScriptLength = `<noscript> Access lasts ${GRANT_DURATION_IDS.map(
+    (id) => `<span data-length-for="${ui.escapeHtml(id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[id])}</span>`
   ).join("")}.</noscript>`;
   // The tick ends the scrolling part of the page, after every fact, directly above the bar. It stays out of the bar so
   // the pinned bar keeps its size, and out of the form's grid so the bar still follows the scroller; while it is not
@@ -3811,10 +3917,27 @@ export async function renderHostedMcpSourceSelection(
             </span>
           </label>`;
   }).join("");
+  // "Pick a date" posts the day in its own field; the server turns it into the end of that day, within the same
+  // bounds the date field shows. Without scripts the day ends in UTC (these bounds and this label); the page script
+  // sends the person's zone in the hidden field and moves the bounds and the label to it. The field stays visible
+  // where a browser cannot hide it, and is ignored unless "Pick a date" is chosen.
+  const endDateBounds = grantExpiryDateBounds();
+  const customOption = `<label class="hosted-ui-access-mode-option">
+            <input type="radio" name="grant_duration" value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" data-access-mode="continuous" data-grant-expiry="" data-length="${ui.escapeHtml(approvalDurationChoiceLength.custom)}" data-duration-ms="" />
+            <span class="hosted-ui-access-mode-body">
+              <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(approvalDurationChoiceLabels.custom)}</bdi></span>
+            </span>
+          </label>`;
+  // The day sits in the "Pick a date" row, so choosing it adds no line above the facts that follow.
+  const customRow = `<div class="hosted-ui-custom-length">${customOption}
+          <input type="date" class="hosted-ui-end-date" name="${GRANT_END_DATE_FIELD}" value="" min="${endDateBounds.min}" max="${endDateBounds.max}" aria-label="${ui.escapeHtml(approvalEndDateLabelUtc)}" title="${ui.escapeHtml(approvalEndDateLabelUtc)}" />
+          <input type="hidden" name="${GRANT_EXPIRY_ZONE_FIELD}" value="" data-hosted-mcp-end-zone />
+        </div>`;
   const accessModeControl = rows.length
     ? `
         <fieldset class="hosted-ui-access-mode" data-hosted-mcp-grant-duration aria-labelledby="picker-duration-heading">
           ${durationOptions}
+          ${customRow}
         </fieldset>
       `
     : "";
@@ -3871,7 +3994,16 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
   margin: 0;
 }
-${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${choice.id}"]:checked) [data-length-for="${choice.id}"] { display: inline; }`).join("\n")}
+${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${id}"]:checked) [data-length-for="${id}"] { display: inline; }`).join("\n")}
+.hosted-ui-picker-duration .hosted-ui-custom-length {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+}
+[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}"]:not(:checked)) .hosted-ui-end-date {
+  display: none;
+}
 .hosted-ui-picker-scroll .hosted-ui-approval-copies > p:first-child,
 .hosted-ui-picker-scroll h2.pdpp-title {
   margin-top: 0;
@@ -4137,8 +4269,37 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
+  ${approvalEndOfDay.toString()}
+  ${approvalEndDayBounds.toString()}
+  ${approvalEndDayPrefill.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const checkDates = ${JSON.stringify(approvalCheckDates)};
+  const chooseEndDate = ${JSON.stringify(approvalChooseEndDate)};
+  // "Pick a date": the day the person picked, within the bounds of the person's own calendar.
+  const endDate = form.querySelector('input[name="${GRANT_END_DATE_FIELD}"]');
+  const endZone = form.querySelector("[data-hosted-mcp-end-zone]");
+  const maxEndDays = ${GRANT_EXPIRY_MAX_DAYS};
+  const endDateLabels = ${JSON.stringify({ utc: approvalEndDateLabelUtc, zone: approvalEndDateLabel })};
+  // The browser's named zone, checked the way the server checks it; "" (the day ends in UTC) when it has none.
+  ${approvalBrowserZone.toString()}
+  const personZone = approvalBrowserZone;
+  // Today through five years in the person's zone: the same days the server accepts for that zone.
+  const applyEndBounds = () => {
+    if (!endDate) return;
+    const zone = personZone();
+    const bounds = approvalEndDayBounds(Date.now(), zone || "UTC", maxEndDays);
+    endDate.min = bounds.min;
+    endDate.max = bounds.max;
+    const label = zone ? endDateLabels.zone : endDateLabels.utc;
+    endDate.setAttribute("aria-label", label);
+    endDate.title = label;
+  };
+  applyEndBounds();
+  const customChosen = () => form.querySelector('input[name="grant_duration"]:checked')?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}";
+  const pickedEndDate = () => {
+    const value = endDate ? endDate.value.trim() : "";
+    return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && value >= endDate.min && value <= endDate.max ? value : "";
+  };
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatSourceCount = ${formatCount.toString()};
   const countOfWords = ${countOfWords.toString()};
@@ -4170,6 +4331,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     const durationMs = Number(chosen.dataset.durationMs);
     let timeZone = "";
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+    if (chosen.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}") {
+      // A picked day ends at the end of that day in the zone the page sends, or in UTC when it sends none.
+      const picked = pickedEndDate();
+      return picked ? approvalEndOfDay(picked, !personZone()) : "";
+    }
     if (!timeZone || !(durationMs > 0)) return length.replace(/^./u, letter => letter.toUpperCase()) + ".";
     const now = Date.now();
     const end = approvalEnd(now + durationMs, { now, timeZone });
@@ -4248,12 +4414,15 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     selected.sort((a, b) => (a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0));
     const durationInput = form.querySelector('input[name="grant_duration"]:checked');
-    return {
+    // The zone is part of a picked day, and only of a picked day: the server digests it only then.
+    const zone = customChosen() ? personZone() : "";
+    return Object.assign({
       accessMode: durationInput ? durationInput.dataset.accessMode : "continuous",
       clientId,
-      grantExpiry: durationInput ? durationInput.dataset.grantExpiry : "",
+      // The server digests the posted day itself as the expiry for "Pick a date".
+      grantExpiry: customChosen() ? pickedEndDate() : durationInput ? durationInput.dataset.grantExpiry : "",
       sources: selected,
-    };
+    }, zone ? { grantExpiryZone: zone } : {});
   };
 
   // Must produce byte-identical JSON to the server's canonicalization:
@@ -4283,6 +4452,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   }));
   const blockedReason = (decision) => {
     if (!decision.sources.some(source => source.streams.length > 0)) return needsSource;
+    if (customChosen() && !pickedEndDate()) return chooseEndDate;
     if (hasInvalidRange(decision)) return checkDates;
     if (confirmBox && !confirmBox.checked) return confirmFirst;
     return "";
@@ -4291,9 +4461,28 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   // Each change starts a new digest. Until it is ready the field is empty, so a press in between waits for it (see
   // the submit handler) instead of sending the digest of a choice the person has since changed.
   let digestRun = 0;
+  // The tick confirms the choice it was given for. Any later change to that choice (a type, a field, a date, the
+  // length) unticks it, so a tick never stands for choices the person has not looked at since.
+  let tickedFor = "";
+  // The choice the page last showed, ticked and hashed. A submit of any other choice (a zone that changed while the
+  // page kept focus) is held for a fresh look.
+  let shownFor = "";
   const refreshDecision = async () => {
     const run = ++digestRun;
+    applyEndBounds();
     const decision = readDecision();
+    const chosen = JSON.stringify(canonicalize(decision));
+    shownFor = chosen;
+    // The posted zone is the one this digest covers.
+    if (endZone) endZone.value = decision.grantExpiryZone || "";
+    if (confirmBox) {
+      if (!confirmBox.checked) tickedFor = "";
+      else if (!tickedFor) tickedFor = chosen;
+      else if (tickedFor !== chosen) {
+        confirmBox.checked = false;
+        tickedFor = "";
+      }
+    }
     const hasSelection = decision.sources.some(source => source.streams.length > 0);
     const reason = blockedReason(decision);
     if (allow) allow.disabled = Boolean(reason);
@@ -4362,14 +4551,19 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     if (typeof ResizeObserver === "function") new ResizeObserver(pinBar).observe(bar);
   }
 
-  form.addEventListener("change", () => {
+  form.addEventListener("change", (event) => {
+    // Choosing "Pick a date" with no day yet starts from the same day the app's page starts from.
+    if (endDate && !endDate.value && event.target?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" && customChosen()) {
+      endDate.value = approvalEndDayPrefill(Date.now(), personZone());
+    }
     // The decision moved, so the one-shot submit retry is owed again.
     delete form.dataset.decisionRetried;
     refreshDecision();
   });
   setInterval(refreshDurationPreview, 60_000);
-  addEventListener("focus", refreshDurationPreview);
-  document.addEventListener("visibilitychange", refreshDurationPreview);
+  // Coming back to the page re-reads the zone too: a new zone is a new choice, so it unticks the confirmation.
+  addEventListener("focus", refreshDecision);
+  document.addEventListener("visibilitychange", refreshDecision);
 
   // Enter in a field (the search box, a date) must never decide. Browsers
   // submit a form on Enter through its first submit button, which is Allow;
@@ -4406,7 +4600,16 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       setError("Choose data from each selected source, or clear the source.");
       return;
     }
-    const reason = blockedReason(readDecision());
+    const decision = readDecision();
+    // Read now, the choice may differ from the one shown (the zone can change with no event): refresh, which unticks
+    // the confirmation, and ask again instead of posting the earlier zone and digest.
+    if (JSON.stringify(canonicalize(decision)) !== shownFor) {
+      event.preventDefault();
+      refreshDecision();
+      setError(blockedReason(readDecision()) || confirmFirst);
+      return;
+    }
+    const reason = blockedReason(decision);
     if (reason) {
       event.preventDefault();
       setError(reason);

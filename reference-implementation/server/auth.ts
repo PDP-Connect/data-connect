@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
@@ -42,6 +43,7 @@ import {
 } from "./oauth-client-auth.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
+import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
@@ -1547,10 +1549,7 @@ function normalizeUriArray(value: unknown, fieldName: string): string[] | undefi
 function isLoopbackRedirectHost(hostname: unknown): boolean {
   // URL.hostname keeps IPv6 literals bracketed (e.g. "[::1]"); strip the
   // brackets before comparing so IPv6 loopback is recognized (RFC 8252).
-  const normalized = String(hostname || "")
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  return normalized === "localhost" || normalized === "::1" || normalized.startsWith("127.");
+  return isThisDeviceHost(String(hostname || ""));
 }
 
 function isLoopbackHttpRedirectUri(redirectUri: string): boolean {
@@ -2441,6 +2440,12 @@ async function resolveEligibleInstanceIdsForApproval(
   const explicitIds = Array.from(new Set(streams.flatMap((stream) => stream.instance_ids ?? [])));
   const explicitBindings = await Promise.all(
     explicitIds.map(async (connectorInstanceId) => {
+      // An archived entry the person chose by its own id: their recovered fragment of this service. It is paused for
+      // good, so the active-only resolver below would refuse it; nothing else paused is admitted.
+      const entry = await connectorInstanceStore.get(connectorInstanceId);
+      if (entry?.ownerSubjectId === subjectId && isGrantableArchivedEntry(entry, storageBinding.connector_id)) {
+        return [connectorInstanceId, connectorInstanceId] as const;
+      }
       try {
         const binding = await resolveOwnerConnectorInstanceNamespace({
           allowDefaultAccount: false,

@@ -688,11 +688,9 @@ async function main(): Promise<void> {
       // connector-protocol package version below. Kept for backward
       // compatibility with existing operator scripts.
       collector_protocol_version: COLLECTOR_PROTOCOL_VERSION,
-      // The @pdpp/connector-protocol package version and capability set this
-      // runtime advertises for pre-spawn placement gating (see
-      // runtime-capabilities.ts). Derived directly from
-      // COLLECTOR_RUNTIME_CAPABILITIES so this output can never drift from
-      // what evaluatePlacement actually checks.
+      // The package version and global capabilities are conservative. For an
+      // individual source, placement and START can additionally include
+      // OBSERVATION after its owner-local store opens.
       protocol_version: COLLECTOR_RUNTIME_CAPABILITIES.protocolVersion,
       protocol_capabilities: [...COLLECTOR_RUNTIME_CAPABILITIES.protocolCapabilities],
       bundled_connectors: BUNDLED_CONNECTOR_IDS,
@@ -3727,7 +3725,12 @@ export function bindOptionalRunCoverageToRelease(
   rawProfile: unknown
 ): CollectorConnectorSpec {
   if (!rawProfile || typeof rawProfile !== "object" || Array.isArray(rawProfile)) return spec;
-  const profile = rawProfile as { protocol_capabilities?: unknown; protocol_version?: unknown; streams?: unknown };
+  const profile = rawProfile as {
+    diagnostic_descriptors?: unknown;
+    protocol_capabilities?: unknown;
+    protocol_version?: unknown;
+    streams?: unknown;
+  };
   const profileVersion = profile.protocol_version === undefined ? "0.1.0" : profile.protocol_version;
   const rawCapabilities = profile.protocol_capabilities === undefined ? [] : profile.protocol_capabilities;
   const capabilities = isConnectorProtocolCapabilityArray(rawCapabilities) ? rawCapabilities : [];
@@ -3739,6 +3742,7 @@ export function bindOptionalRunCoverageToRelease(
     ...spec,
     collectionProfileVersion: profileVersion,
     declaresCoverageStores,
+    ...(profile.diagnostic_descriptors === undefined ? {} : { diagnosticDescriptors: profile.diagnostic_descriptors }),
     protocol_capabilities: rawCapabilities as readonly ConnectorProtocolCapability[],
   };
   if (!Array.isArray(profile.streams)) return baseSpec;

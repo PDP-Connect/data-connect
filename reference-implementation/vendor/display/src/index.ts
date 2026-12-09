@@ -27,7 +27,15 @@ export {
   approvalBreadth,
   approvalConfirmation,
   approvalCheckDates,
+  approvalBrowserZone,
+  approvalChooseEndDate,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalEndDayBounds,
+  approvalEndDayPrefill,
+  approvalEndOfDay,
   approvalConfirmFirst,
+  approvalZoneChanged,
   approvalNeedsConfirmation,
   approvalCopies,
   approvalDuration,
@@ -80,7 +88,8 @@ export {
   compareApprovalSources,
   groupApprovalSources,
 } from "./identity/approval-sources.ts";
-export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
+export { archivedEntryLine, archivedNameDetails, type ArchivedEntryFacts, type ArchivedEntryWords } from "./identity/archived-entry.ts";
+export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
@@ -92,6 +101,7 @@ export {
   formatSourceWithConnectionForDisplay,
   isFallbackConnectionLabel,
 } from "./identity/connector-display.ts";
+export { isApprovalOfferedKind } from "./identity/approval-offer.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
 export type {
@@ -146,11 +156,13 @@ export type {
   TerminalSetupDispositionCopy,
 } from "./source/source-status.ts";
 export {
+  ARCHIVED_SOURCE_SENTENCE,
   deriveRenderedSourceStatus,
   deriveSourceLifecycleFacts,
   deriveSourceVerdictStatus,
   freshnessNoteFromVerdict,
   isActiveSourceRunStatus,
+  countsAsConnectedSource,
   isArchivedSource,
   isPausedSource,
   isRevokedSource,

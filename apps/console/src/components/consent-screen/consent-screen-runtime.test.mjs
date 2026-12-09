@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalCopies, approvalHeadline, approvalLabels, approvalSelectionLimits, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { zoneDayOfMs } from "@pdpp/display/zone";
+import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -57,7 +59,7 @@ globalThis.ResizeObserver = class {
 };
 const { ConsentScreen, ConsentUnavailable } = await import("./consent-screen-client.tsx");
 const { buildConsentDemoModel, resolveConsentDemoState } = await import("./consent-screen-demo.ts");
-const { buildHostedMcpConsentChallengeModel } = await import(
+const { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
   "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts"
 );
 const { resolveStreamScopeSelection } = await import(
@@ -67,10 +69,8 @@ const { readShippedManifests } = await import(
   "../../../../../reference-implementation/test/helpers/shipped-manifests.ts"
 );
 const manifest = readShippedManifests().find((entry) => entry.file === "spotify.json").manifest;
-const model = await buildHostedMcpConsentChallengeModel(
-  "challenge",
-  "owner",
-  {
+function pickerCapabilities() {
+  return {
     canonicalConnectorKey: () => "spotify",
     encodeHostedMcpSelection: () => "source",
     encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
@@ -81,10 +81,9 @@ const model = await buildHostedMcpConsentChallengeModel(
     listRegisteredConnectorIds: async () => [manifest.connector_id],
     listKnownEmptyStreams: async () => [],
     projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
-  },
-  {},
-  null
-);
+  };
+}
+const model = await buildHostedMcpConsentChallengeModel("challenge", "owner", pickerCapabilities(), {}, null);
 
 afterEach(cleanup);
 after(() => dom.window.close());
@@ -1364,30 +1363,29 @@ test("every duration posts the displayed terms and custom dates enforce server b
   fireEvent.click(v.getByRole("button",{name:"Select all"}));
   fireEvent.click(v.getByRole("button",{name:label}));
   let date;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if(expiry==="custom") {
-   const input=v.getByLabelText("End date (UTC)");
-   assert.ok(v.getByText("End date (UTC)"));
-   const tomorrow=new Date();tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
-   assert.equal(input.min,tomorrow.toISOString().slice(0,10));
-   const max=new Date();max.setUTCDate(max.getUTCDate()+1824);assert.equal(input.max,max.toISOString().slice(0,10));
-   fireEvent.change(input,{target:{value:"2000-01-01"}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
-   date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
+   // The page knows the person's zone, so the day ends there and the field does not say UTC.
+   const input=v.getByLabelText("End date");
+   assert.ok(v.getByText("End date"));
+   const bounds=approvalEndDayBounds(Date.now(),zone,5*365);
+   assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field's bounds are the server's for the person's zone");
+   assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
+   const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
+   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
+   date=bounds.min;fireEvent.change(input,{target:{value:date}});
+   assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
    assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
-  else if (expiry === "custom") {
-   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-   const cutoff = new Intl.DateTimeFormat("en-US", {
-    day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: zone, year: "numeric",
-   }).format(new Date(date + "T23:59:59.999Z"));
-   assert.ok(v.getByText(`Until ${cutoff}${zone === "UTC" ? " UTC" : ""}.`));
-  }
+  else if (expiry === "custom") assert.ok(v.getByText(approvalEndOfDay(date, false)));
   else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
-  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
+  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);
+  assert.equal(sent.grantExpiryZone,expiry==="custom"?zone:undefined,"the zone goes with a picked day, and only with one");cleanup();
  }
 });
 
@@ -1694,6 +1692,89 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
+
+test("Pick a date starts on the same calendar day in Console and hosted approval", async () => {
+  const hostedUi = await import("../../../../../reference-implementation/server/hosted-ui.ts");
+  const html = await renderHostedMcpSourceSelection("owner", null, "fixture", "DataConnect", pickerCapabilities(), hostedUi);
+  const savedZone = process.env.TZ;
+  const resolvedOptions = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "resolvedOptions");
+  try {
+    for (const [zone, now, expected, chooseYearFirst, unknownZone] of [
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-03", false],
+      ["Asia/Tokyo", "2026-12-03T15:05:00Z", "2027-03-04", true],
+      // The browser zone is unknown at an instant whose Phoenix day differs from
+      // its UTC day, so both pages must prefill the UTC day (2027-03-04), not
+      // the Phoenix day (2027-03-03) the first case pins.
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-04", false, true],
+    ]) {
+      const label = unknownZone ? "unknown zone" : zone;
+      const endDateLabel = unknownZone ? "End date (UTC)" : "End date";
+      process.env.TZ = zone;
+      if (unknownZone) {
+        Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", {
+          configurable: true,
+          value: function () { return { ...resolvedOptions.value.call(this), timeZone: "" }; },
+        });
+      }
+      mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+      const hosted = new JSDOM(html, {
+        pretendToBeVisual: true,
+        runScripts: "dangerously",
+        beforeParse(window) {
+          window.Date.now = () => Date.parse(now);
+          if (unknownZone && window.Intl) {
+            const hostedResolvedOptions = window.Intl.DateTimeFormat.prototype.resolvedOptions;
+            Object.defineProperty(window.Intl.DateTimeFormat.prototype, "resolvedOptions", {
+              configurable: true,
+              value: function () { return { ...hostedResolvedOptions.call(this), timeZone: "" }; },
+            });
+          }
+        },
+      });
+      try {
+        const view = pickerRegressionView(model);
+        await act(async () => {});
+        const hostedPicker = hosted.window.document;
+        const hostedDate = hostedPicker.querySelector('input[name="grant_end_date"]');
+        const hostedCustom = hostedPicker.querySelector('input[name="grant_duration"][value="custom"]');
+        const hostedYear = hostedPicker.querySelector('input[name="grant_duration"][value="1y"]');
+        assert.ok(hostedDate && hostedCustom && hostedYear);
+        assert.equal(hostedDate.getAttribute("aria-label"), endDateLabel, `${label}: hosted end date label`);
+        if (chooseYearFirst) {
+          hostedYear.click();
+          fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        }
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        const consoleDate = view.getByLabelText(endDateLabel);
+        assert.equal(hostedDate.value, expected, `${label}: hosted prefill`);
+        assert.equal(consoleDate.value, hostedDate.value, `${label}: Console displays the same day`);
+
+        const typed = "2027-04-08";
+        hostedDate.value = typed;
+        hostedDate.dispatchEvent(new hosted.window.Event("change", { bubbles: true }));
+        fireEvent.change(consoleDate, { target: { value: typed } });
+        hostedYear.click();
+        fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        assert.equal(hostedDate.value, typed, `${label}: hosted keeps the edited date`);
+        assert.equal(view.getByLabelText(endDateLabel).value, typed, `${label}: Console keeps the edited date`);
+      } finally {
+        hosted.window.close();
+        cleanup();
+        mock.timers.reset();
+        if (unknownZone && resolvedOptions) {
+          Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", resolvedOptions);
+        }
+      }
+    }
+  } finally {
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
 test("fixed duration previews show prospective local end dates in any time zone", async () => {
   const savedZone = process.env.TZ;
   try {
@@ -1772,20 +1853,61 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
   }
 });
 
-test("a custom date preview uses the saved end instant in the owner's time zone", async () => {
+test("a picked day ends at the end of that day in the owner's time zone, and the zone is sent with it", async () => {
   const savedZone = process.env.TZ;
   try {
+    // 12:00 UTC on 1 Mar is already 01:00 on 2 Mar in Auckland.
     process.env.TZ = "Pacific/Auckland";
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
-    const view = pickerRegressionView(buildConsentDemoModel("one"));
+    let sent;
+    const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent = decision; return { ok: false, message: "Captured." }; });
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
-    fireEvent.change(view.getByLabelText("End date (UTC)"), { target: { value: "2027-03-03" } });
-    assert.ok(view.getByText("End date (UTC)"));
-    assert.ok(view.getByText("Until Mar 4, 2027, 12:59."));
+    const input = view.getByLabelText("End date");
+    fireEvent.change(input, { target: { value: "2027-03-01" } });
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "yesterday in Auckland, though still today in UTC");
+    fireEvent.change(input, { target: { value: "2027-03-02" } });
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
+    fireEvent.change(input, { target: { value: "2027-03-03" } });
+    assert.ok(view.getByText("Until the end of Mar 3, 2027."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until Mar 4, 2027, 12:59"));
+    assert.ok(bar?.textContent?.includes("until the end of Mar 3, 2027"));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
+    // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
+    assert.deepEqual(resolveGrantExpiry(sent.grantExpiry, "continuous", Date.now(), sent.grantExpiryZone), { expiresAt: "2027-03-03T10:59:59.999Z", zone: "Pacific/Auckland" });
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("a time zone that changed after the day was chosen holds Allow, heard or not: the page shows the end in the new zone and asks again", async () => {
+  const savedZone = process.env.TZ;
+  try {
+    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 3 Mar is a day in both.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    // The page may hear the change (coming back to the window) or not at all. Either way the end of 3 Mar moved
+    // 21 hours earlier, and the words "Until the end of Mar 3, 2027." do not show it, so the person must be asked.
+    for (const heard of [false, true]) {
+      process.env.TZ = "America/Los_Angeles";
+      const sent = [];
+      const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent.push(decision); return { ok: false, message: "Captured." }; });
+      await act(async () => {});
+      fireEvent.click(view.getByRole("button", { name: "Select all" }));
+      fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+      fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } });
+      process.env.TZ = "Pacific/Auckland";
+      if (heard) act(() => window.dispatchEvent(new window.Event("focus")));
+      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      assert.equal(sent.length, 0, `heard=${heard}: nothing is sent for a zone the day was not chosen in`);
+      assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), `heard=${heard}: the person is asked to check the end and press again`);
+      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], `heard=${heard}: the second press sends the zone the page now shows`);
+      cleanup();
+    }
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
@@ -1808,7 +1930,7 @@ test("an approval review uses the same date style for the data limit and the acc
     await act(async () => {});
     const screen = view.container.textContent;
     assert.match(screen, /From Mar 4, 2027 onward/);
-    assert.match(screen, /Until Mar 4, 2027/);
+    assert.match(screen, /Until Mar 4, 2027, 12:00\./, "the requested end keeps its time");
     assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
     mock.timers.reset();
@@ -1916,4 +2038,95 @@ test("folding a technical list leaves the submitted approval unchanged", async (
   for (const selectAll of [false, true]) {
     assert.deepEqual(await submit(folded, selectAll), await submit(streams, selectAll));
   }
+});
+
+/**
+ * The real chooser projection for Spotify, with these removed data sources' archived entries: their held kinds, what
+ * survives of each (`facts`) and the name each saved (`names`).
+ */
+async function archivedModel(archives, { live = true, facts = {}, names = {} } = {}) {
+  const archived = (id) => ({
+    connectorId: manifest.connector_id,
+    connectorInstanceId: id,
+    ownerSubjectId: "owner",
+    sourceBinding: { kind: "historical_archive", recovery_reason: "connection_metadata_missing" },
+    status: "paused",
+  });
+  return await buildHostedMcpConsentChallengeModel(
+    "challenge",
+    "owner",
+    {
+      canonicalConnectorKey: () => "spotify",
+      encodeHostedMcpSelection: ({ connectionId }) => connectionId ?? "source",
+      encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
+      getConnectorManifest: async () => manifest,
+      hostedMcpSourceKey: ({ connectionId }) => `spotify:${connectionId}`,
+      isInternalConnectorId: () => false,
+      listActiveBindingsForGrant: async () => (live ? [{ connectorInstanceId: "account" }] : []),
+      listBindingsForLabels: async () => [...(live ? [{ connectorInstanceId: "account" }] : []), ...Object.keys(archives).map(archived)],
+      listRegisteredConnectorIds: async () => [manifest.connector_id],
+      listStreamsWithRecords: async ({ connectorInstanceId }) => archives[connectorInstanceId] ?? ["top_artists"],
+      projectBindingForWire: (binding) => ({
+        display_name: binding.connectorInstanceId === "account" ? "Spotify - owner" : names[binding.connectorInstanceId] ?? manifest.connector_id,
+        connection_id: binding.connectorInstanceId,
+      }),
+      readArchivedEntryFacts: async (ids) => new Map(ids.flatMap((id) => (facts[id] ? [[id, facts[id]]] : []))),
+    },
+    {},
+    null
+  );
+}
+
+const renderChooser = (chooserModel) => render(createElement(ConsentScreen, {
+  acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+  model: chooserModel,
+  rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+}));
+
+const SAVED = (count, days) => `Saved from a data source that was removed. ${count}${days ? `, saved ${days}` : ""}.`;
+const span = (record_count, saved_from, saved_until) => ({ record_count, saved_from, saved_until });
+
+test("removed data sources of one service are told apart by what they saved, and each is offered with its line", async () => {
+  const chooserModel = await archivedModel(
+    { "removed-a": ["top_artists"], "removed-b": ["top_artists"] },
+    { facts: { "removed-a": span(1204, "2025-03-03T10:00:00Z", "2025-06-09T08:00:00Z"), "removed-b": span(88, "2025-06-09T09:00:00Z", "2025-06-09T10:00:00Z") } },
+  );
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
+  const view = renderChooser(chooserModel);
+  for (const [name, line] of [
+    ["Spotify", SAVED("1,204 records", "Mar 3, 2025 to Jun 9, 2025")],
+    ["Spotify", SAVED("88 records", "Jun 9, 2025")],
+  ]) {
+    assert.ok(view.getByRole("checkbox", { name: `${name}, ${line}` }), `the row reads ${name} with ${line}`);
+  }
+});
+
+test("removed data sources alike in every fact both choosers show are still not offered, even when their held kinds differ", async () => {
+  // The hosted page shows how many kinds each holds; the Console does not. Neither may tell them apart by it.
+  const same = span(7, "2025-06-09T08:00:00Z", "2025-06-09T09:00:00Z");
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"], "removed-b": ["top_artists", "top_tracks"] }, { facts: { "removed-a": same, "removed-b": same } });
+  const view = renderChooser(chooserModel);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["account"]);
+  assert.doesNotMatch(view.container.textContent, /Saved from a data source that was removed\./);
+});
+
+test("a lone removed data source in the Console carries its line beside its service", async () => {
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"] }, { live: false, facts: { "removed-a": span(1, null, null) } });
+  const view = renderChooser(chooserModel);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["removed-a"]);
+  const row = view.getByRole("checkbox", { name: /Spotify/ }).closest("section");
+  assert.match(row?.textContent ?? "", /Spotify.*Saved from a data source that was removed\. 1 record\./s);
+  // A screen reader hears the removed state on the checkbox too, not just the service.
+  assert.ok(view.getByRole("checkbox", { name: `Spotify, ${SAVED("1 record")}` }));
+});
+
+test("a removed data source with an account is named by its service and that account, with its line beneath and no \"(removed)\"", async () => {
+  const chooserModel = await archivedModel(
+    { "removed-a": ["top_artists"] },
+    { facts: { "removed-a": span(3, null, null) }, names: { "removed-a": "Spotify - scene-account" } },
+  );
+  const view = renderChooser(chooserModel);
+  // Among the live account of its service it keeps its whole name.
+  const checkbox = view.getByRole("checkbox", { name: `Spotify · scene-account, ${SAVED("3 records")}` });
+  assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
 });

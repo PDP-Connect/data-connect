@@ -5,7 +5,7 @@
  * Regression coverage for the 2026-08-30 fail-closed profile guard.
  *
  * Twice an ungated `run-tests.ts` invocation (no --accounting-authority
- * bound, e.g. `npm test` in this directory) silently defaulted an absent
+ * bound, e.g. `pnpm test` in this directory) silently defaulted an absent
  * PDPP_TEST_PROFILE to memory-default: the 2026-08-30 02:28 discarded #238
  * gate, and the prior day's #242 verification. Both times
  * storageProfileEnvironment() then deleted PDPP_TEST_POSTGRES_URL out from

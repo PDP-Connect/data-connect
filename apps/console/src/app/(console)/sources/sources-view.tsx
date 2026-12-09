@@ -134,9 +134,10 @@ export function SourcesView({
           </RowGroup>
         ) : null}
 
-      <SourceGroup {...rowProps} instances={archived} label="Archived" note={`These data sources no longer sync. ${recordsKept(language)}`} />
       <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
       <SourceGroup {...rowProps} instances={disconnected} label="Disconnected" note={recordsKept(language)} />
+      {/* Archived entries hold records saved from removed data sources: after every data source, never among them. */}
+      <SourceGroup {...rowProps} instances={archived} label="Archived" note={`These data sources no longer sync. ${recordsKept(language)}`} />
       </section>
     </>
   );
@@ -241,7 +242,9 @@ function SourceRow({
     <NeedListRow menu sourceId={instance.id}>
       <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
-        second={<>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
+        second={instance.archiveLine
+          ? <span className="rr-s-row__label">{instance.archiveLine}</span>
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : countWords(instance.totalRecords, { one: "record", other: "records" }, language)} />
       {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}

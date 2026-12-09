@@ -2121,6 +2121,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS connector_auto_update_state (
+        state_key TEXT PRIMARY KEY,
+        state_json TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS connector_lifecycle_locks (
         connector_id TEXT PRIMARY KEY,
         owner_token TEXT NOT NULL,
@@ -3119,8 +3126,10 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         adopted_subject_id TEXT,
-        inviting_allowed_at BIGINT
+        inviting_allowed_at BIGINT,
+        instance_identity_fingerprint TEXT
       );
+      ALTER TABLE people_install_state ADD COLUMN IF NOT EXISTS instance_identity_fingerprint TEXT;
 
 
       CREATE TABLE IF NOT EXISTS people_invites (
@@ -3128,8 +3137,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         token_hash TEXT NOT NULL UNIQUE,
         inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
         name       TEXT NOT NULL,
-        expires_at BIGINT NOT NULL
+        expires_at BIGINT NOT NULL,
+        idempotency_key_hash TEXT,
+        closed_at  BIGINT
       );
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS idempotency_key_hash TEXT;
+      -- Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS closed_at BIGINT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash
+        ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS people_oidc_config (
         slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
@@ -6000,8 +6016,6 @@ export async function stopRunHistoryIndexBuilds(): Promise<void> {
 async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: StorageLog): Promise<void> {
   const client = new Client({ connectionString: handle.databaseUrl });
   client.on("error", () => undefined);
-  let lockHeld = false;
-  let bootstrapExclusionHeld = false;
   try {
     await client.connect();
     handle.client = client;
@@ -6011,7 +6025,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     await client.query("SET statement_timeout = 0");
     await client.query(`SET client_connection_check_interval = ${POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL_MS}`).catch(() => undefined);
     const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
-    lockHeld = lock.rows[0]?.locked === true;
+    const lockHeld = lock.rows[0]?.locked === true;
     if (!lockHeld) {
       log("[PDPP] read index maintenance: builder already owned by another process");
       return;
@@ -6020,7 +6034,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
       "SELECT pg_try_advisory_lock_shared($1, $2) AS locked",
       POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK
     );
-    bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
+    const bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
     if (!bootstrapExclusionHeld) {
       log("[PDPP] read index maintenance: schema bootstrap in progress; will retry on next start");
       return;

@@ -63,6 +63,8 @@ export interface ConsentStreamModel {
 
 export interface ConsentSourceModel {
   readonly account: string;
+  /** Records saved from a data source that was removed: its row shows the archive sentence even when alone. */
+  readonly archived?: boolean;
   readonly accountLabel?: string;
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
@@ -158,6 +160,8 @@ export interface ConsentDecision {
   readonly accessMode: string;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;
+  /** The person's named zone the picked day ends in; absent when no day was picked or the zone is not known (UTC). */
+  readonly grantExpiryZone?: string;
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSelectedSource[];
   /** Selected fields by `ConsentStreamModel.id`, validated against the manifest by the AS. */

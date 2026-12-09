@@ -18,7 +18,7 @@
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
-import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
 import { StreamSurface } from "../syncs/[runId]/stream/stream-viewer.tsx";
 
 export const dynamic = "force-dynamic";
@@ -79,7 +79,7 @@ async function getPlaygroundSession(
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   let response: Response;
   try {
-    response = await fetch(
+    response = await referenceFetch(
       `${asUrl}/_ref/dev/playground/session${suffix}`,
       await withOwnerSessionCookie({
         cache: "no-store",

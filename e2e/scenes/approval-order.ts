@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page } from "playwright"
-import { APPROVAL_SECTION_ORDER, approvalCopies, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { APPROVAL_SECTION_ORDER, approvalCopies, approvalDurationChoiceLabels, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import { approvalSourceCount, approvalSourceWords } from "../../reference-implementation/vendor/display/src/identity/approval-sources.ts"
 import type { ScenePage } from "./scene-types.ts"
 
@@ -64,7 +64,7 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
   const appMarker = "\0"
   const keepTemplate = approvalCopies(appMarker)
   const appPosition = keepTemplate.indexOf(appMarker)
-  return page.evaluate(({ expected, labels, order, keepPrefix, keepSuffix, pinnedMax }) => {
+  return page.evaluate(({ expected, labels, lengths, order, keepPrefix, keepSuffix, pinnedMax }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const read = (element: Element) => element.textContent?.trim() ?? ""
     const sources = [...document.querySelectorAll(
@@ -157,6 +157,17 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
         const height = Math.round(innerHeight - top - deviceInset)
         if (height > pinnedMax) problems.push(`Keep the pinned region to ${pinnedMax}px; it is ${height}px`)
       }
+      if (expected.mode === "picker") {
+        // Both pickers offer the same lengths in the same order: the app's page as pressed buttons, the server's as
+        // radios. A chosen "Pick a date" may show its day instead of its name.
+        const choices = [...document.querySelectorAll('label:has(> input[name="grant_duration"]), button[aria-pressed]')]
+          .filter(element => visible(element) && before(duration, element) && before(element, sources[0]!))
+        const named = choices.map((element, index) => {
+          const chosen = element.getAttribute("aria-pressed") === "true" || Boolean(element.querySelector("input:checked"))
+          return index === lengths.length - 1 && chosen ? lengths[index] : read(element)
+        })
+        if (named.join(" | ") !== lengths.join(" | ")) problems.push(`Offer the lengths ${lengths.join(", ")} in that order; found ${named.join(", ")}`)
+      }
       for (const fact of [duration, keep]) {
         const bounds = fact.getBoundingClientRect()
         if (bounds.top < 0 || bounds.bottom > innerHeight) problems.push(`Show "${read(fact)}" on the first screen`)
@@ -177,6 +188,7 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
     keepPrefix: keepTemplate.slice(0, appPosition),
     keepSuffix: keepTemplate.slice(appPosition + appMarker.length),
     labels: approvalLabels,
+    lengths: Object.values(approvalDurationChoiceLabels),
     order: APPROVAL_SECTION_ORDER,
   })
 }

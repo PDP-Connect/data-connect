@@ -10,7 +10,8 @@ import { test } from "node:test";
 import { runCli } from "../src/index.ts";
 import { AUTH_BEARER, AUTH_COOKIE, buildAuthHeaders, inferAuthMode, resolveAuthMode } from "../src/ref/auth.ts";
 import { runRefCall } from "../src/ref/commands/call.ts";
-import { PdppHttpError, PdppUsageError } from "../src/ref/errors.ts";
+import { PdppCliError, PdppHttpError, PdppUsageError } from "../src/ref/errors.ts";
+import { fetchJson } from "../src/ref/fetch.ts";
 import { writeOwnerSession } from "../src/ref/session.ts";
 
 function capture() {
@@ -388,6 +389,105 @@ test("ref call rejects an unknown HTTP method", async () => {
   await assert.rejects(
     runRefCall(["FROBNICATE", "/_ref/x", "--as-url", "https://ref.test"], cap.io, fakeFetch()),
     PdppUsageError
+  );
+});
+
+// ---- format validation and broken bodies ------------------------------------
+
+for (const formatFlag of ["--format=wrong", "--format=", "--format"]) {
+  test(`ref call rejects ${formatFlag} before issuing any request`, async () => {
+    const fetchImpl = fakeFetch();
+    const cap = capture();
+    await assert.rejects(
+      runRefCall(["POST", "/_ref/some/action", "--as-url", "https://ref.test", formatFlag], cap.io, fetchImpl),
+      (e) => e instanceof PdppUsageError && e.exitCode === 2
+    );
+    assert.equal(fetchImpl.calls.length, 0);
+  });
+}
+
+function brokenBodyFetch({ status = 200, statusText = "OK" } = {}) {
+  const calls: { url: string; opts: Record<string, unknown> }[] = [];
+  // biome-ignore lint/suspicious/useAwait: mocks the fetch(...) => Promise<Response> contract; async is required to satisfy the type even though this mock body never awaits.
+  const impl = async (url, opts = {}) => {
+    calls.push({ url, opts });
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText,
+      headers: new Headers({ "PDPP-Reference-Trace-Id": "fixture-trace", "Request-Id": "fixture-request" }),
+      text: async () => {
+        throw new TypeError("connection ended");
+      },
+    };
+  };
+  impl.calls = calls;
+  return impl;
+}
+
+test("ref call reports the network error when a successful body breaks mid-read", async () => {
+  const cap = capture();
+  const prev = process.env.PDPP_OWNER_SESSION_COOKIE;
+  process.env.PDPP_OWNER_SESSION_COOKIE = "cookie-val";
+  try {
+    await assert.rejects(
+      runRefCall(["POST", "/_ref/some/action", "--as-url", "https://ref.test"], cap.io, brokenBodyFetch()),
+      (e) =>
+        e instanceof PdppUsageError && e.message === "Network request to /_ref/some/action failed: connection ended"
+    );
+  } finally {
+    if (prev === undefined) {
+      delete process.env.PDPP_OWNER_SESSION_COOKIE;
+    } else {
+      process.env.PDPP_OWNER_SESSION_COOKIE = prev;
+    }
+  }
+});
+
+for (const [status, exitCode] of [[401, 3], [403, 4], [404, 5]] as const) {
+  test(`ref call keeps HTTP ${status} and request IDs when the error body breaks mid-read`, async () => {
+    const cap = capture();
+    const prev = process.env.PDPP_OWNER_SESSION_COOKIE;
+    process.env.PDPP_OWNER_SESSION_COOKIE = "cookie-val";
+    try {
+      await assert.rejects(
+        runRefCall(
+          ["POST", "/_ref/some/action", "--as-url", "https://ref.test"],
+          cap.io,
+          brokenBodyFetch({ status, statusText: "Error" })
+        ),
+        (e) =>
+          e instanceof PdppHttpError &&
+          e.status === status &&
+          e.exitCode === exitCode &&
+          e.requestId === "fixture-request" &&
+          e.referenceTraceId === "fixture-trace"
+      );
+    } finally {
+      if (prev === undefined) {
+        delete process.env.PDPP_OWNER_SESSION_COOKIE;
+      } else {
+        process.env.PDPP_OWNER_SESSION_COOKIE = prev;
+      }
+    }
+  });
+}
+
+test("fetchJson reports the network error when a successful body breaks mid-read", async () => {
+  await assert.rejects(fetchJson("https://ref.test", {}, brokenBodyFetch()), (e) =>
+    e instanceof PdppCliError && e.message === "Network request failed: connection ended" && e.exitCode === 1
+  );
+});
+
+test("fetchJson keeps HTTP status and request IDs when the error body breaks mid-read", async () => {
+  await assert.rejects(
+    fetchJson("https://ref.test", {}, brokenBodyFetch({ status: 404, statusText: "Not Found" })),
+    (e) =>
+      e instanceof PdppHttpError &&
+      e.status === 404 &&
+      e.exitCode === 5 &&
+      e.requestId === "fixture-request" &&
+      e.referenceTraceId === "fixture-trace"
   );
 });
 

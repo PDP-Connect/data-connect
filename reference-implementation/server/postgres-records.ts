@@ -1269,7 +1269,7 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
-function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
+export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
     const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
     whereParts.push(`${grantTimeExpr} IS NOT NULL`);
@@ -1391,7 +1391,7 @@ function postgresJsonKeyLiteral(field: string): string {
   return `'${field.replace(/'/g, "''")}'`;
 }
 
-function postgresGrantTimeExpr(field: string): string {
+export function postgresGrantTimeExpr(field: string): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
   return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${value}::timestamptz END)`;

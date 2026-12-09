@@ -16,7 +16,7 @@ import { startServer } from "../server/index.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 
 interface JsonObject {
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 const REFERENCE_ORIGIN_REQUIRED = /PDPP_REFERENCE_ORIGIN/;

@@ -26,7 +26,7 @@ import {
   proposeConnectionConfig,
 } from "../../lib/connection-config-client.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
-import type { ConfigRevisionWire } from "./connection-config-view-model.ts";
+import { CONFIG_CHANGE_REASON_REQUIRED, type ConfigRevisionWire } from "./connection-config-view-model.ts";
 
 /**
  * A refused write, typed by what the owner can do about it.
@@ -93,7 +93,7 @@ export async function proposeConfigAction(input: {
   if (!reason) {
     return {
       failure: "unavailable",
-      message: "Say why you are changing this, so the record explains itself later.",
+      message: CONFIG_CHANGE_REASON_REQUIRED,
       ok: false,
     };
   }

@@ -17,6 +17,7 @@ mock.module("server-only", { exports: {} });
 mock.module("./verify-session.ts", { exports: { verifyDashboardSession: async () => undefined } });
 mock.module(new URL("./owner-token.ts", import.meta.url).href, {
   exports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getAsInternalUrl: () => asUrl,
     withOwnerSessionCookie: async (init: RequestInit = {}) => init,
     ReferenceServerUnreachableError: class extends Error {},

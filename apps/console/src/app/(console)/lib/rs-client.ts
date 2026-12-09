@@ -9,6 +9,7 @@
  * Server-only: do not import from client components.
  */
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import { RECORD_ADDRESS_UNAVAILABLE } from "@pdpp/operator-ui/explore/peek-read-url";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
@@ -17,6 +18,7 @@ import { type RecordRangeFilter, recordFilterParams } from "./record-filter-para
 import {
   getOwnerToken,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts";
@@ -169,7 +171,7 @@ export interface ConnectorManifest {
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
   icon?: ConnectorIconLike | null;
   /** Server-side enrichment provenance; never read from or written to a manifest. */
-  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
+  resolvedIconSource?: "manifest" | "bundled";
   /**
    * Shipped manifests declare their brand glyph here as a relative path
    * under the connector-manifests directory (e.g. "icons/amazon.svg"), not
@@ -234,7 +236,7 @@ async function authedFetch(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}`, ...(options.browseText && { "x-dc-browse-text": "1" }) },
       ...(options.redirect ? { redirect: options.redirect } : {}),
@@ -495,7 +497,7 @@ export async function listExploreRecordBuckets(opts: {
 /** The owner listing gave no handle for a live connection, so its records cannot be addressed right now. */
 export class OwnerRecordHandleUnavailableError extends Error {
   constructor() {
-    super("The record address is currently unavailable.");
+    super(RECORD_ADDRESS_UNAVAILABLE);
   }
 }
 
@@ -653,7 +655,7 @@ export async function searchRecordsLexical(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -716,7 +718,7 @@ export async function searchRecordsSemantic(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -745,7 +747,7 @@ export async function searchRecordsSemantic(
  */
 export async function isSemanticRetrievalAdvertised(): Promise<boolean> {
   try {
-    const res = await fetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
+    const res = await referenceFetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
       cache: "no-store",
     });
     if (!res.ok) {
@@ -765,7 +767,7 @@ export async function isSemanticRetrievalAdvertised(): Promise<boolean> {
  */
 export async function isHybridRetrievalAdvertised(): Promise<boolean> {
   try {
-    const res = await fetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
+    const res = await referenceFetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
       cache: "no-store",
     });
     if (!res.ok) {
@@ -806,7 +808,7 @@ export async function searchRecordsHybrid(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });

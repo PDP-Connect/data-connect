@@ -180,6 +180,13 @@ async function tickASource(page: Page) {
   await barSettled(page);
 }
 
+/** Chooses a length. A changed choice unticks "This is what I want to share.", so the person ticks it again. */
+async function chooseLength(page: Page, choice: string) {
+  await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+  await page.locator('input[name="confirm_reviewed_decision"]').check();
+  await barSettled(page);
+}
+
 /**
  * Each tick changes the bar's line, and the page re-measures the bar after it resizes. Wait, frame by frame, until
  * its pinned or flow state is the one the shared rule gives for its current height.
@@ -210,7 +217,7 @@ for (const size of SIZES) {
     try {
       await tickASource(page);
       for (const choice of choices) {
-        await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+        await chooseLength(page, choice);
         const facts = await measure(page, { reach: true, top: false });
         assert.deepEqual(facts.noLength, [], `choice ${choice}`);
         assert.ok(facts.pinnedHeight <= PINNED_MAX_HEIGHT, `the pinned bar is ${facts.pinnedHeight}px, over ${PINNED_MAX_HEIGHT}px`);
@@ -360,7 +367,7 @@ for (const clock of CLOCKS) {
       const sources = page.locator("[data-hosted-mcp-source-checkbox]");
       await tickASource(page);
       for (const [choice, ttl] of Object.entries(TTL_MS)) {
-        await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+        await chooseLength(page, choice);
         const end = ttl === null ? null : clock.now + ttl;
         const person = { now: clock.now, timeZone: clock.timeZone };
         const savedSentence = approvalEndSentence(end, person);
@@ -377,6 +384,7 @@ for (const clock of CLOCKS) {
         assert.equal(await sentence.isVisible(), true);
       }
       await sources.nth(1).check();
+      await page.locator('input[name="confirm_reviewed_decision"]').check();
       assert.equal(
         (await summary.textContent())?.trim(),
         `2 ${approvalSummaryWords.source.other}${approvalSummaryWords.separator}until you remove it`
@@ -396,7 +404,7 @@ test("each case says what it should: a fixed end, no end, under two days, and th
     await tickASource(page);
     const summary = page.locator("[data-approval-summary]");
     const say = async (choice: string) => {
-      await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+      await chooseLength(page, choice);
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
@@ -418,7 +426,7 @@ test("with scripting off, Allow can still be pressed and the bar says the length
     const summary = page.locator("[data-approval-summary]");
     for (const [choice, length] of Object.entries(approvalDurationChoiceLength)) {
       await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
-      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length}\\.$`, "u"), choice);
+      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length.replace(/[()]/gu, "\\$&")}\\.$`, "u"), choice);
     }
   } finally {
     await context.close();

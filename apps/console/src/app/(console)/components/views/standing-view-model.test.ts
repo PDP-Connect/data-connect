@@ -841,6 +841,23 @@ test("archived, disconnected, setup-failed and needs-you rows stay out of the da
   assert.equal(data.dataSources[0]?.href, HREFS.source((sources[4] as RefConnectorSummary).connection_id));
 });
 
+test("an archived entry is not a connected data source in Home's counts, but its records still count", () => {
+  const healthy = statusSource(20, "Healthy");
+  const archived = statusSource(1, "Removed data source");
+  const home = (sources: RefConnectorSummary[]) =>
+    buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
+  const live = home([healthy]);
+  const withArchive = home([healthy, archived]);
+
+  assert.equal(withArchive.dataSourceCount, live.dataSourceCount);
+  assert.equal(withArchive.sourcesSummary, live.sourcesSummary);
+  assert.equal(withArchive.sourcesSummary, "1 data source · 1 synced today");
+  assert.notEqual(withArchive.recordCount, live.recordCount);
+
+  // An archived entry alone is no connected data source: Home offers to add one.
+  assert.equal(home([archived]).noSources, true);
+});
+
 test("bounded or failed source and approval reads cannot prove an all-clear", () => {
   const currentSources = [statusSource(18, "Pocket"), statusSource(19, "Spotify")];
   const paged = buildHomeViewModel({ ...(base({
@@ -1175,6 +1192,22 @@ test("a failed source in Needs you says what happens next, with the same cause s
   assert.equal(need.status?.words, "Steam was not available.");
   assert.equal(need.actionLabel, "Try again");
   assert.equal(data.needs.length, 1);
+});
+
+// Risk: Home offered Update to an invited member, whose press the server refuses (Dot, #1479; the design lead's ruling 13).
+test("a stop only an update fixes is under Needs you with Update for an admin, and asks a member to get an admin", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (viewerCanUpdateConnectors: boolean) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, viewerCanUpdateConnectors, language: "en-US" });
+  const admin = home(true).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  const member = home(false);
+  assert.equal(member.needs.find((need) => need.name === "Steam"), undefined, "not under Needs you for a member");
+  assert.match(JSON.stringify(member.dataSources), /Ask an admin to update it\./);
+  assert.doesNotMatch(JSON.stringify(member), /"actionLabel":"Update"/);
 });
 
 test("a source that is only waiting for a sync has no next-step line", () => {
@@ -1790,4 +1823,21 @@ test("the subtitle words a read that is today for the viewer as today's hours, n
     homeActivityLine({ apps, records: null, counts: "counts", now, offset: 540, clock: { offset: 540, timeZone: "Asia/Tokyo" }, person: tokyo }),
     "ChatGPT read your Slack 3 hours ago.",
   );
+});
+
+// Risk: Home offered Update to a member, whose press the server refuses; an omitted permission must mean no (Dot, #1458).
+test("Home offers Update for a stop only an update fixes to an admin, and to nobody whose permission is not given", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (permission: { viewerCanUpdateConnectors?: boolean }) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, ...permission, language: "en-US" });
+  const admin = home({ viewerCanUpdateConnectors: true }).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  for (const permission of [{ viewerCanUpdateConnectors: false }, {}]) {
+    const model = home(permission);
+    assert.equal(model.needs.find((need) => need.name === "Steam"), undefined, `not under Needs you: ${JSON.stringify(permission)}`);
+    assert.doesNotMatch(JSON.stringify(model), /"actionLabel":"Update"/);
+  }
 });
