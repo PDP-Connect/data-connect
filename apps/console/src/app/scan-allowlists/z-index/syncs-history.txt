@@ -1,0 +1,5 @@
+# Files in syncs-history that still break "z-index". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sync-history/[runId]/stream/loading.tsx
+apps/console/src/app/(console)/syncs/[runId]/stream/neko-client.ts
+apps/console/src/app/(console)/syncs/[runId]/stream/stream-viewer.tsx
+apps/console/src/app/(console)/syncs/[runId]/stream/stream.css

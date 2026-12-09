@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needsYouOf } from "@pdpp/display/standing-words";
 import type { Metadata } from "next";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { WebPushSettings } from "@/app/(console)/components/web-push-settings.tsx";
@@ -72,7 +73,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
 function NotificationsFrame({ children }: { children: ReactNode }) {
   return (
-    <ListPage intro="A message on this device when a data source needs you." title="Notifications" trail={settingsTrail("Notifications")}>
+    <ListPage intro={`A message on this device when ${needsYouOf("a data source")}.`} title="Notifications" trail={settingsTrail("Notifications")}>
       {children}
     </ListPage>
   );

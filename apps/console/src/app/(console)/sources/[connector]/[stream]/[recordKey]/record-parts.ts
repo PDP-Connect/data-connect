@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { type FeedStream, streamFeedRole } from "@pdpp/connector-protocol";
+import { formattedRecordText, isPageCode } from "@pdpp/display";
+import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type {
 	ExpandCapability,
 	StreamMetadata,
@@ -18,7 +20,7 @@ export function partExpansionNames(
 		.filter(
 			(capability) =>
 				capability.usable === true &&
-				capability.granted !== false &&
+				isFieldGranted(capability) &&
 				streams.some(
 					(stream) =>
 						stream.name === (capability.target_stream ?? capability.stream) &&
@@ -56,7 +58,7 @@ export function presentRecordParts(
 				(item.target_stream ?? item.stream) === link.stream,
 		);
 		const value =
-			capability?.usable === true && capability.granted !== false
+			capability?.usable === true && isFieldGranted(capability)
 				? expanded?.[capability.name] : undefined;
 		const records = value ? ("id" in value ? [value] : value.data) : [];
 		const properties = streams.find((stream) => stream.name === link.stream)?.schema?.properties;
@@ -67,14 +69,16 @@ export function presentRecordParts(
 				metadata[link.stream]?.field_capabilities ?? {},
 			).flatMap(([name, field]) => {
 				const value = record.data[name];
-				return field.granted !== false &&
+				const schema = properties?.[name] ?? field.schema;
+				return isFieldGranted(field) &&
 					capability?.cardinality === "has_one" &&
 					field.role === "primary-title" &&
 					typeof value === "string" &&
-					value.trim() !== ""
+					value.trim() !== "" &&
+					!isPageCode(value, schema)
 					? [{
 							text: value.replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
-							...(properties?.[name]?.contentMediaType === "text/markdown" ? { markdown: true as const } : {}),
+							...(formattedRecordText(value, schema?.contentMediaType) ? { markdown: true as const } : {}),
 						}]
 					: [];
 			});

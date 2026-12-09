@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { Callout } from "@pdpp/operator-ui/components/primitives";
 import type { RecordRejectionReceiptPage, RunRecordOutcomes } from "../../lib/ref-client.ts";
 
 const REJECTION_SENTENCES: Readonly<Record<string, string>> = {
@@ -11,10 +13,6 @@ export function rejectionSentence(code: string): string {
   return REJECTION_SENTENCES[code] ?? "";
 }
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
 /**
  * Records the server rejected for good, and records the connector could not
  * account for. It shows the server's whole-run totals and one page of the run's
@@ -22,10 +20,12 @@ function plural(count: number, noun: string): string {
  * or the read failed. A total the server did not report is not shown as zero.
  */
 export function RejectedRecordsSection({
+  language = "en-US",
   moreReceiptsHref,
   outcomes,
   receipts,
 }: {
+  language?: string;
   moreReceiptsHref: string | null;
   outcomes: RunRecordOutcomes | null;
   receipts: RecordRejectionReceiptPage | null;
@@ -38,13 +38,13 @@ export function RejectedRecordsSection({
     return null;
   }
   return (
-    <section className="mb-8 rounded-md border border-[color:var(--warning)]/35 bg-[color:var(--warning-wash)]/45 px-4 py-3 shadow-[inset_3px_0_0_0_var(--warning)]">
+    <Callout className="mb-8" tone="warning">
       {showRejected ? (
         <div>
           <h3 className="pdpp-eyebrow">Rejected records</h3>
           {rejected === null ? null : (
             <p className="pdpp-caption text-muted-foreground">
-              The server permanently rejected {plural(rejected, "record")} in this run.
+              The server permanently rejected {countWords(rejected, { one: "record", other: "records" }, language)} in this run.
             </p>
           )}
           {receipts === null ? (
@@ -69,7 +69,7 @@ export function RejectedRecordsSection({
                     {receipt.payloadBytes === null ? null : (
                       <>
                         <span className="text-muted-foreground">size</span>
-                        <code>{receipt.payloadBytes} bytes</code>
+                        <code>{formatCount(receipt.payloadBytes, language)} bytes</code>
                       </>
                     )}
                   </div>
@@ -99,13 +99,13 @@ export function RejectedRecordsSection({
                 <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <span className="text-muted-foreground">Type of data:</span>
                   <code>{stream}</code>
-                  <span className="text-foreground">{plural(count, "unaccounted record")}</span>
+                  <span className="text-foreground">{countWords(count, { one: "unaccounted record", other: "unaccounted records" }, language)}</span>
                 </div>
               </li>
             ))}
           </ul>
         </div>
       ) : null}
-    </section>
+    </Callout>
   );
 }

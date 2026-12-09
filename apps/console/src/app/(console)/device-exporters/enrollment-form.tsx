@@ -12,27 +12,20 @@ import { useActionState, useState } from "react";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
 import { Button } from "../components/button.tsx";
+import { Row } from "../components/row.tsx";
+import { collectorSetupRequirements, type CollectorRuntimeRequirements } from "../lib/collector-setup-requirements.ts";
 
-const MACOS_ONLY_LOCAL_COLLECTOR_CONNECTORS = ["imessage", "apple-photos"] as const;
-const EXTERNAL_TOOL_LOCAL_COLLECTOR_CONNECTORS = ["google-messages", "signal"] as const;
 
 function relativeExpiry(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
 }
 
-function isMacosOnlyLocalCollectorConnector(connectorId: string): boolean {
-  return (MACOS_ONLY_LOCAL_COLLECTOR_CONNECTORS as readonly string[]).includes(connectorId);
-}
-
-function isExternalToolLocalCollectorConnector(connectorId: string): boolean {
-  return (EXTERNAL_TOOL_LOCAL_COLLECTOR_CONNECTORS as readonly string[]).includes(connectorId);
-}
-
 export function EnrollmentForm({
   collectorConnectorIds,
   referenceBaseUrl,
   defaultConnectorId,
+  runtimeRequirementsByKey,
   practice = false,
 }: {
   /**
@@ -42,6 +35,7 @@ export function EnrollmentForm({
    */
   collectorConnectorIds: readonly string[];
   referenceBaseUrl: string;
+  runtimeRequirementsByKey?: Readonly<Record<string, CollectorRuntimeRequirements>>;
   /**
    * Optional connector key to prefill the `connector_id` field. The Connect
    * "Add source" entry point deep-links here with `?connector=claude-code`
@@ -58,11 +52,10 @@ export function EnrollmentForm({
 
   let enrollCommand: string | null = null;
   let runCommand: string | null = null;
-  let isMacosOnly = false;
-  let isExternalTool = false;
+  const requirements = state.ok === true
+    ? collectorSetupRequirements(runtimeRequirementsByKey?.[state.code.connector_id])
+    : null;
   if (state.ok === true) {
-    isMacosOnly = isMacosOnlyLocalCollectorConnector(state.code.connector_id);
-    isExternalTool = isExternalToolLocalCollectorConnector(state.code.connector_id);
     enrollCommand = pdppLocalCollectorEnrollCommand({
       baseUrl: referenceBaseUrl,
       code: state.code.enrollment_code,
@@ -76,7 +69,7 @@ export function EnrollmentForm({
       <p className="rr-g-second">Create a short-lived code to set up a collector on another device.</p>
       <form action={formAction} className="rr-g-form">
         <Field id="collector-connector" label="Data source">
-          <IcInput defaultValue={defaultConnectorId} id="collector-connector" name="connector_id" placeholder="claude-code" required />
+          <IcInput defaultValue={defaultConnectorId} id="collector-connector" name="connector_id" placeholder={collectorConnectorIds[0]} required />
         </Field>
         <Field id="collector-binding" label="Name on device">
           <IcInput id="collector-binding" name="local_binding_name" placeholder="personal-laptop" required />
@@ -114,52 +107,26 @@ export function EnrollmentForm({
           <div className="mt-3">
             <div className="mt-3 space-y-3">
 
-          {isMacosOnly ? (
-            <div
-              className="rounded-md border border-attention/40 bg-attention/10 px-3 py-2"
-              data-testid="collector-macos-requirements"
-            >
-              {state.code.connector_id === "apple-photos" ? (
-                <p className="pdpp-caption text-foreground">
-                  <strong>Requires a physical Mac and a manual export.</strong> First, in Photos.app on the Mac with
-                  your library: select the photos/albums you want, then{" "}
-                  <strong>File &rarr; Export &rarr; Export Unmodified Originals</strong>, and save into{" "}
-                  <code className="font-mono">~/.pdpp/imports/apple_photos/</code> (or set{" "}
-                  <code className="font-mono">APPLE_PHOTOS_EXPORT_DIR</code> to a different folder before running the
-                  command below). This data source reads that exported folder &mdash; it does not read the Photos library
-                  database directly.
-                </p>
-              ) : (
-                <p className="pdpp-caption text-foreground">
-                  <strong>Requires a physical Mac.</strong> iMessage reads{" "}
-                  <code className="font-mono">~/Library/Messages/chat.db</code>, which only exists on macOS &mdash; this
-                  cannot run on Linux/Windows or in a container. It also needs <strong>Full Disk Access</strong> for the
-                  terminal (or Node binary) running the command: System Settings &rarr; Privacy &amp; Security &rarr;
-                  Full Disk Access &rarr; enable your terminal app, then restart it. Without Full Disk Access, chat.db
-                  reads fail with a permissions error even though the file path is correct.
-                </p>
-              )}
-            </div>
-          ) : null}
-
-          {isExternalTool ? (
-            <div
-              className="rounded-md border border-attention/40 bg-attention/10 px-3 py-2"
-              data-testid="collector-external-tool-requirements"
-            >
-              <p className="pdpp-caption text-foreground">
-                <strong>Requires the external `gmcli` tool and a one-time QR pairing, done by you first.</strong>{" "}
-                Install <code className="font-mono">gmcli</code> from{" "}
-                <code className="font-mono">github.com/johnlindquist/gmkit</code> (AGPL-3.0; this data source uses it as
-                a subprocess and never bundles or imports its code) and put it on your PATH, or set{" "}
-                <code className="font-mono">GMCLI_BIN</code> to its absolute path. Then run{" "}
-                <code className="font-mono">gmcli auth</code> yourself, interactively, to QR-pair with your Android
-                phone &mdash; this data source cannot do that step for you. The phone must stay online and reachable for
-                gmcli to sync, and pairing expires after roughly 14 days of inactivity (re-run{" "}
-                <code className="font-mono">gmcli auth</code> to re-pair). Only after pairing succeeds will the command
-                below produce real records.
-              </p>
-            </div>
+          {requirements ? (
+            <section className="rounded-md border border-attention/40 bg-attention/10 px-3 py-2">
+              <h2 className="pdpp-eyebrow">What this needs</h2>
+              <ul className="rr-g-group__body">
+                {requirements.tools.map((tool) => (
+                  <li key={tool.name}>
+                    <Row
+                      label="required-tool"
+                      name={tool.name}
+                      second={<>{tool.purpose}{tool.install_hint ? ` ${tool.install_hint}` : null}</>}
+                    />
+                  </li>
+                ))}
+                {requirements.paths.map((path) => (
+                  <li key={path}>
+                    <Row label="required-path" name={<>Reads <code>{path}</code></>} />
+                  </li>
+                ))}
+              </ul>
+            </section>
           ) : null}
 
           <div>
@@ -220,13 +187,13 @@ export function EnrollmentForm({
           </div>
 
           <div>
-            <button
+            <Button tone="link"
               className="pdpp-caption text-foreground underline underline-offset-2"
               onClick={() => setShowOtherConnectors((prev) => !prev)}
               type="button"
             >
               {showOtherConnectors ? "Hide" : "Show"} run commands for other data sources
-            </button>
+            </Button>
             {showOtherConnectors ? (
               <div className="mt-3 space-y-2">
                 {collectorConnectorIds.filter((connectorId) => connectorId !== state.code.connector_id).map(

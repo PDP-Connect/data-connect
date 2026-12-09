@@ -169,6 +169,7 @@ import {
   getManifestForStorageBinding,
   introspect,
   issueOAuthAuthorizationCodeForDeviceCode,
+  pendingOAuthReturnHost,
   issueOAuthAuthorizationCodeForPackageDeviceCode,
   listActiveTokensForOwnerClient,
   listCimdDocuments,
@@ -180,7 +181,6 @@ import {
   registerDynamicClient,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
-  getRegisteredClient,
   resolveOAuthClient,
   endAppAccess,
   revokeGrant,
@@ -211,6 +211,7 @@ import {
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
 import {
+  assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
@@ -243,7 +244,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummary, getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -288,6 +289,7 @@ import {
   buildProtectedResourceMetadata,
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
+  heldRoutePublicOrigin,
   isLocalOrPrivateRequestOrigin,
   isPrivateNetworkHost,
   isTrustedMetadataRequestOrigin,
@@ -307,6 +309,8 @@ import {
   personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
   personScopeFromReadAuthority,
+  personScopeForConnectionOwner,
+  detachFromRequest,
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
@@ -416,6 +420,8 @@ import {
   listOwnerVisibleConnectorInstances,
   listPendingApprovals,
   listRegisteredConnectorManifests,
+  type OwnerGapReader,
+  ownerGapReaderFor,
 } from "./ref-control.ts";
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
@@ -442,7 +448,6 @@ import {
   mountAsAgentConnectToken,
 } from "./routes/as-agent-connect.ts";
 import { mountAsAuthorize } from "./routes/as-authorize.ts";
-import { redirectHost } from "../lib/app-access.ts";
 import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
@@ -707,7 +712,7 @@ import {
   listAttemptsForSubscription,
 } from "./stores/client-event-subscription-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
-import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ConfirmCoverageHorizonInput, getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { getDefaultConnectorInstanceConfigStore } from "./stores/connector-instance-config-store.ts";
 import {
@@ -737,6 +742,7 @@ import {
 } from "./stores/manual-upload-artifact-store.ts";
 import {
   getManualImportSetForRun,
+  getManualImportSetForRunFor,
   getMostRecentlyImportedSet,
   manualImportSetDirectory,
   prepareManualImportRun,
@@ -965,6 +971,12 @@ interface ServerOpts {
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
+  /**
+   * The published origins of the routes this server holds right now. A request that
+   * arrives for one of them is answered with that address (see `heldRoutePublicOrigin`).
+   * Defaults to the injected reachability service's.
+   */
+  publishedOrigins?: () => readonly string[];
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
   /** Test seam for detached startup recovery; production uses the retry policy defaults. */
@@ -1248,6 +1260,8 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
 }
 
+// The maintenance tick, not a request, names a connection in the device-silence push; it acts as that connection's owner.
+const DEVICE_SILENCE_PUSH_SCOPE = systemScope("device-silence push names the owner's connection");
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
 const RS_PORT = Number.parseInt(process.env.RS_PORT || "7663", 10);
 
@@ -1795,8 +1809,20 @@ function resourceUnconfiguredError(): ApiError {
   return Object.assign(new Error(RESOURCE_UNCONFIGURED_MESSAGE), { code: RESOURCE_UNCONFIGURED_CODE }) as ApiError;
 }
 
-function resolveServerTrustedResourceBase(opts: ServerOpts): () => string | null {
-  return opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
+  return opts.publishedOrigins ?? (() => opts.reachability?.service?.publishedOrigins() ?? []);
+}
+
+// Without a request: the configured (or loopback runtime) address. With one: the address of
+// a route this server holds when the request arrived for it and configuration names only
+// loopback, so a desktop's remote route publishes its own address without a restart.
+function resolveServerTrustedResourceBase(opts: ServerOpts): (req?: unknown) => string | null {
+  const configured =
+    opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+  return (req) => {
+    const base = configured();
+    return (req ? heldRoutePublicOrigin(req as Parameters<typeof heldRoutePublicOrigin>[0], base) : null) ?? base;
+  };
 }
 
 function resolveTrustedProtectedResourceMetadataUrl(
@@ -4412,7 +4438,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  });
+  }, undefined, { phase: "ingest-blob", purpose: "record_save" });
 }
 
 async function persistContentAddressedBlobWithinFence({
@@ -4753,10 +4779,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
+  const publishedOrigins = resolvePublishedOrigins(opts);
   app.use(((req: ReqLike, res: ResLike, next: () => void) => {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
+      publishedOrigins,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -5418,12 +5446,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
         resource,
         authorizationDetails,
       }: { clientId: string; resource: string; authorizationDetails: unknown },
-      opts2: { baseUrl: string }
+      opts2: { baseUrl: string },
+      req: ReqLike
     ) => {
       // RFC 8707: the only acceptable `resource` is this server's own MCP resource,
-      // the one its protected-resource metadata publishes. With no trusted address
-      // nothing is acceptable.
-      const trustedBase = trustedResourceBase();
+      // the one its protected-resource metadata publishes to this same request. With no
+      // trusted address nothing is acceptable.
+      const trustedBase = trustedResourceBase(req);
       if (!trustedBase || resource !== trustedMcpResource(trustedBase)) {
         const err = Object.assign(new Error("resource must be this server's hosted MCP protected resource"), {
           code: "invalid_target",
@@ -5916,7 +5945,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // Owner-only diagnostic read of a run's OBSERVATION record (Collection Profile 0.2.0 Section 5.10).
   mountRefRunObservations(app, {
     createRequestConnectorInstanceStore,
-    getOwnerSubjectId,
+    getOwnerScope: ownerPersonScope,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -6062,7 +6091,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // an owner identity.
       const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(run_id);
       if (restoreFailureOwnerSubjectId) {
-        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
+        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId, { by: "system" });
       }
     },
     onViewportDispatchQueued: opts.onStreamingViewportQueued,
@@ -6098,7 +6127,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         // cancellation because the connector may need it in order to exit.
         const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(runId);
         const cancellation = restoreFailureOwnerSubjectId
-          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId)
+          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId, { by: "system" })
           : undefined;
         await originalRespondToInteraction(runId, {
           interaction_id: interactionId,
@@ -6122,9 +6151,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return originalRespondToInteraction(runId, input as Parameters<typeof originalRespondToInteraction>[1]);
     };
     if (originalCancelRun) {
-      controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
+      controller.cancelRun = async (runId, requestingOwnerSubjectId, cancelOptions) => {
         if (controller.getActiveRunOwnerSubjectId(runId) !== requestingOwnerSubjectId) {
-          return originalCancelRun(runId, requestingOwnerSubjectId);
+          return originalCancelRun(runId, requestingOwnerSubjectId, cancelOptions);
         }
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
@@ -6134,7 +6163,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "run_cancelled",
           run_id: runId,
         });
-        return await originalCancelRun(runId, requestingOwnerSubjectId);
+        return await originalCancelRun(runId, requestingOwnerSubjectId, cancelOptions);
       };
     }
     if (opts.presentationTerminalBarrier && typeof opts.presentationTerminalBarrier === "object") {
@@ -6342,6 +6371,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   const refConnectorsContext = {
+    ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
     requireReadAuthority,
     canonicalConnectorKey,
     resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) =>
@@ -6363,18 +6393,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
+    getConnectorDetail: (id: string, options: { readonly scope?: PersonScope; readonly ownerGaps?: OwnerGapReader }) =>
       getConnectorDetail(id, controller, options),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
-      getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+    getConnectorSummaryForRoute: (
+      routeId: string,
+      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
+    ) => getConnectorSummaryForRoute(routeId, controller, options),
+    getFleetHealthVerdict: async (scope: PersonScope) => {
       // Inventory and summaries consume one owner-visible snapshot of the
       // requesting person's own connections. This boundary removes internal
       // rows before reconciliation.
-      const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
+      const inventory = await listOwnerVisibleConnectorInstances(scope.personId);
       const summaries = await listConnectorSummaries(controller, {
         includeRunSummaries: "singleton-active",
-        ownerSubjectId,
+        scope,
         visibleConnections: inventory,
       });
       const streamHealth = await evaluateOwnerStreamCoverageAuthority({
@@ -6396,7 +6428,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     invalidateConnectorSummariesCache,
     listConnectorSummaryPage: async (
-      ownerSubjectId: string,
+      scope: PersonScope,
       page: {
         connectorId?: string | readonly string[] | null;
         cursor: unknown;
@@ -6404,7 +6436,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
         limit: number;
         profile?: ConnectorSummaryPageProfile;
         sourcesVisibility?: boolean;
-      }
+      },
+      ownerGaps?: OwnerGapReader
     ) => {
       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
@@ -6418,7 +6451,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
           after,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
+          ...(ownerGaps ? { ownerGaps } : {}),
         });
         return envelope;
       }
@@ -6442,7 +6476,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else if (page.profile === "retained_count_summary") {
@@ -6451,7 +6485,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else {
@@ -6460,7 +6494,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
+          ...(ownerGaps ? { ownerGaps } : {}),
         });
       }
       const { inventory, ...envelope } = summaryPage;
@@ -6501,7 +6536,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     parkSearchIndexDirtyScope,
     pdppError,
     rearmSearchIndexDirtyScope,
-    reconcileDirtyConnectorSummaryEvidence,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
@@ -6557,7 +6591,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (controller && options?.runId && handle?.run_id === options.runId) {
         controller
           .awaitRun(options.runId)
-          .then(() => cleanRetryableManualImportSets(manualUploadBaseDirectory(opts.dbPath || DB_PATH)))
+          .then(() =>
+            cleanRetryableManualImportSets(
+              systemScope("remove the import sets a finished run no longer needs"),
+              manualUploadBaseDirectory(opts.dbPath || DB_PATH)
+            )
+          )
           .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
       }
       return handle;
@@ -6798,10 +6837,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefConnectionConfirmCoverageHorizon(app, {
     canonicalConnectorKey,
-    confirmCoverageHorizon: (input: unknown) =>
-      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(
-        input as Parameters<ReturnType<typeof getDefaultConnectorCoverageHorizonStore>["confirmCoverageHorizon"]>[0]
-      ),
+    confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) =>
+      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(scope, input),
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
@@ -6890,8 +6927,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     getLatestRunHistoryForProductByConnectionId: (connectorInstanceId: string) =>
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
-    getImportBatchForRun: async (connectorInstanceId: string, runId: string) => {
-      const setId = await getManualImportSetForRun(connectorInstanceId, runId, { includeReleased: true });
+    getImportBatchForRun: async (scope: PersonScope, connectorInstanceId: string, runId: string) => {
+      const setId = await getManualImportSetForRunFor(scope, connectorInstanceId, runId, { includeReleased: true });
       return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
     },
     getOwnerSubjectId,
@@ -7288,7 +7325,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
-    resolveReturnHost: async (clientId: string) => redirectHost((await getRegisteredClient(clientId))?.metadata.redirect_uris),
+    resolveReturnHost: async (clientId: string, deviceCode: string | null) =>
+      deviceCode ? (await pendingOAuthReturnHost(deviceCode, clientId)) ?? null : null,
     // A page render names sources from registered manifests only. The picker's
     // catalog fallback refreshes the signed registry over the network, which can
     // hold a page for about a minute; an unnamed source shows its declared name.
@@ -7517,6 +7555,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
+  const publishedOrigins = resolvePublishedOrigins(opts);
   // The service challenge arrives with the public Host, which the host check
   // below does not know, so it is registered first and gates on the owner's
   // approval itself. Only a host row that answers on this listener supplies a verifier.
@@ -7532,6 +7571,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
+      publishedOrigins,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -7545,8 +7585,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     ...(opts.referenceRevision === null ? {} : { referenceRevision: opts.referenceRevision }),
   });
   const trustedResourceBase = resolveServerTrustedResourceBase(opts);
-  const requireTrustedResource = (): string => {
-    const trustedBase = trustedResourceBase();
+  const requireTrustedResource = (req?: unknown): string => {
+    const trustedBase = trustedResourceBase(req);
     if (!trustedBase) {
       throw resourceUnconfiguredError();
     }
@@ -7640,7 +7680,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     res.setHeader("PDPP-Version", CURRENT_VERSION);
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
-      trustedResourceBase(),
+      trustedResourceBase(req),
       trustedMetadataHosts
     );
     if (metadataUrl) {
@@ -8497,8 +8537,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) =>
-      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { ownerSubjectId }),
+    getOwnerConnectionDiagnostics: (connectorInstanceId: string, scope: PersonScope) =>
+      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { scope }),
     getOwnerTokenSubjectId,
     handleError,
     listActiveBindingsForGrant,
@@ -9017,6 +9057,7 @@ async function startServerOwned(
   const connectorEnvironmentPolicy = resolveConnectorEnvironmentPolicy(opts);
   setConnectorSummaryReconcileObservationSink(createConnectorSummaryReconcileObservationSink(logger));
   const nativeConfig = validateNativeConfiguration(opts);
+  assertConnectorInstanceWriteSettings();
   const storageBackend = (
     resolveStorageBackend as (...args: unknown[]) => {
       backend: string;
@@ -9242,7 +9283,7 @@ async function startServerOwned(
   // boot over it would take every VISIBLE record offline too. Runs here, with
   // the other boot reconciliations and before HTTP routes mount, so a restart
   // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(logger);
+  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
 
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
@@ -9270,7 +9311,11 @@ async function startServerOwned(
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const sweepManualUploadStaging = () =>
-    cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
+    cleanExpiredManualUploadStaging(
+      systemScope("sweep import files that no import set claims"),
+      importBaseDir,
+      createRequestManualUploadArtifactStore()
+    );
   await sweepManualUploadStaging();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
@@ -9589,7 +9634,9 @@ async function startServerOwned(
       await notifyDeviceSilenceOpened(result, {
         config: webPushConfig,
         connectorDisplayName: async (connectorId, ownerSubjectId, connectionId) => {
-          const summary = await getConnectorSummaryForRoute(connectionId, controller, { ownerSubjectId });
+          const summary = await getConnectorSummaryForRoute(connectionId, controller, {
+            scope: personScopeForConnectionOwner(DEVICE_SILENCE_PUSH_SCOPE, ownerSubjectId),
+          });
           return formatConnectionDisplayName(summary?.display_name, summary?.connector_display_name, connectorId);
         },
         log: logger as never,
@@ -9615,7 +9662,7 @@ async function startServerOwned(
       );
     },
     runEvidenceSweep: (args) =>
-      runBoundedSummaryEvidenceSweep({
+      runBoundedSummaryEvidenceSweep(systemScope("bounded summary evidence sweep across every connection"), {
         ...(args.afterId === undefined ? {} : { afterId: args.afterId }),
         ...(args.firstTranche === undefined ? {} : { firstTranche: args.firstTranche }),
         maxDurationMs: args.maxDurationMs,
@@ -9862,7 +9909,12 @@ async function startServerOwned(
   }, pairwiseBindingLogHooks(logger));
   const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.serviceAndRegistrySetup);
+  // The authorization server starts before the reachability service does; both servers read
+  // the held routes through this one accessor once the service exists.
+  let reachability: StartedReachability | undefined = opts.reachability;
+  const publishedOrigins = opts.publishedOrigins ?? (() => reachability?.service?.publishedOrigins() ?? []);
   const asApp = buildAsApp({
+    publishedOrigins,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -10042,7 +10094,7 @@ async function startServerOwned(
   logger.info({ port: asPort, url: `http://${bindUrlHost}:${asPort}` }, "authorization server listening");
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured AS public origin", configuredAsPublicUrl, asPort);
 
-  const reachability = opts.reachability ?? await startHostReachability({
+  reachability = opts.reachability ?? await startHostReachability({
     dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
     passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
     profile: opts.reachabilityProfile,
@@ -10081,6 +10133,7 @@ async function startServerOwned(
     .catch(() => logger.warn("reachability restart reconcile failed"));
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    publishedOrigins,
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     appConfigStore: opts.appConfigStore,
@@ -10426,7 +10479,7 @@ async function startServerOwned(
   const startupRunHistoryActorBackfillDone = new Promise<void>((resolve) => {
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryActorBackfillToCompletion({
+      void runStartupRunHistoryActorBackfillToCompletion(systemScope("fill missing run actor types after startup"), {
         batchSize: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_BATCH_SIZE,
         maxRounds: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_MAX_ROUNDS,
       })
@@ -10522,7 +10575,10 @@ async function startServerOwned(
   }
   const manualImportCleanup = setInterval(
     () => {
-      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+      Promise.all([
+        cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
+        sweepManualUploadStaging(),
+      ]).catch((err) =>
         logger.warn({ err }, "manual upload cleanup failed")
       );
     },
@@ -11163,6 +11219,7 @@ export function createReferenceSchedulerManager({
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
+            ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
@@ -11283,8 +11340,9 @@ export function createReferenceSchedulerManager({
         // occasionally missing one debt-bounded forward run.
         try {
           const instanceId = connectorInstanceId || connectorId;
-          await reconcileDirtyConnectorSummaryEvidence([instanceId]);
-          const evidence = await getConnectorSummaryEvidence(instanceId);
+          const repairScope = systemScope("repair a new connection's summary evidence");
+          await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]));
+          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
           return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -11301,6 +11359,11 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
+      // The newest run is read inside the scheduled person's own runs.
+      getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
+        getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
+          (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
+        ),
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);

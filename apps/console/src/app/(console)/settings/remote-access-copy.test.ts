@@ -260,16 +260,18 @@ test("plain() leaves URLs, host names, addresses, queries and commands alone", (
   assert.equal(plain("Fix needs_provider_call now", options), "Fix needs provider call now");
 });
 
-test("instructions the owner must copy are shown exactly as given", async () => {
+test("what the relay library wrote about a cause never reaches the page, only the support details", async () => {
   const instructions = "Open reset_password?client_id=abc on host.example.com and run ./install_helper --target=127.0.0.1:37807";
   const copyRoute = {
     ...route,
-    binding: { ...route.binding, remedy: { label: "Fix", instructions, disclosure: { text: "" } } },
+    binding: { ...route.binding, remedy: { id: "verify-trial", label: "Fix", instructions, disclosure: { text: "" } } },
     facts: [{ id: "v", group: "address", label: "Address", known: true, value: "host.example.com", source: "provider", asOf: null }],
   };
   await withScreen(world({ "/state": ok({ routes: [copyRoute], reasons: {}, lifecycle: lifecycle("stale"), starting: false }) }), async ({ container }) => {
-    const text = visibleText(container);
-    assert.ok(text.includes(instructions), text);
+    const copy = container.cloneNode(true) as Element;
+    for (const node of copy.querySelectorAll("[data-diagnostics]")) node.remove();
+    assert.ok(!(copy.textContent ?? "").includes(instructions), copy.textContent ?? "");
+    assert.ok((await copySupport(container)).includes(instructions), "the library's text is kept for support");
   });
   const html = renderToStaticMarkup(
     createElement(TurnOnCard, {
@@ -493,7 +495,7 @@ test("the main state, with library and server values full of codes, shows none",
     const text = visibleText(container);
     assertClean("main state", text);
     assert.match(text, /Remote access/);
-    assert.match(text, /Needs your action/);
+    assert.match(text, /Needs you/);
     assert.match(text, /We lost track of the address\. It may still be on\./);
     assert.match(text, /has a path that is too long/);
     assert.match(text, /Works from the internet · checked (just now|\d+ (min|hr|days?) ago)/);

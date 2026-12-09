@@ -37,6 +37,8 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 interface StreamCollectionFact {
   checkpoint: string;
@@ -145,8 +147,8 @@ test(
     seedSqliteConnection("cin_old_evidence", now);
     seedSqliteTerminalEvent("cin_old_evidence", old);
 
-    await reconcileDirtyConnectorSummaryEvidence(["cin_old_evidence"]);
-    const evidence = await getConnectorSummaryEvidence("cin_old_evidence");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_old_evidence"]);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_old_evidence");
     assert.ok(evidence, "premise: a durable evidence row exists after reconcile");
     assert.equal(evidence.terminal_facts.state, "current", "premise: the fold accepted the terminal event as current");
     // The defect this pins: terminal_facts.as_of is the projection's OWN
@@ -175,8 +177,8 @@ test(
     seedSqliteConnection("cin_fresh_evidence", now);
     seedSqliteTerminalEvent("cin_fresh_evidence", fresh);
 
-    await reconcileDirtyConnectorSummaryEvidence(["cin_fresh_evidence"]);
-    const evidence = await getConnectorSummaryEvidence("cin_fresh_evidence");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_fresh_evidence"]);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_fresh_evidence");
     assert.ok(evidence, "premise: a durable evidence row exists after reconcile");
     assert.equal(evidence.terminal_facts.state, "current");
 
@@ -197,8 +199,8 @@ test(
     // row current with a genuinely empty fact map (checkpointed-empty, not
     // unobserved) — this must still read as debt, since there is nothing to
     // measure freshness against.
-    await reconcileDirtyConnectorSummaryEvidence(["cin_empty_evidence"]);
-    const evidence = await getConnectorSummaryEvidence("cin_empty_evidence");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_empty_evidence"]);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_empty_evidence");
     assert.ok(evidence, "premise: a durable evidence row exists after reconcile");
     assert.equal(
       evidence.terminal_facts.state,
@@ -289,8 +291,8 @@ test("real PostgreSQL: a connection whose only forward evidence is 3 days old re
     await seedPostgresConnection("cin_old_evidence_pg", now);
     await seedPostgresTerminalEvent("cin_old_evidence_pg", old);
 
-    await reconcileDirtyConnectorSummaryEvidence(["cin_old_evidence_pg"]);
-    const evidence = await getConnectorSummaryEvidence("cin_old_evidence_pg");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_old_evidence_pg"]);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_old_evidence_pg");
     assert.ok(evidence, "premise: a durable evidence row exists after reconcile");
     assert.equal(evidence.terminal_facts.state, "current");
     const asOf = evidence.terminal_facts.as_of;
@@ -317,8 +319,8 @@ test("real PostgreSQL: a connection whose only forward evidence is fresh reads d
     await seedPostgresConnection("cin_fresh_evidence_pg", now);
     await seedPostgresTerminalEvent("cin_fresh_evidence_pg", fresh);
 
-    await reconcileDirtyConnectorSummaryEvidence(["cin_fresh_evidence_pg"]);
-    const evidence = await getConnectorSummaryEvidence("cin_fresh_evidence_pg");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_fresh_evidence_pg"]);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_fresh_evidence_pg");
     assert.ok(evidence, "premise: a durable evidence row exists after reconcile");
     assert.equal(evidence.terminal_facts.state, "current");
 
@@ -340,8 +342,8 @@ test("real PostgreSQL: a connection with current-but-empty terminal facts reads 
     const now = new Date().toISOString();
     await seedPostgresConnection("cin_empty_evidence_pg", now);
 
-    await reconcileDirtyConnectorSummaryEvidence(["cin_empty_evidence_pg"]);
-    const evidence = await getConnectorSummaryEvidence("cin_empty_evidence_pg");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_empty_evidence_pg"]);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_empty_evidence_pg");
     assert.ok(evidence, "premise: a durable evidence row exists after reconcile");
     assert.equal(evidence.terminal_facts.state, "current");
     assert.equal(evidence.stream_latest_facts, null);

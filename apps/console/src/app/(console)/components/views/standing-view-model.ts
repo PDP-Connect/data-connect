@@ -1,11 +1,13 @@
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../apps/app-access-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
@@ -64,6 +66,9 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 /** The apps reads have not finished (or not started). */
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
+/** What Home says in place of the records when the person's Today choices could not be read. */
+export const TODAY_CHOICES_UNAVAILABLE = "Couldn't load your Today choices.";
+
 export type HomeSummaryRead =
   | { status: "not-read" }
   | { status: "failed" }
@@ -103,14 +108,14 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
+  /** How this app identified itself, as sentences, separate from its name and the Review label. */
+  identity?: ReturnType<typeof pendingClientIdentity> | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
   /** The age of the oldest source when it exceeds a week. */
   syncNote: string | null;
-  /** Who a nameless app is (domain or return host, and when it registered); null when it gave a name. */
-  who?: string | null;
 }
 
 interface HomeNeedGroup {
@@ -138,11 +143,12 @@ export interface HomeAppRow {
  * What an empty Data sources list says. Sources that need the person are listed above, not in the list,
  * so "No active data sources." would contradict the count and the Needs you row.
  */
-export function sourcesEmptyLine(input: { needingSources: readonly { name: string }[]; total: number | null }): string {
+export function sourcesEmptyLine(input: { needingSources: readonly { name: string }[]; total: number | null; language?: string }): string {
   const needing = input.needingSources.length;
   if (needing === 0) return "No active data sources.";
   if (input.total !== null && needing >= input.total) {
-    return needing === 1 ? `${input.needingSources[0]?.name} is listed above under Needs you.` : `All ${needing} are listed above under Needs you.`;
+    if (needing === 1) return `${input.needingSources[0]?.name} is listed above under ${NEEDS_YOU}.`;
+    return `All ${formatCount(needing, input.language ?? "en-US")} are listed above under ${NEEDS_YOU}.`;
   }
   return "The rest are not active.";
 }
@@ -285,11 +291,12 @@ function approvalRow(
   hrefs: HomeHrefs,
   knownNames: ReadonlyMap<string, string>,
 ): HomeNeedItem {
-  const name = pendingApprovalAppName(knownNames.get(approval.client_id ?? "") ?? approval.client?.display_name);
+  const name = pendingApprovalAppName(approval.client ? approval.client.display_name : knownNames.get(approval.client_id ?? ""));
   const when = relativeWhen(approval.created_at, now);
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
+  const identity = pendingClientIdentity(name, approval.client);
   return {
     actionHref: review,
     actionLabel: "Review",
@@ -299,10 +306,10 @@ function approvalRow(
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
+    identity: damaged ? null : identity,
     kind: "approval",
     name,
     syncNote: null,
-    who: name === UNKNOWN_APP_NAME ? pendingClientLine(approval.client, now.getTime()) : null,
   };
 }
 
@@ -361,14 +368,6 @@ function lastSyncTime({ source }: PreparedSource): number {
   return at ? Date.parse(at) || 0 : 0;
 }
 
-function number(value: number): string {
-  return value.toLocaleString("en-US");
-}
-
-function counted(value: number, one: string, many: string): string {
-  return `${number(value)} ${value === 1 ? one : many}`;
-}
-
 export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
   const projection = summary.status === "read" ? summary.value?.projection : undefined;
   const summaryError = summary.status === "failed";
@@ -393,8 +392,9 @@ export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedAp
   return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed || reads.tracesHaveMore ? null : homeAppGroups(reads, now);
 }
 
-/** `language` is the person's own, for every date Home writes. */
+/** `language` is the person's own, for the counts and dates Home writes. */
 export function buildHomeViewModel(input: HomeInputs & { language: string }): HomeData {
+  const { language } = input;
   const sourceReadFailed = input.sourcePage.kind === "error";
   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.language, input.offset ?? undefined);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
@@ -503,7 +503,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     const at = lastSuccessfulSync(source.source);
     return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, offset) === today;
   }).length;
-  const dataSourceCount = dataSourceTotal === null ? null : number(dataSourceTotal);
+  const dataSourceCount = dataSourceTotal === null ? null : formatCount(dataSourceTotal, language);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);
   const recordTotal = sourceReadComplete && sourceCounts.every((count) => count !== null) ? sourceCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0) : null;
   // Sizing hint only: stale counts are useful here; never reuse this for display.
@@ -514,8 +514,8 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     : sourceHint > 0 ? sourceHint : recordTotal;
   const subtitle = dataSourceTotal
     ? [
-        counted(dataSourceTotal, "data source", "data sources"),
-        recordTotal === null ? null : counted(recordTotal, "record", "records"),
+        countWords(dataSourceTotal, { one: "data source", other: "data sources" }, language),
+        recordTotal === null ? null : countWords(recordTotal, { one: "record", other: "records" }, language),
       ].filter(Boolean).join(" · ")
     : null;
   // A stale total with no error is the ordinary state after a sync: nothing
@@ -531,7 +531,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
     sourceReadComplete && sortedDataSources.length > HOME_SOURCE_LIMIT
-      ? `All ${counted(preparedSources.length, "data source", "data sources")}`
+      ? `All ${countWords(preparedSources.length, { one: "data source", other: "data sources" }, language)}`
       : null;
   return {
     activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
@@ -562,10 +562,10 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
       ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
-      ? (firstRun || noSources ? "No data sources yet." : sourcesEmptyLine({ needingSources, total: dataSourceTotal }))
+      ? (firstRun || noSources ? "No data sources yet." : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
       : null,
     offeredSources: (input.offeredSources ?? []).slice(0, 5).map((entry) => ({ iconId: entry.connectorKey, name: entry.displayName })),
-    recordCount: recordTotal === null ? null : number(recordTotal),
+    recordCount: recordTotal === null ? null : formatCount(recordTotal, language),
     recordPlaceholderRows: placeholderTotal === null ? 8 : Math.min(8, placeholderTotal),
     reloadHref: input.reloadHref,
     addSourceHref: input.hrefs.addSource,

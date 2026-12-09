@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { personDate, type PersonZone } from "../history/day-cut.ts";
+import type { AppAccess } from "./app-access.ts";
+
 export interface AppPresentationInput {
   readonly hrefId: string;
   readonly lastRead: string | null;
@@ -62,5 +65,91 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
       sources: [...new Set(ordered.filter(({ state }) => state === "reading").flatMap(({ sources }) => sources))],
       earlier: earlier.map(({ hrefId, lastRead }) => ({ hrefId, lastRead })),
     }];
+  });
+}
+
+export function earlierConnectionHref(hrefId: string, demo?: string): string {
+  return `/apps/${encodeURIComponent(hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+}
+
+export function earlierRemovalClientId(registration: {
+  readonly clientIds: readonly string[];
+  readonly connections?: readonly { readonly clientId: string; readonly inForce: boolean }[];
+}): string | null {
+  const connection = registration.connections?.length === 1 ? registration.connections[0] : undefined;
+  return registration.clientIds.length === 1 && connection?.inForce && registration.clientIds[0] === connection.clientId
+    ? connection.clientId : null;
+}
+
+/** The technical page of an earlier registration, so its failure link never opens the primary's page. */
+export function earlierConnectionTechnicalHref(hrefId: string, demo?: string): string {
+  return `/apps/${encodeURIComponent(hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
+}
+
+/**
+ * "Connected earlier" is said only when both registration dates are known and this one is strictly before the
+ * primary's. Otherwise the line names no order.
+ */
+export function earlierConnectionWords(
+  input: { readonly connectedAt: string | null; readonly lastRead: string | null; readonly primaryConnectedAt?: string | null },
+  zone: PersonZone,
+  language: string,
+  now: number,
+): string {
+  const knownDate = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? personDate(value, zone, language, now) : null;
+  const connected = knownDate(input.connectedAt);
+  const used = knownDate(input.lastRead);
+  const isEarlier = connected !== null && Number.isFinite(Date.parse(input.primaryConnectedAt ?? "")) &&
+    Date.parse(input.connectedAt ?? "") < Date.parse(input.primaryConnectedAt ?? "");
+  const head = isEarlier ? `Connected earlier, on ${connected}` : connected ? `Connected on ${connected}` : "Connection";
+  return `${head} · ${used ? `last used ${used}` : "never used"}`;
+}
+
+export interface AppConnectionRow {
+  readonly clientId: string | null;
+  readonly earlier: boolean;
+  readonly href: string;
+  readonly technicalHref: string;
+  readonly words: string;
+  readonly activeGrantIds: readonly string[] | null;
+}
+
+/** Preserve the presentation order while making any registration available to an in-progress removal. */
+export function projectAppConnections(
+  app: AppAccess,
+  apps: readonly AppAccess[],
+  { demo, zone, language, now }: { demo?: string; zone: PersonZone; language: string; now: number },
+): AppConnectionRow[] {
+  const related = app.presentationIdentity ? apps.filter((item) => item.presentationIdentity === app.presentationIdentity) : [];
+  const [group] = presentAppRegistrations(related);
+  const earlier = new Set(group?.hrefId === app.hrefId ? group.earlier.map(({ hrefId }) => hrefId) : []);
+  const registrations = new Map(apps.map((item) => [item.hrefId, item]));
+  const orderedIds = new Set([
+    ...(group ? [group.hrefId, ...group.earlier.map(({ hrefId }) => hrefId)] : []),
+    ...registrations.keys(),
+  ]);
+  const primarySinces = (app.connections ?? []).map((connection) => connection.since)
+    .filter((since): since is string => Number.isFinite(Date.parse(since ?? "")));
+  const primaryConnectedAt = primarySinces.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+  return [...orderedIds].flatMap((hrefId) => {
+    const registration = registrations.get(hrefId);
+    if (!registration) return [];
+    const isEarlier = earlier.has(hrefId);
+    const single = registration.connections?.length === 1 ? registration.connections[0] : undefined;
+    const connections = isEarlier ? [single] : (registration.connections ?? []);
+    const removableEarlierClient = isEarlier ? earlierRemovalClientId(registration) : null;
+    return connections.map((connection) => ({
+      clientId: connection?.clientId ?? null,
+      earlier: isEarlier,
+      href: earlierConnectionHref(hrefId, demo),
+      technicalHref: earlierConnectionTechnicalHref(hrefId, demo),
+      words: earlierConnectionWords({
+        connectedAt: connection?.since ?? null,
+        lastRead: single ? registration.lastRead : (connection?.lastRead ?? registration.lastRead),
+        primaryConnectedAt,
+      }, zone, language, now),
+      activeGrantIds: connection?.inForce && (!isEarlier || connection.clientId === removableEarlierClient)
+        ? connection.grantIds : null,
+    }));
   });
 }

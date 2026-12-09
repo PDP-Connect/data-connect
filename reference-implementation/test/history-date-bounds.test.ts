@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { historyDates, type HistoryInput } from "../lib/history-query.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -39,8 +41,8 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     for(const [index,occurredAt] of formats.entries()) {
       const connection=`format-${index}`;
       const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:connection,data:{},eventType:"run.started",occurredAt,runId:connection,status:"started"};
-      if(client) await writePostgresRunHistoryForSpineEvent(client,event);
-      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+      if(client) await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client,event);
+      else writeSqliteRunHistoryForSpineEventOn(systemScope("test run-history write"), event,getDb());
       const rows=client ? (await client.query("SELECT started_at FROM run_history WHERE run_id=$1",[connection])).rows : getDb().prepare("SELECT started_at FROM run_history WHERE run_id=?").all(connection);
       assert.equal((rows[0] as {started_at:string}).started_at,occurredAt,"the real writer preserves the admitted string");
     }
@@ -69,14 +71,14 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     for(const sql of seed) { if(client) await client.query(sql); else getDb().prepare(sql).run(); }
     for(let index=0;index<3;index++) {
       const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:"equal-account",data:{},eventType:"run.completed",occurredAt:"2026-11-28T22:30:00.000Z",runId:`equal-${index}`,status:"succeeded"};
-      if(client) await writePostgresRunHistoryForSpineEvent(client,event);
-      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+      if(client) await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client,event);
+      else writeSqliteRunHistoryForSpineEventOn(systemScope("test run-history write"), event,getDb());
     }
     const query=client ? async(sql:string,values:unknown[])=>client.query(sql,values) : undefined;
     const seen:string[]=[];
     let cursor:string|undefined;
     for(let index=0;index<3;index++) {
-      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",subject_id:"owner_local",limit:1,...(cursor ? {cursor} : {})},backend,query);
+      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",scope:personScopeFromCheckedSubject("owner_local", "owner_session"),limit:1,...(cursor ? {cursor} : {})},backend,query);
       assert.equal(page.mode,"syncs");
       assert.equal(page.data.length,1);
       if(page.mode!=="syncs")throw Error("mode");
@@ -85,6 +87,25 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
       assert.equal(page.has_more,index<2);
     }
     assert.deepEqual(seen,["equal-2","equal-1","equal-0"]);
+
+    for (const [id, at, day, time_zone, offset] of [
+      ["spring", "2026-03-08T04:30:00.000Z", "2026-03-07", "America/New_York", -240],
+      ["fall", "2026-11-01T07:30:00.000Z", "2026-11-01", "America/Los_Angeles", -480],
+    ] as const) {
+      const event = { actorType:"runtime", connectorId:"mail", connectorInstanceId:"equal-account",
+        data:{}, eventType:"run.completed", occurredAt:at, runId:id, status:"succeeded" };
+      if (client) await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client,event);
+      else writeSqliteRunHistoryForSpineEventOn(systemScope("test run-history write"), event,getDb());
+      const range = { first:"1970-01-01", last:day, time_zone, offset,
+        connection_id:"equal-account", subject_id:"owner_local", scope:personScopeFromCheckedSubject("owner_local", "owner_session") };
+      const days = await readSyncHistory({...range, days:1},backend,query);
+      assert.equal(days.mode,"days");
+      assert.equal(days.data[0]?.last_at,at);
+      assert.equal(days.data[0]?.day,day);
+      const detail = await readSyncHistory({...range, day},backend,query);
+      assert.equal(detail.mode,"syncs");
+      if (detail.mode === "syncs") assert.deepEqual(detail.data.map(row=>row.id),[id]);
+    }
   } finally {client?.release();await pool?.end();}
 }
 

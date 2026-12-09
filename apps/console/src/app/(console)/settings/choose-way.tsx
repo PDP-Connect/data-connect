@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { OpenExternalLink } from "../components/open-external-link.tsx";
 import type { DataHome } from "../sources/add/data-home.ts";
 import { useState } from "react";
 import { type Blocks, type WayRow, type WayScope, wayList } from "./choose-way.ts";
@@ -16,9 +17,9 @@ function MissingStep({ row }: { row: WayRow }) {
       {row.missing.link ? (
         <>
           {" "}
-          <a className="underline underline-offset-4" href={row.missing.link.href} rel="noreferrer" target="_blank">
+          <OpenExternalLink className="underline underline-offset-4" href={row.missing.link.href} rel="noreferrer" target="_blank">
             {row.missing.link.label} ↗
-          </a>
+          </OpenExternalLink>
         </>
       ) : null}
     </span>
@@ -44,7 +45,7 @@ function WayChoice({ row, checked, onPick, disabled = false }: { row: WayRow; ch
         />
         <span className="grid gap-1">
           <span className="rr-g-text-body font-medium">{row.title}</span>
-          {row.line ? <span className="pdpp-caption">{row.line}</span> : null}
+          {row.line || row.portNote ? <span className="pdpp-caption">{[row.line, row.portNote].filter(Boolean).join(" ")}</span> : null}
         </span>
       </span>
       <MissingStep row={row} />
@@ -67,7 +68,7 @@ export function WaysList({ home, inventory, capabilities, blocks, pickedId, disa
       {featured.map(choice)}
       {more.length > 0 ? (
         <details open={expanded || pickedInMore} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-          <summary className="rr-g-text-body cursor-pointer py-3 text-muted-foreground">More ways</summary>
+          <summary className="rr-g-text-body cursor-pointer py-3 text-muted-foreground">{assistantReach === "internet" ? "Other ways" : "More ways"}</summary>
           {more.map(choice)}
         </details>
       ) : null}

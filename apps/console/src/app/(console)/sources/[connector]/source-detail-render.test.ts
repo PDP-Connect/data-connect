@@ -6,13 +6,17 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
 import * as navigation from "next/navigation";
-import type * as React from "react";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
 import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
 import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
+import * as practice from "./source-page-practice.ts";
+
+Object.assign(globalThis, { React });
 
 const NO_SEND_FAILURE = /could not send/;
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -154,6 +158,28 @@ mock.module(new URL("./source-update-view-model.ts", import.meta.url).href, {
   namedExports: { buildSourceUpdateModel: () => null },
 });
 
+const longAccountName = "avery.long.account.for.workspace@engineering.example.test";
+mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
+  namedExports: {
+    ...practice,
+    buildSourcePracticeModel: (state: string) => {
+      if (state !== "heading-account-wrap") return practice.buildSourcePracticeModel(state);
+      const model = practice.buildSourcePracticeModel("other-accounts");
+      const device = buildRecoveryDemoModel(1).sourceInstances[0];
+      assert.ok(model && device);
+      return {
+        ...model,
+        source: { ...model.source, display_name: longAccountName },
+        sourceInstances: [device, {
+          ...device,
+          connector_instance_id: "cin_heading_second",
+          source_instance_id: "src_heading_second",
+        }],
+      };
+    },
+  },
+});
+
 const renderedPage = (async () => {
   const { default: ConnectorPage } = await import("../../data-sources/[connector]/page.tsx");
   return ConnectorPage;
@@ -164,6 +190,18 @@ async function renderDemo(demo: string): Promise<JSDOM> {
   const page = await ConnectorPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo }) });
   return new JSDOM(renderToStaticMarkup(page));
 }
+
+test("the source route keeps its full account under the service title and breaks after punctuation", async () => {
+  const { window } = await renderDemo("heading-account-wrap");
+  const header = window.document.querySelector("header.rr-g-page__head");
+  assert.equal(header?.querySelector("h1")?.textContent, "Northwind");
+  const account = [...(header?.querySelectorAll("p") ?? [])].find((line) => line.textContent === longAccountName);
+  assert.ok(account, "the full account is visible under the service title");
+  assert.deepEqual(
+    [...account.querySelectorAll("wbr")].map((point) => point.previousSibling?.textContent?.slice(-1)),
+    [".", ".", ".", ".", "@", ".", "."],
+  );
+});
 
 function visibleOutsideDetails(dom: JSDOM): string {
   const document = dom.window.document.cloneNode(true) as Document;
@@ -339,8 +377,8 @@ test("every practice state obeys the words and folds contract", async (t) => {
 
 test("practice states cover partial copies, missing kinds, settings, accounts and each confirmation", async () => {
   const cases = [
-    ["partly-more-coming", /24 records so far\. Some are not copied\./],
-    ["partly-some-lost", /24 records so far\. Some are not copied\./],
+    ["partly-more-coming", /3 of the 27 messages are not copied yet\./],
+    ["partly-some-lost", /3 of the 27 messages are not copied yet\./],
     ["didnt-come", /Not copied: messages\./],
     ["settings-choices", /Settings[\s\S]*Increase this to copy older messages\./],
     ["settings-question", /Awaiting your confirmation/],
@@ -588,7 +626,9 @@ test("settings show one explanation per choice, a narrow number, and only useful
 });
 
 
-test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async () => {
+test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async (t) => {
+  // Day words ("yesterday") depend on the calendar day, so the clock stays inside one day.
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const document = (await renderDemo("unmeasured-completeness")).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /^Synced 2 hours ago\.$/);
   const sync = [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Sync now");
@@ -633,12 +673,25 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
   assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn't come/);
-  assert.match(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/);
+  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/, "a row says what is held; the gap is on the main line once");
+});
+
+test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
+  const one = (await renderDemo("long-account-name")).window.document;
+  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
+  assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one connection: nothing under the title");
+  assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
+  const two = (await renderDemo("two-accounts")).window.document;
+  assert.equal(two.querySelector("h1")?.textContent, "Northwind");
+  assert.equal(two.querySelector(".rr-g-page__source-account")?.textContent, "Work", "two connections: the account is the line under the title");
+  const count = two.querySelector(".rr-g-page__count");
+  assert.ok(count, "the count has a line of its own");
+  assert.equal(two.querySelector("h1")?.contains(count), false, "the count is not squeezed beside the title");
+  assert.match(count?.textContent ?? "", /records?$/);
 });
 
 test("short service names stay in sentences and other accounts exclude this source", async () => {
   const document = (await renderDemo("long-account-name")).window.document;
-  assert.match(document.querySelector("h1")?.textContent ?? "", /deliberately long account/);
   const schedule = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /deliberately/);
   const others = (await renderDemo("own-account")).window.document;
@@ -780,7 +833,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
     const dom = await renderDemo(state);
     const row = dom.window.document.querySelector('a[href$="stream=messages"]');
     assert.doesNotMatch(row?.textContent ?? "", /Didn't come at the last sync/);
-    if (state === "partly-some-lost") assert.match(row?.textContent ?? "", /Some are not copied/);
+    assert.doesNotMatch(row?.textContent ?? "", /Some are not copied/);
   }
 });
 
@@ -895,7 +948,7 @@ test("a schedule that has not produced a sync for days does not read as if all i
   const { ScheduleSummary } = await import("./source-page.tsx");
   const schedule = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T12:00:00.000Z", next_due_at: "2026-11-14T13:00:00.000Z" } as never;
   const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", schedule, scheduleError: null, sourceInstances: [], now: NOW }));
-  assert.match(html, /It should check about every hour, but the last successful sync was 10 days ago\./);
+  assert.match(html, /It should check about every hour, but the last successful sync was Nov 14\./);
   assert.doesNotMatch(html, /DataConnect checks Steam about every hour/);
 });
 
@@ -973,7 +1026,7 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
     const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     assert.match(doc.body.textContent ?? "", /Newest records/);
     if (failed) {
-      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Reload/);
+      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Try again/);
     } else {
       assert.match(doc.body.textContent ?? "", /No records yet/);
       assert.doesNotMatch(doc.body.textContent ?? "", /Could not load the newest records/);
@@ -1025,18 +1078,22 @@ async function sourcePage(model: ReturnType<typeof buildRecoveryDemoModel>) {
   return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null })));
 }
 
-const SET_ASIDE_SENTENCE = /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./;
+const GONE_WORDS = /could not be copied after several tries|set (it|them) aside|keeps syncing/;
+/** The one-sentence-per-cause lines in the page's Details fold. */
+const detailSentences = (dom: JSDOM) => [...dom.window.document.querySelectorAll('[data-testid="gap-details"] li')].map((item) => item.textContent);
 
-test("a set-aside sentence stays on the source page and ordinary gaps have their own Raw report", async () => {
+test("a set-aside item is worded once, in the Details fold, and ordinary gaps have their own Raw report", async () => {
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const setAside = { kind: "detail_gap", message: "Repeated no-progress on this item.", reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false }, stream: "messages" };
   const other = { kind: "skip_result", reason: "rate_limited", stream: "photos" };
   const model = buildRecoveryDemoModel(16, true);
   model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
   model.latestKnownGaps = [setAside];
-  const main = (await sourcePage(model)).window.document;
-  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), SET_ASIDE_SENTENCE);
-  assert.doesNotMatch(main.body.textContent ?? "", /quarantined|not_retriable/);
+  const page = await sourcePage(model);
+  const main = page.window.document;
+  assert.doesNotMatch(visibleOutsideDetails(page), /could not be copied\./, "not in the main area");
+  assert.doesNotMatch(main.body.textContent ?? "", new RegExp(`${GONE_WORDS.source}|quarantined|not_retriable`));
+  assert.deepEqual(detailSentences(page), ["1 message could not be copied."]);
   const alone = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() }))).window.document;
   const aloneFold = alone.querySelector('[data-testid="raw-source-errors"]');
   assert.equal(aloneFold?.querySelector("summary")?.textContent, "Items set aside", "not 'What went wrong' for a set-aside item alone");
@@ -1058,24 +1115,26 @@ test("a source with set-aside items and older items a retry can copy says both",
     reportEntry("messages", { detail_gap_retry: "exhausted" }),
     reportEntry("photos", { set_aside_items: 2 }),
   ] as never;
-  const text = visibleOutsideDetails(await sourcePage(model as never));
-  assert.match(text, /Some older .* could not be copied\./);
-  assert.match(text, /2 items could not be copied after several tries, so DataConnect set them aside\. The rest keeps syncing\./);
+  const page = await sourcePage(model as never);
+  assert.match(visibleOutsideDetails(page), /Some older .* could not be copied\./);
+  assert.doesNotMatch(visibleOutsideDetails(page), GONE_WORDS);
+  assert.equal(detailSentences(page).length, 1);
+  assert.match(detailSentences(page)[0] ?? "", /^2 .* could not be copied\.$/);
 });
 
-test("the set-aside line follows the open rows, not the latest run", async () => {
+test("the set-aside sentence in Details follows the open rows, not the latest run", async () => {
   const model = buildRecoveryDemoModel(16, true);
   const setAside = { kind: "detail_gap", reason: "quarantined", stream: "messages" };
   // Run 1 set the item aside.
   model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
   model.latestKnownGaps = [setAside];
-  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  assert.deepEqual(detailSentences(await sourcePage(model)), ["1 message could not be copied."]);
   // Run 2 is clean and reports no gap, but the row is still open.
   model.latestKnownGaps = [];
-  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  assert.deepEqual(detailSentences(await sourcePage(model)), ["1 message could not be copied."]);
   // Run 3 recovers it: the row is no longer open.
   model.source.collection_report = [reportEntry("messages", { coverage_condition: "complete" })] as never;
-  assert.doesNotMatch(visibleOutsideDetails(await sourcePage(model)), /set it aside/);
+  assert.deepEqual(detailSentences(await sourcePage(model)), []);
 });
 
 test("an older last-successful run reads its own gaps, not the newer run's report", async () => {
@@ -1089,17 +1148,35 @@ test("an older last-successful run reads its own gaps, not the newer run's repor
   assert.equal(runs.find((item) => item.run_id === "run_old")?.status, "succeeded_with_gaps");
 });
 
-test("the source set-aside copy uses the display name from the heading", async () => {
+test("the Details sentence names a kind as its heading does, keeping the service's own name", async () => {
   const model = buildRecoveryDemoModel(16, true);
   model.connectorId = "usaa";
   model.source.connector_id = "usaa";
   model.source.display_name = "USAA";
   model.source.connector_display_name = "USAA";
-  model.manifest = { ...model.manifest, streams: [{ ...model.manifest.streams![0]!, name: "transactions", display: { label: "Your usaa transactions" } }] };
-  for (const [count, noun, pronoun] of [[1, "transaction", "it"], [2, "transactions", "them"]] as const) {
+  // The vendored shipped USAA manifest, as installed.
+  const usaa = JSON.parse(readFileSync(new URL("../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/usaa/manifest.json", import.meta.url), "utf8"));
+  model.manifest = usaa;
+  for (const [count, noun] of [[1, "transaction"], [2, "transactions"]] as const) {
     model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
-    const document = (await sourcePage(model)).window.document;
-    assert.match(document.querySelector("h1")?.textContent ?? "", /^USAA/);
-    assert.equal(document.querySelector('[data-testid="set-aside-items"]')?.textContent, `${count} USAA ${noun} could not be copied after several tries, so DataConnect set ${pronoun} aside. The rest keeps syncing.`);
+    model.source.stream_records = [{ stream: "transactions", record_count: 4_800, count_state: "known", last_updated: null }];
+    const page = await sourcePage(model);
+    assert.match(page.window.document.querySelector("h1")?.textContent ?? "", /^USAA/);
+    assert.deepEqual(detailSentences(page), [`${count} USAA ${noun} could not be copied.`]);
   }
+});
+
+test("a source's page keeps its last count and words it as being recounted while the recount is pending", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const count = (input: Pick<typeof base.source, "total_records" | "total_records_state">) => {
+    const model = { ...base, source: { ...base.source, stream_records: [], ...input } };
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+    return doc.querySelector(".rr-g-page__count")?.textContent ?? null;
+  };
+  assert.equal(count({ total_records: 3, total_records_state: "stale" }), "3 records (being recounted)");
+  assert.equal(count({ total_records: 1, total_records_state: "stale" }), "1 record (being recounted)");
+  assert.equal(count({ total_records: 3, total_records_state: "known" }), "3 records");
+  assert.equal(count(recountRenderCounts.measuredZero), "0 records (being recounted)", "a kept zero is still a kept number");
+  assert.equal(count(recountRenderCounts.unobserved), null, "a count never observed shows no count");
 });

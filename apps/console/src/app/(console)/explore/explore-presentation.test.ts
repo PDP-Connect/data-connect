@@ -14,6 +14,8 @@ import {
   exploreRecordRow,
   exploreResultsLine,
   exploreScopeWords,
+  exploreRecordCalendarDate,
+  exploreRecordMoment,
   exploreRecordTime,
   exploreRecordTitle,
   EXPLORE_EMPTY_MESSAGE,
@@ -97,6 +99,18 @@ test("Explore rows show one title, a human kind and data-source name, and a rela
     title: "Demo order D-1048",
   });
   assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct 1");
+});
+
+test("Explore rejects impossible stored dates and keeps a written clock as written", () => {
+  const zone = "America/Los_Angeles";
+  const now = Date.parse("2026-03-09T12:00:00Z");
+  const invalid = "2026-03-08T24:00:00-08:00";
+  assert.equal(exploreRecordTime(invalid, now, zone, "en-US"), "");
+  assert.equal(exploreRecordMoment(invalid, now, zone, "en-US"), "");
+  assert.equal(exploreRecordCalendarDate(invalid, zone, "en-US", now), "");
+  assert.equal(exploreRecordMoment(" 2026-03-08T02:30:00 ", now, zone, "en-US"), "Mar 8, 2:30 AM");
+  assert.equal(exploreRecordTime("2026-03-08T02:30:00", now, zone, "en-US"), "Mar 8, 2:30 AM");
+  assert.equal(exploreRecordTime("2026-03-09T11:58:25Z", now, zone, "en-US"), "1 minute ago");
 });
 
 test("Explore empty, loading and failed states use one plain sentence each", () => {

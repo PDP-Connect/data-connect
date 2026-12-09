@@ -1,0 +1,4 @@
+# Files in settings-deployment that still break "dates". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/deployment/tokens/token-model.ts
+apps/console/src/app/(console)/settings/owner-sessions-setting.tsx
+apps/console/src/app/(console)/settings/plain-text.ts

@@ -120,8 +120,10 @@ export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
   });
 
   function update(selected: readonly PackageRow[]) {
+    // Each row asks for the release it shows; a row with none cannot start an update.
+    const asked = selected.flatMap((row) => (row.updateDigest ? [{ connectorId: row.connectorId, connectorKey: row.connectorKey, digest: row.updateDigest }] : []));
     startAction(async () => {
-      const outcomes = await runUpdatesSequentially(selected, updateConnectorAction);
+      const outcomes = await runUpdatesSequentially(asked, updateConnectorAction);
       setResults((previous) => new Map([...previous, ...outcomes]));
     });
   }

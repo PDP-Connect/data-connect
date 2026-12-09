@@ -3,6 +3,7 @@
 
 "use client";
 
+import { CHAT_ACCESS_ENDED_NOTICE } from "../../lib/ask/harness/failure-words.ts";
 import { RecordBody } from "@pdpp/brand-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { OpenExternalLink } from "../../app/(console)/components/open-external-link.tsx";
@@ -175,7 +176,7 @@ function SheetBody({ loaded, stream }: { loaded: Loaded; stream: string }) {
 		case "access-ended":
 			return (
 				<p className="text-sm" role="status">
-					Chat's access ended. Sign in again to keep going.
+					{CHAT_ACCESS_ENDED_NOTICE}
 				</p>
 			);
 		case "error":

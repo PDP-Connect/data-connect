@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Server-only client for the owner connector-install route family.
  *
@@ -10,7 +13,7 @@
  */
 
 import { cookies } from "next/headers";
-import { ADD_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, UPDATE_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
   ConnectorInstallContractError,
@@ -47,6 +50,8 @@ import { refErrorCode } from "./static-secret-refusal.ts";
 
 export class ConnectorDownloadError extends ResourceServerHttpError {}
 export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
+/** The server refused the update: the newest version is no longer the one the person saw. Nothing was installed. */
+export class ConnectorUpdateReleaseChangedError extends ResourceServerHttpError {}
 /** The server refused the update: the source still retains its older identity. A retry gets the same answer. */
 export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
 /** The server refused the update: its identity conflicts with a current one. A retry gets the same answer. */
@@ -99,9 +104,10 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
         throw new ConnectorAddReleaseChangedError(path, response.status, message);
       }
     }
-    // Only these two codes carry the documented rollback. Any other 409 stays an ordinary failure.
+    // Only these three codes carry the documented rollback. Any other 409 stays an ordinary failure.
     if (path === UPDATE_PATH && response.status === 409) {
       const code = refErrorCode(body);
+      if (code === UPDATE_RELEASE_CHANGED) throw new ConnectorUpdateReleaseChangedError(path, response.status, message);
       if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
       if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
     }
@@ -110,13 +116,15 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   return response.json();
 }
 
+const MALFORMED_ENTRIES = { one: "malformed entry", other: "malformed entries" };
+
 function warnSkippedCatalogEntries(skipped: number): void {
   if (skipped > 0) {
-    console.warn(`connector install catalog: skipped ${skipped} malformed entr${skipped === 1 ? "y" : "ies"}`);
+    console.warn(`connector install catalog: skipped ${countWords(skipped, MALFORMED_ENTRIES, DEFAULT_LANGUAGE)}`);
   }
 }
 
-async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string): Promise<{
+async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string, preferKept = false): Promise<{
   entries: ConnectorInstallCatalogEntry[];
   fetchedAt: string | null;
   fresh: boolean;
@@ -126,6 +134,7 @@ async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string)
 }> {
   const params = new URLSearchParams();
   if (boundedCatalog) { params.set("bounded", "1"); }
+  if (preferKept) { params.set("kept", "1"); }
   if (retryToken) { params.set("retry", retryToken); }
   const query = params.toString();
   const payload = await connectorInstallFetch(`/v1/owner/connector-install/catalog${query ? `?${query}` : ""}`);
@@ -143,7 +152,7 @@ async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]
   // status read stays all-or-nothing.
   if (parsed.skipped > 0) {
     throw new ConnectorInstallContractError(
-      `connector install status: ${parsed.skipped} malformed entr${parsed.skipped === 1 ? "y" : "ies"}; installed state is unknown.`
+      `connector install status: ${countWords(parsed.skipped, MALFORMED_ENTRIES, DEFAULT_LANGUAGE)}; installed state is unknown.`
     );
   }
   return { entries: [...parsed.data], skipped: 0 };
@@ -177,10 +186,10 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
  * when asked for.
  */
 export async function getConnectorInstallSnapshot(
-  { boundedCatalog = false, retryToken, includeLocalSources = false }: { boundedCatalog?: boolean; retryToken?: string; includeLocalSources?: boolean } = {}
+  { boundedCatalog = false, retryToken, includeLocalSources = false, preferKept = false }: { boundedCatalog?: boolean; retryToken?: string; includeLocalSources?: boolean; preferKept?: boolean } = {}
 ): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources);
+    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources, preferKept);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -189,12 +198,12 @@ export async function getConnectorInstallSnapshot(
   }
 }
 
-async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
   const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
-    fetchInstallCatalog(boundedCatalog, retryToken).catch((err: unknown) => {
+    fetchInstallCatalog(boundedCatalog, retryToken, preferKept).catch((err: unknown) => {
       if (isTransientConnectorInstallCatalogError(err)) {
         catalogUnavailableReason = "transient_busy";
         return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };
@@ -269,9 +278,13 @@ export async function installConnectorForAdd(input: InstallConnectorInput): Prom
   return parseConnectorInstallResponse(payload);
 }
 
-export async function updateConnector(connectorId: string): Promise<ConnectorInstallStatus> {
+/**
+ * `expectDigest` is the release the person was shown; the server refuses, under its lifecycle lock, if the current
+ * target differs. Omit it only when no version is shown (a repair that installs a missing package).
+ */
+export async function updateConnector(connectorId: string, expectDigest?: string): Promise<ConnectorInstallStatus> {
   const payload = await connectorInstallFetch(UPDATE_PATH, {
-    body: JSON.stringify({ connector_id: connectorId }),
+    body: JSON.stringify({ connector_id: connectorId, ...(expectDigest === undefined ? {} : { digest: expectDigest }) }),
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);

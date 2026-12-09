@@ -44,7 +44,7 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget } from "./add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -1032,11 +1032,29 @@ async function installStagedEntry(options: {
  */
 export interface ConnectorInstallOptions {
   readonly currentVersionOnly?: boolean;
+  /**
+   * The release the person was shown when they asked to update. `update` resolves the target from a fresh
+   * catalog, so without this a withdrawn or superseded release could install a different version than shown.
+   */
+  readonly expectDigest?: string;
 }
 
 type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
+
+/**
+ * An update refused because the current target is not the release the person saw (a newer one, or none: the shown
+ * release was withdrawn). Nothing was installed.
+ */
+export class ConnectorUpdateReleaseChangedError extends Error {
+  readonly code = UPDATE_RELEASE_CHANGED;
+
+  constructor() {
+    super("The newest version of this service changed after this page loaded. Nothing was updated. Reload the page to see the current version.");
+    this.name = "ConnectorUpdateReleaseChangedError";
+  }
+}
 
 export class ConnectorAddInstallRefusal extends Error {
   readonly code: typeof ADD_RELEASE_CHANGED | typeof ADD_RELEASE_NOT_OFFERED;
@@ -1052,6 +1070,7 @@ export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
   catalogView?: (options?: { retainUntilObserved?: boolean; retryToken?: string }) => Promise<ConnectorCatalogView>;
+  displayCatalogView?: (options?: { retainUntilObserved?: boolean; retryToken?: string }) => Promise<ConnectorCatalogView>;
   releaseCatalogView?: (read: Promise<ConnectorCatalogView>) => void;
   /** Last verified catalog for read-only projections. Does not refresh it. */
   peekVerifiedCatalog?: () => ConnectorCatalogView | null;
@@ -1146,6 +1165,10 @@ export function createConnectorInstallService(options: {
   let catalogViewRetryToken: string | undefined;
   let catalogViewFallback: ConnectorCatalogView | undefined;
   let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
+  let displayCatalog: { generation: number; view: ConnectorCatalogView; refreshAt: number } | undefined;
+  let displayWarmup: Promise<void> | undefined;
+  let displayRefresh: Promise<void> | undefined;
+  let nextDisplayAttempt = 0;
   const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
   const snapshotPath = join(dataDir, CATALOG_SNAPSHOT_FILE);
   const fallbackWaitMs = options.catalogFallbackWaitMs ?? CATALOG_FALLBACK_WAIT_MS;
@@ -1250,10 +1273,12 @@ export function createConnectorInstallService(options: {
     }
   };
   const refreshCatalog = async (requireFresh = false, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
+    const generation = currentStorageGeneration();
     const refresh = catalogRefresh ?? loadCatalog(requireFresh, bounded, signal).then(
       (view) => {
         if (view.fresh) {
           verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
+          if (currentStorageGeneration() === generation) displayCatalog = { generation, ...verifiedCatalog };
           if (catalogViewFailedAt !== undefined) {
             catalogViewRefresh = undefined;
             catalogViewRetained = false;
@@ -1318,6 +1343,39 @@ export function createConnectorInstallService(options: {
       });
     }
     return catalogViewRefresh;
+  };
+  // Source pages may display an already-verified offer while it refreshes.
+  // Install/update/manifest resolution never uses this presentation snapshot.
+  const displayCatalogView = async (options?: { retainUntilObserved?: boolean; retryToken?: string }): Promise<ConnectorCatalogView> => {
+    const generation = currentStorageGeneration();
+    if (displayCatalog?.generation !== generation) {
+      displayWarmup ??= (async () => {
+        const mark = await store.getCatalogHighWater();
+        const kept = keptWithinHighWater(readCatalogSnapshotFile(dataDir), mark);
+        if (kept && currentStorageGeneration() === generation && displayCatalog?.generation !== generation) {
+          displayCatalog = {
+            generation,
+            view: { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false },
+            refreshAt: 0,
+          };
+        }
+      })().finally(() => { displayWarmup = undefined; });
+      await displayWarmup;
+    }
+    const cached = displayCatalog;
+    // No prior validated catalog: keep the original wait/errors and retry token.
+    if (cached?.generation !== generation || currentStorageGeneration() !== generation) return catalogView(options);
+    const now = Date.now();
+    if (now < cached.refreshAt) return cached.view;
+    if (!displayRefresh && now >= nextDisplayAttempt) {
+      nextDisplayAttempt = now + CATALOG_FAILURE_HOLD_MS;
+      const retryToken = options?.retryToken;
+      displayRefresh = catalogView(retryToken === undefined ? undefined : { retryToken }).then(
+        () => undefined,
+        () => undefined,
+      ).finally(() => { displayRefresh = undefined; });
+    }
+    return { ...cached.view, fresh: false };
   };
   const releaseCatalogView = (read: Promise<ConnectorCatalogView>): void => {
     if (catalogViewRefresh === read) {
@@ -1493,9 +1551,22 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
-            // Checked under the lifecycle lock, against the catalog as it stands now, so a pick that was current
-            // when the request arrived cannot install after it stopped being current.
-            if (installOptions.currentVersionOnly && (await currentCatalogTarget(connectorId, signal))?.digest !== entry.digest) {
+            // One reading of the catalog under the lock decides both checks below. Two readings could disagree when
+            // the release changes between them, and the second check would then give the admin-only refusal for what
+            // is a changed release.
+            const current = installOptions.expectDigest !== undefined || installOptions.currentVersionOnly
+              ? await currentCatalogTarget(connectorId, signal)
+              : undefined;
+            // The release the person was shown must still be the catalog's current one: the check before the lock
+            // can be minutes old by now (the wait for the lock, or another install, comes between). Every caller
+            // that names a release gets this, an admin included. It comes first, so a person who may only install
+            // the current release hears "the update changed" (which the page answers by reloading), not the
+            // admin-only refusal for the same cause.
+            if (installOptions.expectDigest !== undefined && (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest)) {
+              throw new ConnectorUpdateReleaseChangedError();
+            }
+            // A pick that was current when the request arrived cannot install after it stopped being current.
+            if (installOptions.currentVersionOnly && current?.digest !== entry.digest) {
               throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
                 code: "connector_version_not_current",
               });
@@ -1747,6 +1818,7 @@ export function createConnectorInstallService(options: {
     addLocalSource: (sourcePath) => localSourceStore.add(sourcePath),
     catalog,
     catalogView,
+    displayCatalogView,
     releaseCatalogView,
     peekVerifiedCatalog: () => (registryReachFailure ? null : (verifiedCatalog?.view ?? null)),
     install,
@@ -1768,8 +1840,15 @@ export function createConnectorInstallService(options: {
     async update(connectorId, options) {
       const entries = await freshCatalog();
       const candidate = connectorCatalogInstallTarget(entries, connectorId);
+      // A person who was shown a release is told it changed, also when it was withdrawn with no replacement.
+      if (!candidate && options?.expectDigest !== undefined) {
+        throw new ConnectorUpdateReleaseChangedError();
+      }
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
+      }
+      if (options?.expectDigest !== undefined && candidate.digest !== options.expectDigest) {
+        throw new ConnectorUpdateReleaseChangedError();
       }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
       return await installEntry(connectorId, candidate, false, undefined, options);

@@ -87,6 +87,8 @@ import {
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-18T00:00:00.000Z";
@@ -169,13 +171,13 @@ test(
       // covering index specifically, not merely "some index exists".
       await postgresQuery(`DROP INDEX IF EXISTS ${INDEX_NAME}`, []);
 
-      await reconcileDirtyConnectorSummaryEvidence([id]);
-      const before = await getConnectorSummaryEvidence(id);
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id]);
+      const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(before, "cold-start repair creates the evidence row");
       assert.equal(before.dirty, false);
 
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "test-dirty" });
-      const dirtied = await getConnectorSummaryEvidence(id);
+      const dirtied = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(dirtied);
       assert.equal(dirtied.dirty, true, "the row is durably dirty before the contended pass");
 
@@ -200,7 +202,7 @@ test(
       );
 
       const result = await withRecordsTableContention(900, () =>
-        reconcileDirtyConnectorSummaryEvidence([id], { maxDurationMs: 200 })
+        reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id], { maxDurationMs: 200 })
       );
       // The discovery-side fix already shipped on this branch means the
       // dirty row IS selected as a candidate and repair IS attempted --
@@ -212,7 +214,7 @@ test(
       assert.deepEqual([...result.attemptedIds], [id], "discovery still selects and attempts the dirty row");
       assert.equal(result.reconciled, 0, "the attempted repair did not actually converge -- it was cancelled");
 
-      const stillDirty = await getConnectorSummaryEvidence(id);
+      const stillDirty = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(stillDirty);
       assert.equal(
         stillDirty.dirty,
@@ -255,7 +257,7 @@ test(
       // broke repair convergence in the FAIL-BEFORE test must not break it
       // once the index exists.
 
-      await reconcileDirtyConnectorSummaryEvidence([id]);
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id]);
 
       // NOTE: unlike the FAIL-BEFORE test, this half deliberately does NOT
       // reuse `withRecordsTableContention` -- an ACCESS EXCLUSIVE lock
@@ -287,12 +289,12 @@ test(
       );
 
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "test-dirty" });
-      const dirtied = await getConnectorSummaryEvidence(id);
+      const dirtied = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(dirtied);
       assert.equal(dirtied.dirty, true, "the row is durably dirty before the bounded pass");
 
       const startedAt = Date.now();
-      const result = await reconcileDirtyConnectorSummaryEvidence([id], { maxDurationMs: 200 });
+      const result = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id], { maxDurationMs: 200 });
       const elapsedMs = Date.now() - startedAt;
 
       assert.deepEqual(
@@ -302,7 +304,7 @@ test(
       );
       assert.equal(result.reconciled, 1, "the repair actually converged this time -- not merely attempted");
 
-      const repaired = await getConnectorSummaryEvidence(id);
+      const repaired = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
       assert.ok(repaired);
       assert.equal(repaired.dirty, false, "the previously-stuck dirty row actually clears once repair can complete");
     } finally {

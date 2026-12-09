@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { buttonClass } from "../components/button.tsx";
 import { sourceStatusWords } from "../lib/source-status-words.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
@@ -119,10 +121,15 @@ test("sources rows link to their own page and use the shared keyboard menu", asy
     readFile(new URL("./sources-view.tsx", import.meta.url), "utf8"),
     readFile(new URL("./sources-view-model.ts", import.meta.url), "utf8"),
   ]);
-  assert.match(
-    src,
-    /<Row href=\{instance\.detailHref\}/
-  );
+  const { instances } = seededViews("healthy");
+  const visible = instances.filter((instance) => !(instance.archived || instance.revoked || instance.setupFailed || instance.setupUnfinished));
+  assert.ok(visible.length > 0);
+  const { document } = new JSDOM(renderSourcesView(visible)).window;
+  const rows = [...document.querySelectorAll("a.rr-g-row.rr-s-count-row")];
+  for (const instance of visible) {
+    assert.ok(rows.some((row) => row.getAttribute("href") === instance.detailHref),
+      `shared row must open ${instance.detailHref}`);
+  }
   assert.match(src, /import \{ Menu \} from "@base-ui\/react\/menu"/);
   assert.match(src, /<Menu\.Trigger aria-label=\{`More actions for \$\{instance\.displayName\}`\}/);
   // DIRECTION.md, “Data sources /sources”: the menu model supplies its visible destination label.
@@ -207,7 +214,7 @@ test("sources loading placeholder uses the list skeleton shape", async () => {
   assert.doesNotMatch(loading, /rr-s-loading__panel|passport|master-detail/);
 });
 
-function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false, interactive = false): string {
+function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false, interactive = false, language = "en-US"): string {
   const router = {
     back() {},
     forward() {},
@@ -221,7 +228,7 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
     createElement(
       AppRouterContext.Provider,
       { value: router as never },
-      createElement(SourcesView, {
+      createElement(PersonDateProvider, { settings: { language, zone: 0 }, children: createElement(SourcesView, {
         instances,
         interactive,
         pagingInPlay,
@@ -230,7 +237,7 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
         resumeScheduleAction: noopFormAction,
         revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
-      })
+      }) })
     )
   );
 }
@@ -376,6 +383,7 @@ test("only disconnected data sources: say so and show them, never an empty page 
   assert.ok(base);
   const one = renderSourcesView([{ ...base, id: "gone", revoked: true }]);
   assert.match(one, /No data sources are connected\./);
+  assert.match(one, /Your records are kept\./);
   // Round 8 (F37): "disconnected" once in the summary and once in the row, not in a line and a note as well.
   assert.ok((one.match(/disconnected/gi) ?? []).length <= 2, "summary and row only");
   assert.doesNotMatch(one, /No data sources on this page/);
@@ -500,4 +508,23 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   const requiredButton = tryAgainButton(renderSourcesView([required], false, true));
   assert.match(requiredButton, /data-tone="filled"/);
   assert.doesNotMatch(requiredButton, /disabled/);
+});
+
+
+test("one record count follows the status inside the row's responsive detail group", () => {
+  const { instances } = seededViews("healthy");
+  const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
+  assert.ok(source);
+  const html = renderSourcesView([{ ...source, recordsLabel: "7,431", totalRecords: 7431 }]);
+  assert.equal((html.match(/7,431 records/g) ?? []).length, 1);
+  assert.match(html, /rr-g-row__details[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-g-row__time[^>]*>7,431 records<\/span>/);
+  assert.doesNotMatch(html, /aria-label="[^"]*7,431 records/);
+  assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /data-time-flow/);
+});
+
+test("a source row groups its record count in the reader’s language", () => {
+  const source = buildSourcesDemoSummaries("healthy")[0];
+  assert.ok(source);
+  const rows = toSourcesView([{ ...source, total_records: 7431, total_records_state: "known", stream_records: [] }], { language: "de-DE", now: NOW });
+  assert.match(renderedCopy(renderSourcesView(rows, false, false, "de-DE")), /7\.431 records/);
 });

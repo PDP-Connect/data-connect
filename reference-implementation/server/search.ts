@@ -50,6 +50,7 @@ import {
   parseSearchLexicalParams,
   SearchLexicalRequestError,
 } from "../operations/rs-search-lexical/index.ts";
+import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
   listActiveOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
@@ -480,7 +481,7 @@ async function withLexicalBackfillWrite(
       }
     },
     undefined,
-    { phase: "lexical-backfill" }
+    { background: true, phase: "lexical-backfill" }
   );
 }
 
@@ -2203,7 +2204,7 @@ function createLexicalSearchNativeDependencies({
     buildSearchPlanForGrant: ({ manifest, grant, streamsFilter, filter, filteredStream, connectorId }) => {
       const typedManifest = manifest as LexicalManifest;
       const typedGrant = grant as LexicalGrant;
-      const effectiveConnectorId = connectorId || typedManifest.connector_id;
+      const effectiveConnectorId = resolveClientBindingConnectorId({ connectorId, manifest: typedManifest });
       const connectorInstanceId = effectiveConnectorId
         ? resolveLexicalConnectorInstanceId(
             effectiveConnectorId,
@@ -2255,14 +2256,15 @@ function createLexicalSearchNativeDependencies({
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as LexicalManifest;
-      const connectorId = (baseManifest.storage_binding?.connector_id || baseManifest.connector_id) as string;
+      // The grant's connector, by the same rule each binding is planned with.
+      const connectorId = resolveClientBindingConnectorId({ manifest: baseManifest });
       const ownerSubjectIdForGrant =
         tokenInfo.grant?.subject?.id || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
       const grantStreams = clientActor?.grant?.streams || [];
       const authorizedInstanceIds = [...new Set(grantStreams.flatMap((stream) => stream.instance_ids || []))];
       const resolveLexicalFanInBindings = resolveFanInBindings as unknown as (args: {
         authorizedInstanceIds: string[];
-        connectorId: string;
+        connectorId: string | null;
         connectorInstanceIdHint: string | null;
         ownerSubjectId: string;
         requestConnectionId: string | null;
@@ -2280,7 +2282,7 @@ function createLexicalSearchNativeDependencies({
           ...baseManifest,
           storage_binding: {
             ...(baseManifest.storage_binding || {}),
-            connector_id: b.connectorId || connectorId,
+            connector_id: b.connectorId || connectorId || undefined,
             connector_instance_id: b.connectorInstanceId,
           },
         },
