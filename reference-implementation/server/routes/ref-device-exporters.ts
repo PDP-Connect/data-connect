@@ -39,7 +39,6 @@ import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-s
 import { deriveReferenceFreshness } from "../freshness.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
-import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { assertRecordIdentity, normalizePrimaryKey } from "../record-expand-helpers.ts";
 import {
   type CollectionRevisionEventInput,
@@ -47,6 +46,15 @@ import {
   issueCollectionRunSequence,
   recordCollectionRevisionEvent,
 } from "../stores/collection-revision-store.ts";
+import {
+  type DeviceEnrollmentRedemptionStore,
+  EnrollmentCodeRefusedError,
+  type EnrollmentCodeScope,
+  enrollmentSelectorRefusal,
+  personScopeFromEnrollmentCode,
+  type RedeemedTargetSelector,
+} from "../stores/device-enrollment-redemption-store.ts";
+import type { EnrollmentDeviceCode, EnrollmentDeviceResolution } from "../stores/device-exporter-store.ts";
 import { commitTerminalRun, findTerminalRunReceipt } from "../stores/terminal-run-commit-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import {
@@ -283,7 +291,6 @@ interface DeviceExporterStore {
     semanticCapabilityIdentity: string;
     getCurrentSemanticCapabilityIdentity: () => string;
   }) => Promise<BatchOutcomeRow>;
-  consumeEnrollmentCode: (enrollmentCodeId: string, deviceId: string, at: string) => Promise<boolean>;
   createCredential: (params: {
     credentialId: string;
     deviceId: string;
@@ -324,6 +331,7 @@ interface DeviceExporterStore {
   }) => Promise<BatchOutcomeRow>;
   findCredentialByTokenHash: (hash: string) => Promise<CredentialRow | null>;
   findEnrollmentByCodeHash: (hash: string) => Promise<{
+    codeHash: string;
     enrollmentCodeId: string;
     ownerSubjectId: string;
     connectorId: string;
@@ -400,9 +408,11 @@ interface DeviceExporterStore {
   // the same owner/connector/binding, and vice versa). A device with at
   // least one consumed code (a live, already-completed enrollment) is never
   // adopted here. Callers MUST resolve sourceKind BEFORE calling this
-  // method — it is never derived internally.
+  // method — it is never derived internally. The person is the presented
+  // code's owner, read from the code row by its exact binding; a code
+  // consumed by then returns `redeemed` with its device and writes nothing.
   resolveOrCreateEnrollmentDevice: (params: {
-    ownerSubjectId: string;
+    enrollmentCode: EnrollmentDeviceCode;
     connectorId: string;
     sourceKind: string;
     localBindingId: string;
@@ -411,7 +421,7 @@ interface DeviceExporterStore {
     displayName: string;
     collectorProtocolVersion: string | null;
     now: string;
-  }) => Promise<{ deviceId: string; sourceInstanceId: string; adopted: boolean }>;
+  }) => Promise<EnrollmentDeviceResolution>;
   revokeDevice: (deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
   revokeEnrollmentCode: (id: string, at: string) => Promise<void>;
   // Revoke every non-revoked credential for the device and install exactly one
@@ -514,6 +524,9 @@ export interface MountRefDeviceExportersContext {
   DeviceBatchConflictError: new (
     message: string
   ) => Error;
+
+  // First enrollment's scope write and its retry, bound to the presented enrollment code.
+  deviceEnrollmentStore: DeviceEnrollmentRedemptionStore;
 
   // Stores (created fresh per-request, matching existing pattern)
   deviceExporterStore: DeviceExporterStore;
@@ -685,6 +698,7 @@ async function resolveEnrollmentSourceKind(
 }
 
 interface ReEnrollableEnrollment {
+  codeHash: string;
   collectionScope?: { since?: string; source_roots?: string[] } | null;
   connectorId: string;
   consumedAt: string | null;
@@ -697,21 +711,27 @@ interface ReEnrollableEnrollment {
   status: string;
 }
 
+// The rows a retry may name, already checked against the code by
+// enrollmentSelectorRefusal; the store matches each one exactly.
+type RetrySelector = Omit<RedeemedTargetSelector, "deviceId">;
+
 // Idempotent re-enroll (design D2, extended by D5). A retry of an enrollment
-// code that already has a live device/binding — whether the code is
-// `consumed` (the original transport-failure recovery case: boundDeviceId
-// comes from `enrollment.deviceId`) or still `pending` with an already-created
-// device row from a first attempt that failed after identity creation but
-// before consume (D5: boundDeviceId comes from the code's deterministic
-// device id) — is honored ONLY when it resolves to the same device and
-// binding. In that case the device credential is atomically rotated (prior
-// token invalidated, one fresh token issued), the enrollment code is consumed
-// if it is not already, and the existing device/source/connector-instance are
-// reused. Returns "handled" after writing a response, or "not_handled" so the
-// caller rejects a replay that is not a legitimate same-device/binding retry.
+// code redeemed for a device — the code row was `consumed` when this request
+// read it (the original transport-failure recovery case), or it was redeemed
+// by a concurrent presentation of the same code before this one's identity
+// step or redemption (D5) — is honored ONLY for the device the code was
+// consumed for, still holding the code's binding on its person's live
+// connection. The device credential is then atomically rotated (prior token
+// invalidated, one fresh token issued) and the existing
+// device/source/connector-instance are reused. The code is never consumed
+// here: only redemption consumes it, together with the first scope write.
+// Returns "handled" after writing a response, or "not_handled" so the caller
+// rejects a replay that is not a legitimate same-device/binding retry.
 async function handleIdempotentReEnroll(
   ctx: MountRefDeviceExportersContext,
   res: RouteResponse,
+  scope: EnrollmentCodeScope,
+  selector: RetrySelector,
   enrollment: ReEnrollableEnrollment,
   boundDeviceId: string | null,
   now: Date,
@@ -721,49 +741,40 @@ async function handleIdempotentReEnroll(
     // No device bound yet for this code: not a recoverable retry target.
     return "not_handled";
   }
-  const device = await ctx.deviceExporterStore.getDevice(boundDeviceId);
-  if (!device || device.status === "revoked" || device.revokedAt) {
-    // The device was revoked; a rotated credential would be meaningless.
-    return "not_handled";
-  }
-  const enrollConnectorKey = ctx.canonicalConnectorKey(enrollment.connectorId) ?? enrollment.connectorId;
-  const sourceInstances = await ctx.deviceExporterStore.listSourceInstances({ deviceId: boundDeviceId });
-  // Match the SAME binding the code was consumed for. connectorId is compared
-  // canonically so a legacy-alias code cannot cross to a different connector.
-  const sourceInstance = sourceInstances.find((source) => {
-    const sourceConnectorKey = ctx.canonicalConnectorKey(source.connectorId) ?? source.connectorId;
-    return (
-      source.localBindingId === enrollment.localBindingId &&
-      sourceConnectorKey === enrollConnectorKey &&
-      source.status !== "revoked" &&
-      source.connectorInstanceId
-    );
+  // The exact target: the code consumed for this device, the person active,
+  // the device live, and its source row for the code's binding on a live
+  // connection of that person (connector compared canonically, so a
+  // legacy-alias code cannot cross to a different connector).
+  const target = await ctx.deviceEnrollmentStore.findRedeemedEnrollmentTarget(scope, {
+    ...selector,
+    deviceId: boundDeviceId,
   });
-  if (!sourceInstance?.connectorInstanceId) {
-    // No live source instance for this binding: cannot prove same-binding retry.
+  if (!target) {
     return "not_handled";
   }
+  const enrollConnectorKey = scope.connectorId;
 
   // Only a proven same-binding retry reaches the credential write, so any
   // other replay keeps its existing response in a repair state.
   assertPinUsable(pin);
   const credentialId = ctx.generateSpineId("dcred");
   const deviceToken = ctx.generateReferenceSecret("ldt", 32);
-  await ctx.deviceExporterStore.rotateDeviceCredential({
-    createdAt: now.toISOString(),
-    credentialId,
-    deviceId: boundDeviceId,
-    rotatedAt: now.toISOString(),
-    tokenHash: ctx.hashDeviceSecret(deviceToken),
-  });
-
-  // D5: a still-pending code reaching this path means a prior attempt created
-  // identity but failed before consume — consume it now, bound to the SAME
-  // deterministic device this retry resolved to. `WHERE status = 'pending'`
-  // makes this a no-op if a concurrent retry already consumed it (exactly-once
-  // consume is preserved regardless of how many retries race here).
-  if (enrollment.status === "pending") {
-    await ctx.deviceExporterStore.consumeEnrollmentCode(enrollment.enrollmentCodeId, boundDeviceId, now.toISOString());
+  // The rotation checks all of the above again under its own locks.
+  try {
+    await ctx.deviceEnrollmentStore.rotateRedeemedEnrollmentCredential(scope, {
+      ...target,
+      at: now.toISOString(),
+      credentialId,
+      tokenHash: ctx.hashDeviceSecret(deviceToken),
+    });
+  } catch (err) {
+    if (
+      err instanceof EnrollmentCodeRefusedError &&
+      (err.reason === "device_not_eligible" || err.reason === "binding_mismatch")
+    ) {
+      return "not_handled";
+    }
+    throw err;
   }
 
   // Audit receipt: record that a re-enroll retry rotated the device credential.
@@ -772,12 +783,12 @@ async function handleIdempotentReEnroll(
     actor_type: "device_enrollment",
     data: {
       connector_id: enrollConnectorKey,
-      connector_instance_id: sourceInstance.connectorInstanceId,
+      connector_instance_id: target.connectorInstanceId,
       credential_id: credentialId,
       device_id: boundDeviceId,
       local_binding_name: enrollment.localBindingId,
       reason: "idempotent_re_enroll",
-      source_instance_id: sourceInstance.sourceInstanceId,
+      source_instance_id: target.sourceInstanceId,
     },
     event_type: "device.enroll.credential_rotated",
     object_id: boundDeviceId,
@@ -790,12 +801,12 @@ async function handleIdempotentReEnroll(
 
   res.status(201).json({
     connector_id: enrollConnectorKey,
-    connector_instance_id: sourceInstance.connectorInstanceId,
+    connector_instance_id: target.connectorInstanceId,
     device_id: boundDeviceId,
     device_token: deviceToken,
     local_binding_name: enrollment.localBindingId,
     object: "device_exporter_enrollment",
-    source_instance_id: sourceInstance.sourceInstanceId,
+    source_instance_id: target.sourceInstanceId,
   });
   return "handled";
 }
@@ -807,6 +818,21 @@ async function handleIdempotentReEnroll(
 // enroll path should not reach the writer fence at all; this is defense-in-depth.
 // See decouple-device-enrollment-from-ingest-writer-admission design D3.
 function respondEnrollError(ctx: MountRefDeviceExportersContext, res: RouteResponse, err: unknown): void {
+  // A write the presented code does not allow, found under the code's own
+  // locks. Nothing was written; each reason keeps the response the same
+  // condition gets when the handler sees it first.
+  if (err instanceof EnrollmentCodeRefusedError) {
+    if (err.reason === "owner_inactive" || err.reason === "signed_in_as_another_person") {
+      ctx.pdppError(res, 403, "forbidden", err.message, "enrollment_code");
+    } else if (err.reason === "code_expired") {
+      ctx.pdppError(res, 410, "invalid_request", "Enrollment code has expired", "enrollment_code");
+    } else if (err.reason === "device_not_eligible" || err.reason === "binding_mismatch") {
+      ctx.pdppError(res, 409, "invalid_request", "Enrollment code was consumed by another device", "enrollment_code");
+    } else {
+      ctx.pdppError(res, 400, "invalid_request", "Enrollment code is invalid or already used", "enrollment_code");
+    }
+    return;
+  }
   if ((err as { code?: unknown } | null)?.code === "local_collector_profile_repair_required") {
     ctx.pdppError(res, 409, "local_collector_profile_repair_required", (err as Error).message, "connector_id");
     return;
@@ -874,6 +900,7 @@ async function performFirstEnrollment(
   req: RouteRequest,
   res: RouteResponse,
   body: Record<string, unknown>,
+  scope: EnrollmentCodeScope,
   enrollment: ReEnrollableEnrollment,
   now: Date,
   effectiveScope: CollectionScope | null,
@@ -910,17 +937,34 @@ async function performFirstEnrollment(
   // to distinguish them.
   const sourceKind = await resolveEnrollmentSourceKind(ctx, enrollConnectorKey, pin);
 
+  // The device is prepared for the hash-matched code row's own binding; the
+  // store reads the person from that row under its lock, never from here.
   const resolved = await ctx.deviceExporterStore.resolveOrCreateEnrollmentDevice({
     candidateDeviceId,
     candidateSourceInstanceId,
     collectorProtocolVersion,
     connectorId: enrollConnectorKey,
     displayName,
+    enrollmentCode: {
+      codeHash: enrollment.codeHash,
+      enrollmentCodeId: enrollment.enrollmentCodeId,
+      storedConnectorId: enrollment.connectorId,
+    },
     localBindingId: enrollment.localBindingId,
     now: now.toISOString(),
-    ownerSubjectId: enrollment.ownerSubjectId,
     sourceKind,
   });
+  if (resolved.kind === "redeemed") {
+    // Another presentation of this code redeemed it after this request read
+    // the code: take the retry path for that device before writing any
+    // connection or source row.
+    if (
+      (await handleIdempotentReEnroll(ctx, res, scope, {}, enrollment, resolved.deviceId, now, pin)) === "not_handled"
+    ) {
+      ctx.pdppError(res, 400, "invalid_request", "Enrollment code is invalid or already used", "enrollment_code");
+    }
+    return;
+  }
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const deviceId = resolved.deviceId;
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
@@ -955,21 +999,6 @@ async function performFirstEnrollment(
     sourceKind,
     updatedAt: now.toISOString(),
   });
-
-  // Apply the EFFECTIVE boundary the route already resolved (server-declared
-  // narrowed-or-honored by the device's request, or the honest recent-history
-  // default when neither side declared anything — see
-  // `enrollment-scope-narrowing.ts`/`resolveEffectiveEnrollmentScope`). This
-  // is the FIRST write to `connector_state.$collection_scope` for this
-  // connection, so there is no prior proof to declassify — unlike
-  // `owner-connection-collection-scope.ts`'s PUT handler, which changes an
-  // already-declared boundary. `effectiveScope: null` is itself a real,
-  // deliberate declaration (an explicit full pass), written the same way as
-  // any other boundary — never left unwritten, which is why this call is
-  // unconditional rather than gated on truthiness.
-  const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
-  const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
-  await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, { grantId: null });
 
   // Test-only interruption point: identity (device, connector instance,
   // source instance) is now fully durable; the code is still pending. This is
@@ -1010,12 +1039,28 @@ async function performFirstEnrollment(
   // never installs this hook.
   await maybeEnrollPhaseFault("after_rotation_before_consume");
 
-  const consumed = await ctx.deviceExporterStore.consumeEnrollmentCode(
-    enrollment.enrollmentCodeId,
+  // Redemption: the code becomes consumed for this device and the connection
+  // gets its first `$collection_scope`, with a receipt naming this code and
+  // device, in one transaction that holds the code row. That write applies
+  // the EFFECTIVE boundary the route already resolved (server-declared
+  // narrowed-or-honored by the device's request, or the honest recent-history
+  // default when neither side declared anything — see
+  // `enrollment-scope-narrowing.ts`/`resolveEffectiveEnrollmentScope`). It is
+  // the FIRST write to `connector_state.$collection_scope` for this
+  // connection, so there is no prior proof to declassify — unlike
+  // `owner-connection-collection-scope.ts`'s PUT handler, which changes an
+  // already-declared boundary. `effectiveScope: null` is itself a real,
+  // deliberate declaration (an explicit full pass), written the same way as
+  // any other boundary. It happens once per code: a presentation that finds
+  // the code already consumed writes nothing.
+  const redemption = await ctx.deviceEnrollmentStore.redeemEnrollmentCode(scope, {
+    at: now.toISOString(),
+    collectionScope: effectiveScope,
+    connectorInstanceId: connectorInstance.connectorInstanceId,
     deviceId,
-    now.toISOString()
-  );
-  if (!consumed) {
+    sourceInstanceId,
+  });
+  if (redemption.kind === "already_redeemed") {
     // A concurrent attempt for the SAME code already consumed it first. Two
     // distinct shapes are possible, both legitimate under real concurrency:
     //
@@ -1034,8 +1079,8 @@ async function performFirstEnrollment(
     //      device must not be left dangling with an active credential
     //      nothing will ever revoke; revoke it before rejecting.
     //
-    // Re-read the code's row to see which device actually won the consume
-    // race — deviceId matching that winner is the ONLY valid signal for
+    // The redemption read, under the code row lock, which device actually
+    // won — deviceId matching that winner is the ONLY valid signal for
     // shape 1. Do NOT infer shape 1 from "handleIdempotentReEnroll found a
     // live source instance for this binding": performFirstEnrollment always
     // creates a source instance for enrollment.localBindingId on THIS
@@ -1044,11 +1089,8 @@ async function performFirstEnrollment(
     // happens to look valid" — it would incorrectly treat shape 2 as shape 1
     // and rotate/return a credential for an abandoned device nothing will
     // ever clean up.
-    const winningEnrollment = await ctx.deviceExporterStore.findEnrollmentByCodeHash(
-      ctx.hashDeviceSecret(requireNonEmptyString(body.enrollment_code, "enrollment_code"))
-    );
-    if (winningEnrollment?.deviceId === deviceId) {
-      const retry = await handleIdempotentReEnroll(ctx, res, enrollment, deviceId, now, pin);
+    if (redemption.deviceId === deviceId) {
+      const retry = await handleIdempotentReEnroll(ctx, res, scope, {}, enrollment, deviceId, now, pin);
       if (retry === "handled") {
         return;
       }
@@ -2123,11 +2165,11 @@ export function mountRefDeviceExporterEnrollmentCodes(app: AppLike, ctx: MountRe
 // response was written (either the D2 idempotent-resume succeeded, or the
 // replay was explicitly rejected) — the caller must not proceed to
 // performFirstEnrollment either way, since a CONSUMED code can never be
-// claimed by consumeEnrollmentCode (`WHERE status = 'pending'`); letting a
+// redeemed again (redemption requires `status = 'pending'`); letting a
 // declined replay fall through would create a brand-new, unrelated,
 // unclaimable device masked as success by ITS OWN
 // resolveOrCreateEnrollmentDevice/rotateDeviceCredential succeeding before
-// the doomed consume attempt is even reached. Returns false only for a
+// the doomed redemption is even reached. Returns false only for a
 // PENDING code, which performFirstEnrollment handles (its partial-write /
 // stable-binding resume, design D5/D6, is resolved separately and
 // atomically inside performFirstEnrollment via resolveOrCreateEnrollmentDevice
@@ -2136,6 +2178,8 @@ export function mountRefDeviceExporterEnrollmentCodes(app: AppLike, ctx: MountRe
 async function respondIfConsumedCodeReplay(
   ctx: MountRefDeviceExportersContext,
   res: RouteResponse,
+  scope: EnrollmentCodeScope,
+  selector: RetrySelector,
   enrollment: ReEnrollableEnrollment,
   now: Date,
   pin: PinnedLocalCollectorManifestResult
@@ -2143,7 +2187,7 @@ async function respondIfConsumedCodeReplay(
   if (enrollment.status !== "consumed") {
     return false;
   }
-  const retry = await handleIdempotentReEnroll(ctx, res, enrollment, enrollment.deviceId, now, pin);
+  const retry = await handleIdempotentReEnroll(ctx, res, scope, selector, enrollment, enrollment.deviceId, now, pin);
   if (retry === "handled") {
     return true;
   }
@@ -2164,7 +2208,8 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
         }
         const body = (req.body as Record<string, unknown>) || {};
         const enrollmentCode = requireNonEmptyString(body.enrollment_code, "enrollment_code");
-        const enrollment = await ctx.deviceExporterStore.findEnrollmentByCodeHash(ctx.hashDeviceSecret(enrollmentCode));
+        const presentedCodeHash = ctx.hashDeviceSecret(enrollmentCode);
+        const enrollment = await ctx.deviceExporterStore.findEnrollmentByCodeHash(presentedCodeHash);
         const now = new Date();
         if (!enrollment || (enrollment.status !== "pending" && enrollment.status !== "consumed")) {
           ctx.pdppError(res, 400, "invalid_request", "Enrollment code is invalid or already used", "enrollment_code");
@@ -2187,6 +2232,40 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
           ctx.pdppError(res, 410, "invalid_request", "Enrollment code has expired", "enrollment_code");
           return;
         }
+
+        // The one place an enrollment code becomes authority to write, for a
+        // first or a repeat presentation alike: after the hash match, status,
+        // sign-in and expiry checks above. It names the code's person,
+        // connector and binding, and nothing else.
+        const scope = personScopeFromEnrollmentCode({
+          canonicalConnectorKey: (connectorId) => ctx.canonicalConnectorKey(connectorId),
+          now,
+          presentedCodeHash,
+          signedInPerson: signedIn,
+          stored: enrollment,
+        });
+        // The request may name only the code's own connector and binding, and
+        // only the device the code was redeemed for; never a person. Checked
+        // before any read of the person's devices or connections.
+        const selectorRefusal = enrollmentSelectorRefusal(
+          scope,
+          body,
+          enrollment.status === "consumed" ? enrollment.deviceId : null
+        );
+        if (selectorRefusal) {
+          ctx.pdppError(
+            res,
+            400,
+            "invalid_request",
+            "This enrollment code does not cover the requested target",
+            selectorRefusal
+          );
+          return;
+        }
+        const retrySelector: RetrySelector = {
+          connectorInstanceId: typeof body.connector_instance_id === "string" ? body.connector_instance_id : null,
+          sourceInstanceId: typeof body.source_instance_id === "string" ? body.source_instance_id : null,
+        };
 
         // A device MAY offer a scope alongside the code (a `connect`-style
         // collector's --recent/--all/--since). It is validated and resolved
@@ -2214,11 +2293,11 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
         const enrollConnectorKey = ctx.canonicalConnectorKey(enrollment.connectorId) ?? enrollment.connectorId;
         const pin = ctx.readReferenceLocalConnectorCatalogManifestResult(enrollConnectorKey);
 
-        if (await respondIfConsumedCodeReplay(ctx, res, enrollment, now, pin)) {
+        if (await respondIfConsumedCodeReplay(ctx, res, scope, retrySelector, enrollment, now, pin)) {
           return;
         }
 
-        await performFirstEnrollment(ctx, req, res, body, enrollment, now, scopeVerdict.effective, pin);
+        await performFirstEnrollment(ctx, req, res, body, scope, enrollment, now, scopeVerdict.effective, pin);
       } catch (err) {
         respondEnrollError(ctx, res, err);
       }

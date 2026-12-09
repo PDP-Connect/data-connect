@@ -725,6 +725,7 @@ import {
 } from "./stores/connector-instance-store.ts";
 import { createConsentStore } from "./stores/consent-store.ts";
 import { createConsentChallengeStore } from "./stores/consent-challenge-store.ts";
+import { deviceEnrollmentRedemptionStore } from "./stores/device-enrollment-redemption-store.ts";
 import {
   createDeviceExporterStore,
   DeviceBatchConflictError,
@@ -7046,6 +7047,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     canonicalConnectorKey,
     createRequestConnectorInstanceStore,
     DeviceBatchConflictError,
+    deviceEnrollmentStore: deviceEnrollmentRedemptionStore,
     deviceExporterStore,
     emitSpineEvent,
     enforceCollectorProtocolVersion,
