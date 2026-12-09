@@ -245,8 +245,8 @@ export function ConnectView({
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
-    // An approved outcome carries only the name the request gave, which nothing here checked.
-    const approvedName = outcome?.state === "approved" ? "This app" : (approvedApp?.nameGiven === false ? null : approvedApp?.name) || "This app";
+    // One rule for the headline, the steps and the read title: a checked name, else "this app".
+    const approvedName = readAppName ?? "This app";
     return (
       <TaskPage
         title={`${approvedName} can read your data now`}
