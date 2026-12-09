@@ -26,7 +26,7 @@
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
-import { LINK_WAITING } from "./sign-in-service-words.ts";
+import { CANT_RESTORE_NO_WAY_IN, LINK_WAITING, NO_WAY_IN } from "./sign-in-service-words.ts";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
@@ -77,6 +77,7 @@ import {
 	changePersonAccess,
 	createPeopleInvite,
 	INVALID_PERSON_NAME_MESSAGE,
+	canSignInWhenRestored,
 	canSignInWithPassword,
 	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
@@ -167,6 +168,19 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 function linkState(link: { readonly proven: boolean } | undefined): "proven" | "waiting" | null {
 	if (link === undefined) return null;
 	return link.proven ? "proven" : "waiting";
+}
+
+/** A roster offer, not authority to restore. The write checks the same facts again inside its fence. */
+function rosterRestoreOffer(
+	person: PersonRecord,
+	facts: Parameters<typeof canSignInWhenRestored>[1],
+	now: number,
+): { canRestore: boolean; cantRestoreReason?: "no_way_in" } {
+	if (person.removedAt === null) return { canRestore: person.pausedAt !== null };
+	if (person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now) return { canRestore: false };
+	return canSignInWhenRestored(person, facts)
+		? { canRestore: true }
+		: { canRestore: false, cantRestoreReason: "no_way_in" };
 }
 
 /** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
@@ -651,9 +665,12 @@ ${elsewhere}
 			current: person.personId === actor?.personId,
 			// The person turned on admin help, has their own password and is active; never the admin's own row.
 			canHelpSignIn: person.personId !== actor?.personId && canBeHelped.has(person.personId) && deps.credentialSourceFor(person) === "app",
-			canRestore: person.removedAt === null
-				? person.pausedAt !== null
-				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
+			...rosterRestoreOffer(person, {
+				peopleCount,
+				// Same active issuer/client link (including the legacy link still waiting for sign-in) as the restore fence.
+				serviceLinked: providerContacts.has(person.subjectId),
+				passwordBackedInstallOwner: installOwner,
+			}, now),
 			// Someone the rule let in with no name from the service keeps the person words they joined with ("New person")
 			// until the service sends one; nobody else with no chosen name changes.
 			name: personDisplayName(person) ?? (joins.has(person.subjectId) ? person.name : UNNAMED_ACCOUNT_LABEL),
@@ -688,6 +705,7 @@ ${elsewhere}
 				people: entries.map((person) => ({
 					...(management ? {
 						id: person.id, current: person.current, canRestore: person.canRestore, canHelpSignIn: person.canHelpSignIn,
+						...(person.cantRestoreReason ? { cantRestoreReason: person.cantRestoreReason } : {}),
 						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
 						// The name of the sign-in service this person signs in through, if any.
 						signInService: person.signInService,
@@ -737,8 +755,11 @@ ${elsewhere}
 					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="action" value="${action}" class="hosted-ui-button">${label}</button>
 				</form>`;
+			const restoreAction = person.canRestore
+				? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back")
+				: person.cantRestoreReason === "no_way_in" ? `<p>${CANT_RESTORE_NO_WAY_IN}</p>` : "";
 			const inactiveActions = self ? "" : [
-				person.canRestore ? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back") : "",
+				restoreAction,
 				inactive ? "" :
 					`<details><summary>Pause</summary><p>They lose access now. Nothing is deleted.</p>${accessForm("pause", "Pause access")}</details>`,
 				person.removedAt === null ?
@@ -750,7 +771,7 @@ ${elsewhere}
 				<dl>
 					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
 					${person.signInContact ? `<dt>${person.signInContact.includes("@") ? "Email" : "Username"}</dt><dd>${escapeHtml(person.signInContact)}</dd>` : ""}
-					<dt>Sign-in method</dt><dd>${person.signInMethod}</dd>
+					<dt>Sign-in method</dt><dd>${person.cantRestoreReason === "no_way_in" ? NO_WAY_IN : person.signInMethod}</dd>
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>
 				${roleForm}

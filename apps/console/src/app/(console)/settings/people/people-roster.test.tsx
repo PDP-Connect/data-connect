@@ -129,6 +129,30 @@ test("on a server with a sign-in service a person left with no way in is told so
   assert.deepEqual(said, [NO_WAY_IN]);
 });
 
+test("a removed person who cannot sign in has a reason and no Bring back control", async () => {
+  const parsed = peopleRoster.parse({
+    activeSignInService: null,
+    people: [
+      { ...base, id: "blocked", name: "Former service member", state: "being removed", cantRestoreReason: "no_way_in", signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
+      { ...base, id: "restorable", name: "Password member", state: "being removed", canRestore: true, signInName: "restorable", signInMethod: "Password", signInWays: { password: true, service: null }, storageBytes: 0 },
+      { ...base, id: "expired", name: "Expired removal", state: "being removed", signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
+    ],
+    invites: [],
+  });
+  const document = await renderRoster({ ...parsed, now: 1 });
+  const row = (name: string) => [...document.querySelectorAll("li")].find((li) => li.textContent?.includes(name));
+  const blocked = row("Former service member");
+  assert.ok(blocked);
+  assert.equal([...blocked.querySelectorAll("p")].some((line) => line.textContent === "No way to sign in"), true);
+  assert.equal(
+    [...blocked.querySelectorAll("p")].some((line) => line.textContent === "Can’t be brought back: they would have no way to sign in."),
+    true
+  );
+  assert.equal(blocked.querySelector("button"), null);
+  assert.equal(row("Password member")?.querySelector("button")?.textContent, "Bring back");
+  assert.doesNotMatch(row("Expired removal")?.textContent ?? "", /Bring back|Can’t be brought back/);
+});
+
 test("a sign-in service with no name yet is called your sign-in service", async () => {
   const document = await renderRoster({
     now: 1,

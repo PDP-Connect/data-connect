@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
+import { CANT_RESTORE_NO_WAY_IN, NO_WAY_IN } from "pdpp-reference-implementation/sign-in-service-words";
 import { Menu } from "@base-ui/react/menu";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -79,7 +80,9 @@ function SignInLine({ person }: { person: PeopleRosterModel["people"][number] })
  * drops whole to its own line when it does not; on a wider screen it is in its own column.
  */
 function WaysAndSpace({ person, service }: { person: RosterPerson; service: string | null | undefined }) {
-  const way = signInWay(person.signInWays, service);
+  const way = person.cantRestoreReason === "no_way_in"
+    ? { words: NO_WAY_IN, waiting: null }
+    : signInWay(person.signInWays, service);
   return (
     <div className={styles.ways}>
       {way ? (
@@ -179,7 +182,7 @@ function PersonActions({
     </Button>
   ) : null;
   if (person.state === "being removed") {
-    return restore;
+    return person.cantRestoreReason === "no_way_in" ? <p className={styles.restoreReason}>{CANT_RESTORE_NO_WAY_IN}</p> : restore;
   }
   return (
     <>

@@ -19,8 +19,11 @@ export const LINK_WAITING = `(${WAITING})`;
 /** A sign-in service before the admin has named it, as Settings calls it. */
 const UNNAMED_SERVICE = "your sign-in service";
 
-/** The method line for a person with neither a password they can use nor a link to the service. Not yet ruled by the design lead. */
+/** The method line for a person with neither a password they can use nor a link to the service. */
 export const NO_WAY_IN = "No way to sign in";
+
+/** Why a removed person in the restore window has no Bring back control. */
+export const CANT_RESTORE_NO_WAY_IN = "Can’t be brought back: they would have no way to sign in.";
 
 /** A person's ways in, as People's roster sends them: a password they can sign in with, and their link to the active service. */
 export interface SignInWays {

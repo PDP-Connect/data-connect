@@ -14,6 +14,7 @@ const person = z.object({
   id: z.string().min(1),
   current: z.boolean(),
   canRestore: z.boolean(),
+  cantRestoreReason: z.literal("no_way_in").optional(),
   /** The person turned on admin help, has their own password and is active (people-sign-in-help.ts on the server). */
   canHelpSignIn: z.boolean(),
   name: z.string(),

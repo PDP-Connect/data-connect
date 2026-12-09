@@ -113,6 +113,13 @@
   justify-content: flex-end;
   min-width: 2.5rem;
 }
+.restoreReason {
+  margin: 0;
+  max-inline-size: min(11rem, 38vw);
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
 .menuTrigger {
   display: inline-flex;
   align-items: center;

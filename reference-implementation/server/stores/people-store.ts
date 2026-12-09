@@ -504,7 +504,7 @@ const ACTIVE_SERVICE_LINK = `SELECT 1 FROM people_oidc_identities i JOIN people_
  * client changes, so their link can be gone by now; putting them back with no way in would report a success that
  * leaves them shut out.
  */
-function canSignInWhenRestored(
+export function canSignInWhenRestored(
 	person: PersonRecord,
 	facts: { readonly peopleCount: number; readonly serviceLinked: boolean; readonly passwordBackedInstallOwner: string | null },
 ): boolean {
