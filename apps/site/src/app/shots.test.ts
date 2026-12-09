@@ -4,7 +4,8 @@
 /**
  * The pictures of the app say which commit of the app they show (public/shots/shots.json, written by the last
  * step of public/shots/MAKING.md), every picture the page shows is on disk, and that commit is in this branch's
- * history, so a picture cannot claim an app the branch does not have.
+ * history, so a picture cannot claim an app the branch does not have. In CI a checkout that cannot answer the
+ * history question fails; on a developer's machine it says NOT CHECKED.
  */
 
 import assert from "node:assert/strict";
@@ -56,6 +57,39 @@ const gitSucceeds = (...args: string[]): boolean => {
   }
 };
 
+/** What git said about the pictures' commit in this checkout. */
+interface Ancestry {
+  /** There is a git repository here and git runs. */
+  readonly repository: boolean;
+  /** The checkout holds only the newest part of the history. */
+  readonly shallow: boolean;
+  /** The commit object is in the repository. */
+  readonly present: boolean;
+  /** `git merge-base --is-ancestor <commit> HEAD` succeeded. Finding the object is not enough. */
+  readonly ancestor: boolean;
+}
+
+type AncestryVerdict = { readonly outcome: "pass" } | { readonly outcome: "fail" | "not-checked"; readonly reason: string };
+
+/**
+ * Pass only when the commit is an ancestor of HEAD. A checkout that cannot answer (no repository, or a shallow
+ * one that does not reach the commit) fails in CI and is reported as not checked elsewhere.
+ */
+export function ancestryVerdict(commit: string, seen: Ancestry, ci: boolean): AncestryVerdict {
+  if (seen.repository && seen.present && seen.ancestor) return { outcome: "pass" };
+  const cannotTell = seen.repository
+    ? seen.shallow && `this checkout is shallow and does not reach back to ${commit}`
+    : `there is no git history here to look for ${commit} in`;
+  if (cannotTell) {
+    return ci
+      ? { outcome: "fail", reason: `cannot verify shots.json app_commit ${commit}: ${cannotTell}. Deepen the checkout (fetch-depth in the workflow) until it reaches that commit, or retake the pictures (public/shots/MAKING.md).` }
+      : { outcome: "not-checked", reason: `NOT CHECKED: ${cannotTell}; fetch full history to check the pictures' commit` };
+  }
+  return seen.present
+    ? { outcome: "fail", reason: `shots.json app_commit ${commit} is not an ancestor of HEAD: the pictures show an app this branch does not have` }
+    : { outcome: "fail", reason: `shots.json app_commit ${commit} is not in this repository` };
+}
+
 const record = JSON.parse(readFileSync(join(SHOTS, "shots.json"), "utf8")) as ShotsRecord;
 
 test("shots.json says which scene and app commit the pictures show", () => {
@@ -69,20 +103,20 @@ test("every picture of the app the page shows is in public/shots", () => {
 });
 
 test("the pictures' app commit is in this branch's history", (t) => {
-  if (!gitSucceeds("rev-parse", "--git-dir")) {
-    t.skip("NOT CHECKED: no git repository here");
+  const repository = gitSucceeds("rev-parse", "--git-dir");
+  const present = repository && gitSucceeds("cat-file", "-e", `${record.app_commit}^{commit}`);
+  const seen: Ancestry = {
+    repository,
+    shallow: repository && git("rev-parse", "--is-shallow-repository") === "true",
+    present,
+    ancestor: present && gitSucceeds("merge-base", "--is-ancestor", record.app_commit, "HEAD"),
+  };
+  const verdict = ancestryVerdict(record.app_commit, seen, process.env.CI === "true");
+  if (verdict.outcome === "not-checked") {
+    t.skip(verdict.reason);
     return;
   }
-  const shallow = git("rev-parse", "--is-shallow-repository") === "true";
-  const present = gitSucceeds("cat-file", "-e", `${record.app_commit}^{commit}`);
-  const ancestor = present && gitSucceeds("merge-base", "--is-ancestor", record.app_commit, "HEAD");
-  if (!ancestor && shallow) {
-    // A shallow checkout (CI's default) cannot tell an old commit from a foreign one. Say so; do not pass.
-    t.skip(`NOT CHECKED: shallow checkout without ${record.app_commit.slice(0, 10)}; fetch full history to check the pictures' commit`);
-    return;
-  }
-  assert.ok(present, `shots.json app_commit ${record.app_commit} is not in this repository`);
-  assert.ok(ancestor, `shots.json app_commit ${record.app_commit} is not an ancestor of HEAD: the pictures show an app this branch does not have`);
+  assert.equal(verdict.outcome, "pass", verdict.outcome === "fail" ? verdict.reason : undefined);
 });
 
 test("the picture checks catch what they are for", () => {
@@ -90,4 +124,28 @@ test("the picture checks catch what they are for", () => {
   assert.notDeepEqual(shotsProblems({ app_commit: "b100b38043a79403603b7bbaf76cdfb3c0468a76", scene: "", taken: "8 Dec" }), []);
   const page = 'const APP_VIEWS = [{ key: "today" }, { key: "gone" }] as const; (["light", "dark"] as const) src={`/shots/${view.key}-${theme}.webp`}';
   assert.deepEqual(shownPictures(page), ["today-light.webp", "today-dark.webp", "gone-light.webp", "gone-dark.webp"]);
+});
+
+test("a checkout that cannot verify the pictures' commit fails in CI and is not checked elsewhere", () => {
+  const commit = "b100b38043a79403603b7bbaf76cdfb3c0468a76";
+  const full: Ancestry = { repository: true, shallow: false, present: true, ancestor: true };
+  for (const ci of [true, false]) {
+    assert.deepEqual(ancestryVerdict(commit, full, ci), { outcome: "pass" });
+    assert.deepEqual(ancestryVerdict(commit, { ...full, shallow: true }, ci), { outcome: "pass" }, "a shallow checkout that reaches the commit passes");
+    // The object alone is not enough, in a full checkout or a shallow one.
+    assert.notEqual(ancestryVerdict(commit, { ...full, ancestor: false }, ci).outcome, "pass");
+    assert.notEqual(ancestryVerdict(commit, { ...full, shallow: true, ancestor: false }, ci).outcome, "pass");
+    assert.equal(ancestryVerdict(commit, { ...full, present: false, ancestor: false }, ci).outcome, "fail", "a full checkout without the commit fails everywhere");
+  }
+  const cannotTell: Ancestry[] = [
+    { repository: true, shallow: true, present: false, ancestor: false },
+    { repository: true, shallow: true, present: true, ancestor: false },
+    { repository: false, shallow: false, present: false, ancestor: false },
+  ];
+  for (const seen of cannotTell) {
+    const inCi = ancestryVerdict(commit, seen, true);
+    assert.equal(inCi.outcome, "fail");
+    assert.match(inCi.outcome === "fail" ? inCi.reason : "", new RegExp(`${commit}.*Deepen the checkout.*retake the pictures`));
+    assert.equal(ancestryVerdict(commit, seen, false).outcome, "not-checked");
+  }
 });
