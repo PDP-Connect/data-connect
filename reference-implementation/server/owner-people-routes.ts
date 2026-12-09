@@ -42,7 +42,7 @@ import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPeopleRetainedBytes, listPersonRetainedBytes } from "./retained-size-read-model.ts";
-import { type JoinedByRule, listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
+import { listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
@@ -434,14 +434,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 		]);
-		// Who joined by the rule is read only for the full roster: with sign-in off, People shows the administrator's own
-		// row and reads nobody else's.
-		const [providerContacts, joinedByRule] = activeProvider
-			? await Promise.all([
-				listActiveOidcSubjects(activeProvider.revision, rosterScope),
-				rosterScope.kind === "system" ? listJoinedByRule(activeProvider.revision, activeProvider.issuer) : [],
-			])
-			: [new Map<string, { contact: string | null; proven: boolean }>(), [] as JoinedByRule[]];
+		// History is available only on the authorized full roster, even if there is no active sign-in service.
+		// Restricted People mode still reads only the administrator's own row.
+		const [providerContacts, joinedByRule] = await Promise.all([
+			activeProvider ? listActiveOidcSubjects(activeProvider.revision, rosterScope) : new Map<string, { contact: string | null; proven: boolean }>(),
+			rosterScope.kind === "system" ? listJoinedByRule(rosterScope, activeProvider) : [],
+		]);
 		const joins = new Map(joinedByRule.map((join) => [join.subjectId, join]));
 		const actor = people.find((person) => person.subjectId === subjectId);
 		const now = Math.floor(Date.now() / 1000);

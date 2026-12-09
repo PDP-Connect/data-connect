@@ -21,6 +21,7 @@ import {
 	type TurnedAwayReason,
 } from "../people-admission.ts";
 import type { OidcIdentity } from "../people-oidc.ts";
+import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import {
 	ADMISSION_SQL,
 	type AdmissionRow,
@@ -216,21 +217,17 @@ interface LinkedPersonRow {
 	name: string;
 	groups_json: string | null;
 	seen_at: string | null;
-	joined_at: string | null;
-	noticed_at: string | null;
-	/** The name of the service they joined through, as it was named then. */
-	joined_service: string | null;
 	join_groups_json: string | null;
 }
 
 /**
- * Every active or paused person linked to the active service, with how they joined. Groups (their last sign-in's, and
- * those they joined in) come only from the account that is their link now, under this configuration: anything kept
+ * Every active or paused person linked to the active service. Groups (their last sign-in's, and those they joined in)
+ * come only from the account that is their link now, under this configuration: anything kept
  * from another account or an earlier configuration reads as not known.
  */
 async function linkedPeople(revision: string): Promise<LinkedPersonRow[]> {
 	return sqlAll<LinkedPersonRow>(
-		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at, j.joined_at, j.noticed_at, j.service AS joined_service,
+		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at,
 			CASE WHEN j.oidc_subject = i.oidc_subject AND j.revision = c.revision THEN j.groups_json END AS join_groups_json
 		FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
@@ -302,21 +299,49 @@ function leftRuleGroups(rule: AdmissionRule, claim: string, row: LinkedPersonRow
 	return groupStanding(rule.groups, atJoin) === "in" && groupStanding(rule.groups, lastGroups(row, claim)) === "out";
 }
 
-/** People who joined by the rule, and whether they have since left its groups (R26 items 7 and 12). */
-export async function listJoinedByRule(revision: string, issuer: string): Promise<JoinedByRule[]> {
-	const [{ rule, groupsClaim }, rows] = await Promise.all([readAdmission(issuer), linkedPeople(revision)]);
-	return rows.filter((row) => row.joined_at !== null && row.joined_service !== null).map((row) => {
-		const stillMatches = !leftRuleGroups(rule, groupsClaim, row);
-		return {
-			subjectId: row.subject_id,
-			name: row.name,
-			joinedAt: row.joined_at as string,
-			service: row.joined_service as string,
-			noticed: row.noticed_at !== null,
-			noLongerMatchingSince: stillMatches ? null : row.seen_at,
-			ruleGroups: rule.kind === "groups" ? rule.groups : [],
-		};
-	});
+interface RuleJoinHistoryRow {
+	readonly subject_id: string;
+	readonly name: string;
+	readonly joined_at: string;
+	readonly noticed_at: string | null;
+	readonly service: string;
+}
+
+async function currentRuleStanding(active: { readonly revision: string; readonly issuer: string }) {
+	const [{ rule, groupsClaim }, rows] = await Promise.all([readAdmission(active.issuer), linkedPeople(active.revision)]);
+	const departures = new Map<string, string>();
+	for (const row of rows) {
+		if (row.seen_at !== null && leftRuleGroups(rule, groupsClaim, row)) departures.set(row.subject_id, row.seen_at);
+	}
+	return { departures, ruleGroups: rule.kind === "groups" ? rule.groups : [] };
+}
+
+/** Rule joins are historical facts. Only current group standing requires an active, matching account. */
+export async function listJoinedByRule(
+	scope: SystemScope,
+	active: { readonly revision: string; readonly issuer: string } | null,
+): Promise<JoinedByRule[]> {
+	requireSystemScope(scope);
+	const [history, standing] = await Promise.all([
+		sqlAll<RuleJoinHistoryRow>(
+			`SELECT p.subject_id, p.name, j.joined_at, j.noticed_at, j.service
+			FROM people_oidc_rule_joins j
+			JOIN people p ON p.person_id = j.person_id
+			WHERE p.removed_at IS NULL AND p.purged_at IS NULL AND j.service IS NOT NULL
+			ORDER BY p.name, p.person_id`,
+			[],
+		),
+		active ? currentRuleStanding(active) : null,
+	]);
+	return history.map((row) => ({
+		subjectId: row.subject_id,
+		name: row.name,
+		joinedAt: row.joined_at,
+		service: row.service,
+		noticed: row.noticed_at !== null,
+		noLongerMatchingSince: standing?.departures.get(row.subject_id) ?? null,
+		ruleGroups: standing?.ruleGroups ?? [],
+	}));
 }
 
 /** An admin opened People: every join so far has been seen, so Home stops saying so. */

@@ -92,4 +92,4 @@ export function previewWords(
 export const joinedThrough = (service: string, date: string) => `Joined through ${service} on ${date}`;
 export const noLongerIn = (groups: readonly string[], date: string) => `No longer in ${groupList(groups)} (as of ${date})`;
 /** Added to the Remove confirmation for someone who signs in through the service (R26 item 13). */
-export const removeKeepsOut = (service: string) => `They can’t join again through ${service} unless you invite them.`;
+export const removeKeepsOut = (service: string) => `They can’t join again through ${service} unless you invite them or press ${WHO_CAN_JOIN.allowAgain} in ${WHO_CAN_JOIN.heading}.`;

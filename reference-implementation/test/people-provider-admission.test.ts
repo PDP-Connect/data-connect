@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { mock, test } from "node:test";
 import { SignJWT } from "jose";
 import { buildAsApp } from "../server/index.ts";
+import { attachPeopleRoutes, type PeopleRouteApp } from "../server/owner-people-routes.ts";
 import {
 	type AdmissionRule,
 	type Arrival,
@@ -34,9 +35,12 @@ import {
 	readServiceGroups,
 	type ServiceGroups,
 } from "../server/people-admission.ts";
-import { previewWords, turnedAwayWords } from "../server/people-admission-words.ts";
+import { previewWords, removeKeepsOut, turnedAwayWords, WHO_CAN_JOIN } from "../server/people-admission-words.ts";
 import { forgetProviderKeys } from "../server/people-oidc.ts";
 import { purgeExpiredPeople } from "../server/people-purge.ts";
+import { systemScope } from "../server/person-scope.ts";
+import type { ReadAuthority } from "../server/read-authority.ts";
+import { storedGroups } from "../server/stores/people-admission-sql.ts";
 import {
 	adminSeesGroups,
 	allowAgain,
@@ -70,6 +74,8 @@ const CLIENT = "dataconnect-admission";
 const REVISION = "admission-revision";
 const SERVICE = "Hearth";
 const ADMIN = "admission-admin";
+const ADMIN_ROSTER_SCOPE = systemScope("synthetic administrator People roster");
+const ACTIVE_ROSTER_SERVICE = { revision: REVISION, issuer: ISSUER };
 
 // --- The groups claim, read from the ID token or else from userinfo --------------------------------------------------
 
@@ -270,6 +276,116 @@ test("the preview words name who would join, who would not, and whose groups are
 	assert.deepEqual(previewWords({ kind: "invite" }, preview, SERVICE), []);
 });
 
+test("the Remove reminder names the existing Allow again action", () => {
+	assert.equal(removeKeepsOut(SERVICE), "They can’t join again through Hearth unless you invite them or press Allow again in Who can join.");
+	assert.match(removeKeepsOut(SERVICE), new RegExp(WHO_CAN_JOIN.allowAgain, "u"));
+});
+
+interface RosterFixtureRequest {
+	readonly headers: Record<string, string | undefined>;
+	readonly query: { readonly view: "management" };
+	readonly reader: PersonRecord;
+	readAuthority?: ReadAuthority;
+}
+class RosterFixtureResponse {
+	code = 200;
+	body: Record<string, unknown> | null = null;
+	end() {}
+	json(body: Record<string, unknown>) { this.body = body; return this; }
+	send() { return this; }
+	sendNotFound() { return this.status(404); }
+	setHeader() { return this; }
+	status(code: number) { this.code = code; return this; }
+}
+
+type RosterFixtureStep = (req: RosterFixtureRequest, res: RosterFixtureResponse, next: () => void) => unknown;
+
+function mountRosterFixture(people: ReturnType<typeof createPeopleStore>, enabled = true) {
+	const mounted = new Map<string, readonly [RosterFixtureStep, RosterFixtureStep]>();
+	const app: PeopleRouteApp<RosterFixtureRequest, RosterFixtureResponse> = {
+		get(route: string, before: RosterFixtureStep, read?: RosterFixtureStep) {
+			if (route === "/owner/people" && read) mounted.set(route, [before, read]);
+		},
+		post() {},
+	};
+	const unused = (): never => { throw new Error("The roster fixture must not run a sign-in action"); };
+	attachPeopleRoutes(app, {
+		people, enabled,
+		// In-memory role facts stand in for the already-established reader. No tokens, cookies, sign-in or provider.
+		readSession: async ({ reader }) => ({ sub: reader.subjectId, iat: 0, exp: Number.MAX_SAFE_INTEGER }),
+		credentialSourceFor: () => "app",
+		csrfAuthorized: unused, ensureCsrfToken: unused, findPersonToSignIn: unused, finishSignIn: unused,
+		hasOutsideAddress: false, loginRateLimiter: { check: unused, recordSuccess: unused },
+		passwordMatches: unused, passwordBackedInstallOwner: unused, providerName: "",
+		requireSignedIn: unused, signInNameRequired: unused,
+	});
+	const route = mounted.get("/owner/people");
+	assert.ok(route, "People mounts its authorization middleware and projection");
+	const [authorize, read] = route;
+	return async (reader: PersonRecord) => {
+		const req: RosterFixtureRequest = { headers: { accept: "application/json" }, query: { view: "management" }, reader };
+		const res = new RosterFixtureResponse();
+		let authorized = false;
+		await authorize(req, res, () => { authorized = true; });
+		if (authorized) await read(req, res, unused);
+		return res;
+	};
+}
+
+for (const transition of ["service replacement", "service switch-off"] as const) {
+	eachBackend(`the mounted People roster keeps rule-join history after ${transition}`, async () => {
+		// Only persisted read facts are seeded. This does not run sign-in, provider activation, or any external request.
+		const { admin } = await serviceOn();
+		const people = createPeopleStore();
+		const member = await people.createPerson({ name: "History member", subjectId: "history-member", isAdmin: false,
+			signInName: "history-member", verifier: null,
+		});
+		const at = "2026-12-08T12:00:00.000Z";
+		const since = "2026-12-09T12:00:00.000Z";
+		const account = "fixture-history-account";
+		await setRule({ kind: "groups", groups: ["family"] });
+		await sqlAll("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?) RETURNING person_id",
+			[ISSUER, account, member.personId, CLIENT]);
+		await sqlAll("INSERT INTO people_oidc_rule_joins(person_id, joined_at, groups_json, oidc_subject, revision, service) VALUES (?, ?, ?, ?, ?, ?) RETURNING person_id",
+			[member.personId, at, storedGroups(under(list(["family"], "id_token"))), account, REVISION, SERVICE]);
+		await sqlAll("INSERT INTO people_oidc_last_groups(person_id, issuer, client_id, oidc_subject, revision, groups_json, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING person_id",
+			[member.personId, ISSUER, CLIENT, account, REVISION, storedGroups(under(none("empty"))), since]);
+
+		const roster = mountRosterFixture(people);
+		type RosterPageRow = { name: string; joinedThroughService: unknown; noLongerIn: unknown; signInService: string | null };
+		const memberRow = async () => {
+			const result = await roster(admin);
+			assert.equal(result.code, 200);
+			const row = (result.body?.people as RosterPageRow[]).find(({ name }) => name === "History member");
+			assert.ok(row);
+			assert.deepEqual(row.joinedThroughService, { service: SERVICE, at });
+			assert.doesNotMatch(JSON.stringify(row), /fixture-history-account|admission-revision/);
+			return row;
+		};
+		assert.deepEqual((await memberRow()).noLongerIn, { groups: ["family"], since });
+
+		if (transition === "service replacement") {
+			// The new registration has a different issuer and client. Its predecessor's links no longer exist.
+			await sqlAll("DELETE FROM people_oidc_identities WHERE issuer = ? AND client_id = ? RETURNING person_id", [ISSUER, CLIENT]);
+			await sqlAll("UPDATE people_oidc_config SET issuer = ?, client_id = ?, revision = ?, label = ? WHERE slot = 'active' RETURNING slot",
+				["https://replacement.admission.test", "replacement-client", "replacement-revision", "Lantern"]);
+		} else {
+			// Only the service is off; the authorized full roster remains enabled.
+			await sqlAll("DELETE FROM people_oidc_config WHERE slot = 'active' RETURNING slot", []);
+		}
+		const afterward = await memberRow();
+		assert.equal(afterward.noLongerIn, null);
+		assert.equal(afterward.signInService, null);
+
+		const restricted = await mountRosterFixture(people, false)(admin);
+		assert.equal(restricted.code, 200);
+		assert.doesNotMatch(JSON.stringify(restricted.body), /History member|Hearth/);
+		const refused = await roster(member);
+		assert.equal(refused.code, 404);
+		assert.equal(refused.body, null);
+	});
+}
+
 // --- Store: one join path, two proofs ----------------------------------------------------------------------------------
 
 /** The service on, with the admin linked. `ready`: the owner has passed the check under People (unset on a fresh install). */
@@ -333,7 +449,7 @@ eachBackend("the join after admission is the invitation's join: one function, ca
 	}
 	const [stored] = await sqlAll<{ groups_json: string }>("SELECT groups_json FROM people_oidc_last_groups WHERE person_id = ?", [byRule.person.personId]);
 	assert.deepEqual(JSON.parse(stored!.groups_json), { claim: "groups", groups: { sent: true, values: ["family"], from: "userinfo", complete: true } });
-	const joined = await listJoinedByRule(REVISION, ISSUER);
+	const joined = await listJoinedByRule(ADMIN_ROSTER_SCOPE, ACTIVE_ROSTER_SERVICE);
 	assert.deepEqual(joined.map((join) => join.name), ["Sam Rivera"], "only the rule's join is recorded as one");
 
 	// The rule proof is checked inside the join: a newcomer it does not admit makes nobody.
@@ -475,7 +591,7 @@ eachBackend("the preview and a real sign-in give the same answer for the same gr
 		const { decision } = await decideServiceArrival({ issuer: ISSUER, subject: `${subject}-new`, groups: under(groups) }, REVISION);
 		assert.equal(decision.kind === "join", preview.joins.includes(name), name);
 	}
-	const departed = async () => (await listJoinedByRule(REVISION, ISSUER)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince !== null]);
+	const departed = async () => (await listJoinedByRule(ADMIN_ROSTER_SCOPE, ACTIVE_ROSTER_SERVICE)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince !== null]);
 	assert.deepEqual(await departed(), [["Ana", false], ["Ben", false], ["Cy", false]],
 		"Ben and Cy were never in family: they have not left it");
 	// Ana joined in family. A later sign-in in other groups is a known departure; one that sent no usable groups is not.
@@ -516,7 +632,7 @@ eachBackend("groups read under another claim name admit nobody: at the sign-in, 
 	});
 	assert.equal(await adminSeesGroups(REVISION, ADMIN, "roles"), "unknown");
 	assert.deepEqual(await seenGroupNames(REVISION, "roles"), []);
-	assert.deepEqual((await listJoinedByRule(REVISION, ISSUER)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince]), [["Ana", null]],
+	assert.deepEqual((await listJoinedByRule(ADMIN_ROSTER_SCOPE, ACTIVE_ROSTER_SERVICE)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince]), [["Ana", null]],
 		"groups not known are not \"No longer in\"");
 	// Read under the new name, they count again.
 	assert.equal((await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-new", "New", family, "roles") })).kind, "joined");
@@ -945,7 +1061,7 @@ eachBackend("a group list cut short, or with a name too long to read, says nothi
 	await setRule(rule);
 	const others = Array.from({ length: MAX_SENT_GROUPS }, (_, index) => `team-${index}`);
 	const sent = (value: unknown) => readServiceGroups("groups", { groups: value }, undefined);
-	const departed = async () => (await listJoinedByRule(REVISION, ISSUER)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince !== null]);
+	const departed = async () => (await listJoinedByRule(ADMIN_ROSTER_SCOPE, ACTIVE_ROSTER_SERVICE)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince !== null]);
 	const partial: Record<string, unknown> = {
 		"family past the most groups kept": [...others, "family"],
 		"another group and a name too long to read": ["friends", "x".repeat(MAX_GROUP_NAME_LENGTH + 1)],
