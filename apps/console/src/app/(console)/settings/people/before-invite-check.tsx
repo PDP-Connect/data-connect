@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
+import { Input } from "@pdpp/operator-ui/ui/input";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
 import { requestOwnerAccountRecheck } from "../../components/owner-account-recheck.ts";
@@ -167,7 +168,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
       ) : (
         <>
           <Field help="This is how people see you." id="invite-display-name" label="Your name">
-            <input
+            <Input
               autoComplete="name"
               id="invite-display-name"
               maxLength={100}
@@ -178,7 +179,7 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
             />
           </Field>
           <Field help="Your password stays the same." id="invite-sign-in-name" label="Your sign-in name">
-            <input
+            <Input
               autoCapitalize="none"
               autoComplete="username"
               id="invite-sign-in-name"

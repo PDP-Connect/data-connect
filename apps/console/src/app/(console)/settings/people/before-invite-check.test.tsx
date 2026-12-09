@@ -4,7 +4,11 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
+import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+
+// The shared Input (operator-ui) is compiled for a global React, as the console provides one.
+Object.assign(globalThis, { React });
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 const claimCalls: string[] = [];
