@@ -17,7 +17,7 @@
 
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { compareNames, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
@@ -1351,11 +1351,11 @@ export async function listHostedMcpPickerRows(
     rows.push(...(await buildConnectorPickerRows(connectorId, ownerSubjectId, caps)));
   }
   rows.sort((a, b) => {
-    const typeOrder = a.connectorTypeLabel.localeCompare(b.connectorTypeLabel);
+    const typeOrder = compareNames(a.connectorTypeLabel, b.connectorTypeLabel);
     if (typeOrder !== 0) {
       return typeOrder;
     }
-    return (a.connectionName || "").localeCompare(b.connectionName || "");
+    return compareNames(a.connectionName || "", b.connectionName || "");
   });
   return rows;
 }

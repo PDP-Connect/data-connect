@@ -24,54 +24,54 @@ test("dateChipLabel: sliding presets read by their rolling name (end = now)", ()
 test("dateChipLabel: growing (since-only, not a preset) → Since <month day>", () => {
   // An anchored start that is not one of the rolling presets is still growing to now.
   const { since } = resolveCustomRange("2026-06-10", "", DAY_TZ);
-  assert.equal(dateChipLabel(since, "", NOW_MS, "UTC", "en-US"), "Since Jun 10");
+  assert.equal(dateChipLabel(since, "", NOW_MS, "UTC", "en-US"), "Since Jun\u00a010");
 });
 
 test("dateChipLabel: fixed window (both set) → <start> – <inclusive end>", () => {
   const { since, until } = resolveCustomRange("2026-05-01", "2026-05-14", DAY_TZ);
   // The end-day must read as the INCLUSIVE day the owner picked (May 14), even
   // though `until` is the EXCLUSIVE start of May 15.
-  assert.equal(dateChipLabel(since, until, NOW_MS, "UTC", "en-US"), "May 1 – May 14");
+  assert.equal(dateChipLabel(since, until, NOW_MS, "UTC", "en-US"), "May\u00a01 – May\u00a014");
 });
 
 test("dateChipLabel: until-only window → Until <inclusive end>", () => {
   const { until } = resolveCustomRange("", "2026-05-14", DAY_TZ);
-  assert.equal(dateChipLabel("", until, NOW_MS, "UTC", "en-US"), "Until May 14");
+  assert.equal(dateChipLabel("", until, NOW_MS, "UTC", "en-US"), "Until May\u00a014");
 });
 
 // ─── the year: shown when the ends are in different years, or either is not in the current year ──────────────
 
-test("dateChipLabel: a range across a year names the year on both ends, never 'Jan 1 – Jan 1'", () => {
+test("dateChipLabel: a range across a year names the year on both ends, never 'Jan\u00a01 – Jan\u00a01'", () => {
   // NOW_MS is in June 2026. 2025-01-01 and 2026-01-01 are the same words without the year.
   const { since, until } = resolveCustomRange("2025-01-01", "2026-01-01", DAY_TZ);
-  assert.equal(dateChipLabel(since, until, NOW_MS, "UTC", "en-US"), "Jan 1, 2025 – Jan 1, 2026");
+  assert.equal(dateChipLabel(since, until, NOW_MS, "UTC", "en-US"), "Jan\u00a01,\u00a02025 – Jan\u00a01,\u00a02026");
   const turn = resolveCustomRange("2026-12-28", "2027-01-03", DAY_TZ);
-  assert.equal(dateChipLabel(turn.since, turn.until, NOW_MS, "UTC", "en-US"), "Dec 28, 2026 – Jan 3, 2027");
+  assert.equal(dateChipLabel(turn.since, turn.until, NOW_MS, "UTC", "en-US"), "Dec\u00a028,\u00a02026 – Jan\u00a03,\u00a02027");
 });
 
 test("dateChipLabel: a range with an end that is not in the current year names the year on both ends", () => {
   const past = resolveCustomRange("2025-01-01", "2025-06-30", DAY_TZ);
-  assert.equal(dateChipLabel(past.since, past.until, NOW_MS, "UTC", "en-US"), "Jan 1, 2025 – Jun 30, 2025");
+  assert.equal(dateChipLabel(past.since, past.until, NOW_MS, "UTC", "en-US"), "Jan\u00a01,\u00a02025 – Jun\u00a030,\u00a02025");
   const reaching = resolveCustomRange("2026-05-01", "2027-02-01", DAY_TZ);
-  assert.equal(dateChipLabel(reaching.since, reaching.until, NOW_MS, "UTC", "en-US"), "May 1, 2026 – Feb 1, 2027");
+  assert.equal(dateChipLabel(reaching.since, reaching.until, NOW_MS, "UTC", "en-US"), "May\u00a01,\u00a02026 – Feb\u00a01,\u00a02027");
 });
 
 test("dateChipLabel: one day outside the current year, and open-ended windows, carry the year too", () => {
   const day = resolveCustomRange("2025-12-04", "2025-12-04", DAY_TZ);
-  assert.equal(dateChipLabel(day.since, day.until, NOW_MS, "UTC", "en-US"), "Dec 4, 2025");
-  assert.equal(dateChipLabel("2025-03-02", "", NOW_MS, "UTC", "en-US"), "Since Mar 2, 2025");
+  assert.equal(dateChipLabel(day.since, day.until, NOW_MS, "UTC", "en-US"), "Dec\u00a04,\u00a02025");
+  assert.equal(dateChipLabel("2025-03-02", "", NOW_MS, "UTC", "en-US"), "Since Mar\u00a02,\u00a02025");
   const until = resolveCustomRange("", "2025-03-09", DAY_TZ);
-  assert.equal(dateChipLabel("", until.until, NOW_MS, "UTC", "en-US"), "Until Mar 9, 2025");
+  assert.equal(dateChipLabel("", until.until, NOW_MS, "UTC", "en-US"), "Until Mar\u00a09,\u00a02025");
   // In the current year there is no year.
-  assert.equal(dateChipLabel("2026-03-02", "", NOW_MS, "UTC", "en-US"), "Since Mar 2");
+  assert.equal(dateChipLabel("2026-03-02", "", NOW_MS, "UTC", "en-US"), "Since Mar\u00a02");
 });
 
 test("dateChipLabel: the year is the person's own year, not UTC's", () => {
   // 2026-12-31 23:30 in Los Angeles is already 2027 in UTC; NOW is 2026 in both places.
   const la = "America/Los_Angeles";
   const now = Date.parse("2026-12-31T23:30:00-08:00");
-  assert.equal(dateChipLabel("2026-12-20T08:00:00.000Z", "", now, la, "en-US"), "Since Dec 20");
-  assert.equal(dateChipLabel("2026-12-20T08:00:00.000Z", "", Date.parse("2027-01-01T08:30:00.000Z"), la, "en-US"), "Since Dec 20, 2026");
+  assert.equal(dateChipLabel("2026-12-20T08:00:00.000Z", "", now, la, "en-US"), "Since Dec\u00a020");
+  assert.equal(dateChipLabel("2026-12-20T08:00:00.000Z", "", Date.parse("2027-01-01T08:30:00.000Z"), la, "en-US"), "Since Dec\u00a020,\u00a02026");
 });
 
 // ─── inclusivity + the timezone boundary (no UTC off-by-one) ──────────────────
@@ -150,7 +150,7 @@ test("resolveCustomRange honors an explicit non-UTC timeZone (America/New_York)"
   assert.equal(Date.parse(until), Date.parse("2026-05-15T04:00:00.000Z"));
   // And it reflects + labels in the SAME zone (no drift to the host zone).
   assert.deepEqual(customRangeInputs(since, until, tz), { from: "2026-05-01", to: "2026-05-14" });
-  assert.equal(dateChipLabel(since, until, NOW_MS, tz, "en-US"), "May 1 – May 14");
+  assert.equal(dateChipLabel(since, until, NOW_MS, tz, "en-US"), "May\u00a01 – May\u00a014");
 });
 
 // ─── dateNavFromLift — the typed after:/before: → canonical (since, until) delta ──
@@ -219,7 +219,7 @@ test("a picked day across the spring clock change ends at the next local midnigh
   assert.equal(since, "2026-03-08T08:00:00.000Z"); // 00:00 PST
   assert.equal(until, "2026-03-09T07:00:00.000Z"); // 00:00 PDT: the day was 23 hours
   assert.deepEqual(customRangeInputs(since, until, la), { from: "2026-03-08", to: "2026-03-08" });
-  assert.equal(dateChipLabel(since, until, NOW_MS, la, "en-US"), "Mar 8");
+  assert.equal(dateChipLabel(since, until, NOW_MS, la, "en-US"), "Mar\u00a08");
 });
 
 test("a picked day across the autumn clock change ends at the next local midnight, not 24 hours on", () => {
@@ -238,7 +238,7 @@ test("the typed after:/before: pair takes the same day boundaries as the picker"
 });
 
 test("a date a zone skipped starts where the clocks jumped over it, and the day before it ends there", () => {
-  const apia = "Pacific/Apia"; // 30 Dec 2011 never happened there
+  const apia = "Pacific/Apia"; // 30\u00a0Dec\u00a02011 never happened there
   const { since, until } = resolveCustomRange("2011-12-29", "2011-12-29", apia);
   assert.equal(since, "2011-12-29T10:00:00.000Z");
   assert.equal(until, "2011-12-30T10:00:00.000Z");

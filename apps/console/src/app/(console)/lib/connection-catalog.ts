@@ -14,6 +14,7 @@
  * into the compact catalog shape this page renders.
  */
 
+import { compareNames } from "@pdpp/display/plain-words";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 
 import {
@@ -516,7 +517,7 @@ export function buildConnectorCatalog(
     }
     entries.push(entry);
   }
-  entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  entries.sort((a, b) => compareNames(a.displayName, b.displayName));
   return entries;
 }
 
@@ -770,7 +771,7 @@ export function buildOwnerConnectorCatalog(
     }
     entries.push(manifestOnlyEntry);
   }
-  entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  entries.sort((a, b) => compareNames(a.displayName, b.displayName));
   return entries;
 }
 

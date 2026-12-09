@@ -1927,8 +1927,8 @@ test("an approval review uses the same date style for the data limit and the acc
     }));
     await act(async () => {});
     const screen = view.container.textContent;
-    assert.match(screen, /From Mar 4, 2027 onward/);
-    assert.match(screen, /Until Mar 4, 2027, 12:00\./, "the requested end keeps its time");
+    assert.match(screen, /From Mar\u00a04,\u00a02027 onward/);
+    assert.match(screen, /Until Mar\u00a04,\u00a02027, 12:00\./, "the requested end keeps its time");
     assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
     mock.timers.reset();

@@ -36,14 +36,14 @@ test("the time already shown in the heading is not repeated among fields", () =>
   assert.deepEqual(recordFieldEntries({subject: "Hi", sent_at: "2026-11-28T12:00:00Z", received_at: "2026-11-29T12:00:00Z"}, [], undefined, "Hi", "sent_at"), [["received_at", "2026-11-29T12:00:00Z"]]);
 });
 test("date-only schema values use the console date formatter", () => {
-  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z"), 0, "en-US"), "Jan 15");
+  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z"), 0, "en-US"), "Jan\u00a015");
 });
 
 test("zoned fields use the viewer’s clock and wall times keep their written clock", () => {
   const now = Date.UTC(2026, 11, 12);
   const schema = { format: "date-time" };
-  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago", "en-US"), "Nov 25, 12:30 AM");
-  assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago", "en-US"), "Nov 24, 6:30 PM");
+  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago", "en-US"), "Nov\u00a025, 12:30\u00a0AM");
+  assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago", "en-US"), "Nov\u00a024, 6:30\u00a0PM");
 });
 
 test("machine enum values stay in technical details while free text and readable choices stay on the record", () => {

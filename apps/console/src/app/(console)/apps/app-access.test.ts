@@ -802,16 +802,16 @@ test("a client-id address or a custom-scheme redirect is where an app was named,
 test("an app's last read is worded in the viewer's own day and language", () => {
   const now = Date.parse("2026-12-08T20:00:00Z");
   const at = "2026-11-30T03:00:00Z";
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov 29");
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 0 }), "Nov 30");
-  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: "Asia/Tokyo" }), "1 Dec");
-  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: 0 }), "30 Nov");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a029");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 0 }), "Nov\u00a030");
+  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: "Asia/Tokyo" }), "1\u00a0Dec");
+  assert.equal(formatAppLastRead("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: 0 }), "30\u00a0Nov");
   // A written clock keeps its own day whatever the viewer's zone; a day with no clock is that day.
-  assert.equal(formatAppLastRead("2026-11-30T03:00:00", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov 30, 3:00 AM");
-  assert.equal(formatAppLastRead("2026-11-30", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov 30");
+  assert.equal(formatAppLastRead("2026-11-30T03:00:00", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a030, 3:00\u00a0AM");
+  assert.equal(formatAppLastRead("2026-11-30", now, { language: "en-US", zone: "America/Los_Angeles" }), "Nov\u00a030");
   assert.equal(formatAppLastRead(null, now, { language: "en-US", zone: 0 }), "Has not read anything yet");
   assert.equal(formatAppLastRead("nonsense", now, { language: "en-US", zone: 0 }), "Time not available");
   // Zones that are not known are UTC, never the process's own.
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 99_999 }), "Nov 30");
-  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 90.5 }), "Nov 30");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 99_999 }), "Nov\u00a030");
+  assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 90.5 }), "Nov\u00a030");
 });

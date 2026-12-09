@@ -42,7 +42,7 @@ test("fields come from the document's JSON text, then its plain metadata, withou
 			},
 			text: JSON.stringify({
 				item: "Filters",
-				order_date: "Nov 12",
+				order_date: "Nov\u00a012",
 				order_id: "o-1",
 				qty: 2,
 				tags: ["a", "b"],
@@ -56,7 +56,7 @@ test("fields come from the document's JSON text, then its plain metadata, withou
 			currency: "USD",
 			item: "Filters",
 			nested: '{"a":1}',
-			order_date: "Nov 12",
+			order_date: "Nov\u00a012",
 			qty: "2",
 			tags: "a, b",
 		},

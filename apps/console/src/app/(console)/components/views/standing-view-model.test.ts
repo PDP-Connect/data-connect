@@ -1770,17 +1770,17 @@ test("Home words an app's last read in the viewer's own day and language, on bot
     buildHomeViewModel({ ...base({ grants: [readingGrant("ChatGPT", "Slack", lastRead)] }), language, now, zone }).apps[0]?.lastRead;
   for (const words of [fromProjection, fromGrants]) {
     // West of UTC: 03:00Z on Nov 30 is still Nov 29 in Los Angeles. The UTC viewer keeps Nov 30.
-    assert.equal(words("2026-11-30T03:00:00Z", "en-US", "America/Los_Angeles"), "Nov 29", words.name);
-    assert.equal(words("2026-11-30T03:00:00Z", "en-US", -480), "Nov 29", `${words.name} fixed offset`);
-    assert.equal(words("2026-11-30T03:00:00Z", "en-US", 0), "Nov 30", `${words.name} UTC viewer`);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", "America/Los_Angeles"), "Nov\u00a029", words.name);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", -480), "Nov\u00a029", `${words.name} fixed offset`);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", 0), "Nov\u00a030", `${words.name} UTC viewer`);
     // East of UTC, in that viewer's language: 20:00Z on Nov 30 is already Dec 1 in Tokyo.
-    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", "Asia/Tokyo"), "1 Dec", `${words.name} east`);
-    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", 0), "30 Nov", `${words.name} east, UTC viewer`);
+    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", "Asia/Tokyo"), "1\u00a0Dec", `${words.name} east`);
+    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", 0), "30\u00a0Nov", `${words.name} east, UTC viewer`);
     // Inside seven days it is still a distance, not a date.
     assert.equal(words("2026-12-08T18:00:00Z", "en-GB", "Asia/Tokyo"), "2 hours ago", `${words.name} recent`);
   }
   // No request zone: the reported clock's zone speaks, as the day cut does.
-  assert.equal(fromProjection("2026-11-30T03:00:00Z", "en-US", undefined, { offset: -480, timeZone: "America/Los_Angeles" }), "Nov 29");
+  assert.equal(fromProjection("2026-11-30T03:00:00Z", "en-US", undefined, { offset: -480, timeZone: "America/Los_Angeles" }), "Nov\u00a029");
 });
 
 test("the subtitle words a read that is today for the viewer as today's hours, not as UTC's yesterday", () => {

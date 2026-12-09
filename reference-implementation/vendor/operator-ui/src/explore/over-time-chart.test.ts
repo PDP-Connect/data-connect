@@ -337,7 +337,7 @@ const LA_DEC4_BUCKET: Bucket = {
   startMs: LA_DEC4_START,
 };
 
-test("a 4 Dec Los Angeles bar covers the person's day, not the UTC day", () => {
+test("a 4\u00a0Dec Los Angeles bar covers the person's day, not the UTC day", () => {
   const { since, until } = barsToRange([LA_DEC4_BUCKET]);
   assert.equal(since, "2026-12-04T08:00:00.000Z");
   assert.equal(until, "2026-12-05T08:00:00.000Z");
@@ -346,7 +346,7 @@ test("a 4 Dec Los Angeles bar covers the person's day, not the UTC day", () => {
   assert.ok(record >= Date.parse(since) && record < Date.parse(until));
 });
 
-test("the 4 Dec Los Angeles bar is labelled 4 Dec and is the selected bar for its own window", () => {
+test("the 4\u00a0Dec Los Angeles bar is labelled 4\u00a0Dec and is the selected bar for its own window", () => {
   assert.match(bucketLabel(LA_DEC4_BUCKET, "day", LA), /4/);
   assert.doesNotMatch(bucketLabel(LA_DEC4_BUCKET, "day", LA), /5/);
   const { since, until } = barsToRange([LA_DEC4_BUCKET]);
@@ -419,7 +419,7 @@ test("chartCaption NEVER says 'Matching records' (bars are not query-scoped) and
   }
 });
 
-const DAY_LABEL_RE = /May 3, 2026/;
+const DAY_LABEL_RE = /May\u00a03,\u00a02026/;
 const WEEK_LABEL_RE = /Week of/;
 
 test("bucketLabel renders a human prose label per granularity", () => {

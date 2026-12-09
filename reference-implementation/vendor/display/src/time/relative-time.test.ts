@@ -51,7 +51,7 @@ test("English phrases are the ones the wording rulings name, with no short forms
   );
   assert.equal(relativeTime("2026-03-12T12:00:00Z", options), "3 days ago");
   assert.equal(relativeTime("2026-03-14T12:00:00Z", options), "yesterday");
-  assert.equal(relativeTime("2026-03-08T13:00:00Z", options), "Mar 8");
+  assert.equal(relativeTime("2026-03-08T13:00:00Z", options), "Mar\u00a08");
 });
 
 test("a date with no time of day reads as a calendar day, never as hours", () => {
@@ -62,13 +62,13 @@ test("a date with no time of day reads as a calendar day, never as hours", () =>
   assert.equal(relativeTime("2026-12-01", chicago), "today");
   assert.equal(relativeTime("2026-11-30", chicago), "yesterday");
   assert.equal(relativeTime("2026-11-28", chicago), "3 days ago");
-  assert.equal(relativeTime("2026-11-20", chicago), "Nov 20");
+  assert.equal(relativeTime("2026-11-20", chicago), "Nov\u00a020");
   const utc = { now: evening, zone: 0, language: "en-US" };
   assert.equal(relativeTime("2026-12-01", utc), "yesterday");
   assert.equal(relativeTime("2026-12-02", utc), "today");
   // A day later than the person's today is in the future: a date, not "just now" or a negative phrase.
-  assert.equal(relativeTime("2026-12-03", chicago), "Dec 3");
-  assert.equal(relativeTime("2026-12-02", { ...chicago, now: Date.parse("2026-12-02T00:00:20Z") }), "Dec 2");
+  assert.equal(relativeTime("2026-12-03", chicago), "Dec\u00a03");
+  assert.equal(relativeTime("2026-12-02", { ...chicago, now: Date.parse("2026-12-02T00:00:20Z") }), "Dec\u00a02");
   assert.equal(relativeTime("2026-12-02", { now: Date.parse("2026-12-02T00:00:20Z"), zone: 0, language: "en-US" }), "today");
   const german = relativeTime("2026-12-01", { ...chicago, language: "de-DE" });
   assert.equal(german, new Intl.RelativeTimeFormat("de-DE", { numeric: "auto" }).format(0, "day"));
@@ -78,7 +78,7 @@ test("zone-free timestamps use absolute civil text, even inside the minute windo
   const at = "2026-12-01 15:00:00";
   const now = Date.parse("2026-12-01T15:10:00Z");
   const options = { now, zone: "UTC", language: "en-US" };
-  assert.equal(relativeTime(at, options), "Dec 1, 3:00 PM");
+  assert.equal(relativeTime(at, options), "Dec\u00a01, 3:00\u00a0PM");
   assert.equal(relativeTime(at, { ...options, zone }), personDateTime(at, zone, options.language, now));
   assert.equal(relativeTime(now, { ...options, zone: "Not/A_Zone" }), TIME_NOT_AVAILABLE);
 });
@@ -88,7 +88,7 @@ test("midnight rollover is exact, and a bad zone keeps a written date", () => {
   assert.equal(relativeTime("2026-03-14T23:06:00Z", utc), "59 minutes ago");
   assert.equal(relativeTime("2026-03-14T23:05:00Z", utc), "yesterday");
   assert.equal(relativeTime("2026-03-13T23:05:00Z", utc), "2 days ago");
-  assert.equal(relativeTime("2026-03-08T12:20:00", { ...utc, zone: "Not/A_Zone" }), "Mar 8, 2026, 12:20 PM");
-  assert.equal(relativeTime("2026-03-08", { ...utc, zone: "Not/A_Zone" }), "Mar 8, 2026");
-  assert.equal(relativeTime(" 2026-03-08T12:20:00 ", { ...utc, now: NaN }), "Mar 8, 2026, 12:20 PM");
+  assert.equal(relativeTime("2026-03-08T12:20:00", { ...utc, zone: "Not/A_Zone" }), "Mar\u00a08,\u00a02026, 12:20\u00a0PM");
+  assert.equal(relativeTime("2026-03-08", { ...utc, zone: "Not/A_Zone" }), "Mar\u00a08,\u00a02026");
+  assert.equal(relativeTime(" 2026-03-08T12:20:00 ", { ...utc, now: NaN }), "Mar\u00a08,\u00a02026, 12:20\u00a0PM");
 });

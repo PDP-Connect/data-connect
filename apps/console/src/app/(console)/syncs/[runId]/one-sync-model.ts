@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { countWords } from "@pdpp/display/plain-words";
 import { humanizeFieldLabel } from "@pdpp/display";
-import { clockLabel, sentenceDayLabel, personDay, type PersonZone } from "../../history/day-cut.ts";
+import { clockLabel, dayAtTime, sentenceDayLabel, personDay, type PersonZone } from "../../history/day-cut.ts";
 import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
@@ -38,7 +38,7 @@ export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" 
     id: model.connection ?? "", serviceId: model.connector, service: model.name,
   });
   const time = model.at && Number.isFinite(Date.parse(model.at))
-    ? `${sentenceDayLabel(personDay(model.at, zone), zone, language, now)} at ${clockLabel(model.at, zone)}`
+    ? dayAtTime(sentenceDayLabel(personDay(model.at, zone), zone, language, now), clockLabel(model.at, zone))
     : null;
   return { ...source, time };
 }

@@ -24,8 +24,8 @@ mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, 
 const INSTANT = "2026-06-15T04:30:00.000Z";
 const NOW = Date.parse("2026-12-05T12:00:00.000Z");
 // The current year is left out of a date; a record page reads the date with its time of day.
-const IN_ZONE = "Jun 15";
-const AT_TODAYS_OFFSET = "Jun 14";
+const IN_ZONE = "Jun\u00a015";
+const AT_TODAYS_OFFSET = "Jun\u00a014";
 
 const streams = [
   {
@@ -70,6 +70,6 @@ test("the header date, a date field and a part row read the same day, in the per
 test("a record date is the same text on the server and after hydration: the zone is an input, the browser's zone is not read", async () => {
   const { RecordDate } = await import("../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx");
   const read = (zone: string | number) => renderToStaticMarkup(React.createElement(RecordDate, { language: "en-US", now: NOW, value: INSTANT, zone }));
-  assert.equal(read(ZONE), `${IN_ZONE}, 12:30 AM`);
-  assert.equal(read(-300), `${AT_TODAYS_OFFSET}, 11:30 PM`, "a saved offset still reads at that offset when no named zone is known");
+  assert.equal(read(ZONE), `${IN_ZONE}, 12:30\u00a0AM`);
+  assert.equal(read(-300), `${AT_TODAYS_OFFSET}, 11:30\u00a0PM`, "a saved offset still reads at that offset when no named zone is known");
 });

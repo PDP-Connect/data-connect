@@ -370,7 +370,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   }
   assert.match(visible, /2 specific records/);
   assert.match(visible, /Fields: Name, Popularity/);
-  assert.match(visible, /Jan 1, 2026/);
+  assert.match(visible, /Jan\u00a01,\u00a02026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
   assert.ok(visible.includes(approvalCopies("Concert Finder")));

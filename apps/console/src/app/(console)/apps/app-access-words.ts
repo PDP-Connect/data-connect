@@ -3,7 +3,7 @@
 
 import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import { personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
+import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
@@ -79,7 +79,7 @@ export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, l
   const endOffset = personOffsetAt(expiresAt, clock);
   const nowOffset = personOffsetAt(now, clock);
   const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, language, now);
-  return `Ends ${date} at ${personTime(expiresAt, clock.timeZone ?? endOffset, language)}`;
+  return `Ends ${dayAtTime(date, personTime(expiresAt, clock.timeZone ?? endOffset, language))}`;
 }
 
 /** First live data-source permission that will stop, however far away: the Apps list says it on every reading app. */
