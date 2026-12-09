@@ -477,12 +477,12 @@ eachBackend("groups read under another claim name admit nobody: at the sign-in, 
 	// Under the claim the rule was saved with, "family" admits.
 	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "groups"), REVISION)).decision, { kind: "join" });
 	// The same values read under another claim name say nothing about membership.
-	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "roles"), REVISION)).decision, { kind: "turned_away", reason: "no_groups" });
+	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "roles"), REVISION)).decision, { kind: "turned_away", reason: "groups_unreadable" });
 	assert.deepEqual(await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-new", "New", family, "roles") }), { kind: "not_admitted" });
 
 	// The admin changes the claim name after these groups were read: everything read before admits nobody.
 	assert.equal(await saveAdmission(ADMIN, { revision: REVISION, rule: { kind: "groups", groups: ["family"] }, groupsClaim: "roles" }), true);
-	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "groups"), REVISION)).decision, { kind: "turned_away", reason: "no_groups" });
+	assert.deepEqual((await decideServiceArrival(arriving("sub-new", "groups"), REVISION)).decision, { kind: "turned_away", reason: "groups_unreadable" });
 	assert.deepEqual(await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-new", "New", family) }), { kind: "not_admitted" });
 	assert.deepEqual(previewRule({ kind: "groups", groups: ["family"] }, await previewPeople(REVISION, ADMIN, "roles")), {
 		you: "unknown", joins: [], not: [], unknown: ["Ana"],
