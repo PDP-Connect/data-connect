@@ -28,6 +28,11 @@ mock.module("next/navigation", {
 		useRouter: () => ({ refresh() {} }),
 	},
 });
+mock.module("next/link", {
+  namedExports: {
+    default: ({ children, href }: { children: React.ReactNode; href: string }) => createElement("a", { href }, children),
+  },
+});
 mock.module(new URL("./actions.ts", import.meta.url).href, {
 	namedExports: {
 		deleteConnectionAction: async () => {},
@@ -102,6 +107,18 @@ test("disconnect asks and posts the same fields", async () => {
 		assert.equal(container.querySelector("form"), null);
 	});
 });
+function keptRecordsDescription(container: HTMLElement): HTMLElement {
+  // The form also carries a hidden value="keep" for submission, so select
+  // the visible radio associated with the user's consequence description.
+  const keep = container.querySelector<HTMLInputElement>('input[type="radio"][value="keep"]');
+  assert.ok(keep);
+  const descriptionId = keep.getAttribute("aria-describedby");
+  assert.ok(descriptionId);
+  const description = dom.window.document.getElementById(descriptionId);
+  assert.ok(description);
+  return description;
+}
+
 for (const [names, consequence] of [
   [[], "No app can read them."],
   [["Archive Reader"], "Archive Reader can still read them. You can end that under Apps."],
@@ -109,18 +126,21 @@ for (const [names, consequence] of [
   [["Archive Reader", "Claude", "Calendar Reader"], "3 apps can still read them. You can end that under Apps."],
 ] as const) {
   test(`keeping records describes ${names.length} reading apps and leaves the delete choice unchanged`, async () => {
+    const appNames = Promise.resolve(names);
     await mounted(async (container) => {
       await click(container, "Remove Northwind, work");
-      const keep = container.querySelector<HTMLInputElement>('input[value="keep"]');
-      const description = dom.window.document.getElementById(keep?.getAttribute("aria-describedby") ?? "");
-      assert.equal(description?.textContent, `Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. ${consequence}`);
-      const link = description?.querySelector("a");
+      await act(async () => {
+        await appNames;
+      });
+      const description = keptRecordsDescription(container);
+      assert.equal(description.textContent, `Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. ${consequence}`);
+      const link = description.querySelector("a");
       assert.equal(link?.getAttribute("href"), names.length ? "/apps" : undefined);
       assert.equal(link?.textContent, names.length ? "Apps" : undefined);
       assert.equal(link?.closest("label"), names.length ? null : undefined);
       assert.equal(container.querySelector('input[value="erase"] + span .rr-g-second')?.textContent,
         "Deletes DataConnect’s saved copy for Northwind, work on your server. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.");
-    }, null, Promise.resolve(names));
+    }, null, appNames);
   });
 }
 
@@ -129,10 +149,9 @@ test("a pending or failed Apps read keeps the general consequence without a link
   await mounted(async (container) => {
     await click(container, "Remove Northwind, work");
     const verifyFallback = () => {
-      const keep = container.querySelector<HTMLInputElement>('input[value="keep"]');
-      const description = dom.window.document.getElementById(keep?.getAttribute("aria-describedby") ?? "");
-      assert.equal(description?.textContent, "Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. Apps that can read them still can.");
-      assert.equal(description?.querySelector("a"), null);
+      const description = keptRecordsDescription(container);
+      assert.equal(description.textContent, "Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. Apps that can read them still can.");
+      assert.equal(description.querySelector("a"), null);
     };
     verifyFallback();
     await act(async () => pending.resolve(null));
