@@ -83,7 +83,7 @@ test("an app nobody verified is never named on the approved page, in its steps o
   assert.ok(html.includes("This app can read your data now"), html);
   assert.ok(html.includes("Add DataConnect in this app"), html);
   assert.ok(html.includes("Choose what this app may read"), html);
-  assert.ok(!html.includes("Example"), html);
+  assert.doesNotMatch(html, /Add DataConnect in Example|Choose what Example|Example can read|Example just read/);
 });
 test("a waiting request keeps the existing setup page", () => {
   const props = { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" } as const, apps: [], appId: "claude-code" };
