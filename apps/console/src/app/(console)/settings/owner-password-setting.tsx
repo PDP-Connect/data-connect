@@ -12,6 +12,7 @@ import {
 } from "./owner-password-actions.ts"
 import { OwnerCredentialSetting, PER_PERSON_SIGN_IN } from "./owner-credential-setting.tsx"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
+import { passwordHasControl } from "./owner-password-control.ts"
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
 
@@ -121,12 +122,10 @@ export function OwnerPasswordSetting({
     }
   }
 
-  if (source === "env") {
-    return <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
-  }
-
-  if (source === "desktop" && !canReveal && credentialRevealPeopleAllowed) {
-    return <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
+  if (!passwordHasControl({ canReveal, credentialRevealPeopleAllowed, source })) {
+    return source === "env"
+      ? <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
+      : <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
   }
 
   if (source === "desktop") {

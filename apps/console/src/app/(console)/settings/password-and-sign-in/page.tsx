@@ -6,6 +6,7 @@ import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "../owner-password-data.ts"
+import { passwordHasControl } from "../owner-password-control.ts"
 import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
@@ -26,13 +27,20 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           loadOwnerPasswordSet(),
         ])
   const ownerPasswordSource = ownerPasswordState.source
+  const canReveal = ownerPasswordState.isAdmin && ownerPasswordSource === "desktop" && hasLocalRevealProof
+  // With nothing to press, the password is one sentence of the page, not a group headed "Password".
+  const passwordLabel = ownerPasswordSource && passwordHasControl({
+    canReveal,
+    credentialRevealPeopleAllowed: ownerPasswordState.credentialRevealPeopleAllowed,
+    source: ownerPasswordSource,
+  }) ? "Password" : undefined
   return (
     <RecordroomShellWithPalette>
       <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
         {ownerPasswordSource ? (
-          <RowGroup id="owner-password" label="Password">
+          <RowGroup id="owner-password" label={passwordLabel}>
             <OwnerPasswordSetting
-              canReveal={ownerPasswordState.isAdmin && ownerPasswordSource === "desktop" && hasLocalRevealProof}
+              canReveal={canReveal}
               credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
               passwordSet={ownerPasswordSet}
               practice={!!practice}

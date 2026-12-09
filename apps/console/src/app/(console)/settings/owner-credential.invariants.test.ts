@@ -16,8 +16,9 @@ test("the sign-in page places one Password row under Password and sign-in", asyn
   const passwordSetting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
   assert.match(page, /export default async function SignInPage/)
   // Brief settings-pages, decision 1: Owner password is a row under Sign-in.
-  // GRAMMAR.md 3: the row group's label is the heading.
-  assert.equal(page.match(/<RowGroup[^>]*label="Password"/g)?.length, 1)
+  // GRAMMAR.md 3: the row group's label is the heading. It reads "Password" only when the group has a
+  // control; the drawn page proves which (password-page-shape.test.ts).
+  assert.equal(page.match(/<RowGroup[^>]*id="owner-password"/g)?.length, 1)
   assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
   assert.doesNotMatch(page, /<OwnerCredentialSetting/)
   assert.match(passwordSetting, /canReveal \|\| !credentialRevealPeopleAllowed \? <OwnerCredentialSetting practice=\{practice\} revealPeopleAllowed=\{credentialRevealPeopleAllowed\} \/> : null/)
