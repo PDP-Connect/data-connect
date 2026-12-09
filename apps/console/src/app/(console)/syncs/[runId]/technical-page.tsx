@@ -8,11 +8,13 @@ import { Callout, Section, StatusBadge } from "@pdpp/operator-ui/components/prim
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
-import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { humanizeFieldLabel } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { readPersonDateSettings } from "../../history/server-day.ts";
 import Link from "next/link";
 import { OpenExternalLink } from "../../components/open-external-link.tsx";
-import { readPersonLanguage } from "../../history/server-day.ts";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
@@ -117,9 +119,9 @@ export default async function RunDetailPage({
   const { runId: raw } = await params;
   const runId = decodeURIComponent(raw);
   const query = await searchParams;
+  const { language, zone } = await readPersonDateSettings();
   const preview = flowPreviewState("details", query);
   if (preview) return <SignInDetailsSurface connector={flowPreview.connector} fields={flowPreview.fields.map(field => ({ ...field, autocomplete: null }))} interactionId="sample-step" message={previewBrowserMessage("needs-details")} preview previewError={preview === "rejected" ? flowPreview.detailsRejected : undefined} runId={runId} />;
-  const language = await readPersonLanguage();
   const cursor = getCursor(query.cursor);
   const receiptsCursor = getCursor(query.receipts_cursor);
   const sample = practiceEnabled(query.demo) && query.demo === "technical";
@@ -251,6 +253,8 @@ export default async function RunDetailPage({
     </>
   );
   const startedAt = runStatus?.started_at ?? events.find((event) => event.event_type === "run.started")?.occurred_at ?? null;
+  const readAt = new Date().getTime();
+  const started = relativeTime(startedAt, { now: readAt, language, zone });
   const stateSentence = describeRunState(active, currentAssistance, displayTerminalStatus);
   const cliCommand = `pdpp ref run timeline ${runId}`;
   const noInstallCommand = `npx -y @pdpp/cli ${cliCommand.slice("pdpp ".length)}`;
@@ -260,7 +264,7 @@ export default async function RunDetailPage({
   const page = (
       <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/sync-history", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/sync-history/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
-            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
+            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> {started === TIME_NOT_AVAILABLE ? `${started}.` : `Started ${started}.`}
           </>
         }>
       <CurrentAssistanceSection
@@ -326,7 +330,7 @@ export default async function RunDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <RunDetailPoller enabled={active && !sample} readAt={Date.now()}>{page}</RunDetailPoller>
+      <RunDetailPoller enabled={active && !sample} readAt={readAt}>{page}</RunDetailPoller>
     </RecordroomShellWithPalette>
   );
 }
