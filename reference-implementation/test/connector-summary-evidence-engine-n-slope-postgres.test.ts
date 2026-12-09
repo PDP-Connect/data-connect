@@ -36,6 +36,8 @@ import {
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -90,14 +92,14 @@ test("real PostgreSQL: discovery query count for N=25 is within a small constant
   try {
     await cleanupConnections();
     await seedConnections(1);
-    await reconcileConnectorSummaryEvidence(null);
-    const { calls: calls1 } = await countPoolQueries(() => reconcileConnectorSummaryEvidence(null));
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+    const { calls: calls1 } = await countPoolQueries(() => reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null));
     await cleanupConnections();
 
     await seedConnections(25);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const { calls: calls25, result: steadyState25 } = await countPoolQueries(() =>
-      reconcileConnectorSummaryEvidence(null)
+      reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null)
     );
 
     assert.equal(steadyState25.repaired, 0, "fixture premise: N=25 steady state has zero candidates");
@@ -125,7 +127,7 @@ test("real PostgreSQL: repair work is proportional to K candidates, not N total 
     await cleanupConnections();
     const n = 10;
     await seedConnections(n);
-    const warm = await reconcileConnectorSummaryEvidence(null);
+    const warm = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(warm.repaired, n, "first pass repairs every connection (all missing)");
 
     const k = 3;
@@ -136,7 +138,7 @@ test("real PostgreSQL: repair work is proportional to K candidates, not N total 
       ]);
     }
 
-    const result = await reconcileConnectorSummaryEvidence(null);
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(result.discovered, n, "discovery still reads the complete N-connection set");
     assert.equal(result.repaired, k, "repair touches exactly the K dirty candidates, not all N");
   } finally {

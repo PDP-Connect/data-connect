@@ -25,6 +25,8 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/summary-facts-monotonic-pg";
@@ -141,7 +143,7 @@ async function cleanup(instanceId = INSTANCE_ID) {
 }
 
 async function factsFor(instanceId = INSTANCE_ID): Promise<StreamFactsByStream | null> {
-  const evidence = await getConnectorSummaryEvidence(instanceId);
+  const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
   // `stream_latest_facts` is `unknown` at the type level (it comes back
   // through `parseEvidenceJson`, which is deliberately untyped storage
   // JSON); this file's own `StoredStreamFactEntry`/`StreamFactsByStream`
@@ -166,7 +168,7 @@ test("real PostgreSQL: a later cancelled/not_committed attempt does not regress 
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await seedTerminalEvent({
       connectorInstanceId: INSTANCE_ID,
@@ -183,7 +185,7 @@ test("real PostgreSQL: a later cancelled/not_committed attempt does not regress 
       streams: [{ checkpoint: "not_committed", collected: 20, stream: "messages" }],
     });
 
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const facts = await factsFor();
     assert.ok(facts, "evidence row must exist after reconcile");
     assert.ok(facts.messages, "messages stream fact must exist");
@@ -208,7 +210,7 @@ test("real PostgreSQL: a later committed success still advances past a prior com
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await seedTerminalEvent({
       connectorInstanceId: INSTANCE_ID,
@@ -225,7 +227,7 @@ test("real PostgreSQL: a later committed success still advances past a prior com
       streams: [{ checkpoint: "committed", collected: 5, stream: "messages" }],
     });
 
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const facts = await factsFor();
     assert.ok(facts, "evidence row must exist after reconcile");
     assert.ok(facts.messages, "messages stream fact must exist");
@@ -249,7 +251,7 @@ test("real PostgreSQL: recovery-only interaction — genuine success -> recovery
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await seedTerminalEvent({
       connectorInstanceId: INSTANCE_ID,
@@ -296,7 +298,7 @@ test("real PostgreSQL: recovery-only interaction — genuine success -> recovery
       ],
     });
 
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const facts = await factsFor();
     assert.ok(facts, "evidence row must exist after reconcile");
     assert.ok(facts.messages, "messages stream fact must exist");
@@ -329,7 +331,7 @@ test("real PostgreSQL: existing-row self-heal — a row pre-seeded in the exact 
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const successSeq = await seedTerminalEvent({
       connectorInstanceId: INSTANCE_ID,
@@ -411,7 +413,7 @@ test("real PostgreSQL: existing-row self-heal — a row pre-seeded in the exact 
     );
 
     // The healing action is an ORDINARY reconcile call.
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const healedRows = (
       await postgresQuery<{ stream_facts_fold_version: number | string | null }>(
@@ -460,7 +462,7 @@ test("real PostgreSQL: recompute/self-heal — a full rebuild from existing even
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await seedTerminalEvent({
       connectorInstanceId: INSTANCE_ID,
@@ -477,13 +479,13 @@ test("real PostgreSQL: recompute/self-heal — a full rebuild from existing even
       streams: [{ checkpoint: "not_committed", collected: 20, stream: "messages" }],
     });
 
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const incremental = await factsFor();
     assert.ok(incremental, "evidence row must exist after reconcile");
     assert.ok(incremental.messages, "messages stream fact must exist");
     assert.equal(incremental.messages.fact.checkpoint, "committed");
 
-    const foldResult = await foldConnectorSummaryStreamFacts([INSTANCE_ID]);
+    const foldResult = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [INSTANCE_ID]);
     assert.equal(foldResult.folded, 0, "the row is already current; a follow-up fold pass is a genuine no-op");
 
     const recomputed = await factsFor();
@@ -514,7 +516,7 @@ test("real PostgreSQL: an incremental committed run carrying no coverage keys mu
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await seedTerminalEvent({
       connectorInstanceId: INSTANCE_ID,
@@ -531,7 +533,7 @@ test("real PostgreSQL: an incremental committed run carrying no coverage keys mu
       streams: [{ checkpoint: "committed", collected: 0, stream: "messages" }],
     });
 
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const facts = await factsFor();
     assert.ok(facts, "evidence row must exist after reconcile");
     assert.ok(facts.messages, "messages stream fact must exist");
@@ -553,7 +555,7 @@ test("real PostgreSQL: a genuine measured zero still replaces a larger prior pro
     await cleanup();
     await seedConnector();
     await seedInstance();
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await seedTerminalEvent({
       connectorInstanceId: INSTANCE_ID,
@@ -570,7 +572,7 @@ test("real PostgreSQL: a genuine measured zero still replaces a larger prior pro
       streams: [{ checkpoint: "committed", collected: 0, considered: 0, covered: 0, stream: "messages" }],
     });
 
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const facts = await factsFor();
     assert.ok(facts, "evidence row must exist after reconcile");
     assert.ok(facts.messages, "messages stream fact must exist");
