@@ -19,7 +19,7 @@ export function StayOnNoticeView({ status, showAction = true }: { status: StayOn
   const words = stayOnWords(status, dates);
   if (!words || (words.headline === "On" && !words.newAddress)) return null;
   return (
-    <section aria-label="Remote access" className="grid gap-2" role="status">
+    <section aria-label="Remote access" className="rr-g-stack" role="status">
       {words.headline !== "On" ? <p className="rr-g-text-body font-medium">{words.headline === "Off" ? "Remote access is off" : `Remote access: ${words.headline}`}</p> : null}
       {words.sentence ? <p className="rr-g-text-body">{words.sentence}</p> : null}
       {words.oldAddress ? (
