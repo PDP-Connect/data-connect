@@ -143,6 +143,7 @@ test("People roster contract", async (t) => {
     assert.ok(readyRow.includes(`<p>Their data here is deleted on ${date}. Until then you can bring them back.</p>`));
     const expiredRow = sections.find((section) => section.includes("Expired removal"));
     assert.ok(expiredRow);
+    assert.ok(expiredRow.includes("<p>The time to bring them back has ended. Their data here is waiting to be deleted.</p>"), "past the deadline, not yet deleted: no date, said plainly");
     assert.doesNotMatch(expiredRow, /Their data here is deleted on|<button|<form|Bring back|Can’t be brought back/);
   });
 });

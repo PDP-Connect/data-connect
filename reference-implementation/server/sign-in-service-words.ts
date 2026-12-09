@@ -27,6 +27,12 @@ export const CANT_RESTORE_NO_WAY_IN = "Can’t be brought back: they would have 
 
 const UNTIL_THEN = "Until then you can bring them back.";
 
+/**
+ * A removed person past the restore deadline whose data is not deleted yet, including while a deletion retries: the
+ * deadline closes restoration, it does not prove anything was deleted, so no date and no Bring back.
+ */
+export const REMOVED_WAITING_FOR_DELETION = "The time to bring them back has ended. Their data here is waiting to be deleted.";
+
 function personDataDeleted(when: string): string {
 	return `Their data here is deleted ${when}.`;
 }
@@ -39,8 +45,7 @@ export function removedPersonDateLine(date: string | null, { canRestore, cantRes
 	readonly cantRestoreReason?: "no_way_in" | undefined;
 	readonly restoreDeadlinePassed?: boolean | undefined;
 }): string {
-	// The deadline closes restoration; it does not prove the sweeper has deleted anything.
-	if (restoreDeadlinePassed === true) return "";
+	if (restoreDeadlinePassed === true) return REMOVED_WAITING_FOR_DELETION;
 	const deadline = date !== null && restoreDeadlinePassed === false ? personDataDeleted(`on ${date}`) : "";
 	const restore = cantRestoreReason === "no_way_in" ? CANT_RESTORE_NO_WAY_IN : canRestore && deadline !== "" ? UNTIL_THEN : "";
 	return [deadline, restore].filter(Boolean).join(" ");
