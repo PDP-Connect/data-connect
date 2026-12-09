@@ -532,7 +532,7 @@ test("People storage distinguishes first delta, dirty or missing rows, zero and 
 });
 
 /** A server with no data source stores nothing: its total is a known 0, not "never measured". */
-async function freshServerTotal(_dialect: Dialect) {
+async function freshServerTotal() {
   assert.equal(await readServerStoredBytes(), 0);
 }
 
