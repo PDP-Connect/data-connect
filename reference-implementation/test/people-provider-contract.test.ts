@@ -1189,6 +1189,23 @@ peopleTest("a-new-password-without-the-old-one-needs-a-fresh-sign-in-by-the-same
 	assert.ok(await signInAs(world.origin, "maya", NEW_PASSWORD));
 })));
 
+peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-device-sentence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	await mayaWithAPassword(world);
+	const page = await fetch(new URL("/owner/recover", world.origin), { headers: { Accept: "text/html" }, redirect: "manual" });
+	assert.equal(page.status, 200);
+	const html = await page.text();
+	// The device sentence is never the last word while a service is linked: the way through the service follows it.
+	const device = html.indexOf("A device that is still signed in keeps working. It can’t set a new password without the old one.");
+	const code = html.indexOf("Use your recovery code");
+	const service = html.indexOf("Sign in with Household");
+	const lost = html.indexOf("If you can’t get back in");
+	assert.ok(device > -1, "the device sentence is shown");
+	assert.ok(code > device && service > code && lost > service, "device sentence, recovery code, sign-in service, then what is lost");
+	assert.match(html, /<form class="hosted-ui-surface" method="POST" action="\/owner\/provider\/login">/u);
+	assert.match(html, /name="return_to" value="\/settings\/sign-in"/u);
+	assert.match(html, /Then open Settings, then My sign-in, and choose Set a new password\./u);
+})));
+
 peopleTest("a-password-changed-while-the-provider-is-asked-is-not-replaced", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const maya = await mayaWithAPassword(world);
 	const attempt = await world.authorize(await addPassword(world, maya, { newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD }), "maya");

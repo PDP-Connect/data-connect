@@ -356,6 +356,12 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"the-forgot-password-page-puts-the-sign-in-service-way-below-the-device-sentence": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "With a sign-in service linked, the Forgot password page shows the device sentence, then the recovery code, then Sign in with the service (to My sign-in), then what is lost, so the device sentence is never the last word.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"a-password-changed-while-the-provider-is-asked-is-not-replaced": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "A password changed while the provider is asked is kept: the replacement is refused with owner_password_changed and writes nothing.",
