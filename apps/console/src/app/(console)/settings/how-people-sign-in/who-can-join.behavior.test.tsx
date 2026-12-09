@@ -85,8 +85,8 @@ test("three choices, the standing sentence, who was turned away and who is not l
       assert.equal(radio(root, "Anyone Hearth lets in").checked, false);
       const text = root.textContent ?? "";
       assert.match(text, /People who already have a DataConnect here keep it\. To end someone’s access, pause or remove them in People\./u);
-      assert.match(text, /Alex Kim · Dec 8, 2026 · not in family/u);
-      assert.match(text, /Jo Rivera · Dec 7, 2026/u);
+      assert.match(text, /Alex Kim · Dec 8(, 2026)? · not in family/u);
+      assert.match(text, /Jo Rivera · Dec 7(, 2026)?/u);
       assert.ok(button(root, "Allow again"));
     }
   );

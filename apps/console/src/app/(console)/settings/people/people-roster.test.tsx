@@ -72,6 +72,21 @@ test("a person who signs in through a service shows its contact under the name, 
   assert.ok(jo.includes("jo") && !jo.includes(" · "), "a contact equal to the sign-in name shows once");
 });
 
+test("a sign-in service link waiting for its next sign-in shows the mark beside the email; a proven link does not", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [
+      { ...base, id: "w", name: "Jordan Okafor", signInContact: "jordan@household.invalid", signInName: null, signInMethod: "Pocket ID (waiting for their next sign-in)", storageBytes: 0 },
+      { ...base, id: "p", name: "Maya Rivera", signInContact: "maya@household.invalid", signInName: null, signInMethod: "Pocket ID", storageBytes: 0 },
+    ],
+    invites: [],
+  });
+  // The paragraph that carries the email: the mark, when there is one, is on that same line.
+  const signIn = (email: string) => [...document.querySelectorAll("li p")].find((p) => p.textContent?.includes(email))?.textContent ?? "";
+  assert.equal(signIn("jordan@household.invalid"), "jordan@household.invalid (waiting for their next sign-in)", "the mark is on the email's own line");
+  assert.equal(signIn("maya@household.invalid"), "maya@household.invalid", "a proven link shows the email alone");
+});
+
 test("the space figure carries its label for a phone", async () => {
   const document = await renderRoster({
     now: 1,

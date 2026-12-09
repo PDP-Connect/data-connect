@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
+import { LINK_WAITING } from "pdpp-reference-implementation/sign-in-service-words";
 import { Menu } from "@base-ui/react/menu";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -22,6 +23,8 @@ import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, linkMadeSentence }
 import { ListPage } from "../../components/page-kinds.tsx";
 import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, spaceWords } from "./people-model.ts";
 import styles from "./people-roster.module.css";
+import { personDate } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 
 interface Props {
   cancelInvite: (id: string) => Promise<PeopleActionResult>;
@@ -58,8 +61,23 @@ function initials(name: string) {
 }
 
 /** The line under a name: how the person is known at sign-in, each value once. No line when there is none. */
-function signInLine(person: PeopleRosterModel["people"][number]) {
-  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
+/**
+ * The line under a person's name: the sign-in service's email, then the sign-in name. While no sign-in has proven
+ * the service link, the mark sits beside the email, on the same row, so a waiting link never reads as a proven one
+ * (#1168's roster conditions). The server marks the wait on the sign-in method from the same link (owner-people-routes).
+ */
+function SignInLine({ person }: { person: PeopleRosterModel["people"][number] }) {
+  const waiting = person.signInContact !== null && person.signInMethod.includes(LINK_WAITING);
+  const name = person.signInName && person.signInName !== person.signInContact ? person.signInName : null;
+  if (!person.signInContact && !name) return null;
+  return (
+    <p className={styles.signInName}>
+      {person.signInContact ? <span className={styles.contact}>{person.signInContact}</span> : null}
+      {waiting ? <> <span className={styles.waiting}>{LINK_WAITING}</span></> : null}
+      {person.signInContact && name ? " · " : null}
+      {name}
+    </p>
+  );
 }
 
 function expiryLabel(expiresAt: number, now: number) {
@@ -149,15 +167,8 @@ function PersonActions({
   );
 }
 
-const dateStyle = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-/** An instant from the server, as "Dec 8, 2026". */
-function shortDate(at: string): string {
-  const time = Date.parse(at);
-  return Number.isNaN(time) ? "" : dateStyle.format(time);
-}
-
 export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson, cancelInvite, helpSignIn }: Props) {
+  const { language, zone } = usePersonDate();
   const router = useRouter();
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [helpLink, setHelpLink] = useState<{ name: string; link: string }>();
@@ -247,12 +258,12 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
                     {person.state === "paused" ? <span className={styles.badge}>Paused</span> : null}
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
-                  {signInLine(person) ? <p className={styles.signInName}>{signInLine(person)}</p> : null}
+                  <SignInLine person={person} />
                   {person.joinedThroughService && person.signInService ? (
-                    <p className={styles.signInName}>{joinedThrough(person.signInService, shortDate(person.joinedThroughService))}</p>
+                    <p className={styles.signInName}>{joinedThrough(person.signInService, personDate(person.joinedThroughService, zone, language, roster.now * 1000))}</p>
                   ) : null}
                   {person.noLongerIn ? (
-                    <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, shortDate(person.noLongerIn.since))}</p>
+                    <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, personDate(person.noLongerIn.since, zone, language, roster.now * 1000))}</p>
                   ) : null}
                 </div>
               </div>

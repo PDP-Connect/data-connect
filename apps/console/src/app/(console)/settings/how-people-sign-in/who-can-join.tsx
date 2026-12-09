@@ -8,16 +8,13 @@ import { Button } from "../../components/button.tsx";
 import { Disclosure } from "../../components/disclosure.tsx";
 import { Field } from "../../components/field.tsx";
 import { type Choice, typedGroups, useWhoCanJoin } from "./use-who-can-join.ts";
-
-const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-function when(at: string): string {
-  const time = Date.parse(at);
-  return Number.isNaN(time) ? "" : shortDate.format(time);
-}
+import { personDate } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 
 /** "Who can join" (R26): shown once the service is on. Three choices, one selected. */
 export function WhoCanJoin() {
+  const { language, zone } = usePersonDate();
+  const when = (at: string) => personDate(at, zone, language);
   const join = useWhoCanJoin();
   const { admission } = join;
   if (join.problem) {

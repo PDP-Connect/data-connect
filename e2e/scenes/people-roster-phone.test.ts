@@ -68,7 +68,7 @@ before(async () => {
 after(() => browser.close())
 
 type Box = { inViewport: boolean; shown: boolean; text: string; top: number; bottom: number }
-type Row = { name: string; contact: Box; method: Box; spaceLines: number; rowTop: number; rowBottom: number }
+type Row = { name: string; contact: Box; mark: Box | null; spaceLines: number; rowTop: number; rowBottom: number }
 
 async function rosterRows(width: number, picture?: string): Promise<Row[]> {
   const context = await browser.newContext({ colorScheme: "light", hasTouch: width < 640, viewport: { height: 844, width } })
@@ -102,7 +102,7 @@ async function rosterRows(width: number, picture?: string): Promise<Row[]> {
       const space = document.createRange()
       space.selectNodeContents(row.querySelector(".space"))
       const spaceLines = new Set([...space.getClientRects()].map((line) => Math.round(line.top))).size
-      return { name: row.querySelector(".name").firstChild.textContent, contact: box(".signInName"), method: box(".method"), spaceLines, rowTop: rect.top, rowBottom: rect.bottom }
+      return { name: row.querySelector(".name").firstChild.textContent, contact: box(".signInName .contact"), mark: row.querySelector(".waiting") ? box(".waiting") : null, spaceLines, rowTop: rect.top, rowBottom: rect.bottom }
     })`) as Row[]
   } finally {
     await context.close()
@@ -116,14 +116,15 @@ for (const [size, width] of [["phone", 390], ["desktop", 1280]] as const) {
     const proven = rows.find(row => row.name === "Sam Rivera")
     assert.ok(waiting && proven, "both members are listed")
     assert.equal(waiting.contact.text, "jordan@household.example")
-    assert.ok(waiting.method.text.endsWith(WAITING), waiting.method.text)
-    for (const [what, box] of [["email", waiting.contact], ["waiting mark", waiting.method]] as const) {
+    assert.ok(waiting.mark, "the waiting member's email has the waiting mark beside it")
+    assert.equal(waiting.mark.text, WAITING)
+    for (const [what, box] of [["email", waiting.contact], ["waiting mark", waiting.mark]] as const) {
       assert.ok(box.shown, `the ${what} is shown without opening the member`)
       assert.ok(box.inViewport, `the ${what} is whole and inside the window`)
       assert.ok(box.top >= waiting.rowTop && box.bottom <= waiting.rowBottom, `the ${what} is on the member's own row`)
     }
-    assert.ok(proven.method.shown)
-    assert.ok(!proven.method.text.includes("waiting"), proven.method.text)
-    assert.deepEqual(rows.map(row => row.spaceLines), [1, 1], "the space used stays on one line beside a long method")
+    assert.ok(proven.contact.shown)
+    assert.equal(proven.mark, null, "a proven link has no waiting mark")
+    assert.deepEqual(rows.map(row => row.spaceLines), [1, 1], "the space used stays on one line beside a long sign-in line")
   })
 }

@@ -66,6 +66,10 @@
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
+/* The mark beside a waiting link's email stays whole; a long email wraps before it. */
+.waiting {
+  white-space: nowrap;
+}
 .badge {
   padding: 0.08rem 0.3rem;
   font-size: var(--text-copy-small);

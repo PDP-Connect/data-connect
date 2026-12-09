@@ -19,7 +19,7 @@ export function readinessBlockNote(readiness: ConnectorReadiness | null | undefi
     case "host_requirement_unmet":
       return "This server is not set up to run this connector yet.";
     case "inspection_unavailable":
-      return "The installed connector could not be checked just now. Retry in a moment.";
+      return "The installed connector could not be checked right now. Retry in a moment.";
     case "catalog_unavailable":
       return "The connector catalog could not be reached, so this connector's availability is unknown. Retry in a moment.";
     case "catalog_loading":

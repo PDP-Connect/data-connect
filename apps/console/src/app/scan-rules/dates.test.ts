@@ -69,3 +69,12 @@ test("source: dates catches a stored date converted on its way to a date writer"
   const unrelated = 'function personDate(value: number) { return value; } personDate(Date.parse(key));';
   assert.deepEqual(rule.violations(unrelated, file), []);
 });
+
+test("source: dates catches a stored date converted on its way to formatRelative, which takes it as stored", () => {
+  const file = "apps/console/src/app/(console)/settings/signed-in-sessions.tsx";
+  const writer = 'import { formatRelative } from "@pdpp/display";';
+  assert.deepEqual(rule.violations(writer + " formatRelative(new Date(row.lastSeenAt * 1000), now, person);", file), ["line 1: stored date parsed before the date writer"]);
+  assert.deepEqual(rule.violations(writer + " const date = new Date(value); formatRelative(date, now, person);", file), ["line 1: stored date parsed before the date writer"]);
+  assert.deepEqual(rule.violations(writer + " formatRelative(row.lastSeenAt * 1000, now, person);", file), []);
+  assert.deepEqual(rule.violations(writer + " formatRelative(value, Date.now(), person);", file), []);
+});

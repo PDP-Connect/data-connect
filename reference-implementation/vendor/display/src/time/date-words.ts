@@ -25,6 +25,17 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
   return formatter;
 }
 
+/** Ordering key only. A written clock sorts by its written parts. */
+export function storedTimeSortKey(value: PersonTimeValue): number | null {
+  const time = readStoredTime(value);
+  switch (time.kind) {
+    case "unreadable": return null;
+    case "calendar-day": return time.dayMs;
+    case "wall-time": return time.wallMs;
+    case "instant": return time.ms;
+  }
+}
+
 /** A date with no time of day, e.g. "2026-12-01". */
 export function isCalendarDay(at: PersonTimeValue): at is string {
   return readStoredTime(at).kind === "calendar-day";
@@ -42,7 +53,7 @@ export function isCivilDateTime(at: PersonTimeValue): boolean {
 }
 
 export function isValidPersonZone(zone: PersonZone): boolean {
-  if (typeof zone === "number") return zone >= -12 * 60 && zone <= 14 * 60;
+  if (typeof zone === "number") return Number.isInteger(zone) && zone >= -12 * 60 && zone <= 14 * 60;
   try {
     dateFormatter("en-CA", zone, dayParts);
     return true;
@@ -52,9 +63,14 @@ export function isValidPersonZone(zone: PersonZone): boolean {
   }
 }
 
+/** Whole-minute offsets outside UTC−12 through UTC+14 are unknown. Display and history queries use UTC for them. */
+export function fixedOffsetOrUtc(offset: number): number {
+  return isValidPersonZone(offset) ? offset : 0;
+}
+
 function instantFrame(ms: number, zone: PersonZone): { ms: number; timeZone: string } | null {
-  if (!isValidPersonZone(zone)) return null;
-  const date = new Date(typeof zone === "number" ? ms + zone * MINUTE_MS : ms).getTime();
+  if (typeof zone === "string" && !isValidPersonZone(zone)) return null;
+  const date = new Date(typeof zone === "number" ? ms + fixedOffsetOrUtc(zone) * MINUTE_MS : ms).getTime();
   if (!Number.isFinite(date)) return null;
   return { ms: date, timeZone: typeof zone === "number" ? "UTC" : zone };
 }
@@ -77,12 +93,12 @@ export function dayOfReadTime(read: ReadTime, zone: PersonZone): string | undefi
 /** A civil day key and its half-open instant range, in the same viewer zone. */
 export function personDayWindow(at: PersonTimeValue, zone: PersonZone): { day: string; bounds: () => [startMs: number, endMs: number] } | null {
   const day = dayOfReadTime(readStoredTime(at), zone);
-  if (!day || !isValidPersonZone(zone)) return null;
+  if (!day || (typeof zone === "string" && !isValidPersonZone(zone))) return null;
   return {
     day,
     bounds: () => {
       if (typeof zone === "string") return [startOfZoneDayMs(day, zone), startOfNextZoneDayMs(day, zone)];
-      const start = Date.parse(day) - zone * MINUTE_MS;
+      const start = Date.parse(day) - fixedOffsetOrUtc(zone) * MINUTE_MS;
       return [start, start + DAY_MS];
     },
   };
@@ -173,4 +189,24 @@ export function formatReadDateTime(read: ReadTime, zone: PersonZone, language: s
   return dateFormatter(language, frame.timeZone, {
     day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year,
   }).format(frame.ms);
+}
+
+/** A fixed-offset zone's name, e.g. “UTC-8” or “UTC+5:30”. A named zone gets its own short name from the formatter. */
+function fixedOffsetName(zone: number): string {
+  const offset = fixedOffsetOrUtc(zone);
+  if (offset === 0) return "UTC";
+  const minutes = Math.abs(offset);
+  return `UTC${offset < 0 ? "-" : "+"}${Math.floor(minutes / 60)}${minutes % 60 ? `:${String(minutes % 60).padStart(2, "0")}` : ""}`;
+}
+
+/**
+ * The hover text of a recorded instant: weekday, full date, clock with seconds, and the zone's short name.
+ * A written wall time has no zone, so it has no hover of this kind (its hover is its date and clock).
+ */
+export function personInstantTitle(ms: number, zone: PersonZone, language: string): string {
+  const frame = instantFrame(ms, zone);
+  if (!frame) return TIME_NOT_AVAILABLE;
+  const parts = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", second: "2-digit", weekday: "short", year: "numeric" } as const;
+  if (typeof zone === "string") return dateFormatter(language, zone, { ...parts, timeZoneName: "short" }).format(ms);
+  return `${dateFormatter(language, "UTC", parts).format(frame.ms)} ${fixedOffsetName(zone)}`;
 }

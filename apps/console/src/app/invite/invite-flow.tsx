@@ -3,7 +3,6 @@
 
 "use client";
 
-import { personDate } from "@pdpp/display/date-words";
 import { IcInput } from "@pdpp/brand-react";
 import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
 import Link from "next/link";
@@ -15,6 +14,9 @@ import { Disclosure } from "../(console)/components/disclosure.tsx";
 import { HouseholdDetail, HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
+import { useViewerTimeZone } from "../(console)/explore/use-viewer-time-zone.ts";
+import { personDateWithYear, personDay } from "../(console)/history/day-cut.ts";
+import { usePersonDate } from "../(console)/history/person-date-context.tsx";
 
 const isKitScope = (value: unknown): value is KitScope =>
   value === "none" || value === "unreadable" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
@@ -209,12 +211,9 @@ async function previewAndRemember(token: string, signal?: AbortSignal): Promise<
   return { screen, keepToken };
 }
 
-function inviteExpiryDate(expiresAt: number): string {
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return personDate(expiresAt * 1000, timeZone, navigator.language, Date.now());
-}
-
 export function InviteFlow() {
+  const zone = useViewerTimeZone(0);
+  const { language } = usePersonDate();
   // The invite token is state: the hidden field of the provider form renders from it. The ref only holds
   // the first address or tab-storage value, because React may replay the effect after the address is cleared.
   const [token, setToken] = useState("");
@@ -477,7 +476,7 @@ export function InviteFlow() {
           }
         >
           {screen.invite.expiresAt === null ? null : (
-            <p>This invite expires on {inviteExpiryDate(screen.invite.expiresAt)}.</p>
+            <p>This invite expires on {personDateWithYear(personDay(screen.invite.expiresAt * 1000, zone), language, true)}.</p>
           )}
           <HouseholdPrivacy admin={screen.invite.invitedBy ?? undefined}>
             <Disclosure label="What that means">

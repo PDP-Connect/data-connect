@@ -26,6 +26,7 @@
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
+import { LINK_WAITING } from "./sign-in-service-words.ts";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
@@ -163,7 +164,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 /** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
 function providerMethod(link: { readonly proven: boolean } | undefined, label: string | undefined): string | null {
 	if (link === undefined || label === undefined) return null;
-	return link.proven ? label : `${label} (waiting for their next sign-in)`;
+	return link.proven ? label : `${label} ${LINK_WAITING}`;
 }
 
 /**
