@@ -58,38 +58,10 @@ on:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
-    # See the push trigger above for the narrow reference-implementation paths
-    # that affect the production image build.
-    paths:
-      - "reference-implementation/type-shims/**"
-      - "reference-implementation/server/connector-install/**"
-      - "reference-implementation/server/routes/ref-manual-upload-draft-connection.ts"
-      - "reference-implementation/server/index.ts"
-      - "reference-implementation/package.json"
-      - "scripts/check-polyfill-connector-type-shims.sh"
-      - ".dockerignore"
-      - ".railwayignore"
-      - "apps/console/.dockerignore"
-      - "deploy/docker/check-image-secrets*"
-      - ".env.docker.example"
-      - ".github/workflows/docker-images.yml"
-      - "Dockerfile"
-      - "apps/console/**"
-      - "deploy/railway/**"
-      - "docker/neko/**"
-      - "docker/chrome-policy/**"
-      - "docker-compose*.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "packages/**"
-      - "scripts/check-dockerfile-copy-paths.ts"
-      - "scripts/core-headed-patchright-runtime-oracle.*"
-      - "scripts/docker-core-demo-smoke.sh"
-      - "scripts/docker-core-demo-smoke-browser.mjs"
-      - "scripts/fixtures/**"
-      - "deploy/docker/check-image-identity.sh"
-      - "deploy/docker/check-chrome-distrust-policy.sh"
-      - "deploy/docker/check-chrome-policy-page.mjs"
+    # The `changes` job below decides from its path list whether the images
+    # are validated; see the push trigger above for why the
+    # reference-implementation paths are narrow.
+  merge_group: {}
   workflow_dispatch:
     inputs:
       image:
@@ -114,9 +86,68 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 jobs:
+  # GitHub starts this workflow on every pull request and merge group, so its
+  # required check always reports. This job decides whether the jobs below run:
+  # only when a file the pull request or merge group changes matches these paths.
+  # Pushes keep their own trigger paths, and a manual run runs everything.
+  changes:
+    name: decide whether the jobs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history to find the merge base. A sparse checkout fetches no
+          # file contents beyond the two paths below.
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/changed-paths
+            scripts/ci/changed-paths.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide from the changed files
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          paths: |
+            reference-implementation/type-shims/**
+            reference-implementation/server/connector-install/**
+            reference-implementation/server/routes/ref-manual-upload-draft-connection.ts
+            reference-implementation/server/index.ts
+            reference-implementation/package.json
+            scripts/check-polyfill-connector-type-shims.sh
+            .dockerignore
+            .railwayignore
+            apps/console/.dockerignore
+            deploy/docker/check-image-secrets*
+            .env.docker.example
+            .github/workflows/docker-images.yml
+            Dockerfile
+            apps/console/**
+            deploy/railway/**
+            docker/neko/**
+            docker/chrome-policy/**
+            docker-compose*.yml
+            package.json
+            package-lock.json
+            packages/**
+            scripts/check-dockerfile-copy-paths.ts
+            scripts/core-headed-patchright-runtime-oracle.*
+            scripts/docker-core-demo-smoke.sh
+            scripts/docker-core-demo-smoke-browser.mjs
+            scripts/fixtures/**
+            deploy/docker/check-image-identity.sh
+            deploy/docker/check-chrome-distrust-policy.sh
+            deploy/docker/check-chrome-policy-page.mjs
+
   validate:
     name: validate ${{ matrix.image }}
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -239,7 +270,8 @@ jobs:
 
   validate-neko:
     name: validate docker/neko image
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -272,7 +304,8 @@ jobs:
   # in .railwayignore (`railway up` uploads the repository root).
   secret-context:
     name: build contexts exclude secret files
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -296,7 +329,8 @@ jobs:
   # repo's own release workflow owns.
   publish:
     name: publish diagnostic image ${{ matrix.image }}
-    if: github.event_name == 'workflow_dispatch'
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && (github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -483,3 +517,25 @@ jobs:
             echo "::error::GHCR returned a different image for $PDPP_IMAGE@$PUSHED_DIGEST."
             exit 1
           fi
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: docker-images passed
+    needs:
+      - changes
+      - validate
+      - validate-neko
+      - secret-context
+      - publish
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

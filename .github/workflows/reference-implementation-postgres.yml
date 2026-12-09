@@ -9,7 +9,8 @@ name: reference-implementation postgres
 # `people/*` stack branch, or a design/set1-on-integration-* branch (a
 # PostgreSQL-only break is caught on the PR), on every push to `integration`
 # (a merge that breaks it is seen on the merge commit), on the batch PR from
-# `integration` into `main`, and on PRs that change the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
+# `integration` into `main`, and on PRs that change the lane itself. Its `reference-implementation postgres passed`
+# job is a required check on integration (.github/required-checks.json). A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
@@ -470,3 +471,25 @@ jobs:
           [[ "$RUN_LANE" == true ]] || { echo "::error::missing PostgreSQL lane decision"; exit 1; }
           [[ "$SHARD_RESULT" == success ]] || { echo "::error::one or more shards reported $SHARD_RESULT"; exit 1; }
           [[ "$DISTDIR_RESULT" == success ]] || { echo "::error::custom Console distDir proof reported $DISTDIR_RESULT"; exit 1; }
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: reference-implementation postgres passed
+    needs:
+      - gate
+      - test-postgres-shard
+      - affected-feedback
+      - verify-console-distdir
+      - test-postgres
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
