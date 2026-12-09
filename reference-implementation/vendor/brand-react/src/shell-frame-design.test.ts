@@ -346,3 +346,14 @@ test("menu groups contain no Advanced heading", async () => {
     assert.equal(menu.includes(`href: "${href}"`), false, href);
   }
 });
+
+test("phone product and Account labels use the same 15 px value, without changing desktop Account", async () => {
+  const accountPath = fileURLToPath(new URL("../../../../apps/console/src/app/(console)/components/shell-account.module.css", import.meta.url));
+  const [shell, account] = await Promise.all([readFile(SHELL_CSS, "utf8"), readFile(accountPath, "utf8")]);
+  assert.equal(declaration(cssBlock(shell, ".rr-head"), "--rr-phone-header-label-size"), "15px");
+  for (const selector of [".rr-head__brand", ".rr-head__account"]) {
+    assert.equal(declaration(cssBlock(shell, selector), "font-size"), "var(--rr-phone-header-label-size)");
+  }
+  assert.equal(declaration(cssBlock(account, ".headerAccount, .headerName"), "font-size"), "inherit");
+  assert.equal(declaration(cssBlock(account, ".account"), "font-size"), "var(--text-copy-body)");
+});

@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ForwardRoute, OriginAcknowledgmentReply, OriginAcknowledgmentRequest } from "@tnunamak/gozar";
 import { createRouteApi, fakeReadContext, fakeRegistry } from "@tnunamak/gozar/testing";
+import type { ManagedRouteLibrary } from "../../server/reachability/remote-access-route.ts";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../../scripts/hermetic/guard.ts";
 
 const packageDir = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
@@ -21,9 +22,14 @@ export async function stayOnWorld(input: {
   home: string;
   registryDir: string;
   facts?: import("@tnunamak/gozar").Fact[];
+  /** Setup actions the fake provider reports as missing, so a route needs the owner's step before it opens. */
+  setupActions?: NonNullable<Parameters<typeof fakeRegistry>[0]>["setupActions"];
   /** The embedding the service needs for drafts (identity, secret backend, host capabilities). */
   embedding?: Record<string, unknown>;
   acknowledge?: (request: OriginAcknowledgmentRequest) => Promise<OriginAcknowledgmentReply>;
+  pollMs?: number;
+  /** Who keeps this registry's configuration: two releases of one app share it, so the later one may remove what the earlier left. */
+  registryLineage?: { id: string; replaces: string[] };
 }) {
   const registry = await fakeRegistry({
     id: FIXTURE_WAY,
@@ -33,6 +39,7 @@ export async function stayOnWorld(input: {
     protocols: [],
     dir: input.registryDir,
     ...(input.facts ? { facts: input.facts } : {}),
+    ...(input.setupActions ? { setupActions: input.setupActions } : {}),
   });
   const transports = new Map<string, { url: string; target: string }>();
   // The relay's own answer, when set: its connection stays up and the address answers this status.
@@ -96,16 +103,33 @@ export async function stayOnWorld(input: {
     readContext: fakeReadContext({ home: input.home }),
     ...({ dispatchEffect, expose: { startTimeoutMs: 30_000 }, ...(input.embedding ?? {}) } as object),
     ...(input.acknowledge ? { acknowledgeOrigin: input.acknowledge } : {}),
+    ...(input.registryLineage ? { registryLineage: input.registryLineage } : {}),
   }) as ReturnType<typeof createRouteApi>;
-  const { createForward } = await engine("forward.mjs");
+  const { createForward, readExposure } = await engine("forward.mjs");
   const forward = createForward(api, { home: input.home }) as (request: {
     app: string;
     port: number;
   }) => Promise<ForwardRoute>;
+  // The managed route the app calls, bound to this world the way `createGozar` binds it: a fresh engine per
+  // call, its state in `home`. `pollMs` is how often the library re-proves an address that is on.
+  const managed = () => createForward(api, {
+    home: input.home,
+    pollMs: input.pollMs ?? 50,
+    reconnect: { attempts: 2, baseMs: 5, capMs: 20 },
+  });
+  const library = {
+    exposure: (request: Record<string, unknown>) => readExposure(api, { ...request, home: input.home }),
+    forward: { start: (request: unknown) => managed().start(request) },
+    plan: Object.assign((request: unknown) => managed().plan(request), {
+      diagnostics: (request: unknown) => managed().plan.diagnostics(request),
+    }),
+    settle: (request: unknown) => managed().settle(request),
+  } as unknown as ManagedRouteLibrary;
   const { stopController } = await engine("controller-start.mjs");
   const { disposeTestingRouteHosts } = await engine("attached-route.mjs");
   return {
     api: { ...api, forward },
+    library,
     registry,
     relay,
     /** Whether the provider's transport for an address is still up (the process, not the address). */

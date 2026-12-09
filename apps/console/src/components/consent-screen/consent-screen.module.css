@@ -576,6 +576,7 @@
 .identityWarning { font-size: var(--text-body); color: var(--foreground); }
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
 .decision > p { font-size: var(--text-body); margin: 0; }
+.confirmTick { align-items: center; display: flex; font-size: var(--text-body); gap: var(--scale-8); min-height: var(--scale-44); }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
 .decision form { display: contents; }
 .reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: var(--scale-3); color: var(--primary); }

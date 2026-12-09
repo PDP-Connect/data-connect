@@ -91,7 +91,7 @@ async function fetchAs(path: string, init: RequestInit): Promise<Response> {
  * `request_uri` it received back. Distinct from the /_ref/approvals path,
  * which projects only the opaque `approval_id`.
  */
-export async function approveConsentRequest(requestUri: string) {
+export async function approveConsentRequest(requestUri: string, confirmed: boolean) {
   const reviewResponse = await fetchAs("/consent/review", {
     body: JSON.stringify({
       request_uri: requestUri,
@@ -109,8 +109,8 @@ export async function approveConsentRequest(requestUri: string) {
   const response = await fetchAs("/consent/approve", {
     body: JSON.stringify({
       approval_review_revision: review.revision,
-      // The owner asked for this grant from the console; the AS refuses an approval without this confirmation.
-      confirm_reviewed_decision: true,
+      // Only the person's own tick on "This is what I want to share." makes this true; the AS refuses without it.
+      confirm_reviewed_decision: confirmed,
       request_uri: review.requestUri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -162,6 +162,8 @@ export async function approvePendingApproval(input: {
   kind: "consent" | "owner_device";
   approvalId: string;
   approvalReviewRevision?: string;
+  /** True only when the person ticked "This is what I want to share." on the review they pressed Allow on. */
+  confirmed?: boolean;
   requestUri?: string;
   userCode?: string | null;
   subjectId?: string;
@@ -182,8 +184,8 @@ export async function approvePendingApproval(input: {
     const response = await fetchAs("/consent/approve", {
       body: JSON.stringify({
         approval_review_revision: input.approvalReviewRevision,
-        // The person pressed Allow on the reviewed request; the AS refuses an approval without this confirmation.
-        confirm_reviewed_decision: true,
+        // Only the person's own tick makes this true; the AS refuses an approval without it.
+        confirm_reviewed_decision: input.confirmed === true,
         request_uri: input.requestUri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
