@@ -34,6 +34,7 @@ import {
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
 import { getOne, referenceQueries } from "../lib/db.ts";
+import { RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../lib/run-refusals.ts";
 import { createTraceContext, emitSpineEvent, getInstanceRunTerminalStatusForMaintenance, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
 import {
   approveOwnerDeviceAuthorization,
@@ -621,6 +622,12 @@ export interface ControllerOptions {
   approvedProxyConnectorIds?: readonly string[];
   asPublicUrl?: string;
   isConnectorRestorePending?: (connectorId: string) => boolean;
+  /**
+   * Whether an update or rollback of this connector was begun and not finished (a stop left its record behind). Asked
+   * under the lifecycle lock, right before the spawn: the code on disk is not yet judged as an update, so no run starts
+   * on it until the install service has settled the record.
+   */
+  hasPendingConnectorSwap?: (connectorId: string) => Promise<boolean>;
   peekVerifiedConnectorCatalog?: () => ConnectorCatalogView | null;
   /** Binds a host-provided browser lease to the run before the host is asked to allocate it. */
   beforeBrowserSurfaceLeaseEnsure?: (args: {
@@ -2655,6 +2662,16 @@ async function listActiveConnectorInstanceIds(ownerSubjectId: string, connectorI
 /**
  * Create a new controller instance.
  */
+/**
+ * The stored terminal reason of a launch that threw. A refusal because the installed code was in flux gets its own
+ * reason, so the run history can tell it from a failed launch and the update verifier does not count it as evidence.
+ */
+export function launchFailureReason(err: unknown): string {
+  return err instanceof ControllerError && err.code === RUN_REFUSED_BEFORE_LAUNCH_CODE
+    ? RUN_REFUSED_BEFORE_LAUNCH
+    : LAUNCH_FAILED_RUN_REASON;
+}
+
 export function createController(opts: ControllerOptions = {}): Controller {
   // Last continuation launch per connection id. Scoped to THIS controller, not
   // the module: a module-global map is shared by every controller in the
@@ -4610,6 +4627,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
                 "connector_install_invalid"
               );
             }
+            // An interrupted update is settled at start, after the listeners are up. A run queued before that must not
+            // start on bytes nothing has verified as the update yet. It is refused like any change of the installed
+            // code (not counted as evidence for or against a version), and the next run goes through.
+            if (await opts.hasPendingConnectorSwap?.(lifecycleId)) {
+              throw new ControllerError(
+                `Connector implementation changed before launch for ${connectorId}: an interrupted update is being finished`,
+                RUN_REFUSED_BEFORE_LAUNCH_CODE
+              );
+            }
             // Last read before the synchronous spawn: a cancel that landed during
             // the wait or the re-read above must not start the child.
             if (signal?.aborted) {
@@ -5233,7 +5259,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             }
             const configReason = err instanceof RunConfigBlockedError ? err.reason : null;
             const configFailure = describeRunConfigFailure(configReason);
-            const reason = configReason ?? LAUNCH_FAILED_RUN_REASON;
+            const reason = configReason ?? launchFailureReason(err);
             await emitSpineEvent({
               actor_id: connectorId,
               actor_type: "runtime",

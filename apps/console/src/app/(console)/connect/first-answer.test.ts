@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assistantNeedsAddress, assistants, selectedAssistant } from "./assistants.ts";
-import { firstQuestions, questionsForKinds } from "./questions.ts";
+import { connectQuestions } from "./questions.ts";
+import { streamDisplayLabel } from "../../../../../../reference-implementation/vendor/display/src/identity/stream-display.ts";
 import { needsHomeSetup } from "../components/views/setup-state.ts";
 test("Home selects setup only for a person with no data source, whatever their apps", () => {
   assert.equal(needsHomeSetup({ noSources: true, known: true }), true);
@@ -11,11 +12,35 @@ test("Home selects setup only for a person with no data source, whatever their a
   assert.equal(needsHomeSetup({ noSources: true, known: false }), false);
   assert.equal(needsHomeSetup({ noSources: false, known: false }), false);
 });
-test("questions never offer a kind the person does not hold", () => {
-  assert.deepEqual(questionsForKinds([]), []);
-  for (const row of firstQuestions) assert.deepEqual(questionsForKinds([row.kind]), [row]);
-  assert.ok(questionsForKinds(firstQuestions.map((row) => row.kind)).length <= 3);
+test("the person's voice preserves authored plural, singular and mass-noun labels", () => {
+  for (const label of ["saved tracks", "Amazon account", "Netflix viewing history"]) {
+    const personLabel = streamDisplayLabel("key", { name: "key", display: { label: `Your ${label}` } }, "person");
+    assert.equal(personLabel, label);
+    assert.deepEqual(connectQuestions([{ connectionId: "source", label: personLabel, newest: 1, eventLastWeek: false }]), [
+      `What’s new in my ${label}?`,
+    ]);
+  }
+  assert.equal(streamDisplayLabel("liked", { name: "liked", display: { label: "Recently played contexts" } }, "person"), undefined);
+  assert.equal(streamDisplayLabel("Your internal name", undefined, "person"), undefined);
 });
+
+test("questions use the freshest kind per source and only one dated summary", () => {
+  const sources = [
+    { connectionId: "uber", label: "Uber trips", newest: 3, eventLastWeek: true },
+    { connectionId: "chase", label: "Chase transactions", newest: 4, eventLastWeek: true },
+    { connectionId: "venmo", label: "Venmo friends", newest: 8, eventLastWeek: false },
+    { connectionId: "venmo", label: "Venmo transactions", newest: 9, eventLastWeek: true },
+    { connectionId: "other", label: "older data", newest: 1, eventLastWeek: false },
+  ];
+  assert.deepEqual(connectQuestions(sources), [
+    "Summarize my Venmo transactions from last week.",
+    "What’s new in my Chase transactions?",
+    "What’s new in my Uber trips?",
+  ]);
+  assert.deepEqual(connectQuestions([sources[2]!]), ["What’s new in my Venmo friends?"]);
+  assert.deepEqual(connectQuestions([]), []);
+});
+
 test("each assistant's URL selects it; unknown and absent select the chooser", () => {
   for (const app of assistants)
     assert.equal(selectedAssistant(new URL(`https://example.com/connect?app=${app.id}`).searchParams.get("app")!), app);
@@ -29,14 +54,4 @@ test("each assistant respects all four address states", () => {
       assert.equal(assistantNeedsAddress(app.id, origin), app.id !== "claude-code" && app.id !== "other");
     assert.equal(assistantNeedsAddress(app.id, "bad"), true);
   }
-});
-
-test("every starter question names a record kind shipped by the connectors", async () => {
-  const { readdirSync, readFileSync } = await import("node:fs");
-  const root = new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/", import.meta.url);
-  const kinds = new Set(readdirSync(root).flatMap(name => {
-    const manifest = JSON.parse(readFileSync(new URL(`${name}/manifest.json`, root), "utf8"));
-    return (manifest.streams ?? []).map((stream: {name: string}) => stream.name);
-  }));
-  for (const row of firstQuestions) assert.ok(kinds.has(row.kind), row.kind);
 });

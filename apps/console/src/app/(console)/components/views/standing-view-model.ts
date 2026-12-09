@@ -91,6 +91,12 @@ export type HomeReads = {
     sources: RefConnectorSummary[];
   };
   serverUnreachable?: boolean;
+  /**
+   * The Server checks headline for this server, read by the page when Home's
+   * empty state would otherwise say nothing needs the person. Null or absent
+   * is unknown: it is never read as ready.
+   */
+  serverChecksHeadline?: string | null;
 } & (
   | { summaryState: "not-read"; summary?: never; summaryFailed?: never }
   | { summaryState?: never; summary: DatasetSummary | null; summaryFailed: boolean }
@@ -202,6 +208,8 @@ export interface HomeData {
   recordPlaceholderRows: number;
   summaryError: boolean;
   serverUnreachable?: boolean;
+  /** See `HomeReads.serverChecksHeadline`: null is unknown, never ready. */
+  serverChecksHeadline?: string | null;
   reloadHref: string;
   sourcesHref: string;
   showMoreSources: boolean;
@@ -589,6 +597,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     subtitle,
     summaryError,
     serverUnreachable: input.serverUnreachable,
+    serverChecksHeadline: input.serverChecksHeadline ?? null,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
           ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0) }] : []),

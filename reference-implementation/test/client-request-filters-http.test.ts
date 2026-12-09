@@ -156,7 +156,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
         assert.equal(review.status, 200, JSON.stringify(review.body));
         const approved = await request(`${asUrl}/consent/approve`, undefined, {
           approval_review_revision: review.body.approval_review_revision,
-          request_uri: initiated.body.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiated.body.request_uri,
         });
         assert.equal(approved.status, 200, JSON.stringify(approved.body));
         return approved.body;

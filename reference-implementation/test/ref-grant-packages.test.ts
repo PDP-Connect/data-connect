@@ -344,7 +344,7 @@ async function completeMultiSourcePackageFlow({
   // Submit the same reviewed, whole-source decision as the console. Keep both
   // review and decision bindings so this helper exercises the security gates.
   const approve = await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${consentChallenge}/accept`, {
-    body: JSON.stringify({
+    body: JSON.stringify({ confirm_reviewed_decision: true,
       access_mode: "continuous",
       decision_digest: computeHostedMcpDecisionDigest({
         accessMode: "continuous",

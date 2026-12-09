@@ -191,7 +191,7 @@ test("HTTP consent consumes one accepted provider-native revision without discov
 
     const approved = await jsonPost(`${asUrl}/consent/approve`, {
       approval_review_revision: review.body.approval_review_revision,
-      request_uri: par.body.request_uri,
+      confirm_reviewed_decision: "1", request_uri: par.body.request_uri,
     });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
     const grant = approved.body.grant as Record<string, unknown>;
@@ -378,7 +378,7 @@ if (POSTGRES_URL) {
           assert.equal(sourceDeclaration.accepted_revision_reference, accepted.acceptedRevisionReference);
           const approved = await jsonPost(`${asUrl}/consent/approve`, {
             approval_review_revision: review.body.approval_review_revision,
-            request_uri: par.body.request_uri,
+            confirm_reviewed_decision: "1", request_uri: par.body.request_uri,
           });
           assert.equal(approved.status, 200, JSON.stringify(approved.body));
           const grant = approved.body.grant as Record<string, unknown>;

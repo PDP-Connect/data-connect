@@ -215,7 +215,7 @@ function createPersonalServerPorts({ asUrl, rsUrl }) {
 
         const response = await fetch(`${asUrl}/consent/approve`, {
           body: new URLSearchParams({
-            request_uri: requestUri,
+            confirm_reviewed_decision: "1", request_uri: requestUri,
             subject_id: subjectId,
           }).toString(),
           headers: {
