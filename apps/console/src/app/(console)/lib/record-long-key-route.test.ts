@@ -62,7 +62,17 @@ async function openRecord(t: TestContext, key: string) {
             },
           ],
         });
+      case "/_ref/connections":
+        assert.equal(url.searchParams.get("connector_id"), "gmail");
+        return Response.json({
+          data: MAILS.map((mail) => ({ connector_instance_id: mail.connection_id, status: "active" })),
+          object: "list",
+        });
       case "/_ref/connectors": {
+        if (url.searchParams.get("profile") === "identity_inventory") {
+          assert.equal(url.searchParams.get("connector_id"), "gmail");
+          return Response.json({ data: MAILS, has_more: false, object: "list" });
+        }
         // The reference resolves the connection named in the address, and only that one.
         const wanted = url.searchParams.get("connection");
         return Response.json({
