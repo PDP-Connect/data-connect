@@ -137,11 +137,13 @@ Unknown flags fail before a request and list the valid flags for that command.
 
 A read writes rows to stdout only when it is complete or `--allow-partial` was
 given; a refused read writes nothing to stdout.
-A read is incomplete when the server returns a `partial_results` warning, or
-`has_more: true` without a usable `next_cursor`. An incomplete read returns
-`incomplete_results` and exits 7 in JSON, JSONL, and table formats, even when
-the page also carries a `next_cursor`.
-Use `--allow-partial` to accept those rows with exit 0 and a stderr warning.
+A read is incomplete when the server returns a `partial_results` warning. An
+incomplete read returns `incomplete_results` and exits 7 in JSON, JSONL, and table
+formats, even when the page also carries a `next_cursor`. Use `--allow-partial`
+to accept a valid partial page with exit 0 and a stderr warning.
+`query-records` always refuses a malformed page, including a response that
+repeats the requested cursor. Other reads treat `has_more: true` without a
+usable `next_cursor` as incomplete.
 A complete page with `has_more` and `next_cursor` exits 0; use the cursor for
 the next request. There is no automatic cross-connection paging.
 

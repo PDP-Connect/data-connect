@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import type { ArchivedEntryFacts } from "@pdpp/display";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 
 /**
@@ -702,6 +703,16 @@ export interface RefConnectorImplementation {
   state: "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
+/**
+ * The server's one answer to "would a manual start be admitted now?" (`ConnectorSummary.manual_start` in
+ * `server/ref-control.ts`, from the controller's own `runNow` preconditions). `reason` is the code `runNow` would refuse
+ * with (`provider_pressure_cooldown`, `run_already_active`, `connector_not_installed`, ...); `until` is when the refusal
+ * ends, when known. It is the only fact that shows or hides "Sync now"; a stop's recovery hint is only a suggestion.
+ */
+export type RefManualStartAdmission =
+  | { readonly admitted: true }
+  | { readonly admitted: false; readonly reason: string; readonly until: string | null };
+
 /** See {@link RefConnectorSummary.coverage_as_of}. */
 export interface RefCoverageAsOf {
   readonly artifact_digest: string;
@@ -749,6 +760,12 @@ export interface RefConnectorSummary {
    */
   connector_implementation?: RefConnectorImplementation | null;
   connector_instance_id?: string;
+  /**
+   * Whether an ordinary manual start would be admitted now ({@link RefManualStartAdmission}). `null` or absent: no
+   * answer (a device-backed or inactive connection, an older reference, a failed check). That is unknown: the console
+   * hides nothing on it, and the server still decides when the person presses Sync now.
+   */
+  manual_start?: RefManualStartAdmission | null;
   /**
    * Durable, attributed disclosures of provider-retention boundaries. Optional
    * on the mirror: a reference predating this field omits it and the console
@@ -864,6 +881,8 @@ export interface RefConnectorSummary {
    * row is treated as `"active"` (fails open to visible, the pre-existing
    * behavior) rather than hiding rows an older reference never classified.
    */
+  /** Only on an archived entry: what survives of the removed data source. */
+  archive?: ArchivedEntryFacts | null;
   source_visibility?: "active" | "archived" | "hidden_from_sources" | "setup_failed" | null;
   /**
    * Server-owned work classification derived from `owner_state.resolver`.
@@ -918,6 +937,10 @@ export interface RefConnectorIdentitySummary {
   display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   membership_state: "complete" | "pending";
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  /** Only on an archived entry: what survives of the removed data source. */
+  archive?: ArchivedEntryFacts | null;
+  source_visibility?: "active" | "archived" | "setup_failed";
   streams: string[];
 }
 

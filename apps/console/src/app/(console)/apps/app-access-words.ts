@@ -4,14 +4,14 @@
 import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
-import type { PendingApprovalClient } from "../lib/ref-client.ts";
+import type { PendingApproval, PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
 
 /** The empty state when no app can read a source, on the Apps list and on a source page. */
 export const NO_APP_CAN_READ_YET = "No app can read this yet.";
-/** The same empty state for an archived entry: no app can be connected to it, so there is no "yet". */
+/** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 
 export function appServiceLabel(name: string, accountCount: number): string {
@@ -49,9 +49,18 @@ export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "
   return connectedAppIdentity(app.verifiedHost, knownAppPlace(app.place), appActiveConnections(app).length);
 }
 
-export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined) {
+/**
+ * A consent request that names an app but has no facts about it could not be read just now, so nothing is said about
+ * it. A request that names no app is an app that gave no name; an owner-device request carries no app facts by design.
+ */
+export function requestIdentityUnreadable(approval: Pick<PendingApproval, "client" | "client_id" | "kind">): boolean {
+  return approval.kind === "consent" && Boolean(approval.client_id) && !approval.client;
+}
+
+export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false) {
   return approvalIdentity({
     name,
+    checked: !unreadable,
     verifiedHost: client?.verified_domain ?? null,
     setUpOnServer: client?.set_up_on_server === true,
     returnHost: client?.return_host ?? null,

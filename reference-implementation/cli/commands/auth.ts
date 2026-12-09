@@ -147,12 +147,15 @@ async function runAuthLogin(flags: CliFlags): Promise<void> {
   let intervalMs = Math.max((device.interval || 5) * 1000, 1000);
   const deadline = Date.now() + timeoutSeconds * 1000;
 
-  while (Date.now() < deadline) {
+  for (let remaining = deadline - Date.now(); remaining > 0; remaining = deadline - Date.now()) {
     // Deliberate device-flow poll loop: each iteration must wait before
     // re-checking the token endpoint, so the awaits are inherently
     // sequential, not parallelizable.
     // biome-ignore lint/performance/noAwaitInLoops: see comment above
-    await sleep(intervalMs);
+    await sleep(Math.min(intervalMs, remaining));
+    if (Date.now() >= deadline) {
+      break;
+    }
     const obtained = await pollAuthLoginToken(authSurface, clientId, device, flags, () => {
       intervalMs += 5000;
     });

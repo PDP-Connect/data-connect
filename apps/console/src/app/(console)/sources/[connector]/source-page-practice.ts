@@ -229,7 +229,7 @@ function buildPracticeModel(
   if (state === "strong-state-pending" || state === "archive-leftover") {
     model.connectionHealth = { ...model.connectionHealth!, detail_gap_backlog: { ...buildRecoveryDemoModel(16, true).connectionHealth!.detail_gap_backlog!, pending: 3 } };
     if (state === "strong-state-pending") model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "blocked_maintainer" } };
-    else model.source = { ...model.source, source_visibility: "archived", source_binding_kind: "historical_archive" };
+    else model.source = { ...model.source, connection_account_identity: "scene-account", source_visibility: "archived", source_binding_kind: "historical_archive" };
   }
   if (state === "records-zero-one") model.streams = model.streams.map((stream, i) => ({ ...stream, record_count: i === 0 ? 1 : 0, count_state: i === 0 ? "known" : "known_zero" }));
   if (state === "measurement-shortfall") model.source = { ...model.source, collection_report: [{ stream: "messages", collected: 0, considered: 100, covered: "unknown", checkpoint: "unknown", coverage_condition: "unknown", forward_disposition: "unmeasured", skipped: null, pending_detail_gaps: 0 }] };

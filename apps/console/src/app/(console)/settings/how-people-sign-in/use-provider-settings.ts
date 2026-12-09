@@ -71,7 +71,7 @@ function savedFields(config: Config): Fields {
   return {
     issuer: candidate?.issuer ?? "",
     clientId: candidate?.clientId ?? "",
-    label: candidate?.label ?? "Pocket ID",
+    label: candidate?.label ?? "",
   };
 }
 
@@ -261,7 +261,7 @@ function clearResultFromAddress() {
 
 export function useProviderSettings(testResult?: string) {
   const [load, setLoad] = useState<Load>(null);
-  const [fields, setFields] = useState<Fields>(() => ({ issuer: "", clientId: "", label: "Pocket ID" }));
+  const [fields, setFields] = useState<Fields>(() => ({ issuer: "", clientId: "", label: "" }));
   const [secretPresent, setSecretPresent] = useState(false);
   const [clearSecret, setClearSecret] = useState(false);
   const [feedback, setFeedback] = useState<string | ProviderProblemMessage | null>(() => initialFeedback(testResult));

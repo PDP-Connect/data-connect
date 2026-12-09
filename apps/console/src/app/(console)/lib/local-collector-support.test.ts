@@ -7,10 +7,9 @@
  * connector's manifest and not a connector key.
  */
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { buildConnectionSetupPlan } from "pdpp-reference-implementation/connection-setup-plan";
-import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
+import { readShippedManifests } from "../../../../../../reference-implementation/test/helpers/shipped-manifests.ts";
 import {
   type LocalCollectorTemplate,
   localCollectorEnrollmentKeys,
@@ -84,15 +83,14 @@ test("empty and missing ids do not resolve", () => {
   assert.equal(resolveLocalCollectorEnrollmentKey([], "codex"), null);
 });
 
-test("the shipped manifests that claim local collection enroll, and the others do not", async () => {
+test("the shipped manifests that claim local collection enroll, and the others do not", () => {
   // Builds the same plans the server projects into its templates, from the
-  // committed manifests. The enrollable set is whatever the manifests claim.
-  const manifestsDir = resolveCommittedManifestsDirForTests();
-  const files = (await readdir(manifestsDir)).filter((file) => file.endsWith(".json"));
+  // pinned declarations. The enrollable set is whatever those declarations claim.
+  type Manifest = NonNullable<Parameters<typeof buildConnectionSetupPlan>[0]["manifest"]>;
   const templates: LocalCollectorTemplate[] = [];
   const claimed: string[] = [];
-  for (const file of files) {
-    const manifest = JSON.parse(await readFile(`${manifestsDir}/${file}`, "utf8"));
+  for (const entry of readShippedManifests()) {
+    const manifest = entry.manifest as Manifest;
     const plan = buildConnectionSetupPlan({ manifest, proofProvenance: "registered_catalog" });
     templates.push({
       connector_id: manifest.connector_id,

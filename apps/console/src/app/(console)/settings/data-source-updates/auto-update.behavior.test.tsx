@@ -15,6 +15,7 @@ import {
   type ConnectorAutoUpdateView,
   parseConnectorAutoUpdate,
   type SourceAutoUpdateView,
+  updateWaitsForPerson,
 } from "../../lib/connector-auto-update-contract.ts";
 import {
   AUTO_UPDATE_SWITCH_LABEL,
@@ -154,6 +155,31 @@ test("a time the server sends that is not a time reads as no date line, never an
   const row = read({ install_failed: { at: good, digest: NEW_DIGEST, version: null }, updated_at: good });
   assert.equal(row?.installFailed?.at, good);
   assert.equal(row?.updatedAt, good);
+});
+
+test("unreadable held and blocked times do not erase the reason an update waits", () => {
+  const good = "2026-12-05T09:00:00Z";
+  const read = (at: string) => parseConnectorAutoUpdate({
+    data: {
+      connectors: {
+        blocked: { blocked: { at } },
+        held: { held: { at, digest: NEW_DIGEST, kinds: [], reason: "sign_in", version: "1.3.0" } },
+      },
+      enabled: true,
+    },
+    object: "connector_auto_update",
+  });
+  for (const [at, expected] of [[good, good], ["2026-02-30T09:00:00Z", null], ["2026-12-05T24:00:00Z", null]] as const) {
+    const view = read(at);
+    assert.ok(view);
+    const held = view.connectors.get("held") ?? null;
+    const blocked = view.connectors.get("blocked") ?? null;
+    assert.equal(held?.held?.at, expected);
+    assert.equal(blocked?.blocked?.at, expected);
+    assert.equal(updateWaitsForPerson(view, held, NEW_DIGEST).waits, true);
+    assert.equal(updateWaitsForPerson(view, held, "other-release").waits, false);
+    assert.equal(updateWaitsForPerson(view, blocked, NEW_DIGEST).waits, true);
+  }
 });
 
 test("the server's switch answer: unset reads on, and anything unreadable reads as not known", () => {

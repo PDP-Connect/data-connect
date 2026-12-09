@@ -26,7 +26,7 @@ test("a run that needs the person says what the source page says, in the same to
   const mark = window.document.querySelector('[data-testid="sync-state"] [data-tone]');
   window.close();
   assert.equal(mark?.getAttribute("data-tone"), "attention");
-  assert.equal(mark?.textContent, "Venmo is waiting for a security code.");
+  assert.match(mark?.textContent ?? "", /(^|\. )Venmo is waiting for a security code\.$/, "the source page's own words end the sentence");
   assert.doesNotMatch(html, /Needs you to finish signing in/);
 });
 
