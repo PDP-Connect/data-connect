@@ -37,16 +37,18 @@ export function fieldLabelWords(label: string | null | undefined, name: string):
 
 /**
  * The first field, in displayed order, that the form still needs before it can be sent: one the manifest marks
- * `required`, left empty (spaces only count as empty, as the server reads it). Nothing is needed when the whole
- * capture is optional (`enforced` false) or when no field is individually required.
+ * `required`, left empty (spaces only count as empty, as the server reads it). Nothing is needed when no field is
+ * individually required. An optional capture (`enforced` false) accepts an entirely blank form; once any field has
+ * a value it needs every required field, exactly as the server reads it.
  */
 export function firstEmptyRequiredField<F extends { label: string; name: string; required: boolean }>(
   fields: readonly F[],
   valueOf: (name: string) => string,
   enforced: boolean,
 ): F | null {
-  if (!enforced) return null;
-  return fields.find((field) => field.required && valueOf(field.name).trim() === "") ?? null;
+  const blank = (field: F) => valueOf(field.name).trim() === "";
+  if (!enforced && fields.every(blank)) return null;
+  return fields.find((field) => field.required && blank(field)) ?? null;
 }
 
 /** The one line beside a greyed submit that names the field it waits for. */

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CredentialFields } from "./credential-fields.tsx";
-import { splitHelpText } from "./credential-help.ts";
+import { firstEmptyRequiredField, splitHelpText } from "./credential-help.ts";
 
 Object.assign(globalThis, { React });
 
@@ -26,4 +26,25 @@ test("the field shows the complete instructions beside the input", () => {
   assert.match(html, /href="https:\/\/steamcommunity\.com\/my\/profile"[^>]*>Open steamcommunity\.com<\/a>/);
   assert.doesNotMatch(html.replace(/<[^>]+>/g, ""), /https:\/\//);
   assert.doesNotMatch(html, /<details/);
+});
+
+const FIELDS = [
+  { label: "Username", name: "username", required: true },
+  { label: "Password", name: "password", required: true },
+  { label: "Note", name: "note", required: false },
+];
+const reading = (values: Record<string, string>) => (name: string) => values[name] ?? "";
+
+test("a required capture waits for its first empty required field", () => {
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({}), true)?.name, "username");
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({ username: "a", password: "  " }), true)?.name, "password");
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({ username: "a", password: "b" }), true), null);
+});
+
+test("an optional capture accepts a blank form but needs every required field once one is filled", () => {
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({}), false), null);
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({ username: "  ", note: "" }), false), null);
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({ username: "a" }), false)?.name, "password");
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({ note: "x" }), false)?.name, "username");
+  assert.equal(firstEmptyRequiredField(FIELDS, reading({ username: "a", password: "b" }), false), null);
 });
