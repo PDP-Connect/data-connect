@@ -80,6 +80,7 @@ import {
 	INVALID_PERSON_NAME_MESSAGE,
 	canSignInWhenRestored,
 	canSignInWithPassword,
+	isActivePerson,
 	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
@@ -311,6 +312,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		);
 	}
 
+	/** A stored code is a way back only while this person's password can be reset here. */
+	function hasUsableRecoveryCode(person: PersonRecord | null): boolean {
+		return person !== null && isActivePerson(person) && person.purgedAt === null && person.hasRecoveryCode &&
+			canRecoverWithCode(deps.credentialSourceFor(person));
+	}
+
 	/**
 	 * The ways back in this page offers, each only when it can work, by the one rule (`passwordKeptByDataConnect`)
 	 * that the recovery-code form and the service's "Set a new password" also use. With one person, it is known who
@@ -336,7 +343,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const replaceable = candidates.filter((person) => canRecoverWithCode(deps.credentialSourceFor(person)));
 		// A code works only for someone who has one: a person who joined through the service and added a password
 		// later was never given a code, though the service way can still work for them.
-		const codeHolders = replaceable.filter((person) => person.hasRecoveryCode);
+		const hasCodeWay = candidates.some(hasUsableRecoveryCode);
 		const label = replaceable.length > 0 ? await deps.providerSignInLabel(req) : undefined;
 		let service: { label: string; known: boolean } | null = null;
 		if (label !== undefined) {
@@ -350,7 +357,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		const soleSource = sole ? deps.credentialSourceFor(sole) : null;
 		return {
-			code: codeHolders.length > 0,
+			code: hasCodeWay,
 			service,
 			elsewhere: soleSource === "desktop" || soleSource === "env" ? soleSource : null,
 		};
@@ -1080,14 +1087,15 @@ ${elsewhere}
 		return false;
 	}
 
-	function unavailableHelpLink(res: S, link: NotThisBrowser | null): void {
+	async function unavailableHelpLink(res: S, link: NotThisBrowser | null): Promise<void> {
 		if (link) {
-			// Only the browser where the person turned help on, at the address it used, can use the link. The page
-			// sends the person to their recovery code only when they have one.
+			// The matched link names the person internally. Use the recovery form's current eligibility check,
+			// and do not send the person’s identity or credential source to the other browser.
+			const person = await deps.people.findBySubject(link.subjectId);
 			const [code, message] = link.refused === OTHER_BROWSER
 				? ["sign_in_help_other_browser", "Only the browser where sign-in help was turned on can use this link."]
 				: ["sign_in_help_address_changed", "This server's address is not the one sign-in help was turned on at."];
-			res.status(403).setHeader("Content-Type", "application/json").json({ error: { code, message }, hasRecoveryCode: link.hasRecoveryCode });
+			res.status(403).setHeader("Content-Type", "application/json").json({ error: { code, message }, hasRecoveryCode: hasUsableRecoveryCode(person) });
 			return;
 		}
 		error(res, 404, "sign_in_help_link_unavailable", "This link can't be used any more. Ask for a new one.");
@@ -1109,7 +1117,7 @@ ${elsewhere}
 		if (!(await mayUseHelpLink(req, res))) return;
 		const link = await usableHelpLink(req, field(req, "token"));
 		if (link === null || "refused" in link) {
-			unavailableHelpLink(res, link);
+			await unavailableHelpLink(res, link);
 			return;
 		}
 		res.status(200).json({ object: "sign_in_help_link", helperName: link.helperName, signInName: link.signInName });
@@ -1120,7 +1128,7 @@ ${elsewhere}
 		const token = field(req, "token");
 		const link = await usableHelpLink(req, token);
 		if (link === null || "refused" in link) {
-			unavailableHelpLink(res, link);
+			await unavailableHelpLink(res, link);
 			return;
 		}
 		const newPassword = field(req, "newPassword");
@@ -1140,7 +1148,7 @@ ${elsewhere}
 		if (outcome === null) return;
 		const { used } = outcome;
 		if (used === null || "refused" in used) {
-			unavailableHelpLink(res, used);
+			await unavailableHelpLink(res, used);
 			return;
 		}
 		// No session is made here, for anyone: the person signs in with the password they just chose.

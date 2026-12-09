@@ -243,7 +243,7 @@ export async function issueSignInHelpLink(
 }
 
 /** The link's row, only while every condition for using it holds. */
-const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, p.sign_in_help_device_hash AS device_hash, (p.recovery_code_hash IS NOT NULL) AS has_recovery_code,
+const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, p.sign_in_help_device_hash AS device_hash,
 	  p.sign_in_help_origin AS origin, h.name AS helper_name
 	FROM people_sign_in_help_links l
 	JOIN people p ON p.person_id = l.person_id
@@ -258,7 +258,6 @@ interface UsableRow {
 	sign_in_name: string | null;
 	device_hash: string | null;
 	origin: string | null;
-	has_recovery_code: number | boolean;
 	helper_name: string;
 }
 
@@ -266,10 +265,11 @@ interface UsableRow {
 export const OTHER_BROWSER = "other_browser";
 /** A link that works, opened at an address other than the one the person's browser used to turn help on. */
 export const ADDRESS_CHANGED = "address_changed";
-/** Why this browser cannot use a link that works, and whether the person's recovery code is a way back for them. */
+/** Why this browser cannot use a link, and the matched subject for the server's recovery eligibility check. */
 export interface NotThisBrowser {
 	readonly refused: typeof OTHER_BROWSER | typeof ADDRESS_CHANGED;
-	readonly hasRecoveryCode: boolean;
+	/** Internal only: this and other person details must never be included in the refusal response. */
+	readonly subjectId: string;
 }
 
 /** The browser a link is opened in: its cookies, and the address (Origin) its page was loaded from. */
@@ -281,10 +281,10 @@ export interface HelpBrowser {
 /** Why this browser cannot use the link, or null when it can. The address is checked first: a browser at
  * another address never holds the device cookie, which is kept per address. */
 function notThisBrowser(row: UsableRow, browser: HelpBrowser): NotThisBrowser | null {
-	const hasRecoveryCode = Boolean(row.has_recovery_code);
-	if (row.origin !== null && browser.origin !== null && browser.origin !== row.origin) { return { refused: ADDRESS_CHANGED, hasRecoveryCode }; }
+	const subjectId = row.subject_id;
+	if (row.origin !== null && browser.origin !== null && browser.origin !== row.origin) { return { refused: ADDRESS_CHANGED, subjectId }; }
 	const device = browser.cookies[signInHelpDeviceCookieName({ personId: row.person_id })];
-	return isTheDevice(row.device_hash, device) ? null : { refused: OTHER_BROWSER, hasRecoveryCode };
+	return isTheDevice(row.device_hash, device) ? null : { refused: OTHER_BROWSER, subjectId };
 }
 
 /** Whether a link can be used now in this browser, who it is for and who made it. Changes nothing. */
