@@ -6,7 +6,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
-import { ingestRecord } from "../server/records.ts";
+import { deleteConnectionRecordRowsPostgres, ingestRecord } from "../server/records.ts";
 import { mountRefDatasetSummary } from "../server/routes/ref-dataset.ts";
 import {
   applyRetainedSizeBlobDelta,
@@ -539,6 +539,89 @@ test("People storage distinguishes first delta, dirty or missing rows, zero and 
   );
 });
 
+/** A connection's stored-by row, measured and clean, holding `owned` bytes of files it stored. */
+async function seedMeasuredRow(id: string, owned: number): Promise<void> {
+  await postgresQuery(
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised, measured_at, measured_bytes,
+       blob_owned_bytes, generation, measured_generation)
+     VALUES ($1, $2, 0, 1, $3, 0, $4, 1, 1)`,
+    [id, CONNECTOR_ID, NOW, owned]
+  );
+}
+
+async function ownedRow(id: string): Promise<{ blob_owned_bytes: string; dirty: number }> {
+  const { rows } = await postgresQuery<{ blob_owned_bytes: string; dirty: number }>(
+    "SELECT blob_owned_bytes, dirty FROM retained_size_connection WHERE connector_instance_id = $1",
+    [id]
+  );
+  assert.ok(rows[0], id);
+  return rows[0];
+}
+
+/**
+ * A reclaimed file's debit to its holder's stored-by figure carries no stream. If that debit fails, the delete still
+ * commits (the file is gone), so the holder's row must say its figure needs a recount, not stay clean and wrong.
+ */
+async function failedOwnedDebitLeavesWitness() {
+  await insertConnector("postgres");
+  await seedConnection("postgres", "cin_w", "person_w");
+  await seedMeasuredRow("cin_w", 100);
+  await postgresQuery(`CREATE FUNCTION refuse_owned_change() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.blob_owned_bytes <> OLD.blob_owned_bytes THEN RAISE EXCEPTION 'summary row busy'; END IF;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER refuse_owned_change BEFORE UPDATE ON retained_size_connection
+    FOR EACH ROW EXECUTE FUNCTION refuse_owned_change()`);
+  await withPostgresTransaction((client) =>
+    applyRetainedSizeDeltaWithin(client, { blobOwnedBytesDelta: -40, connectorId: CONNECTOR_ID, connectorInstanceId: "cin_w" })
+  );
+  await postgresQuery("DROP TRIGGER refuse_owned_change ON retained_size_connection");
+  const row = await ownedRow("cin_w");
+  assert.equal(Number(row.blob_owned_bytes), 100, "the debit did not apply");
+  assert.equal(Number(row.dirty), 1, "so the connection is marked for a recount, in the same transaction");
+}
+
+/**
+ * Deleting the source that stored a shared file hands it on: its bytes are credited to one source and the file's
+ * holder moves to a source. A publication that lands while the hand-on runs (here a trigger adds a binding from a
+ * source that sorts first, right after the credit) must not split those two: the source credited is the new holder.
+ */
+async function handOnUsesOneHeir() {
+  await insertConnector("postgres");
+  await seedConnection("postgres", "cin_x", "person_x");
+  await seedConnection("postgres", "cin_h0", "person_h0");
+  await seedConnection("postgres", "cin_h1", "person_h1");
+  await seedMeasuredRow("cin_h0", 0);
+  await seedMeasuredRow("cin_h1", 0);
+  await postgresQuery(
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_x', $1, 'cin_x', 'items', 'k', 'text/plain', 50, 'abc')",
+    [CONNECTOR_ID]
+  );
+  await postgresQuery(
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_x', $1, 'cin_h1', 'items', 'k')",
+    [CONNECTOR_ID]
+  );
+  await postgresQuery(`CREATE FUNCTION late_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key)
+        VALUES ('blob_x', NEW.connector_id, 'cin_h0', 'items', 'late') ON CONFLICT DO NOTHING;
+      RETURN NEW;
+    END $$`);
+  await postgresQuery(`CREATE TRIGGER late_binding AFTER UPDATE ON retained_size_connection
+    FOR EACH ROW WHEN (NEW.connector_instance_id = 'cin_h1') EXECUTE FUNCTION late_binding()`);
+  await withPostgresTransaction((client) => deleteConnectionRecordRowsPostgres(client as never, "cin_x"));
+  await postgresQuery("DROP TRIGGER late_binding ON retained_size_connection");
+  const { rows } = await postgresQuery<{ connector_instance_id: string }>(
+    "SELECT connector_instance_id FROM blobs WHERE blob_id = 'blob_x'"
+  );
+  const holder = rows[0]?.connector_instance_id;
+  assert.ok(holder, "the shared file is still stored");
+  const credited = (await Promise.all(["cin_h0", "cin_h1"].map(async (id) => [id, Number((await ownedRow(id)).blob_owned_bytes)] as const)))
+    .filter(([, bytes]) => bytes > 0);
+  assert.deepEqual(credited, [[holder, 50]], "the source credited with the file is the one that now holds it");
+}
+
 /** A server with no data source stores nothing: its total is a known 0, not "never measured". */
 async function freshServerTotal() {
   assert.equal(await readServerStoredBytes(systemScope("test: the server's stored total")), 0);
@@ -574,6 +657,32 @@ for (const [name, body] of [
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         try {
           await body("postgres");
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  });
+}
+
+for (const [name, body] of [
+  ["a failed stored-by debit marks the connection for a recount", failedOwnedDebitLeavesWitness],
+  ["a shared file's hand-on credits the source that becomes its holder", handOnUsesOneHeir],
+] as const) {
+  // PostgreSQL only. SQLite runs every write under one database lock, so nothing can land between two statements of
+  // a delete, and its size deltas run inside the write's own transaction with no separate fallback.
+  test(`${name} (PostgreSQL)`, {
+    skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
+  }, async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await withTemporaryPostgresDatabase(
+      { closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl, databaseName: `pdpp_people_size_${Date.now().toString(36)}` },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        try {
+          await body();
         } finally {
           await closePostgresStorage();
           closeDb();
