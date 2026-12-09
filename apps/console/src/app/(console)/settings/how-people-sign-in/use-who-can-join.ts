@@ -72,6 +72,16 @@ export function typedGroups(text: string): string[] {
   return text.split(/[,\n]/u).map((name) => name.trim()).filter(Boolean);
 }
 
+async function readAdmission(): Promise<Admission | null> {
+  try {
+    const response = await call(base);
+    const parsed = admissionSchema.safeParse(response.ok ? await response.json() : null);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 function ruleBody(choice: Choice, groupsText: string) {
   return choice === "groups" ? { rule: choice, groups: typedGroups(groupsText) } : { rule: choice };
 }
@@ -83,52 +93,52 @@ export function useWhoCanJoin() {
   const [choice, setChoice] = useState<Choice>("invite");
   const [groupsText, setGroupsText] = useState("");
   const [claim, setClaim] = useState("groups");
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [answered, setPreview] = useState<{ key: string; data: Preview | null } | null>(null);
   const [confirmingAnyone, setConfirmingAnyone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const previewTurn = useRef(0);
 
-  const load = useCallback(async () => {
-    setProblem(null);
-    try {
-      const response = await call(base);
-      const parsed = admissionSchema.safeParse(response.ok ? await response.json() : null);
-      if (!parsed.success) {
-        setProblem(loadFailed);
-        return;
-      }
-      setAdmission(parsed.data);
-      setChoice(parsed.data.rule.kind);
-      setGroupsText(parsed.data.rule.kind === "groups" ? parsed.data.rule.groups.join(", ") : "");
-      setClaim(parsed.data.groupsClaim);
-    } catch {
+  const apply = useCallback((loaded: Admission | null) => {
+    if (!loaded) {
       setProblem(loadFailed);
+      return;
     }
+    setProblem(null);
+    setAdmission(loaded);
+    setChoice(loaded.rule.kind);
+    setGroupsText(loaded.rule.kind === "groups" ? loaded.rule.groups.join(", ") : "");
+    setClaim(loaded.groupsClaim);
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    readAdmission().then(apply);
+  }, [apply]);
 
-  // The preview is the server's: the same decision a sign-in gets, run on what it already holds. Only the newest
-  // answer is shown.
+  async function load() {
+    apply(await readAdmission());
+  }
+
+  // The preview is the server's: the same decision a sign-in gets, run on what it already holds. An answer is shown
+  // only while it is for what the page shows now.
+  const previewKey =
+    admission && choice !== "invite" && !(choice === "groups" && typedGroups(groupsText).length === 0)
+      ? JSON.stringify(ruleBody(choice, groupsText))
+      : null;
+  const latest = useRef<string | null>(null);
   useEffect(() => {
-    if (!admission || choice === "invite" || (choice === "groups" && typedGroups(groupsText).length === 0)) {
-      setPreview(null);
-      return;
-    }
-    const turn = ++previewTurn.current;
-    call(`${base}/preview`, ruleBody(choice, groupsText))
+    latest.current = previewKey;
+    if (previewKey === null) return;
+    const keep = (data: Preview | null) => {
+      // An older answer that arrives late never replaces the newest one.
+      if (latest.current === previewKey) setPreview({ key: previewKey, data });
+    };
+    call(`${base}/preview`, JSON.parse(previewKey) as object)
       .then(async (response) => previewSchema.safeParse(response.ok ? await response.json() : null))
-      .then((parsed) => {
-        if (turn === previewTurn.current) setPreview(parsed.success ? parsed.data : null);
-      })
-      .catch(() => {
-        if (turn === previewTurn.current) setPreview(null);
-      });
-  }, [admission, choice, groupsText]);
+      .then((parsed) => keep(parsed.success ? parsed.data : null))
+      .catch(() => keep(null));
+  }, [previewKey]);
+  const preview = previewKey !== null && answered?.key === previewKey ? answered.data : null;
 
   function choose(next: Choice) {
     setChoice(next);

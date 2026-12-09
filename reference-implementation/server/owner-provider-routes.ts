@@ -975,7 +975,11 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 
 	function claimFromBody(body: Record<string, unknown> | undefined): string | null {
 		const claim = field(body, "groupsClaim").trim() || DEFAULT_GROUPS_CLAIM;
-		return claim.length <= 200 && !/[\u0000-\u001f\u007f]/u.test(claim) ? claim : null;
+		const printable = Array.from(claim).every((character) => {
+			const code = character.codePointAt(0) ?? 0;
+			return code >= 0x20 && code !== 0x7f;
+		});
+		return claim.length <= 200 && printable ? claim : null;
 	}
 
 	// "Who can join": the rule, whether the service sends groups, the names it has sent, who was turned away
