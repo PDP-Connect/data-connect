@@ -252,7 +252,7 @@ async function runTwoAccounts(name: string, databaseUrl?: string): Promise<void>
     );
     assert.equal(finished.status, 500);
     assert.equal(body.error?.code, "provider_auth_accounts_incomplete", JSON.stringify(body));
-    assert.match(String(body.error?.message), /^1 of 2 accounts was connected/);
+    assert.match(String(body.error?.message), /^Connected 1 of 2 accounts;/);
   } finally {
     await closeTestServer(server);
     await closePostgresStorage();
