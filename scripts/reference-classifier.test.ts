@@ -27,12 +27,12 @@ const cases = [
   ["console stylesheet plus shared package", [consoleStyle, "packages/display/src/index.ts"], "full"],
   ["console lockfile", ["apps/console/pnpm-lock.yaml"], "full"],
   ["root lockfile", ["package-lock.json"], "full"],
-  ["workflow edit", [".github/workflows/reference-implementation.yml"], "full"],
+  ["reference workflow edit", [".github/workflows/reference-implementation.yml"], "full", true],
   ["CI sampler edit", ["scripts/ci-test-resource-sampler.mjs"], "full"],
   ["CI sampler test edit", ["scripts/ci-test-resource-sampler.test.mjs"], "full"],
   ["server edit", ["reference-implementation/server/index.ts"], "reference"],
   ["unrelated docs", ["docs/unrelated.md"], "other"],
-  ["empty diff", [], "full"],
+  ["empty diff", [], "full", true],
 ] as const
 
 const memoryPath = ".github/workflows/reference-implementation.yml"
@@ -41,7 +41,7 @@ const postgresPath = ".github/workflows/reference-implementation-postgres.yml"
 type Job = {
   if?: string
   needs?: string | string[]
-  steps?: Array<{ id?: string; run?: string }>
+  steps?: Array<{ id?: string; name?: string; run?: string; env?: Record<string, string> }>
 }
 
 type Workflow = {
@@ -114,9 +114,10 @@ function selectedJobs(workflowPath: string, decisionJob: string, outputs: Record
 }
 
 describe("reference workflow classifier", () => {
-  it.each(cases)("%s", (_title, paths, scope) => {
+  it.each(cases)("%s", (_title, paths, scope, ratchets = false) => {
     expect(decide(memoryPath, "classify", "changes", paths)).toEqual({
       scope, reference_impacting: String(scope === "full" || scope === "reference"),
+      test_file_ratchets: String(ratchets),
     })
     expect(decide(postgresPath, "gate", "decide", paths)).toEqual({
       scope, run: String(scope !== "console-only"),
@@ -132,6 +133,7 @@ describe("reference workflow classifier", () => {
   ])("runs both full suites on a Console stylesheet with %j", (env) => {
     expect(decide(memoryPath, "classify", "changes", [consoleStyle], env)).toEqual({
       scope: "full", reference_impacting: "true",
+      test_file_ratchets: String(env.DIFF_FAIL === "true"),
     })
     expect(decide(postgresPath, "gate", "decide", [consoleStyle], env)).toEqual({
       scope: "full", run: "true",
@@ -142,7 +144,7 @@ describe("reference workflow classifier", () => {
     {
       name: "console-only PR",
       paths: [consoleStyle],
-      memorySkips: ["typecheck-reference", "test-reference-shard", "affected-feedback", "check-vendor-freshness", "gate"],
+      memorySkips: ["test-file-ratchets", "typecheck-reference", "test-reference-shard", "affected-feedback", "check-vendor-freshness", "gate"],
       postgresSkips: ["test-postgres-shard", "affected-feedback", "verify-console-distdir"],
     },
     {
@@ -176,6 +178,32 @@ it("stops stale first attempts before either reference lane schedules shards", (
     expect(decide(memoryPath, "classify", "changes", [memoryPath], env).scope).toBe("full")
     expect(decide(postgresPath, "gate", "decide", [memoryPath], env).run).toBe("true")
   }
+})
+
+it.each([
+  "reference-implementation/test/withheld-field-fact.test.ts",
+  "reference-implementation/test/fixtures/example.fixture.ts",
+])("runs every reference test-file ratchet for an affected-only change to %s", (path) => {
+  const jobs = jobsFor(memoryPath)
+  const scope = decide(memoryPath, "classify", "changes", [path])
+  expect(scope).toEqual({ scope: "reference", reference_impacting: "true", test_file_ratchets: "true" })
+  const skipped = selectedJobs(memoryPath, "classify", {
+    has_content: "true", affected_files: JSON.stringify({ files: [path.slice("reference-implementation/".length)], consoleFiles: [] }), ...scope,
+  })
+  expect(skipped).toContain("test-reference-shard")
+  expect(skipped).not.toContain("affected-feedback")
+  expect(skipped).not.toContain("test-file-ratchets")
+  const files = jobs["test-file-ratchets"].steps
+    ?.find((step) => step.name === "Run ratchets that inspect reference tests")?.env?.RATCHET_FILES.trim().split("\n")
+  expect(files).toEqual([
+    "test/close-test-server-ratchet.test.ts",
+    "test/real-wait-ratchet.test.ts",
+    "test/health-verdict-fixture-no-shape-cast.test.ts",
+    "test/people-known-red-ratchet.test.ts",
+    "test/people-read-seam-ratchet.test.ts",
+    "test/postgres-template-eligibility-inventory.test.ts",
+    "test/dedicated-postgres-test-url.test.ts",
+  ])
 })
 
 const pullRequestWorkflows = readdirSync(join(root, ".github/workflows"))
@@ -222,7 +250,7 @@ it.each(pullRequestWorkflows)("%s isolates old heads, reruns, retargets and non-
 
 it("runs the full memory suite on a main-targeted docs-only change", () => {
   expect(decide(memoryPath, "classify", "changes", ["docs/unrelated.md"], { BASE_REF: "main" })).toEqual({
-    scope: "full", reference_impacting: "true",
+    scope: "full", reference_impacting: "true", test_file_ratchets: "false",
   })
 })
 

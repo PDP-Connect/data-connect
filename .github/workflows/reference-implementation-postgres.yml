@@ -100,7 +100,8 @@ jobs:
           FULL_CI: ${{ steps.full-ci.outputs.full }}
         run: |
           set -euo pipefail
-          scope=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts) || scope=full
+          decision=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts) || decision="full true"
+          read -r scope _ <<< "$decision"
           if [[ "$scope" == stale ]]; then
             echo "::notice::A newer pull request revision exists. This checkout will not run the suite."
             exit 1

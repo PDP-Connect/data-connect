@@ -52,6 +52,7 @@ jobs:
     outputs:
       reference_impacting: ${{ steps.changes.outputs.reference_impacting }}
       scope: ${{ steps.changes.outputs.scope }}
+      test_file_ratchets: ${{ steps.changes.outputs.test_file_ratchets }}
       has_content: ${{ steps.has-content.outputs.has_content }}
       affected_files: ${{ steps.affected.outputs.files }}
     steps:
@@ -110,7 +111,9 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          scope=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts --require-full-on-main) || scope=full
+          decision=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts --require-full-on-main) || decision="full true"
+          read -r scope test_file_ratchets <<< "$decision"
+          [[ "$test_file_ratchets" == true || "$test_file_ratchets" == false ]]
           if [[ "$scope" == stale ]]; then
             echo "::notice::A newer pull request revision exists. This checkout will not run the suite."
             exit 1
@@ -119,7 +122,7 @@ jobs:
           if [[ "$scope" == console-only || "$scope" == other ]]; then
             reference_impacting=false
           fi
-          printf 'scope=%s\nreference_impacting=%s\n' "$scope" "$reference_impacting" >> "$GITHUB_OUTPUT"
+          printf 'scope=%s\nreference_impacting=%s\ntest_file_ratchets=%s\n' "$scope" "$reference_impacting" "$test_file_ratchets" >> "$GITHUB_OUTPUT"
           echo "Reference test scope: $scope"
 
       - name: Select affected PR files
@@ -143,6 +146,43 @@ jobs:
               printf '\x60\x60\x60\n'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  test-file-ratchets:
+    name: reference test-file ratchets
+    needs: classify
+    if: needs.classify.outputs.test_file_ratchets == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Run ratchets that inspect reference tests
+        working-directory: reference-implementation
+        env:
+          RATCHET_FILES: |
+            test/close-test-server-ratchet.test.ts
+            test/real-wait-ratchet.test.ts
+            test/health-verdict-fixture-no-shape-cast.test.ts
+            test/people-known-red-ratchet.test.ts
+            test/people-read-seam-ratchet.test.ts
+            test/postgres-template-eligibility-inventory.test.ts
+            test/dedicated-postgres-test-url.test.ts
+        run: |
+          set -euo pipefail
+          mapfile -t files <<< "${RATCHET_FILES%$'\n'}"
+          node --import tsx --test "${files[@]}"
 
   # Patchright needs supported Ubuntu; keep native modules/browser caches on the same pinned ABI.
   typecheck-reference:
@@ -446,6 +486,7 @@ jobs:
     needs:
       - classify
       - typecheck-reference
+      - test-file-ratchets
       - test-reference-implementation
       - check-vendor-freshness
       - check-patchright-version
@@ -471,7 +512,13 @@ jobs:
             fail=1
           fi
 
-          for job_result in \
+          if [[ "${{ needs.classify.outputs.test_file_ratchets }}" == true &&
+                "${{ needs.test-file-ratchets.result }}" != success ]]; then
+            echo "::error::reference test-file ratchets did not pass"
+            fail=1
+          fi
+
+          for job_result in \            "test-file-ratchets:${{ needs.test-file-ratchets.result }}" \
             "test-reference-implementation:${{ needs.test-reference-implementation.result }}" \
             "check-vendor-freshness:${{ needs.check-vendor-freshness.result }}" \
             "check-patchright-version:${{ needs.check-patchright-version.result }}"

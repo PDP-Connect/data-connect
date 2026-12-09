@@ -81,15 +81,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // Compare the exact checkout tested by the jobs to its base parent. Disabling
   // rename detection makes both paths count. NUL keeps unusual names intact.
   const { EVENT_NAME, BASE_REF, FULL_CI } = process.env;
-  if (EVENT_NAME === "pull_request" && BASE_REF !== "main" && isSupersededPrHead()) {
-    process.stdout.write("stale\n");
-  } else if (EVENT_NAME !== "pull_request" || FULL_CI === "true" || (BASE_REF === "main" && process.argv.includes("--require-full-on-main"))) {
-    process.stdout.write("full\n");
+  if (EVENT_NAME !== "pull_request") {
+    process.stdout.write("full false\n");
+  } else if (BASE_REF !== "main" && isSupersededPrHead()) {
+    process.stdout.write("stale false\n");
   } else {
     const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"], {
       encoding: "utf8",
     }).split("\0").filter(Boolean);
     const scope = classifyPrPaths(changed);
-    process.stdout.write((scope === "console-only" && BASE_REF === "main" ? "full" : scope) + "\n");
+    const requiresFullSuite = FULL_CI === "true" ||
+      (BASE_REF === "main" && (scope === "console-only" || process.argv.includes("--require-full-on-main")));
+    // Test fixtures and helpers count too: a test-tree guard may read them even
+    // when the affected-test graph contains no import edge to the changed path.
+    const testFileRatchets = changed.length === 0 || changed.some((path) =>
+      path.startsWith("reference-implementation/test/") ||
+      path === ".github/workflows/reference-implementation.yml"
+    );
+    process.stdout.write(`${requiresFullSuite ? "full" : scope} ${testFileRatchets}\n`);
   }
 }
