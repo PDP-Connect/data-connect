@@ -558,3 +558,19 @@ test("the header name follows the window: whole when wide, first name once narro
   await resizeTo(200);
   assert.equal(shown(), "Maya Rivera", "widened again, the whole name comes back");
 });
+
+test("the header name is measured again when a font arrives after first paint", async () => {
+  let pixelsACharacter = 10;
+  let fontsArrived: () => void = () => undefined;
+  mount(async () => Response.json({ ...mayaAnswer, name: "Maya Rivera" }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name: "Maya Rivera" }, win => {
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
+    Object.defineProperty(win.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * pixelsACharacter; } });
+    Object.defineProperty(win.document, "fonts", { configurable: true, value: { ready: new Promise<void>(resolve => { fontsArrived = resolve; }) } });
+  });
+  await flush();
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary')?.textContent;
+  assert.equal(shown(), "Maya", "in the fallback font the whole name (110 px) does not fit in 100 px");
+  pixelsACharacter = 8; // the real font is narrower: the whole name is 88 px
+  await act(async () => { fontsArrived(); });
+  assert.equal(shown(), "Maya Rivera", "once the font is in, the whole name fits and comes back");
+});
