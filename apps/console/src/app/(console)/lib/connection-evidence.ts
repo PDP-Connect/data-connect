@@ -22,7 +22,7 @@ import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
  * without a browser harness.
  */
 
-import { CONNECTOR_INSTALL_INVALID_CODE, CONNECTOR_NOT_INSTALLED_CODE, connectorReinstallWords } from "./connector-implementation.ts";
+import { CONNECTOR_INSTALL_INVALID_CODE, connectorReinstallWords, manualStartNeedsInstall } from "./connector-implementation.ts";
 import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
 import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis, formatRelative } from "@pdpp/display";
@@ -1099,7 +1099,7 @@ export function deriveAutoPausedBanner(
 export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, person: { language: string; zone: PersonZone }, name?: string | null): string | null {
   if (answer?.admitted !== false) return null;
   if (answer.reason === "run_already_active") return "A sync is already running.";
-  if (answer.reason === CONNECTOR_NOT_INSTALLED_CODE || answer.reason === CONNECTOR_INSTALL_INVALID_CODE) {
+  if (manualStartNeedsInstall(answer)) {
     return connectorReinstallWords(name ?? "This data source", answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
   }
   if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
@@ -1138,7 +1138,7 @@ export function derivePrimaryRowAction(input: {
     };
   }
 
-  const reinstall = manualStart?.admitted === false && (manualStart.reason === CONNECTOR_NOT_INSTALLED_CODE || manualStart.reason === CONNECTOR_INSTALL_INVALID_CODE)
+  const reinstall = manualStartNeedsInstall(manualStart)
     ? manualStartRefusalSentence(manualStart, input.now ?? new Date(), person, input.displayName)
     : null;
   if (reinstall) {

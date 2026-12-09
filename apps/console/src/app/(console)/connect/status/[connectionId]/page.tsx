@@ -34,7 +34,7 @@ import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
-import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { noAppConnected } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
@@ -220,13 +220,13 @@ export default async function ConnectionSetupStatusPage({
   const shouldCheckRetained = !(facts.kinds || status.running) &&
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
   // Only an outcome that may offer a retry needs to know whether the server would admit one.
-  const mayOfferRetry = status.status === "active" && !status.running;
+  const mayOfferRetryNow = mayOfferRetry(status);
   const [nameRead, retained, noApp, manualStart] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
     facts.kinds?.length ? noAppConnected(readRegistrations) : false,
-    mayOfferRetry ? readManualStart(status.connection_id) : undefined,
+    mayOfferRetryNow ? readManualStart(status.connection_id) : undefined,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;

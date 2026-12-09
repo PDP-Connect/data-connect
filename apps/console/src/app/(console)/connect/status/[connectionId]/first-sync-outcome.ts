@@ -12,6 +12,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import type { ConnectionSetupStatus, RefManualStartAdmission, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
 import { manualStartRefusalSentence } from "../../../lib/connection-evidence.ts";
+import { manualStartNeedsInstall } from "../../../lib/connector-implementation.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
@@ -187,6 +188,19 @@ function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "lang
 function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
   const next = withheldWords(facts, name);
   return next ? [note, next].filter(Boolean).join(" ") : note;
+}
+
+/**
+ * A repair (sign in again, enter the key again) stays the one button. When the connector must also be installed again,
+ * say so after the note: the repair does not start a sync, and nothing syncs until the install is fixed.
+ */
+function withInstallStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+  return manualStartNeedsInstall(facts.manualStart) ? withNextStep(note, facts, name) : note;
+}
+
+/** Whether the page must ask the server if a manual start would be accepted: an active or a draft source that is not copying now. */
+export function mayOfferRetry(status: Pick<ConnectionSetupStatus, "status" | "running">): boolean {
+  return (status.status === "active" || status.status === "draft") && !status.running;
 }
 
 /** A failed copy uses the existing connection run action when its setup method can run again. */
@@ -411,7 +425,7 @@ function failurePresentation(
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : repair ? note : withNextStep(note, facts, name) };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : repair ? withInstallStep(note, facts, name) : withNextStep(note, facts, name) };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
