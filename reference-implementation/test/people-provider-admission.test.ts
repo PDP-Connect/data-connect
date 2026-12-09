@@ -28,6 +28,8 @@ import {
 	didYouMean,
 	type GroupsEvidence,
 	type LinkState,
+	MAX_GROUP_NAME_LENGTH,
+	MAX_SENT_GROUPS,
 	previewRule,
 	readServiceGroups,
 	type ServiceGroups,
@@ -885,5 +887,65 @@ eachBackend("a sign-in whose groups could not be read keeps what was known, and 
 		// A newcomer whose userinfo answer fails is not let in by the group: their groups are not known.
 		const lee = await signInThroughService({ sub: "sub-lee", name: "Lee", groups: { value: ["family"], in: "userinfo" }, userinfoFails: true });
 		assert.equal(lee.answer.status, 403);
+	});
+});
+
+eachBackend("a group list cut short, or with a name too long to read, says nothing about leaving a group and admits nobody it does not show in one", async () => {
+	await serviceOn();
+	await setRule({ kind: "anyone" });
+	const ana = await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-a", "Ana", list(["family"], "id_token")) });
+	assert.ok(ana.kind === "joined");
+	const rule = { kind: "groups", groups: ["family"] } as const;
+	await setRule(rule);
+	const others = Array.from({ length: MAX_SENT_GROUPS }, (_, index) => `team-${index}`);
+	const sent = (value: unknown) => readServiceGroups("groups", { groups: value }, undefined);
+	const departed = async () => (await listJoinedByRule(REVISION, ISSUER)).map(({ name, noLongerMatchingSince }) => [name, noLongerMatchingSince !== null]);
+	const partial: Record<string, unknown> = {
+		"family past the most groups kept": [...others, "family"],
+		"another group and a name too long to read": ["friends", "x".repeat(MAX_GROUP_NAME_LENGTH + 1)],
+	};
+	for (const [shape, value] of Object.entries(partial)) {
+		await recordLastGroups({ issuer: ISSUER, subject: "sub-a", groups: under(sent(value)) }, ana.person, REVISION);
+		assert.deepEqual(await departed(), [["Ana", false]], `${shape}: not "No longer in family"`);
+		assert.deepEqual(previewRule(rule, await previewPeople(REVISION, ADMIN, "groups")).unknown, ["Ana"], `${shape}: the preview does not know`);
+		// A newcomer with the same list is still turned away, but not as "not in family".
+		const { decision } = await decideServiceArrival({ issuer: ISSUER, subject: "sub-new", groups: under(sent(value)) }, REVISION);
+		assert.equal(decision.kind, "turned_away", shape);
+		assert.notEqual(decision.kind === "turned_away" ? decision.reason : null, "not_in_group", shape);
+		assert.deepEqual(await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-new", "New", sent(value)) }), { kind: "not_admitted" });
+	}
+	// The same service sending a whole list without family: that is known.
+	await recordLastGroups({ issuer: ISSUER, subject: "sub-a", groups: under(sent(others.slice(0, 3))) }, ana.person, REVISION);
+	assert.deepEqual(await departed(), [["Ana", true]]);
+	// And a list with family, even cut short, shows them in it.
+	assert.deepEqual((await decideServiceArrival({ issuer: ISSUER, subject: "sub-new", groups: under(sent(["family", ...others])) }, REVISION)).decision, { kind: "join" });
+});
+
+eachBackend("an account switched in while its groups are not known starts with them not known: the old account's stay behind", async () => {
+	await withServer(async ({ admin, get, post, service }) => {
+		const owner = await createPeopleStore().findBySubject(ADMIN);
+		assert.ok(owner);
+		const groupsSent = async () => ((await (await get("/owner/provider/admission", admin)).json()) as { groupsSent: string }).groupsSent;
+		await recordLastGroups({ issuer: ISSUER, subject: "sub-admin", groups: under(list(["family"], "id_token")) }, owner, REVISION);
+		assert.equal(await groupsSent(), "sent");
+
+		// The same registration saved again and tested with another account, whose groups could not be read.
+		const saved = await post("/owner/provider/config", { issuer: ISSUER, clientId: CLIENT, clientSecret: "", label: SERVICE }, admin);
+		assert.equal(saved.status, 201, await saved.clone().text());
+		const start = await post("/owner/provider/test", { revision: (await saved.json() as { revision: string }).revision, currentPassword: OWNER_PASSWORD }, admin);
+		const browser = cookieOf(start, "pdpp_people_oidc=");
+		assert.ok(browser, `the test started (${start.status})`);
+		const elsewhere: ServiceAccount = { sub: "sub-elsewhere", name: "Admin", groups: { value: ["friends"], in: "userinfo" }, userinfoFails: true };
+		const tested = await fetch(service.answer(start, elsewhere), {
+			headers: { Accept: "application/json", Cookie: `${admin}; ${browser}` }, redirect: "manual",
+		});
+		assert.equal(tested.status, 200, await tested.clone().text());
+		const { revision } = await tested.json() as { revision: string };
+		const enabled = await post("/owner/provider/enable", { revision }, admin);
+		assert.equal(enabled.status, 204, await enabled.text());
+
+		// The admin's link is now the other account: what the old one sent is not what this one is in.
+		assert.equal(await groupsSent(), "unknown");
+		assert.deepEqual(await seenGroupNames(revision, "groups"), []);
 	});
 });
