@@ -922,7 +922,9 @@ export function ConnectorPageView({
     ? `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`
     : keptStaleTotal === null ? undefined : formatTotalRecordsLabel(keptStaleTotal, "stale", keptStaleTotal === 1 ? "record" : "records");
 
-  const recoveryAction = interruptedExportHref !== null || (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || scheduleSyncAvailable || hasDeviceLocalRemediation;
+  // A ready update is its own control (SourceUpdateSlot); the ordinary Sync now beside it is the server's answer alone.
+  const syncBesideUpdate = pageStatusAction?.kind === "update_connector" && !archived && sourceCanStartSync(source) && primaryAction.kind === "sync";
+  const recoveryAction = interruptedExportHref !== null || (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || syncBesideUpdate || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   const headerActions = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
@@ -1439,7 +1441,7 @@ function ConnectorPrimaryHeaderAction({
   }
   // During a source-pressure cooldown the ordinary sync waits; the page keeps
   // only the named "Force run anyway" override in Sync options.
-  if (statusAction === null && canStartSync && primaryAction.kind === "sync") {
+  if ((statusAction === null || statusAction.kind === "update_connector") && canStartSync && primaryAction.kind === "sync") {
     return <SyncNowButton connectionId={connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Sync now" initialRunning={running} variant="outline" />;
   }
   if (statusAction === null && primaryAction.kind === "device_wait") {
