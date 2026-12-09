@@ -145,15 +145,16 @@ export const peopleScenes = [
   }),
   defineScene({
     id: "before-invite-unowned",
-    title: "Before inviting: the check finds a data source with no owner",
+    title: "Before inviting: the check finds app registrations with no owner",
     notReached:
-      "Integration runs the check inside the Invite dialog (shown here); the separate before-invite page and its 'Make them mine' step are only in data-connect #1153.",
+      "Integration runs the check inside the Invite dialog (shown here); the separate before-invite page and its 'Make them mine' step are only in data-connect #1153. " +
+      "The things with no owner are app registrations (client metadata documents): a data source cannot be ownerless here, because a source's owner is required (connector_instances.owner_subject_id is NOT NULL).",
     advertisedOrigin: "https://home.example.net",
     steps: [
       steam("a", steamRun(2)),
       {
-        store: "records with no owner",
-        why: "A server set up before it had people can hold records copied in with no owner; nothing the app does today writes one.",
+        store: "app registrations with no owner",
+        why: "A server set up before it had people can hold app registrations (client metadata documents) with no owner; nothing the app does today writes one.",
         sql: [
           "INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('doc_scene_unowned_1', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
           "INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('doc_scene_unowned_2', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
@@ -185,21 +186,21 @@ export const peopleScenes = [
     id: "accept-intro",
     title: "Joining: the invitation's first page, opened signed out",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ path: inviteLink("maya"), signedOut: true, expect: "invited you to DataConnect.", also: ["Who can see your data"] }],
+    pages: [{ name: "intro", path: inviteLink("maya"), signedOut: true, expect: "invited you to DataConnect.", also: ["Who can see your data"] }],
   }),
   defineScene({
     id: "accept-intro-open",
     title: "Joining: the invitation's first page with what the privacy words mean opened",
     notReached: "The invitation has no fold to open on integration: the approved 'What that means' block is not built.",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ path: inviteLink("maya"), signedOut: true, expect: "Whoever controls the server could get at what it stores." }],
+    pages: [{ name: "intro-open", path: inviteLink("maya"), signedOut: true, expect: "Whoever controls the server could get at what it stores." }],
   }),
   defineScene({
     id: "accept-method",
     title: "Joining: choose how to sign in, with a sign-in service on",
     steps: [admin, serviceOn([]), invite("maya", "Maya Rivera")],
     pages: [{
-      path: inviteLink("maya"),
+      name: "method", path: inviteLink("maya"),
       signedOut: true,
       actions: [{ role: "button", name: "Continue" }],
       expect: "Choose how you’ll sign in",
@@ -211,7 +212,7 @@ export const peopleScenes = [
     title: "Joining: set a password",
     steps: [admin, invite("maya", "Maya Rivera")],
     pages: [{
-      path: inviteLink("maya"),
+      name: "password", path: inviteLink("maya"),
       signedOut: true,
       actions: [{ role: "button", name: "Continue" }, { role: "button", name: "Set a password" }],
       expect: "Your name and password",
@@ -222,7 +223,7 @@ export const peopleScenes = [
     title: "Joining: the recovery code after joining with a password",
     steps: [admin, invite("maya", "Maya Rivera")],
     pages: [{
-      path: inviteLink("maya"),
+      name: "recovery", path: inviteLink("maya"),
       signedOut: true,
       actions: [
         { role: "button", name: "Continue" },
@@ -238,7 +239,7 @@ export const peopleScenes = [
     id: "accept-other-person",
     title: "Joining: the admin opens Maya's invitation while signed in",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ path: inviteLink("maya"), expect: "You’re already signed in." }],
+    pages: [{ name: "other-person", path: inviteLink("maya"), expect: "You’re already signed in." }],
   }),
   defineScene({
     id: "accept-invalid",
@@ -254,14 +255,14 @@ export const peopleScenes = [
     title: "Joining through the sign-in service: confirm joining as the service's person",
     notReached: `The 'Join as' page comes back from the sign-in service: ${NO_SERVICE_STAND_IN}. Shown: the step before, with the service's button.`,
     steps: [admin, serviceOn([]), invite("maya", "Maya Rivera")],
-    pages: [{ path: inviteLink("maya"), signedOut: true, actions: [{ role: "button", name: "Continue" }], expect: `Continue with ${SERVICE.label}` }],
+    pages: [{ name: "provider", path: inviteLink("maya"), signedOut: true, actions: [{ role: "button", name: "Continue" }], expect: `Continue with ${SERVICE.label}` }],
   }),
   defineScene({
     id: "accept-provider-joined",
     title: "Joining through the sign-in service: that sign-in already joined",
     notReached: `The page comes back from the sign-in service: ${NO_SERVICE_STAND_IN}. Shown: the step before, with the service's button.`,
     steps: [admin, serviceOn([]), invite("jo", "Jo Park")],
-    pages: [{ path: inviteLink("jo"), signedOut: true, actions: [{ role: "button", name: "Continue" }], expect: `Continue with ${SERVICE.label}` }],
+    pages: [{ name: "provider-joined", path: inviteLink("jo"), signedOut: true, actions: [{ role: "button", name: "Continue" }], expect: `Continue with ${SERVICE.label}` }],
   }),
   defineScene({
     id: "accept-home",
