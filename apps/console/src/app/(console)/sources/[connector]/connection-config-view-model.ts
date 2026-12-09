@@ -542,9 +542,12 @@ export function validateDraft(schema: ConfigOptionsSchemaWire, draft: ConfigDraf
   return errors;
 }
 
+/** Shown when a configuration change has no reason; the server action uses the same sentence. */
+export const CONFIG_CHANGE_REASON_REQUIRED = "Say why you are changing this, so the record explains itself later.";
+
 /** The reason field is required — `source_of_change` is part of the durable record. */
 export function reasonError(reason: string): string | null {
-  return reason.trim().length === 0 ? "Say why you are changing this, so the record explains itself later." : null;
+  return reason.trim().length === 0 ? CONFIG_CHANGE_REASON_REQUIRED : null;
 }
 
 /**

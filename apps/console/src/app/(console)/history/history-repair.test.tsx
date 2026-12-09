@@ -32,6 +32,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["connector_protocol_violation","DataConnect could not use the copy from Northwind.",null],
     ["ECONNREFUSED","DataConnect could not reach everything it needed to sync Northwind.",null],
     ["launch_failed","DataConnect could not start this sync.",null],
+    ["implementation_changed_before_launch","DataConnect could not start this sync.",null],
     ["controller_restarted","DataConnect restarted before the sync finished.",null],
     ["queued_before_upgrade","DataConnect was updated while this sync was waiting, so it did not run.","Try again"],
     ["run_timed_out","DataConnect stopped the sync because it took too long.",null],

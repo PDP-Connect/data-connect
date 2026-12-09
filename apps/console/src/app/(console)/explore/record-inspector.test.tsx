@@ -343,3 +343,16 @@ test("a shown Blob is chosen even when an earlier Blob field is hidden", () => {
   assert.doesNotMatch(markup, /SECRET-photo/);
   assert.match(markup, /ok-scan/);
 });
+
+test("a record whose read address is unavailable shows no read request under Details", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const markup = renderToStaticMarkup(
+    createElement(RecordInspector, {
+      record: { ...RECORD, readUrl: "" },
+      recordHref: null,
+      streamRecordsHref: null,
+    })
+  );
+  assert.doesNotMatch(markup, /Read request/);
+  assert.doesNotMatch(markup, /GET /);
+});
