@@ -154,6 +154,8 @@ export interface ConsentDecision {
   readonly accessMode: string;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;
+  /** The person's named zone the picked day ends in; absent when no day was picked or the zone is not known (UTC). */
+  readonly grantExpiryZone?: string;
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSelectedSource[];
   /** Selected fields by `ConsentStreamModel.id`, validated against the manifest by the AS. */

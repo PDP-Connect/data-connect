@@ -21,13 +21,21 @@ import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
+  isApprovalOfferedKind,
   approvalAppName,
   approvalBreadth,
   approvalConfirmation,
   approvalCheckDates,
+  approvalChooseEndDate,
   approvalConfirmFirst,
   approvalCopies,
+  approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalBrowserZone,
+  approvalEndDayBounds,
+  approvalEndOfDay,
   approvalEnd,
   humanizeFieldLabel,
   approvalDuration,
@@ -51,6 +59,11 @@ import {
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import { createHash } from "node:crypto";
 import {
+  GRANT_END_DATE_FIELD,
+  GRANT_EXPIRY_MAX_DAYS,
+  GRANT_EXPIRY_ZONE_FIELD,
+  grantExpiryDateBounds,
+  HOSTED_MCP_CUSTOM_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
   HOSTED_MCP_GRANT_DURATION_CHOICES,
@@ -75,6 +88,9 @@ import {
 } from "../hosted-mcp-stream-scope.ts";
 import { isConnectorKey } from "../connector-key.ts";
 import { base64UrlSha256 } from "../oauth-substrate/primitives.ts";
+
+/** Every value the length radios post, in the order they are shown: the fixed lengths, then "Pick a date". */
+const GRANT_DURATION_IDS = [...HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => choice.id), HOSTED_MCP_CUSTOM_GRANT_DURATION_ID];
 
 // Hosted-UI rendering surface (injected to avoid importing .js directly).
 
@@ -1013,12 +1029,12 @@ async function buildConnectorPickerRows(
   const connectorMetaToken = ownerFacingConnectorKey(connectorId, caps);
   const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorMetaToken);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
-  const manifestStreams = Array.isArray(manifest.streams) ? manifest.streams : [];
-  // The manifest list stays the full grantable catalog for the checkbox rows
-  // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a
-  // stream that has no data yet, and hiding it here would silently shrink
-  // what a continuous grant can ever cover. Only the owner-facing "available"
-  // COUNT must reflect real holdings — see `listStreamsWithRecords` below.
+  // Every type of data the manifest declares that an approval page offers (`isApprovalOfferedKind`, the rule the
+  // app's picker also reads). It stays the grantable catalog for the checkbox rows
+  // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a stream that has no data yet, and hiding it
+  // here would silently shrink what a continuous grant can ever cover. Only the owner-facing "available" COUNT must
+  // reflect real holdings — see `listStreamsWithRecords` below.
+  const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
   const streamSummaries = manifestStreams.map((stream) => ({
     description: typeof stream.description === "string" ? stream.description : null,
     ...(stream.display ? { display: stream.display } : {}),
@@ -3683,8 +3699,8 @@ export async function renderHostedMcpSourceSelection(
   // `decision=cancel`; formaction keeps it on the same form without nesting.
   // The no-script fallback cannot know the owner's time zone. The page script
   // replaces these lengths with prospective local end dates when it can.
-  const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
-    (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
+  const noScriptLength = `<noscript> Access lasts ${GRANT_DURATION_IDS.map(
+    (id) => `<span data-length-for="${ui.escapeHtml(id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[id])}</span>`
   ).join("")}.</noscript>`;
   // The tick ends the scrolling part of the page, after every fact, directly above the bar. It stays out of the bar so
   // the pinned bar keeps its size, and out of the form's grid so the bar still follows the scroller; while it is not
@@ -3770,10 +3786,27 @@ export async function renderHostedMcpSourceSelection(
             </span>
           </label>`;
   }).join("");
+  // "Pick a date" posts the day in its own field; the server turns it into the end of that day, within the same
+  // bounds the date field shows. Without scripts the day ends in UTC (these bounds and this label); the page script
+  // sends the person's zone in the hidden field and moves the bounds and the label to it. The field stays visible
+  // where a browser cannot hide it, and is ignored unless "Pick a date" is chosen.
+  const endDateBounds = grantExpiryDateBounds();
+  const customOption = `<label class="hosted-ui-access-mode-option">
+            <input type="radio" name="grant_duration" value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" data-access-mode="continuous" data-grant-expiry="" data-length="${ui.escapeHtml(approvalDurationChoiceLength.custom)}" data-duration-ms="" />
+            <span class="hosted-ui-access-mode-body">
+              <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(approvalDurationChoiceLabels.custom)}</bdi></span>
+            </span>
+          </label>`;
+  // The day sits in the "Pick a date" row, so choosing it adds no line above the facts that follow.
+  const customRow = `<div class="hosted-ui-custom-length">${customOption}
+          <input type="date" class="hosted-ui-end-date" name="${GRANT_END_DATE_FIELD}" value="" min="${endDateBounds.min}" max="${endDateBounds.max}" aria-label="${ui.escapeHtml(approvalEndDateLabelUtc)}" title="${ui.escapeHtml(approvalEndDateLabelUtc)}" />
+          <input type="hidden" name="${GRANT_EXPIRY_ZONE_FIELD}" value="" data-hosted-mcp-end-zone />
+        </div>`;
   const accessModeControl = rows.length
     ? `
         <fieldset class="hosted-ui-access-mode" data-hosted-mcp-grant-duration aria-labelledby="picker-duration-heading">
           ${durationOptions}
+          ${customRow}
         </fieldset>
       `
     : "";
@@ -3830,7 +3863,16 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
   margin: 0;
 }
-${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${choice.id}"]:checked) [data-length-for="${choice.id}"] { display: inline; }`).join("\n")}
+${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${id}"]:checked) [data-length-for="${id}"] { display: inline; }`).join("\n")}
+.hosted-ui-picker-duration .hosted-ui-custom-length {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+}
+[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}"]:not(:checked)) .hosted-ui-end-date {
+  display: none;
+}
 .hosted-ui-picker-scroll .hosted-ui-approval-copies > p:first-child,
 .hosted-ui-picker-scroll h2.pdpp-title {
   margin-top: 0;
@@ -4076,8 +4118,36 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
+  ${approvalEndOfDay.toString()}
+  ${approvalEndDayBounds.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const checkDates = ${JSON.stringify(approvalCheckDates)};
+  const chooseEndDate = ${JSON.stringify(approvalChooseEndDate)};
+  // "Pick a date": the day the person picked, within the bounds of the person's own calendar.
+  const endDate = form.querySelector('input[name="${GRANT_END_DATE_FIELD}"]');
+  const endZone = form.querySelector("[data-hosted-mcp-end-zone]");
+  const maxEndDays = ${GRANT_EXPIRY_MAX_DAYS};
+  const endDateLabels = ${JSON.stringify({ utc: approvalEndDateLabelUtc, zone: approvalEndDateLabel })};
+  // The browser's named zone, checked the way the server checks it; "" (the day ends in UTC) when it has none.
+  ${approvalBrowserZone.toString()}
+  const personZone = approvalBrowserZone;
+  // Today through five years in the person's zone: the same days the server accepts for that zone.
+  const applyEndBounds = () => {
+    if (!endDate) return;
+    const zone = personZone();
+    const bounds = approvalEndDayBounds(Date.now(), zone || "UTC", maxEndDays);
+    endDate.min = bounds.min;
+    endDate.max = bounds.max;
+    const label = zone ? endDateLabels.zone : endDateLabels.utc;
+    endDate.setAttribute("aria-label", label);
+    endDate.title = label;
+  };
+  applyEndBounds();
+  const customChosen = () => form.querySelector('input[name="grant_duration"]:checked')?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}";
+  const pickedEndDate = () => {
+    const value = endDate ? endDate.value.trim() : "";
+    return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && value >= endDate.min && value <= endDate.max ? value : "";
+  };
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatSourceCount = ${formatCount.toString()};
   const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
@@ -4104,6 +4174,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     const durationMs = Number(chosen.dataset.durationMs);
     let timeZone = "";
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+    if (chosen.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}") {
+      // A picked day ends at the end of that day in the zone the page sends, or in UTC when it sends none.
+      const picked = pickedEndDate();
+      return picked ? approvalEndOfDay(picked, !personZone()) : "";
+    }
     if (!timeZone || !(durationMs > 0)) return length.replace(/^./u, letter => letter.toUpperCase()) + ".";
     const now = Date.now();
     const end = approvalEnd(now + durationMs, { now, timeZone });
@@ -4182,12 +4257,15 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     selected.sort((a, b) => (a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0));
     const durationInput = form.querySelector('input[name="grant_duration"]:checked');
-    return {
+    // The zone is part of a picked day, and only of a picked day: the server digests it only then.
+    const zone = customChosen() ? personZone() : "";
+    return Object.assign({
       accessMode: durationInput ? durationInput.dataset.accessMode : "continuous",
       clientId,
-      grantExpiry: durationInput ? durationInput.dataset.grantExpiry : "",
+      // The server digests the posted day itself as the expiry for "Pick a date".
+      grantExpiry: customChosen() ? pickedEndDate() : durationInput ? durationInput.dataset.grantExpiry : "",
       sources: selected,
-    };
+    }, zone ? { grantExpiryZone: zone } : {});
   };
 
   // Must produce byte-identical JSON to the server's canonicalization:
@@ -4217,6 +4295,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   }));
   const blockedReason = (decision) => {
     if (!decision.sources.some(source => source.streams.length > 0)) return needsSource;
+    if (customChosen() && !pickedEndDate()) return chooseEndDate;
     if (hasInvalidRange(decision)) return checkDates;
     if (confirmBox && !confirmBox.checked) return confirmFirst;
     return "";
@@ -4228,11 +4307,18 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   // The tick confirms the choice it was given for. Any later change to that choice (a type, a field, a date, the
   // length) unticks it, so a tick never stands for choices the person has not looked at since.
   let tickedFor = "";
+  // The choice the page last showed, ticked and hashed. A submit of any other choice (a zone that changed while the
+  // page kept focus) is held for a fresh look.
+  let shownFor = "";
   const refreshDecision = async () => {
     const run = ++digestRun;
+    applyEndBounds();
     const decision = readDecision();
+    const chosen = JSON.stringify(canonicalize(decision));
+    shownFor = chosen;
+    // The posted zone is the one this digest covers.
+    if (endZone) endZone.value = decision.grantExpiryZone || "";
     if (confirmBox) {
-      const chosen = JSON.stringify(canonicalize(decision));
       if (!confirmBox.checked) tickedFor = "";
       else if (!tickedFor) tickedFor = chosen;
       else if (tickedFor !== chosen) {
@@ -4308,14 +4394,20 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     if (typeof ResizeObserver === "function") new ResizeObserver(pinBar).observe(bar);
   }
 
-  form.addEventListener("change", () => {
+  form.addEventListener("change", (event) => {
+    // Choosing "Pick a date" with no day yet starts from the same day the app's page starts from.
+    if (endDate && !endDate.value && event.target?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" && customChosen()) {
+      // The day the "90d" length would end on, in the person's zone: the first day of a window that starts then.
+      endDate.value = approvalEndDayBounds(Date.now() + 90 * 86_400_000, personZone() || "UTC", 0).min;
+    }
     // The decision moved, so the one-shot submit retry is owed again.
     delete form.dataset.decisionRetried;
     refreshDecision();
   });
   setInterval(refreshDurationPreview, 60_000);
-  addEventListener("focus", refreshDurationPreview);
-  document.addEventListener("visibilitychange", refreshDurationPreview);
+  // Coming back to the page re-reads the zone too: a new zone is a new choice, so it unticks the confirmation.
+  addEventListener("focus", refreshDecision);
+  document.addEventListener("visibilitychange", refreshDecision);
 
   // Enter in a field (the search box, a date) must never decide. Browsers
   // submit a form on Enter through its first submit button, which is Allow;
@@ -4352,7 +4444,16 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       setError("Choose data from each selected source, or clear the source.");
       return;
     }
-    const reason = blockedReason(readDecision());
+    const decision = readDecision();
+    // Read now, the choice may differ from the one shown (the zone can change with no event): refresh, which unticks
+    // the confirmation, and ask again instead of posting the earlier zone and digest.
+    if (JSON.stringify(canonicalize(decision)) !== shownFor) {
+      event.preventDefault();
+      refreshDecision();
+      setError(blockedReason(readDecision()) || confirmFirst);
+      return;
+    }
+    const reason = blockedReason(decision);
     if (reason) {
       event.preventDefault();
       setError(reason);

@@ -24,7 +24,7 @@
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
@@ -37,7 +37,7 @@ import type {
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
-import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, GRANT_END_DATE_FIELD, GRANT_EXPIRY_ZONE_FIELD, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
@@ -1066,7 +1066,10 @@ interface NativeMcpDecision {
   sessionIdHash: string | null;
 }
 
-function nativeReviewDuration(accessMode: string, expiresAt: string | null): string {
+function nativeReviewDuration(accessMode: string, expiresAt: string | null, grantExpiry: string, zone: string | null): string {
+  // A picked day says the day it ends, in the zone it was resolved in: UTC unless the page sent the person's zone.
+  const endOfDay = expiresAt ? approvalEndOfDay(grantExpiry, !zone) : "";
+  if (endOfDay) return endOfDay;
   if (expiresAt) {
     const sentence = approvalEndSentence(expiresAt, { includeTime: true, timeZone: "UTC" });
     if (sentence) return `${sentence.slice(0, -1)} UTC.`;
@@ -1083,11 +1086,11 @@ async function renderNativeMcpConfirmation(
   ctx: Pick<MountAsAuthorizeContext, "consentUi" | "ensureCsrfToken" | "oauthError" | "providerName">,
   client: OAuthClient,
   acc: SourceEntryAccumulator,
-  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; redirectUri: string },
+  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; grantExpiryZone: string | null; redirectUri: string },
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
-  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
+  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null, decision.grantExpiry, decision.grantExpiryZone);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   const keep = approvalCopies(clientDisplay.displayName);
   const confirmation: NativeMcpDecision = {
@@ -1177,7 +1180,7 @@ async function buildPackageAndRedirect(
   // produced the same value; and its handler opened with
   // `if (!carriedDigest) return false;`, so omitting the field skipped the
   // check entirely rather than failing.
-  const expiryResult = resolveGrantExpiry(body.grant_expiry, packageAccessMode);
+  const expiryResult = resolveGrantExpiry(body.grant_expiry, packageAccessMode, Date.now(), body[GRANT_EXPIRY_ZONE_FIELD]);
   if ("error" in expiryResult) {
     return ctx.oauthError(res, 400, "invalid_request", expiryResult.error);
   }
@@ -1187,6 +1190,7 @@ async function buildPackageAndRedirect(
     accessMode: packageAccessMode,
     clientId: pkce.clientId,
     grantExpiry,
+    grantExpiryZone: expiryResult.zone ?? null,
     sources: acc.decisionSources,
   });
   // The audit-trail digest over the full resolved authorization_details —
@@ -1224,6 +1228,7 @@ async function buildPackageAndRedirect(
       digest: resolvedDecisionDigest,
       grant,
       grantExpiry,
+      grantExpiryZone: expiryResult.zone ?? null,
       redirectUri: pkce.redirectUri,
     }, approval.saveNativeReview);
   }
@@ -1595,7 +1600,9 @@ async function buildChallengeApprovalBody(
     // Carried through so the shared expansion in the approval handler sees it
     // (and refuses it beside either older field) exactly as on the form route.
     grant_duration: submitted.grant_duration,
+    [GRANT_END_DATE_FIELD]: submitted[GRANT_END_DATE_FIELD],
     grant_expiry: submitted.grant_expiry,
+    [GRANT_EXPIRY_ZONE_FIELD]: submitted[GRANT_EXPIRY_ZONE_FIELD],
     review_digest: submitted.review_digest,
     selection,
     stream,

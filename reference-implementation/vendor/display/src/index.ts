@@ -27,7 +27,14 @@ export {
   approvalBreadth,
   approvalConfirmation,
   approvalCheckDates,
+  approvalBrowserZone,
+  approvalChooseEndDate,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalEndDayBounds,
+  approvalEndOfDay,
   approvalConfirmFirst,
+  approvalZoneChanged,
   approvalNeedsConfirmation,
   approvalCopies,
   approvalDuration,
@@ -74,6 +81,7 @@ export {
   formatSourceWithConnectionForDisplay,
   isFallbackConnectionLabel,
 } from "./identity/connector-display.ts";
+export { isApprovalOfferedKind } from "./identity/approval-offer.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
 export type {

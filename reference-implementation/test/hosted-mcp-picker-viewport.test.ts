@@ -426,7 +426,7 @@ test("with scripting off, Allow can still be pressed and the bar says the length
     const summary = page.locator("[data-approval-summary]");
     for (const [choice, length] of Object.entries(approvalDurationChoiceLength)) {
       await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
-      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length}\\.$`, "u"), choice);
+      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length.replace(/[()]/gu, "\\$&")}\\.$`, "u"), choice);
     }
   } finally {
     await context.close();

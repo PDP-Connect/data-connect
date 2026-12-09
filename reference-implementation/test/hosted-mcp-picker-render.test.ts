@@ -28,8 +28,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, HOSTED_SINGLE_USE_TTL_MS, isApprovalOfferedKind, unverifiedAppWarning } from "@pdpp/display";
 
+import { grantExpiryDateBounds } from "../server/hosted-mcp-grant-expiry.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
   encodeHostedMcpSelection,
@@ -319,16 +320,41 @@ test("the source picker keeps its posted field names and values", async () => {
     ["grant_duration", "90d"],
     ["grant_duration", "1y"],
     ["grant_duration", "never"],
+    ["grant_duration", "custom"],
   ]);
+  // "Pick a date" posts its day in its own field, bounded as the server bounds it.
+  const bounds = grantExpiryDateBounds();
+  assert.match(html, new RegExp(`<input type="date" class="hosted-ui-end-date" name="grant_end_date" value="" min="${bounds.min}" max="${bounds.max}" aria-label="End date \\(UTC\\)"`));
   assert.equal(namedInputs.some(([name]) => name === "access_mode" || name === "grant_expiry"), false);
   // Each radio names the pair the page script hashes; the server expands the same pair.
   assert.deepEqual(
     Array.from(html.matchAll(/name="grant_duration" value="([^"]+)" data-access-mode="([^"]*)" data-grant-expiry="([^"]*)"/g)).map((m) => m.slice(1)),
-    [["24h", "single_use", ""], ["90d", "continuous", "90d"], ["1y", "continuous", "1y"], ["never", "continuous", "never"]]
+    [["24h", "single_use", ""], ["90d", "continuous", "90d"], ["1y", "continuous", "1y"], ["never", "continuous", "never"], ["custom", "continuous", ""]]
   );
 
   assert.match(html, /name="decision" value="cancel" formaction="\/oauth\/authorize\/mcp-package\/cancel" formnovalidate/);
   assert.match(html, /name="decision" value="allow"/);
+});
+
+// Both approval pages offer the same kinds: the six bookkeeping kinds the app's page never offered are not offered
+// here either. Offering less never lets a page approve more; the issuer still grants only the names posted.
+test("the server-drawn page leaves out the bookkeeping kinds the app's page leaves out", async () => {
+  const bookkeeping = ["backup_inventory", "cache_inventory", "coverage_diagnostics", "config_inventory", "context_mode", "session_index"];
+  const manifest = {
+    ...mustExist(MANIFESTS[SPOTIFY_ID], "spotify manifest"),
+    streams: [{ description: "Tracks you saved", name: "saved_tracks" }, ...bookkeeping.map((name) => ({ description: null, name }))],
+  };
+  const html = await renderPicker(makeCaps({
+    getConnectorManifest: async (connectorId: string) => (connectorId === SPOTIFY_ID ? manifest : MANIFESTS[connectorId] ?? null),
+    listStreamsWithRecords: async ({ connectorId }: { connectorId: string }) =>
+      connectorId === SPOTIFY_ID ? manifest.streams.map((stream) => stream.name) : defaultListStreamsWithRecords({ connectorId }),
+  }));
+  const offered = Array.from(html.matchAll(/data-stream-name="([^"]+)"/g), (match) => match[1]);
+  assert.ok(offered.includes("saved_tracks"), "control: the person's own kind is offered");
+  for (const name of bookkeeping) {
+    assert.equal(offered.includes(name), false, `${name} is not offered`);
+    assert.equal(isApprovalOfferedKind(name), false, `${name}: the shared rule the app's page also reads`);
+  }
 });
 
 // ── Acceptance criterion 4: placeholder/URL labels not owner-visible ─────────
@@ -1016,7 +1042,7 @@ test("picker asks how long as one list, with the same four words as the console"
   // The labels come from the shared approval words, in this order.
   const labels = Array.from(html.matchAll(/name="grant_duration" value="[^"]+"[^>]*\/>\s*<span class="hosted-ui-access-mode-body">\s*<span class="hosted-ui-access-mode-label"><bdi>([^<]+)<\/bdi>/g)).map((match) => match[1]);
   assert.deepEqual(labels, Object.values(approvalDurationChoiceLabels));
-  assert.deepEqual(labels, ["24 hours", "90 days", "1 year", "Until I remove it"]);
+  assert.deepEqual(labels, ["24 hours", "90 days", "1 year", "Until I remove it", "Pick a date"]);
   // The default is bounded, so a forgotten grant closes by itself.
   assert.match(html, /name="grant_duration" value="90d"[^>]*checked \/>/);
   assert.equal((html.match(/<input type="radio" name="grant_duration"[^>]*checked/g) ?? []).length, 1);

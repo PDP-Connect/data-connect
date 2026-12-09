@@ -3,7 +3,7 @@
 
 import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
+import { personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApproval, PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
@@ -78,19 +78,32 @@ export function appHomeReadingLine(scope: string, lastRead: string | null): stri
   return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
 }
 
+/**
+ * When a stored end falls, in the person's own day and clock: "Ends Dec 10 at 8:59 AM" for an end saved as
+ * 2026-12-09T23:59:59.999Z, read in Tokyo in English (US). The day and the time are both the person's.
+ */
 export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, language: string, now = Date.now()): string {
   if (expiresAt === null) return "No scheduled end date";
   if (!Number.isFinite(Date.parse(expiresAt))) return "";
   const endOffset = personOffsetAt(expiresAt, clock);
   const nowOffset = personOffsetAt(now, clock);
   const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, language, now);
-  return `Ends ${date} at ${clockLabel(expiresAt, endOffset)}`;
+  return `Ends ${date} at ${personTime(expiresAt, clock.timeZone ?? endOffset, language)}`;
 }
 
-/** First live data-source permission that will stop within the coming week. */
+/** First live data-source permission that will stop, however far away: the Apps list says it on every reading app. */
+export function appAccessNextEnd(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number, language: string): string {
+  return appAccessEndWithin(app, clock, now, language, Number.POSITIVE_INFINITY);
+}
+
+/** First live data-source permission that will stop within the coming week (Home calls it out). */
 export function appAccessEndingSoon(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number, language: string): string {
+  return appAccessEndWithin(app, clock, now, language, 7 * 86_400_000);
+}
+
+function appAccessEndWithin(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number, language: string, withinMs: number): string {
   if (!clock || app.state !== "reading") return "";
-  const cutoff = now + 7 * 86_400_000;
+  const cutoff = now + withinMs;
   let nearest: string | null = null;
   let nearestTime = Infinity;
   for (const source of app.sourceAccess) {
