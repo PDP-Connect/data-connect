@@ -367,6 +367,7 @@ async function completeMultiSourcePackageFlow({
   params.set("access_mode", "continuous");
   params.set("grant_expiry", model.grantExpiry.defaultId);
   params.set("review_digest", model.reviewDigest);
+  params.set("confirm_reviewed_decision", "1");
   params.set(
     "decision_digest",
     computeHostedMcpDecisionDigest({
