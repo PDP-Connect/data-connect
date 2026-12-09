@@ -26,6 +26,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: workspace package subpath is available to the test runtime.
 } from "@opendatalabs/remote-surface/leases";
 import { readSyncHistory } from "../lib/sync-history.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
@@ -405,7 +406,7 @@ test("a scheduled lease queued before the upgrade never starts once its schedule
   const lease = (await w.leaseStore.listLeases()).find((candidate) => candidate.run_id === "run_queued");
   assert.equal(lease?.status, "released", "the retired lease is released");
   // The run never started and may have been asked for by a person: Sync history says why it did not run.
-  const history = await readSyncHistory({ connection_id: QUEUED_INSTANCE, first: "2026-01-01", last: "2099-12-31", offset: 0, run_id: "run_queued", subject_id: "owner_local" });
+  const history = await readSyncHistory({ connection_id: QUEUED_INSTANCE, first: "2026-01-01", last: "2099-12-31", offset: 0, run_id: "run_queued", scope: personScopeFromCheckedSubject("owner_local", "owner_session") });
   assert.equal(history.mode, "syncs");
   assert.deepEqual(
     history.data.map((entry) => ({ cause: "cause" in entry ? entry.cause : null, outcome: "outcome" in entry ? entry.outcome : null })),

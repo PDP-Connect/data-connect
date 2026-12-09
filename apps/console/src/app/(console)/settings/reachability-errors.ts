@@ -22,10 +22,10 @@ export const genericErrorFor = (action: ActionKind): string => GENERIC_BY_ACTION
 
 export const CLEANUP_UNCONFIRMED = "DataConnect couldn't confirm that your address closed. Turn it off again to check.";
 const TRY_AGAIN = "Something changed while we were connecting. Try again.";
-const SERVICE_DOWN = "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Reload this page.";
+const SERVICE_DOWN = "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Try again.";
 export const SERVICE_DETAILS = "We couldn't load this service's details. Try again.";
 const CHANGE_BLOCKED = "Remote access can't change right now. Check its status, then try again.";
-const STEP_GONE = "That step is no longer available. Reload this page and try again.";
+const STEP_GONE = "That step is no longer available. Try again.";
 const KEYCHAIN = "DataConnect couldn't use your saved sign-in details. Enter them again.";
 
 export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
@@ -60,7 +60,7 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   cleanup_unconfirmed: CLEANUP_UNCONFIRMED,
   setup_required: "A step is needed before remote access can turn on. Finish setup, then try again.",
   prepare_timed_out: "This is taking longer than it should. Try again.",
-  host_path_too_long: "DataConnect's data folder path is too long for remote access. Choose a shorter folder path and try again.",
+  host_home_unusable: "DataConnect can't use the folder it keeps remote access files in. The rest of DataConnect works. Copy the details for support to see which folder and what to do.",
   host_supervisor_unavailable: SERVICE_DOWN,
   host_runtime_unavailable: SERVICE_DOWN,
   service_unreachable: SERVICE_DOWN,

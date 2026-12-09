@@ -344,6 +344,7 @@ interface MutationContext {
   requestedEmitted: boolean;
   requestedRecordId: string | null;
   requestId: string;
+  runId?: string | null;
   scenarioId: string | undefined;
   sourceDescriptor: unknown;
   streamId: string | null;
@@ -383,6 +384,7 @@ export interface MountRsMutationContext {
       operation: string;
       streamId: string | null;
       requestedRecordId?: string | null;
+      runId?: string | null;
       submittedRecordCount?: number | null;
     }
   ) => MutationContext;
@@ -1179,6 +1181,9 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
       connectorId,
       connectorInstanceId,
       operation: "ingest_records",
+      // Correlation describes the claimed request; the independent run/client
+      // admission fences still own whether the request can write records.
+      runId,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       streamId: req.params.stream ?? null,
       submittedRecordCount: lineCount,
@@ -1327,7 +1332,11 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         ) {
           const mappedMessage =
             opErr instanceof RecordsIngestSystemicFailureError
-              ? "Ingest failed due to a transient storage error; retry later."
+              ? opErr.code === "connector_instance_busy"
+                ? "DataConnect is busy saving other data; retry later."
+                : opErr.code === "connector_instance_storage_stalled"
+                  ? "DataConnect's storage has not finished a write for too long; the write was cancelled."
+                  : "Ingest failed due to a transient storage error; retry later."
               : (opErr as Error).message;
           const mapped = new Error(mappedMessage) as Error & {
             code?: string;

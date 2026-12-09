@@ -55,6 +55,7 @@
 // ─── Errors ────────────────────────────────────────────────────────────────
 
 import { searchAuthorityKey } from "../search-authority-key.ts";
+import { resolveClientBindingConnectorId } from "../search-binding-connector-id.ts";
 
 export type SearchLexicalErrorCode =
   | "invalid_request"
@@ -286,6 +287,7 @@ export interface SearchLexicalOwnerBinding {
  * surfaced through the snapshot builder for the per-hit `display_name`.
  */
 export interface SearchLexicalClientBinding {
+  connectorId?: string | null;
   connectorInstanceId: string;
   displayName?: string | null;
   manifest: SearchLexicalManifest;
@@ -1063,7 +1065,6 @@ export async function executeSearchLexical(
     // source.id is authorization identity, not a local connector key. The
     // host resolves the persisted storage binding and supplies that identity
     // through each binding manifest.
-    const connectorId: string | null = null;
     // Cross-binding fan-in path for client mode. When the host wires the
     // binding-aware resolver, the operation iterates every binding the grant
     // authorizes (after narrowing) and emits one connector plan per binding.
@@ -1076,8 +1077,17 @@ export async function executeSearchLexical(
         { connectionId: requestConnectionId }
       );
       for (const cb of clientBindings) {
+        // The binding's connector is resolved once. That one value plans the
+        // search (which connection and which records) and is the connector
+        // every hit carries; the semantic search resolves it the same way. A
+        // binding that names no connector plans nothing.
+        const bindingConnectorId = resolveClientBindingConnectorId(cb);
+        if (bindingConnectorId === null) {
+          skippedSources.push({ connection_id: cb.connectorInstanceId, source: "" });
+          continue;
+        }
         const planEntries = dependencies.buildSearchPlanForGrant({
-          connectorId,
+          connectorId: bindingConnectorId,
           filter: params.filter,
           filteredStream: params.filteredStream,
           grant,
@@ -1087,12 +1097,12 @@ export async function executeSearchLexical(
         if (planEntries.length === 0) {
           skippedSources.push({
             connection_id: cb.connectorInstanceId,
-            source: connectorId ?? "",
+            source: bindingConnectorId,
           });
           continue;
         }
         perConnectorPlans.push({
-          connectorId,
+          connectorId: bindingConnectorId,
           grant,
           manifest: cb.manifest,
           planEntries,
@@ -1103,8 +1113,9 @@ export async function executeSearchLexical(
         grant,
         kind: "client",
       });
+      const manifestConnectorId = resolveClientBindingConnectorId({ manifest });
       const planEntries = dependencies.buildSearchPlanForGrant({
-        connectorId,
+        connectorId: manifestConnectorId,
         filter: params.filter,
         filteredStream: params.filteredStream,
         grant,
@@ -1112,7 +1123,7 @@ export async function executeSearchLexical(
         streamsFilter: params.streams,
       });
       if (planEntries.length > 0) {
-        perConnectorPlans.push({ connectorId, grant, manifest, planEntries });
+        perConnectorPlans.push({ connectorId: manifestConnectorId, grant, manifest, planEntries });
       }
     }
   }

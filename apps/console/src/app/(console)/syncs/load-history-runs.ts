@@ -5,6 +5,7 @@ import {
   type SyncDay,
   type SyncEntry,
 } from "../lib/ref-client.ts"
+import { historyQueryZone, type PersonZone } from "../history/day-cut.ts"
 import {
   practiceEnabled,
   practiceNow,
@@ -13,7 +14,8 @@ import {
 export async function loadHistoryRuns(
   days: SyncDay[],
   offset: number,
-  demo?: string
+  demo?: string,
+  zone: PersonZone = offset
 ) {
   const pages = await Promise.all(
     days.map(async row => ({
@@ -30,7 +32,7 @@ export async function loadHistoryRuns(
             day: row.day,
             first: row.day,
             last: row.day,
-            offset,
+            ...historyQueryZone(offset, zone),
             connection_id: row.connection_id,
             limit: 50,
           }),

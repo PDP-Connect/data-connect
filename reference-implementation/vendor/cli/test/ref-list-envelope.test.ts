@@ -12,7 +12,8 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateListEnvelope } from "../src/ref/list-envelope.ts";
+import { validateRecordsListPage as validateSharedRecords } from "../../list-envelope/src/index.ts";
+import { validateListEnvelope, validateRecordsListPage } from "../src/ref/list-envelope.ts";
 
 test("valid terminal page (has_more: false, no cursor)", () => {
   const result = validateListEnvelope({ data: [1, 2, 3], has_more: false, object: "list" });
@@ -59,5 +60,38 @@ test("a next_cursor with surrounding whitespace is validated as usable but retur
   assert.equal(result.kind, "valid");
   if (result.kind === "valid") {
     assert.equal(result.nextCursor, "  raw  ");
+  }
+});
+
+test("the generated and workspace records readers agree on strict pages and cursor history", () => {
+  const rows = [{ id: "fixture" }];
+  const terminal = { object: "list", data: rows, has_more: false };
+  const continuing = { object: "list", data: rows, has_more: true, next_cursor: "  raw cursor  " };
+  const cases = [
+    { body: { ...terminal, next_cursor: null }, valid: true },
+    { body: terminal, valid: true },
+    { body: continuing, valid: true },
+    { body: continuing, requested: continuing.next_cursor, valid: false },
+    { body: continuing, seen: new Set([continuing.next_cursor]), valid: false },
+    { body: { ...terminal, object: "record" }, valid: false },
+    { body: { ...terminal, data: {} }, valid: false },
+    { body: { ...terminal, has_more: "false" }, valid: false },
+    { body: { ...terminal, next_cursor: "next" }, valid: false },
+    { body: { ...terminal, next_cursor: "   " }, valid: false },
+    { body: { ...terminal, next_cursor: 1 }, valid: false },
+    { body: { ...continuing, next_cursor: "   " }, valid: false },
+    { body: null, valid: false },
+  ] satisfies Array<{ body: unknown; requested?: string; seen?: ReadonlySet<string>; valid: boolean }>;
+  for (const entry of cases) {
+    const { body, valid } = entry;
+    const requested = "requested" in entry ? entry.requested : undefined;
+    const seen = "seen" in entry ? entry.seen : undefined;
+    const generated = validateRecordsListPage(body, requested, seen);
+    assert.deepEqual(generated, validateSharedRecords(body, requested, seen));
+    assert.equal(generated.kind === "valid", valid);
+    if (generated.kind === "valid") {
+      assert.deepEqual(generated.data, rows);
+      assert.equal(generated.nextCursor, body === continuing ? continuing.next_cursor : undefined);
+    }
   }
 });

@@ -105,7 +105,7 @@ export function missingSceneCaptures(
   const missing: string[] = []
   for (const scene of scenes) {
     for (const page of scene.pages) {
-      const prolonged = page.captureFault === "loading-after-eight-seconds"
+      const prolonged = page.captureFault === "loading-after-deadline"
       const found = captures.some(shot => shot.scene === scene.id && shot.page === page.path &&
         shot.loading === prolonged && shot.expect.text === page.expect && shot.expect.found)
       if (!found) {
@@ -123,7 +123,7 @@ async function main() {
     options: { all: { type: "boolean" }, build: { type: "boolean" }, help: { type: "boolean" }, out: { type: "string" }, "update-baseline": { type: "boolean" } },
   })
   if (values.help) {
-    console.log("Usage: npm --prefix e2e run -s verify-console-change -- [--all] [--build] [--out DIR] [--update-baseline] [REPO_RELATIVE_FILE ...]")
+    console.log("Usage: pnpm --dir e2e run -s verify-console-change [--all] [--build] [--out DIR] [--update-baseline] [REPO_RELATIVE_FILE ...]")
     return
   }
   const root = resolve(repoRoot)

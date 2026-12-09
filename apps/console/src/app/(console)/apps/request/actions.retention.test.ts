@@ -49,6 +49,7 @@ function loadActions(): Promise<typeof import("./actions.ts")> {
 		);
 		mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
 			namedExports: {
+				referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
 				getAsInternalUrl: () => "http://127.0.0.1:1",
 				getReferencePublicOrigin: async () => "https://as.example.test",
 				withOwnerSessionCookie: async (init: RequestInit = {}) => init,
@@ -339,7 +340,7 @@ test("failed PAR restaging clears the previous request before the edited draft i
 	assert.equal(workspace?.stagedRequest, null);
 	assert.equal(workspace?.lastError, "PAR staging returned an invalid response.");
 	await assert.rejects(
-		producer.approveGrantRequestWorkspace(PERSON_SCOPE, workspaceId, "urn:previous-request"),
+		producer.approveGrantRequestWorkspace(PERSON_SCOPE, workspaceId, "urn:previous-request", true),
 		/No staged request is available yet/,
 	);
 	assert.equal(fetchMock.mock.callCount(), 2);

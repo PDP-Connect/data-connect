@@ -42,6 +42,7 @@
 
 // biome-ignore lint/correctness/noUnresolvedImports: Biome resolver lacks this runtime-supported dependency export shape.
 import pg from "pg";
+import { assertTestDatabaseMarker } from "../../server/postgres-test-database-guard.ts";
 
 const REGEXP_1 = /^[a-z0-9_]+$/;
 
@@ -289,6 +290,7 @@ export function createPostgresConnectorStateSchedulerDriver({ connectionString }
       return rowToSchedule(row);
     },
     async setup() {
+      await assertTestDatabaseMarker(connectionString);
       client = new Client({ connectionString });
       await client.connect();
       await exec(`CREATE SCHEMA ${q(schema)}`);

@@ -13,6 +13,7 @@ import {
 } from "../server/hosted-mcp-selection.ts";
 import { computeHostedMcpDecisionDigest } from "../server/hosted-mcp-decision-digest.ts";
 import { mountAsAuthorize } from "../server/routes/as-authorize.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 type CapturedRouteHandler = (...args: unknown[]) => unknown;
 
@@ -59,7 +60,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
         throw new Error("injected storage failure");
       },
       listRegisteredConnectorIds: async () => [],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => null,
     },
     consentStore: {} as never,
@@ -94,7 +95,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
   assert.ok(postHandler, "mount must register the package POST handler");
   await postHandler(
     {
-      body: {
+      body: { confirm_reviewed_decision: true,
         client_id: "client_test",
         code_challenge: "a".repeat(43),
         code_challenge_method: "S256",
@@ -107,7 +108,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
           streamName: "declared_stream",
         }),
       },
-      consentSubjectId: "owner_test",
+      consentScope: scopeFor("owner_test"),
     },
     {}
   );
@@ -196,7 +197,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
       isInternalConnectorId: () => false,
       listActiveBindingsForGrant: async () => [{ connector_id: "connector_under_test", status: "active" }],
       listRegisteredConnectorIds: async () => [],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => null,
     },
     consentStore: {} as never,
@@ -234,7 +235,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
   assert.ok(postHandler, "mount must register the package POST handler");
   await postHandler(
     {
-      body: {
+      body: { confirm_reviewed_decision: true,
         consent_challenge: "cc_cleanup",
         decision_digest: computeHostedMcpDecisionDigest({
           accessMode: "continuous",
@@ -249,7 +250,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
           streamName: "declared_stream",
         }),
       },
-      consentSubjectId: "owner_test",
+      consentScope: scopeFor("owner_test"),
     },
     {}
   );

@@ -9,15 +9,15 @@ import {
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import Link from "next/link";
 import { listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, RowGroup } from "../components/row.tsx";
 import { ScheduleRow } from "./schedule-row.tsx";
-import { buildSchedulePractice, scheduleSummaryLine } from "./schedule-presentation.ts";
+import { buildSchedulePractice, scheduledSources, scheduleSummaryLine } from "./schedule-presentation.ts";
 import { SchedulesPoller } from "./schedules-poller.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 const SCHEDULES_PATH = "/schedules";
 
@@ -48,7 +48,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
         <RecordroomShellWithPalette>
           <ListPage title="Schedules">
             <p>
-              Couldn’t load schedules. <Link className="text-primary underline" href="/schedules">Reload</Link>
+              Couldn’t load schedules. <TryAgain />
             </p>
             <SupportCopy kind="load_failed" />
           </ListPage>
@@ -66,7 +66,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           {isPagedRequest(pageState) ? (
             <ConnectorSummaryPageError basePath={SCHEDULES_PATH} currentParams={params} subject="schedules" />
           ) : (
-            <p>Couldn’t load schedules. <Link className="text-primary underline" href={SCHEDULES_PATH}>Reload</Link></p>
+            <p>Couldn’t load schedules. <TryAgain /></p>
           )}
           <SupportCopy kind="load_failed" />
         </ListPage>
@@ -74,7 +74,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
     );
   }
 
-  const summaries = page.items;
+  const summaries = scheduledSources(page.items);
   const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
   const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name ?? undefined]));
   const hasActiveRun = summaries.some(

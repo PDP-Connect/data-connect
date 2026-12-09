@@ -263,7 +263,7 @@ test("GET /_ref/approvals/:approval_id projects a live consent without device-fl
     const approveResp = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.approval_review_revision,
-        request_uri: review.request_uri,
+        confirm_reviewed_decision: "1", request_uri: review.request_uri,
       }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
@@ -429,7 +429,7 @@ test("security: device-code exposure on _ref read surfaces", async (t) => {
       const approveResp = await fetch(`${asUrl}/consent/approve`, {
         body: JSON.stringify({
           approval_review_revision: review.approval_review_revision,
-          request_uri: review.request_uri,
+          confirm_reviewed_decision: "1", request_uri: review.request_uri,
         }),
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",

@@ -9,6 +9,7 @@ import {
   getAsInternalUrl,
   getOwnerSessionCookieHeader,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts"
@@ -44,7 +45,7 @@ export async function exportRecoveryKitCode(password: string): Promise<string> {
   if (!session) throw new Error("Could not obtain a CSRF token for recovery kit export.")
   let csrf = (await cookies()).get("pdpp_owner_csrf")?.value
   if (!csrf) {
-    const page = await fetch(`${getAsInternalUrl()}/owner/login`, {
+    const page = await referenceFetch(`${getAsInternalUrl()}/owner/login`, {
       cache: "no-store", headers: { Cookie: session },
     })
     const cookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))
@@ -53,7 +54,7 @@ export async function exportRecoveryKitCode(password: string): Promise<string> {
   }
   let response: Response
   try {
-    response = await fetch(`${getRsInternalUrl()}/v1/owner/recovery-kit/export`, {
+    response = await referenceFetch(`${getRsInternalUrl()}/v1/owner/recovery-kit/export`, {
       cache: "no-store",
       body: JSON.stringify({ password, _csrf: csrf }),
       headers: { "Content-Type": "application/json", Cookie: `${session}; pdpp_owner_csrf=${csrf}` },

@@ -435,7 +435,7 @@ test("a removed person's session, token and approval read nothing, and their lis
 	// Two active people: with owner auth off nobody can be chosen.
 	const seen: number[] = [];
 	assert.equal(
-		await openInstanceSession(createPeopleStore(), (n) => seen.push(n)),
+		await openInstanceSession(createPeopleStore(), true, (n) => seen.push(n)),
 		null,
 	);
 	assert.deepEqual(seen, [2]);
@@ -554,10 +554,10 @@ test("a run blob upload token reads nothing: no read route takes it", async () =
 	);
 });
 
-test("with owner auth off, only an install with exactly one active person has a session", async () => {
+test("with owner auth off, only an install with exactly one active person has a session, and only for this device", async () => {
 	// B was removed by the test above, so A is the only active person.
 	assert.deepEqual(
-		await openInstanceSession(createPeopleStore(), () => assert.fail()),
+		await openInstanceSession(createPeopleStore(), true, () => assert.fail()),
 		{ sub: A().subject },
 	);
 	const person = (subjectId: string, removedAt: number | null) =>
@@ -566,20 +566,26 @@ test("with owner auth off, only an install with exactly one active person has a 
 		list: async () => people as never,
 	});
 	assert.deepEqual(
-		await openInstanceSession(fake(person("only", null)), () => assert.fail()),
+		await openInstanceSession(fake(person("only", null)), true, () => assert.fail()),
 		{ sub: "only" },
 	);
 	assert.deepEqual(
 		await openInstanceSession(
 			fake(person("gone", 5), person("only", null)),
+			true,
 			() => assert.fail(),
 		),
 		{ sub: "only" },
 		"a removed person does not count",
 	);
 	const none: number[] = [];
-	assert.equal(await openInstanceSession(fake(), (n) => none.push(n)), null);
+	assert.equal(await openInstanceSession(fake(), true, (n) => none.push(n)), null);
 	assert.deepEqual(none, [0]);
+	// A request from another device is nobody, whoever is active.
+	assert.equal(
+		await openInstanceSession(fake(person("only", null)), false, () => assert.fail()),
+		null,
+	);
 });
 
 test("an install-wide refusal tells someone not signed in to sign in, and only a signed-in non-admin that it needs an admin", () => {

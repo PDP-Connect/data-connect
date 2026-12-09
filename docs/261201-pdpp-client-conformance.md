@@ -15,13 +15,13 @@ cd ../pdpp-client-suite
 pnpm install --frozen-lockfile
 ```
 
-Build the DataConnect client from the DataConnect checkout using Node `24.22.1` and npm:
+Build the DataConnect client from the DataConnect checkout using Node `24.22.1` and pnpm (`corepack enable` provides the version `package.json` pins):
 
 ```sh
-npm ci --allow-git=root --no-audit --no-fund --ignore-scripts \
-  --workspace @pdpp/cli --workspace @pdpp/read-core --workspace @pdpp/mcp-server
-npm run build --workspace @pdpp/read-core
-npm run build --workspace @pdpp/mcp-server
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm --dir reference-implementation/vendor/cli run build
+pnpm --dir reference-implementation/vendor/read-core run build
+pnpm --dir reference-implementation/vendor/mcp-server run build
 dataconnect_checkout="$PWD"
 ```
 

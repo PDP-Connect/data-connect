@@ -1,12 +1,2 @@
 # Files in records-activity that still break "counts". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/activity/[traceId]/page.tsx
-apps/console/src/app/(console)/activity/activity-view.tsx
-apps/console/src/app/(console)/activity/day/read-day-rows.tsx
-apps/console/src/app/(console)/activity/day/read-sentence.ts
-apps/console/src/app/(console)/activity/trace-entry-title.ts
-apps/console/src/app/(console)/data-sources/[connector]/[stream]/health/page.tsx
-apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
 apps/console/src/app/(console)/explore/explore-canvas.tsx
-apps/console/src/app/(console)/explore/explore-presentation.ts
-apps/console/src/app/(console)/explore/over-time-chart.tsx
-apps/console/src/app/(console)/search/page.tsx

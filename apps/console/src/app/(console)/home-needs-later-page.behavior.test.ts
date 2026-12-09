@@ -5,6 +5,7 @@ import test, { mock } from "node:test";
 import * as React from "react";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
+mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => false } });
 // The skip cookie is absent: a person who never skipped setup opens Home.
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 
@@ -30,7 +31,7 @@ mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { l
 mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: { loadApps: async () => ({ apps: [] }) } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
-mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
+mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => ({ hidden: [], state: "ready" }) } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { presentTimelineRecords: async () => [] } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
@@ -43,7 +44,8 @@ const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`,
 async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
   const home = result.props.children.props.children;
   const fragment = await home.type(home.props);
-  return fragment.props.children[1];
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return fragment.props.children.at(-1);
 }
 
 async function install(quietCount: number) {
@@ -73,7 +75,7 @@ async function install(quietCount: number) {
 test("a source that needs you on the last page of the summary read is in Needs you, and the count is right", async () => {
   const { default: Page } = await page;
   const { lateName } = await install(250);
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   const data = (await standing(result)).props.data;
   assert.equal(pagesRead, 3, "251 sources are 3 pages of 100: Home reads all of them");
   assert.ok(requestedLimits.every((limit) => limit === PAGE_LIMIT));
@@ -88,7 +90,7 @@ test("a source that needs you on the last page of the summary read is in Needs y
 test("when the install is larger than Home's page cap, Home says it checked only part and never that nothing needs you", async () => {
   const { default: Page } = await page;
   await install(1100);
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   const data = (await standing(result)).props.data;
   assert.equal(pagesRead, 10, "Home stops at its cap of 10 pages");
   assert.equal(data.partialSourceCount, 1000);

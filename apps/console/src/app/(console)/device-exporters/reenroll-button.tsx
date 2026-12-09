@@ -7,13 +7,13 @@ import { SupportCopy } from "../components/support-copy.tsx";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { formatRelative } from "@pdpp/display";
 import { useActionState } from "react";
+import { type PersonDateSettings, usePersonDate } from "../history/person-date-context.tsx";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
 import { Button } from "../components/button.tsx";
 
-function relativeExpiry(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
+function relativeExpiry(value: string, person: PersonDateSettings): string {
+  return formatRelative(value, Date.now(), person);
 }
 
 /**
@@ -38,6 +38,7 @@ export function ReenrollButton({
   localBindingName: string;
   referenceBaseUrl: string;
 }) {
+  const person = usePersonDate();
   const [state, formAction, pending] = useActionState(createEnrollmentCodeAction, { ok: null });
 
   if (state.ok === true) {
@@ -75,7 +76,7 @@ export function ReenrollButton({
             </code>
             <CopyButton ariaLabel="Copy re-enroll command" value={enrollCommand} />
           </div>
-          <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at)}</p>
+          <p className="pdpp-caption mt-1 text-muted-foreground">Expires {relativeExpiry(state.code.expires_at, person)}</p>
         </div>
 
         <div>

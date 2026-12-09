@@ -9,7 +9,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { type PersonScope, postgresPersonConnectionFilter } from "../server/person-scope.ts";
+import { type PersonScope, postgresPersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import {
   isPostgresReadIndexValid,
   postgresQuery,
@@ -36,6 +36,7 @@ import {
   projectAppAccess,
 } from "./app-access.ts";
 import { readAppReadingProjection } from "./app-history.ts";
+import { findSavingResumeTry } from "./saving-resume-try.ts";
 
 export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
   NULL::text AS last_read_at,
@@ -344,6 +345,8 @@ export interface Summary {
   readonly event_count: number;
   readonly failure: FailureSummary | null;
   readonly first_at: string | null;
+  /** Which automatic try this run was, when the scheduler started it to resume a saving stop (`findSavingResumeTry`). */
+  readonly saving_resume_try?: number;
   readonly grant_id: string | null;
   readonly grant_package_id?: string | null;
   readonly id?: string;
@@ -931,11 +934,15 @@ interface SummaryEventFields {
   readonly needsInput: boolean;
 }
 
-function selectSummaryEventFields(events: SpineEventRecord[]): SummaryEventFields {
+function selectSummaryEventFields(events: SpineEventRecord[], runCorrelation: boolean): SummaryEventFields {
   const first = events[0] ?? null;
   const last = events.at(-1) ?? first;
   const kinds = [...new Set(events.map((event) => event.event_type).filter(Boolean))];
-  const failureEvent = events.find((event) => event.status === "failed" || event.status === "rejected");
+  // Preserve the request's failed trace without using it as the run's failure.
+  const failureEvent = events.find(
+    (event) => (!runCorrelation || event.event_type !== "mutation.rejected") &&
+      (event.status === "failed" || event.status === "rejected")
+  );
   const hasRunStarted = events.some((event) => event.event_type === "run.started");
   const needsInput = events.some((event) => event.status === "needs_input");
   return { failureEvent, first, hasRunStarted, kinds, last, needsInput };
@@ -1030,6 +1037,7 @@ function assembleSummaryObject(
   const { failureEvent, first, hasRunStarted, kinds, last, needsInput } = eventFields;
   const { connector, source } = sourceProjection;
   const { connectionId, browserSurfaceFields } = browserSurfaceProjection;
+  const savingResumeTry = findSavingResumeTry(events);
   let failure: FailureSummary | null = null;
   if (failureEvent) {
     const failureData = asObject(failureEvent.data);
@@ -1065,6 +1073,7 @@ function assembleSummaryObject(
     status,
     trace_id: last?.trace_id || null,
     ...browserSurfaceFields,
+    ...(savingResumeTry === undefined ? {} : { saving_resume_try: savingResumeTry }),
   };
 }
 
@@ -1072,10 +1081,11 @@ async function summarizeRows(
   id: string,
   rows: SpineEventRow[],
   scope: RunLeaseScope,
-  aggregate: SummaryAggregate = {}
+  aggregate: SummaryAggregate = {},
+  runCorrelation = false
 ): Promise<Summary> {
   const events = rows.map(hydrate).filter(isPresent);
-  const eventFields = selectSummaryEventFields(events);
+  const eventFields = selectSummaryEventFields(events, runCorrelation);
   const sourceProjection = selectSummarySourceProjection(events);
   const browserSurfaceProjection = pickSummaryBrowserSurfaceProjection(events);
   const status = await projectSummaryStatus(id, events, scope);
@@ -1254,7 +1264,7 @@ export function postgresSummarizeRunForBackfill(
   rows: SpineEventRow[],
   connectorInstanceId: string | null
 ): Promise<Summary> {
-  return summarizeRows(runId, rows, { connectorInstanceId });
+  return summarizeRows(runId, rows, { connectorInstanceId }, {}, true);
 }
 
 /** Fold the person's visible events for an already-bounded set of run IDs. */
@@ -1266,7 +1276,7 @@ export async function postgresFoldRunSummariesByIds(
   const eventsById = await fetchRowsForSummaries("run", "run_id", ids, subjectId);
   const entries = await Promise.all(
     [...eventsById].filter(([, events]) => events.length > 0)
-      .map(async ([id, events]): Promise<[string, Summary]> => [id, await summarizeRows(id, events, { subjectId })])
+      .map(async ([id, events]): Promise<[string, Summary]> => [id, await summarizeRows(id, events, { subjectId }, {}, true)])
   );
   return new Map(entries);
 }
@@ -1434,6 +1444,8 @@ function spineInsertEventParams(event: NormalizedSpineEvent): unknown[] {
   ];
 }
 
+const RUN_HISTORY_PROJECTION_SCOPE = systemScope("project a run event into run history");
+
 function toRunHistorySpineEvent(event: NormalizedSpineEvent, rawData: unknown): RunHistorySpineEvent {
   const data =
     rawData && typeof rawData === "object" && !Array.isArray(rawData) ? (rawData as Record<string, unknown>) : {};
@@ -1487,7 +1499,7 @@ async function appendNormalizedPostgresSpineEventInTransaction(
   const result = await client.query<SpineEventRow>(SPINE_INSERT_EVENT_SQL, spineInsertEventParams(event));
   await hooks.afterEventInsert?.();
   if (isRunHistoryRelevantEventType(event.event_type)) {
-    await writePostgresRunHistoryForSpineEvent(client, toRunHistorySpineEvent(event, rawData));
+    await writePostgresRunHistoryForSpineEvent(RUN_HISTORY_PROJECTION_SCOPE, client, toRunHistorySpineEvent(event, rawData));
     await hooks.afterRunHistoryWrite?.();
   }
   return hydrate(result.rows[0]);
@@ -1515,7 +1527,7 @@ export async function postgresEmitSpineEventInTransaction(
   const event = normalize(input);
   const result = await client.query<SpineEventRow>(SPINE_INSERT_EVENT_SQL, spineInsertEventParams(event));
   if (isRunHistoryRelevantEventType(event.event_type)) {
-    await writePostgresRunHistoryForSpineEvent(client, toRunHistorySpineEvent(event, input.data));
+    await writePostgresRunHistoryForSpineEvent(RUN_HISTORY_PROJECTION_SCOPE, client, toRunHistorySpineEvent(event, input.data));
   }
   return hydrate(result.rows[0]);
 }
@@ -1814,7 +1826,7 @@ export async function postgresListSpineCorrelations(
     filters.subjectId
   );
   const scanned = await Promise.all(
-    scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId: filters.subjectId }, row))
+    scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId: filters.subjectId }, row, key === "run"))
   );
   const matches = wanted ? scanned.filter((s) => s && s.status === wanted) : scanned;
 
@@ -1891,7 +1903,7 @@ export async function postgresListRunSummariesByConnectorIds(
   const summaries = await Promise.all(
     aggregates.rows.map(async (row) => ({
       sourceId: row.source_id,
-      summary: await summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row),
+      summary: await summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row, true),
     }))
   );
   for (const { sourceId, summary } of summaries) {
@@ -1946,7 +1958,9 @@ async function searchSpineSummaries(kind: CorrelationKind, like: string, subject
     correlations.rows.map((row) => row.id),
     subjectId
   );
-  return Promise.all(correlations.rows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row)));
+  return Promise.all(
+    correlations.rows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], { subjectId }, row, kind === "run"))
+  );
 }
 
 export async function postgresSearchSpine(query: unknown, subjectId: string): Promise<{

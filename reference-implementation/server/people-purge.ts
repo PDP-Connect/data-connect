@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { lockPersonAccessExclusive } from "./access-keys.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
 import { realpath, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -134,7 +135,7 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
     record("DELETE FROM people_oidc_identities WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)", [subject]);
     record(
       `UPDATE people_oidc_config SET tested_person_id = NULL, tested_oidc_subject = NULL,
-         tested_session_id_hash = NULL, tested_until = NULL
+         tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL
        WHERE tested_person_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
       [subject]
     );
@@ -162,6 +163,7 @@ async function finishPurge(subject: string, cutoff: number, now: number): Promis
   }
   await createPeopleStore().withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
     if (!(await tx.query(PURGE_READY, [subject, cutoff]))[0]) return;
+    await lockPersonAccessExclusive((sql, params) => tx.query(sql, params), subject);
     for (const [sql, params] of purgeOperations(subject, now)) await tx.exec(sql, params);
   });
 }

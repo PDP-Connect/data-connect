@@ -24,8 +24,10 @@
  */
 
 import { closeDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
+import { declareOwnerOperation } from "../server/postgres-test-database-guard.ts";
 
 async function main(argv: readonly string[]): Promise<void> {
   const databaseUrl = process.env.PDPP_DATABASE_URL;
@@ -36,12 +38,13 @@ async function main(argv: readonly string[]): Promise<void> {
   }
   if (databaseUrl) {
     initDb(":memory:");
+    declareOwnerOperation("mark-storage-restored");
     await initPostgresStorage({ backend: "postgres", databaseUrl } as Parameters<typeof initPostgresStorage>[0]);
   } else {
     initDb(dbPath);
   }
   try {
-    const { connections } = await beginStorageEpochAfterRestore();
+    const { connections } = await beginStorageEpochAfterRestore(systemScope("begin a new storage epoch after a restore"));
     process.stdout.write(`storage epoch advanced for ${connections} connection(s)\n`);
   } finally {
     if (databaseUrl) {

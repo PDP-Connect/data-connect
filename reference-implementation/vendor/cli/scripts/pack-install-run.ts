@@ -348,6 +348,10 @@ try {
   const rsUrl = `http://127.0.0.1:${rsPort}`;
   const previousCredentialKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
   process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = FIXTURE_CREDENTIAL_ENCRYPTION_KEY;
+  // The server makes its identity key file in its data directory on first start. Keep that in the
+  // temporary folder, not in the package, so the package's content (the receipt binds it) stays as built.
+  const previousDataDir = process.env.PDPP_DATA_DIR;
+  process.env.PDPP_DATA_DIR = join(tempRoot, "fixture-server-data");
   const fixtureServer = (await startServer({
     asPort,
     asPublicUrl: asUrl,
@@ -429,6 +433,11 @@ try {
       delete process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
     } else {
       process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = previousCredentialKey;
+    }
+    if (previousDataDir === undefined) {
+      delete process.env.PDPP_DATA_DIR;
+    } else {
+      process.env.PDPP_DATA_DIR = previousDataDir;
     }
   }
 

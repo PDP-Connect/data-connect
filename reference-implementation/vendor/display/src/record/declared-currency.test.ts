@@ -20,3 +20,7 @@ test("a sibling currency follows each record, including through capability proje
     assert.equal(buildRecordPreview("money", {amount: 12, code}, types, {amount: "amount"})?.amount, expected);
   }
 });
+
+test("unknown currency uses the caller's language with two fractional digits", () => {
+  assert.equal(formatDeclaredAmount(4381200, "currency_milliunits", {}, "de-DE")?.text, "4.381,20");
+});

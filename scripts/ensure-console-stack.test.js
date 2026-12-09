@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -20,6 +21,7 @@ import { describe, expect, it } from "vitest"
 import {
   collectOldGenerations,
   findProcessesUsingDirectory,
+  flattenPnpmStore,
   parseArgs,
   stageConsoleStack,
 } from "./ensure-console-stack.js"
@@ -94,8 +96,8 @@ describe("ensure console stack", () => {
       })
       expect(calls).toHaveLength(1)
       expect(calls[0]).toEqual([
-        "npm",
-        ["run", "build", "--workspace=apps/console"],
+        "pnpm",
+        ["--dir", "apps/console", "run", "build"],
         expect.objectContaining({
           cwd: root,
           env: { CI: "1", NODE_ENV: "production" },
@@ -219,48 +221,31 @@ describe("ensure console stack", () => {
     }
   })
 
-  it("stages the simple-icons package when installed, for the layer-2 vendored icon lookup", () => {
+  it("does not copy the retired icon package into a Console stage even when installed", () => {
     const root = createConsoleBuildFixture()
     try {
-      const simpleIconsDirectory = join(root, "node_modules", "simple-icons")
-      mkdirSync(join(simpleIconsDirectory, "icons"), { recursive: true })
-      mkdirSync(join(simpleIconsDirectory, "data"), { recursive: true })
-      writeFileSync(join(simpleIconsDirectory, "package.json"), "{}\n")
-      writeFileSync(
-        join(simpleIconsDirectory, "data", "simple-icons.json"),
-        '[{"title":"GitHub","slug":"github"}]'
-      )
-      writeFileSync(
-        join(simpleIconsDirectory, "icons", "github.svg"),
-        "<svg><title>GitHub</title></svg>"
-      )
+      const retiredDirectory = join(root, "node_modules", "simple-icons")
+      mkdirSync(join(retiredDirectory, "icons"), { recursive: true })
+      mkdirSync(join(retiredDirectory, "data"), { recursive: true })
+      writeFileSync(join(retiredDirectory, "package.json"), "{}\n")
+      writeFileSync(join(retiredDirectory, "data", "simple-icons.json"), "[]\n")
+      writeFileSync(join(retiredDirectory, "icons", "fixture.svg"), "<svg/>")
       const result = stageConsoleStack({
         build: false,
         profile: "release",
         projectRoot: root,
       })
-      const stagedSimpleIconsDirectory = join(
-        result.stageDirectory,
-        "apps",
-        "console",
-        "node_modules",
-        "simple-icons"
-      )
+      const stagedModules = join(result.stageDirectory, "apps/console/node_modules")
+      expect(existsSync(join(stagedModules, "simple-icons"))).toBe(false)
       expect(
-        readFileSync(join(stagedSimpleIconsDirectory, "icons", "github.svg"), "utf8")
-      ).toBe("<svg><title>GitHub</title></svg>")
-      expect(
-        readFileSync(
-          join(stagedSimpleIconsDirectory, "data", "simple-icons.json"),
-          "utf8"
-        )
-      ).toContain("github")
+        existsSync(join(stagedModules, "@pdpp/polyfill-connectors/manifests/ynab.json"))
+      ).toBe(true)
     } finally {
       rmSync(root, { force: true, recursive: true })
     }
   })
 
-  it("degrades quietly (no throw) when simple-icons is not installed", () => {
+  it("stages the Console when the retired icon package is not installed", () => {
     const root = createConsoleBuildFixture()
     try {
       expect(() =>
@@ -284,6 +269,207 @@ describe("ensure console stack", () => {
     } finally {
       rmSync(root, { force: true, recursive: true })
     }
+  })
+
+  describe("reusing a stage built earlier in the same job", () => {
+    function stageTwice({ between = () => {}, env = { CI: "1" }, secondEnv = env } = {}) {
+      const root = createConsoleBuildFixture()
+      const builds = []
+      const spawn = () => {
+        builds.push("build")
+        return { status: 0 }
+      }
+      const first = stageConsoleStack({ env, profile: "release", projectRoot: root, spawn })
+      const firstManifest = readFileSync(first.manifestPath, "utf8")
+      between(root, first)
+      let second
+      let secondError
+      try {
+        second = stageConsoleStack({
+          env: secondEnv,
+          profile: "release",
+          projectRoot: root,
+          reuseCurrent: true,
+          spawn,
+        })
+      } catch (error) {
+        secondError = error
+      }
+      return { builds, first, firstManifest, root, second, secondError }
+    }
+
+    it("records the input hash and skips the build when nothing changed", () => {
+      const { builds, first, firstManifest, root, second } = stageTwice()
+      try {
+        expect(JSON.parse(firstManifest).inputs.sha256).toMatch(/^[0-9a-f]{64}$/)
+        expect(builds).toHaveLength(1)
+        expect(first.reused).toBe(false)
+        expect(second.reused).toBe(true)
+        expect(readFileSync(second.manifestPath, "utf8")).toBe(firstManifest)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("recognises a staged tree whose directory order differs from the manifest's path order", () => {
+      // "a-b/x" sorts before "a/x" as a string, but a walk visits "a" first.
+      const root = createConsoleBuildFixture()
+      const standalone = join(root, "apps/console/.next/standalone/apps/console")
+      for (const directory of ["a", "a-b"]) {
+        mkdirSync(join(standalone, directory), { recursive: true })
+        writeFileSync(join(standalone, directory, "x.js"), directory)
+      }
+      let builds = 0
+      const spawn = () => {
+        builds += 1
+        return { status: 0 }
+      }
+      try {
+        const options = { env: { CI: "1" }, profile: "release", projectRoot: root, spawn }
+        stageConsoleStack(options)
+        const second = stageConsoleStack({ ...options, reuseCurrent: true })
+        expect(builds).toBe(1)
+        expect(second.reused).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refuses, without building, when any source the build reads has changed", () => {
+      for (const changed of [
+        "apps/console/public/favicon.svg",
+        "reference-implementation/server/index.ts",
+        "packages/collector-runtime/src/index.ts",
+        "pnpm-lock.yaml",
+      ]) {
+        const { builds, root, secondError } = stageTwice({
+          between: (fixtureRoot) => {
+            mkdirSync(dirname(join(fixtureRoot, changed)), { recursive: true })
+            writeFileSync(join(fixtureRoot, changed), `changed ${changed}`)
+          },
+        })
+        try {
+          expect(builds, changed).toHaveLength(1)
+          expect(secondError?.message, changed).toMatch(/no longer matches/)
+        } finally {
+          rmSync(root, { force: true, recursive: true })
+        }
+      }
+    })
+
+    it("ignores build output, generated files and installed dependencies when hashing inputs", () => {
+      const { builds, root, second } = stageTwice({
+        between: (fixtureRoot) => {
+          writeFileSync(join(fixtureRoot, "apps/console/.next/BUILD_ID"), "new build")
+          // Next writes this gitignored file into the source tree on every build.
+          writeFileSync(join(fixtureRoot, "apps/console/next-env.d.ts"), "/// <reference />")
+          mkdirSync(join(fixtureRoot, "reference-implementation/node_modules/x"), {
+            recursive: true,
+          })
+          writeFileSync(join(fixtureRoot, "reference-implementation/node_modules/x/i.js"), "x")
+          mkdirSync(join(fixtureRoot, "packages/read-core/dist"), { recursive: true })
+          writeFileSync(join(fixtureRoot, "packages/read-core/dist/i.js"), "x")
+        },
+      })
+      try {
+        expect(builds).toHaveLength(1)
+        expect(second.reused).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refuses, without building, when a build-time environment value differs", () => {
+      const { builds, root, secondError } = stageTwice({
+        env: { CI: "1", NEXT_PUBLIC_FLAG: "a" },
+        secondEnv: { CI: "1", NEXT_PUBLIC_FLAG: "b" },
+      })
+      try {
+        expect(builds).toHaveLength(1)
+        expect(secondError?.message).toMatch(/no longer matches/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("does not count the reuse switch itself as an input", () => {
+      const { builds, root, second } = stageTwice({
+        secondEnv: { CI: "1", PDPP_REUSE_STAGED_STACKS: "1" },
+      })
+      try {
+        expect(builds).toHaveLength(1)
+        expect(second.reused).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refuses, without building, when a staged file was edited, added or removed after staging", () => {
+      for (const damage of [
+        (stage) => writeFileSync(join(stage, "apps/console/server.js"), "tampered"),
+        (stage) => writeFileSync(join(stage, "extra.txt"), "unlisted"),
+        (stage) => rmSync(join(stage, "launch.mjs")),
+        (stage) => rmSync(join(stage, "manifest.json")),
+      ]) {
+        const { builds, root, secondError } = stageTwice({
+          between: (_root, first) => damage(first.stageDirectory),
+        })
+        try {
+          expect(builds).toHaveLength(1)
+          expect(secondError?.message).toMatch(/no longer matches/)
+        } finally {
+          rmSync(root, { force: true, recursive: true })
+        }
+      }
+    })
+
+    it("never reuses unless asked to", () => {
+      const root = createConsoleBuildFixture()
+      let builds = 0
+      const spawn = () => {
+        builds += 1
+        return { status: 0 }
+      }
+      try {
+        for (let run = 0; run < 2; run += 1) {
+          const result = stageConsoleStack({
+            env: { CI: "1" },
+            profile: "release",
+            projectRoot: root,
+            spawn,
+          })
+          expect(result.reused).toBe(false)
+        }
+        expect(builds).toBe(2)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("still refuses a reused stage whose connector catalog is empty", () => {
+      const { root } = stageTwice()
+      try {
+        const stageManifests = join(
+          root,
+          "src-tauri/target/release/reference-stack/console/apps/console/node_modules/@pdpp/polyfill-connectors/manifests"
+        )
+        // Emptying the catalog also breaks the manifest's hashes, so reuse is
+        // declined, and reuse never falls back to a fresh stage.
+        rmSync(join(stageManifests, "ynab.json"))
+        rmSync(join(root, "node_modules/@pdpp/polyfill-connectors/manifests/ynab.json"))
+        expect(() =>
+          stageConsoleStack({
+            env: { CI: "1" },
+            profile: "release",
+            projectRoot: root,
+            reuseCurrent: true,
+            spawn: () => ({ status: 0 }),
+          })
+        ).toThrow(/no longer matches/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
   })
 
   it("replaces stale output and records deterministic sha256 hashes", () => {
@@ -627,6 +813,33 @@ describe("ensure console stack", () => {
       rmSync(root, { force: true, recursive: true })
     }
   })
+  it("stages a pnpm-style standalone output as a flat tree with no links", () => {
+    const root = createConsoleBuildFixture()
+    const standaloneRoot = join(root, "apps", "console", ".next", "standalone")
+    const store = join(standaloneRoot, "node_modules", ".pnpm")
+    const nextPackage = join(store, "next@1.0.0", "node_modules", "next")
+    mkdirSync(nextPackage, { recursive: true })
+    writeFileSync(join(nextPackage, "package.json"), "{}")
+    const appModules = join(standaloneRoot, "apps", "console", "node_modules")
+    mkdirSync(appModules, { recursive: true })
+    symlinkSync(
+      join("..", "..", "..", "node_modules", ".pnpm", "next@1.0.0", "node_modules", "next"),
+      join(appModules, "next")
+    )
+    try {
+      const result = stageConsoleStack({
+        build: false,
+        profile: "release",
+        projectRoot: root,
+      })
+      const staged = join(result.stageDirectory, "apps", "console")
+      expect(existsSync(join(result.stageDirectory, "node_modules", "next", "package.json"))).toBe(true)
+      expect(existsSync(join(result.stageDirectory, "node_modules", ".pnpm"))).toBe(false)
+      expect(existsSync(join(staged, "node_modules", "next"))).toBe(false)
+    } finally {
+      rmSync(root, { force: true, recursive: true })
+    }
+  })
   it("stages from cold with no prior target directory", () => {
     // Lane unifydefault-0921 makes the unified stack the default, so a
     // first launch on a clean machine reaches staging with no
@@ -648,5 +861,180 @@ describe("ensure console stack", () => {
     } finally {
       rmSync(root, { force: true, recursive: true })
     }
+  })
+
+  describe("flattenPnpmStore", () => {
+    function writePackage(directory) {
+      mkdirSync(directory, { recursive: true })
+      writeFileSync(join(directory, "package.json"), "{}")
+    }
+
+    function createStandalone() {
+      const root = mkdtempSync(join(tmpdir(), "pdpp-console-flatten-"))
+      const store = join(root, "node_modules", ".pnpm")
+      writePackage(join(store, "next@1.0.0", "node_modules", "next"))
+      writePackage(join(store, "@img+sharp@2.0.0", "node_modules", "@img", "sharp"))
+      writePackage(join(store, "styled-jsx@3.0.0", "node_modules", "styled-jsx"))
+      // A sibling dependency and the app's own entry are links into the store.
+      symlinkSync(
+        join("..", "..", "styled-jsx@3.0.0", "node_modules", "styled-jsx"),
+        join(store, "next@1.0.0", "node_modules", "styled-jsx")
+      )
+      mkdirSync(join(root, "apps", "console", "node_modules"), { recursive: true })
+      symlinkSync(
+        join("..", "..", "..", "node_modules", ".pnpm", "next@1.0.0", "node_modules", "next"),
+        join(root, "apps", "console", "node_modules", "next")
+      )
+      return root
+    }
+
+    it("lays each package out at node_modules/<name> with no links left", () => {
+      const root = createStandalone()
+      try {
+        flattenPnpmStore(root)
+        for (const name of ["next", "styled-jsx", join("@img", "sharp")]) {
+          expect(existsSync(join(root, "node_modules", name, "package.json"))).toBe(true)
+          expect(lstatSync(join(root, "node_modules", name)).isSymbolicLink()).toBe(false)
+        }
+        expect(existsSync(join(root, "node_modules", ".pnpm"))).toBe(false)
+        expect(existsSync(join(root, "apps", "console", "node_modules", "next"))).toBe(false)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("does not take pnpm's own entries in a store package's node_modules for packages", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        // Two store entries each hold a real `.bin`, as pnpm writes when a
+        // dependency ships executables. A stray file and a dot file sit beside them.
+        for (const id of ["next@1.0.0", "styled-jsx@3.0.0"]) {
+          mkdirSync(join(store, id, "node_modules", ".bin"), { recursive: true })
+          writeFileSync(join(store, id, "node_modules", ".bin", "tool"), "#!/bin/sh\n")
+          writeFileSync(join(store, id, "node_modules", ".modules.yaml"), "layoutVersion: 5\n")
+          writeFileSync(join(store, id, "node_modules", "stray.txt"), "not a package")
+        }
+        flattenPnpmStore(root)
+        const flat = readdirSync(join(root, "node_modules")).sort()
+        expect(flat).toEqual(["@img", "next", "styled-jsx"])
+        expect(existsSync(join(root, "node_modules", "next", "package.json"))).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("leaves a tree with no pnpm store alone", () => {
+      const root = mkdtempSync(join(tmpdir(), "pdpp-console-flatten-"))
+      try {
+        writePackage(join(root, "node_modules", "next"))
+        flattenPnpmStore(root)
+        expect(existsSync(join(root, "node_modules", "next", "package.json"))).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("fails when one package name occurs in two store entries", () => {
+      const root = createStandalone()
+      try {
+        writePackage(join(root, "node_modules", ".pnpm", "next@9.0.0", "node_modules", "next"))
+        expect(() => flattenPnpmStore(root)).toThrow(/two copies of next/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("fails when a link into the store names a package that was not flattened", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        // The app links a package whose store entry holds no real copy of it
+        // (only pnpm's bookkeeping), so flattening finds nothing to put at its place.
+        mkdirSync(join(store, "missing@1.0.0", "node_modules", ".bin"), { recursive: true })
+        symlinkSync(
+          join("..", "..", "..", "node_modules", ".pnpm", "missing@1.0.0", "node_modules", "missing"),
+          join(root, "apps", "console", "node_modules", "missing")
+        )
+        expect(() => flattenPnpmStore(root)).toThrow(/missing/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("fails when a scoped link into the store names a package that was not flattened", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        mkdirSync(join(store, "@scope+gone@1.0.0", "node_modules", "@scope"), { recursive: true })
+        mkdirSync(join(root, "apps", "console", "node_modules", "@scope"), { recursive: true })
+        symlinkSync(
+          join("..", "..", "..", "..", "node_modules", ".pnpm", "@scope+gone@1.0.0", "node_modules", "@scope", "gone"),
+          join(root, "apps", "console", "node_modules", "@scope", "gone")
+        )
+        expect(() => flattenPnpmStore(root)).toThrow(/@scope\/gone/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("fails when a link into the store is an alias, whose own name would stop resolving", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        writePackage(join(store, "real@1.0.0", "node_modules", "real"))
+        symlinkSync(
+          join("..", "..", "..", "node_modules", ".pnpm", "real@1.0.0", "node_modules", "real"),
+          join(root, "apps", "console", "node_modules", "alias")
+        )
+        expect(() => flattenPnpmStore(root)).toThrow(/alias[\s\S]*real|real[\s\S]*alias/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("leaves a package's own internal link alone", () => {
+      const root = createStandalone()
+      try {
+        const store = join(root, "node_modules", ".pnpm")
+        const pkg = join(store, "next@1.0.0", "node_modules", "next")
+        mkdirSync(join(pkg, "lib"), { recursive: true })
+        mkdirSync(join(pkg, "bin"), { recursive: true })
+        writeFileSync(join(pkg, "lib", "cli.js"), "// cli\n")
+        symlinkSync(join("..", "lib", "cli.js"), join(pkg, "bin", "foo"))
+        flattenPnpmStore(root)
+        const kept = join(root, "node_modules", "next", "bin", "foo")
+        expect(lstatSync(kept).isSymbolicLink()).toBe(true)
+        expect(existsSync(kept)).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("leaves a link inside a package under an app's node_modules alone", () => {
+      const root = createStandalone()
+      try {
+        const pkg = join(root, "apps", "console", "node_modules", "plain")
+        mkdirSync(join(pkg, "lib"), { recursive: true })
+        mkdirSync(join(pkg, "bin"), { recursive: true })
+        writeFileSync(join(pkg, "lib", "cli.js"), "// cli\n")
+        symlinkSync(join("..", "lib", "cli.js"), join(pkg, "bin", "foo"))
+        flattenPnpmStore(root)
+        expect(lstatSync(join(pkg, "bin", "foo")).isSymbolicLink()).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("does not remove a link that points outside the store", () => {
+      const root = createStandalone()
+      try {
+        symlinkSync("/nonexistent", join(root, "stray-link"))
+        flattenPnpmStore(root)
+        expect(lstatSync(join(root, "stray-link")).isSymbolicLink()).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
   })
 })

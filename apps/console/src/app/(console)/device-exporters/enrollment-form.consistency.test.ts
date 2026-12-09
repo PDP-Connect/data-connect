@@ -106,7 +106,7 @@ test("device setup uses plain labels and keeps technical steps in Details", asyn
   assert.doesNotMatch(src, /<details/);
   assert.match(src, /collector-enroll-command/);
   // DIRECTION.md §What the look is for: dates are words, never raw ISO values.
-  assert.match(src, /Expires \{relativeExpiry\(state\.code\.expires_at\)\}/);
+  assert.match(src, /Expires \{relativeExpiry\(state\.code\.expires_at, person\)\}/);
 });
 
 test("re-enrollment errors use plain copy and fold server text into Details", async () => {

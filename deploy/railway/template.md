@@ -60,7 +60,7 @@ does not embed registry credentials.
 Before publishing the user-facing button:
 
 ```sh
-npm run railway:ghcr-public -- --tag <version-tag>
+pnpm run railway:ghcr-public --tag <version-tag>
 ```
 
 The probe exits `0` only when `ghcr.io/pdp-connect/data-connect/core:<version-tag>`
@@ -174,7 +174,7 @@ only after the real template code has been installed and scratch-verified.
 
 ### Template-code replacement checklist
 
-- [x] `npm run railway:ghcr-public -- --tag <version-tag>` exits `0` for the tag the
+- [x] `pnpm run railway:ghcr-public --tag <version-tag>` exits `0` for the tag the
       template actually names. (Passed at publication time against the
       then-current tag; rerun for the tag of any future template revision.)
 - [x] The published template deploys a fresh scratch project.
@@ -208,11 +208,11 @@ only; current instructions and publication gates above use `core`.
 Before presenting the button to users:
 
 ```sh
-npm run railway:template:test
-npm run railway:ghcr-public:test
-npm run railway:env-check:test
-npm run railway:mcp-query-smoke:test
-npm run railway:ghcr-public -- --tag <version-tag>
+pnpm run railway:template:test
+pnpm run railway:ghcr-public:test
+pnpm run railway:env-check:test
+pnpm run railway:mcp-query-smoke:test
+pnpm run railway:ghcr-public --tag <version-tag>
 ```
 
 For future template revisions, deploy a new scratch project from the published

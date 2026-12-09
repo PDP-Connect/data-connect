@@ -12,6 +12,7 @@ import { closePostgresStorage } from "../server/postgres-storage.ts"
 import { ingestRecord } from "../server/records.ts"
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts"
 import { createOwnerShowOnTodayStore } from "../server/stores/owner-show-on-today-store.ts"
+import { scopeFor } from "./helpers/scope-for.ts"
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts"
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts"
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts"
@@ -103,13 +104,13 @@ async function readAfterHiding(backend: Backend): Promise<void> {
     const record = { data: { id: `item-${suffix}`, label: "still readable" }, key: `item-${suffix}`, stream: "items" }
     await ingestRecord({ connector_id: connectorKey, connector_instance_id: connectionId }, record)
     const preferences = createOwnerShowOnTodayStore()
-    await preferences.set(OWNER_ID, connectionId, "items", false)
-    await preferences.set(`${OWNER_ID}-other`, connectionId, "items", false)
-    await preferences.set(OWNER_ID, connectionId, "items", true)
-    assert.deepEqual(await preferences.listHidden(OWNER_ID), [])
-    assert.deepEqual(await preferences.listHidden(`${OWNER_ID}-other`), [{ connectionId, stream: "items" }])
-    await preferences.set(OWNER_ID, connectionId, "items", false)
-    assert.deepEqual(await preferences.listHidden(OWNER_ID), [{ connectionId, stream: "items" }])
+    await preferences.set(scopeFor(OWNER_ID), connectionId, "items", false)
+    await preferences.set(scopeFor(`${OWNER_ID}-other`), connectionId, "items", false)
+    await preferences.set(scopeFor(OWNER_ID), connectionId, "items", true)
+    assert.deepEqual(await preferences.listHidden(scopeFor(OWNER_ID)), [])
+    assert.deepEqual(await preferences.listHidden(scopeFor(`${OWNER_ID}-other`)), [{ connectionId, stream: "items" }])
+    await preferences.set(scopeFor(OWNER_ID), connectionId, "items", false)
+    assert.deepEqual(await preferences.listHidden(scopeFor(OWNER_ID)), [{ connectionId, stream: "items" }])
 
     const asUrl = `http://localhost:${server.asPort}`
     const rsUrl = `http://localhost:${server.rsPort}`
@@ -135,7 +136,7 @@ async function readAfterHiding(backend: Backend): Promise<void> {
     })
     assert.equal(review.status, 200, JSON.stringify(review.body))
     const approved = await fetchJson(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: review.body.approval_review_revision, request_uri: initiated.body.request_uri }),
+      body: JSON.stringify({ approval_review_revision: review.body.approval_review_revision, confirm_reviewed_decision: "1", request_uri: initiated.body.request_uri }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     })

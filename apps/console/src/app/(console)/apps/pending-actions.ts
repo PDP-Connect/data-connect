@@ -29,10 +29,12 @@ export async function approveReviewedPendingApprovalAction(formData: FormData) {
   const approvalId = asString(formData.get("approval_id"));
   const requestUri = asString(formData.get("request_uri"));
   const approvalReviewRevision = asString(formData.get("approval_review_revision"));
-  const confirmation = asString(formData.get("approval_confirmation"));
+  // A device is allowed by the code the owner types after a second look; an app's request by the person's own tick.
+  const deviceConfirmation = asString(formData.get("approval_confirmation"));
+  const confirmed = formData.get("confirm_reviewed_decision") === "1";
   // The code the owner typed from their device; the server accepts a device approval only when it is this request's.
   const userCode = asString(formData.get("typed_code"));
-  if (confirmation !== "approve") {
+  if (kind === "owner_device" && deviceConfirmation !== "approve") {
     redirect(`/apps/approvals/${encodeURIComponent(approvalId)}`);
   }
   await requireDashboardAccess(`/apps/approvals/${encodeURIComponent(approvalId)}?confirm=1`);
@@ -43,6 +45,7 @@ export async function approveReviewedPendingApprovalAction(formData: FormData) {
     const outcome = await approvePendingApproval({
       approvalId,
       approvalReviewRevision,
+      confirmed,
       kind,
       requestUri,
       userCode,

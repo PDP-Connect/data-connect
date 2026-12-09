@@ -58,7 +58,8 @@ test("npm pack metadata does not depend on --json stdout: derives filename via r
     const npmCall = invocations.find((i) => i.command === "npm");
     assert.deepEqual(npmCall?.args, ["pack", "--foreground-scripts=false"]);
     const tarCall = invocations.find((i) => i.command === "tar");
-    assert.deepEqual(tarCall?.args, ["-tzf", path.join(scratchDir, "candidate-package-1.0.0.tgz")]);
+    // Named relative to cwd: GNU tar reads an absolute `C:\...` path as a remote host.
+    assert.deepEqual(tarCall?.args, ["-tzf", "candidate-package-1.0.0.tgz"]);
   } finally {
     await rm(scratchDir, { force: true, recursive: true });
   }
@@ -177,14 +178,14 @@ test("npm pack metadata correctly identifies the fresh tarball when an older .tg
   }
 });
 
-test("package validation builds once through npm pack prepack, not a root-install prepare", async () => {
+test("package validation builds once through pack prepack, not a root-install prepare", async () => {
   const packageJson = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
 
-  // `prepare` must stay absent: root `npm ci` runs every workspace's `prepare`
+  // `prepare` must stay absent: a root install runs every workspace's `prepare`
   // in lockfile order, not dependency order, which broke a plain install here
   // (see ab2146c). `prepack` only fires for `npm pack`/`publish`, so it is the
   // safe place to build before validate-package's `npmPackMetadata` call.
   assert.equal(packageJson.scripts.prepare, undefined);
-  assert.equal(packageJson.scripts.prepack, "npm run build");
+  assert.equal(packageJson.scripts.prepack, "pnpm run build");
   assert.equal(packageJson.scripts["validate:package"], "tsx scripts/validate-package.ts");
 });

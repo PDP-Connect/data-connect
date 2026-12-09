@@ -6,15 +6,15 @@ import { load } from "js-yaml"
 import { describe, expect, it } from "vitest"
 
 /**
- * `npm ci` runs dependency lifecycle scripts. onnxruntime-node's install script
+ * `pnpm install --frozen-lockfile` runs dependency lifecycle scripts. onnxruntime-node's install script
  * (node ./script/install) is one of them, and on linux/x64 its default manifest
  * is the CUDA 12 provider package, which it downloads from nuget.org. Hosted
  * runners are CPU-only, that download timed out (`AggregateError [ETIMEDOUT]`
- * connecting to api.nuget.org) and failed `npm ci` five times on 2026-10-21,
+ * connecting to api.nuget.org) and failed `pnpm install --frozen-lockfile` five times on 2026-10-21,
  * and nothing in this repo selects the CUDA execution provider -- the CPU
  * binding ships inside the package tarball.
  *
- * Every workflow that lets npm run lifecycle scripts therefore sets
+ * Every workflow that lets pnpm run lifecycle scripts therefore sets
  * ONNXRUNTIME_NODE_INSTALL=skip (onnxruntime-node's own supported switch, read
  * by script/install-utils.js). This test keeps that true for workflows added
  * later, so a new lane cannot quietly reintroduce the download.
@@ -51,7 +51,7 @@ function readJobs(path: string) {
 
 /** True when a `run` script installs dependencies without --ignore-scripts. */
 function runsInstallLifecycleScripts(run: string): boolean {
-  const installs = /\bnpm (?:ci|install)\b/.test(run)
+  const installs = /\bpnpm (?:--dir \S+ )?install\b/.test(run)
   return installs && !/--ignore-scripts\b/.test(run)
 }
 
@@ -69,7 +69,7 @@ function installSkipValue(
 
 describe("CI installs skip onnxruntime-node's CUDA download", () => {
   // The scan is only meaningful if it still finds installs to check.
-  it("finds the npm ci steps this guard covers", () => {
+  it("finds the pnpm install --frozen-lockfile steps this guard covers", () => {
     const covered: string[] = []
     for (const path of installDefinitions()) {
       const { jobs } = readJobs(path)
@@ -87,7 +87,7 @@ describe("CI installs skip onnxruntime-node's CUDA download", () => {
     ).toBe(true)
   })
 
-  it("sets ONNXRUNTIME_NODE_INSTALL=skip wherever npm runs lifecycle scripts", () => {
+  it("sets ONNXRUNTIME_NODE_INSTALL=skip wherever pnpm runs lifecycle scripts", () => {
     const offenders: string[] = []
     for (const path of installDefinitions()) {
       const { workflow, jobs } = readJobs(path)

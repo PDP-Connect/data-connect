@@ -8,7 +8,7 @@ import { LoadingRegion } from "../../../components/route-loading.tsx";
 export default function ApprovalLoading() {
   return (
     <RecordroomShellWithPalette>
-      <LoadingRegion label="request" showSlowLoad>
+      <LoadingRegion label="request">
         <TaskPage mark={<span className="size-full rounded bg-muted" aria-hidden="true" />} title="Review request">
           <p className="rr-g-second">Loading request…</p>
         </TaskPage>

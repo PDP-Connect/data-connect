@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ListPage } from "../../components/page-kinds.tsx";
+import { requireAdminConsolePage } from "../../settings/admin-page-guard.ts";
 import { EmptyRows, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { SupportCopy } from "../../components/support-copy.tsx";
@@ -29,9 +30,10 @@ function InlineNotice({ message }: { message: string }) {
 }
 
 export default async function ProviderAppConfigPage({ searchParams }: { searchParams: Promise<PageParams> }) {
+  await requireAdminConsolePage("/server-checks/sign-in-apps-for-data-sources");
   const params = await searchParams;
 
-  let groups: ProviderAppConfigGroup[] = [];
+  let groups: ProviderAppConfigGroup[];
   try {
     ({ groups } = await getProviderAppConfig());
   } catch (err) {

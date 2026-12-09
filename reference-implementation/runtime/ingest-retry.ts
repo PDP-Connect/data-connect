@@ -107,7 +107,16 @@ export interface IngestRetryPolicy {
   maxDelayMs: number;
   /** Ceiling on a single sleep derived from a server `Retry-After`. */
   maxRetryAfterMs: number;
+  /**
+   * The longest one batch may keep waiting on busy answers (`DEFAULT_INGEST_MAX_BUSY_WAIT_MS` when absent).
+   * The server's own hold limit already turns a writer that never finishes into a different answer; this
+   * is the runtime's own backstop, so a wrong or missing server answer cannot leave a sync waiting forever.
+   */
+  maxBusyWaitMs?: number;
 }
+
+/** Default for {@link IngestRetryPolicy.maxBusyWaitMs}: the server's default hold limit, 20 minutes (the words on the page say 20 minutes). */
+export const DEFAULT_INGEST_MAX_BUSY_WAIT_MS = 1_200_000;
 
 /**
  * Default bounds, sized against the failure this fix targets.
@@ -133,14 +142,23 @@ export const DEFAULT_INGEST_RETRY_POLICY: Readonly<IngestRetryPolicy> = Object.f
 });
 
 /**
- * `failure_reason` carried by the terminal error thrown once the retry bound is
- * exhausted. Distinct from `ingest_http_error` (a single non-retryable ingest
- * rejection) precisely so an operator can tell "the ingest endpoint stayed
- * saturated and we gave up waiting" apart from "the RS rejected this batch."
- * Those need different responses — the first is a capacity/backpressure
- * problem, the second is a data or configuration defect.
+ * `failure_reason` carried by the terminal error thrown once the attempt bound for a retryable answer that is
+ * not "busy" is exhausted. Distinct from `ingest_http_error` (a single non-retryable ingest rejection) so an
+ * operator can tell "the server kept failing a save we retried" apart from "the RS rejected this batch".
+ * It is not `ingest_endpoint_saturated`: that reason belongs to a sync that stopped for being busy, which the
+ * scheduler resumes every 30 s whatever started it. A save that keeps failing for another reason must not be
+ * resumed that way, or the per-run bound would not bound the sequence of runs; it goes through the
+ * scheduler's ordinary failure backoff instead.
  */
-export const INGEST_SATURATED_FAILURE_REASON = "ingest_endpoint_saturated";
+export const INGEST_RETRIES_EXHAUSTED_FAILURE_REASON = "ingest_retries_exhausted";
+
+/**
+ * `failure_reason` when DataConnect's storage stopped finishing writes: a writer held the gate past its hold
+ * limit (the server answers `connector_instance_storage_stalled`), or busy answers lasted past
+ * `maxBusyWaitMs`. Waiting more does not help, so the sync stops with this reason and says so, and the
+ * scheduler does not resume it as an ordinary busy stop.
+ */
+export const INGEST_STORAGE_STALLED_FAILURE_REASON = "ingest_storage_stalled";
 
 /**
  * Is this HTTP status one the server is telling us to retry?
@@ -186,7 +204,7 @@ export const INGEST_SATURATED_FAILURE_REASON = "ingest_endpoint_saturated";
  *
  * Absorbing a 429 here actively destroys runs. This loop burns its whole ~3.5s
  * budget against a limit that will not lift in 3.5s, then fails terminally as
- * `INGEST_SATURATED_FAILURE_REASON` — so the scheduler never observes the
+ * `INGEST_RETRIES_EXHAUSTED_FAILURE_REASON` — so the scheduler never observes the
  * `rate_limit_error` it keys on, never arms the cooldown, and never retries.
  * Letting the 429 through on its first response surfaces it intact to the
  * layer that can actually wait it out.
@@ -196,6 +214,44 @@ export const INGEST_SATURATED_FAILURE_REASON = "ingest_endpoint_saturated";
  */
 export function isRetryableIngestStatus(status: number): boolean {
   return status === 408 || status === 503;
+}
+
+/**
+ * The server error code that says "DataConnect is busy saving; take this same batch later". The server
+ * answers with it only when every retryable failure in the batch was the writer gate being held
+ * (`connector_instance_busy`): the work is queued behind other saving, so waiting always ends, and each
+ * attempt already saved part of the batch. A sync that meets it waits and carries on; it never ends because
+ * of it. Any other retryable answer (`ingest_batch_storage_error`: a storage or coordination failure that can
+ * persist, `run_terminal`) keeps the attempt bound above.
+ *
+ * STRUCTURED input only: the `error.code` field of the JSON body, never its message text.
+ */
+const BUSY_SAVING_CODE = "connector_instance_busy";
+const STORAGE_STALLED_CODE = "connector_instance_storage_stalled";
+
+function ingestAnswerCode(status: number, bodyText: string): string | null {
+  if (status !== 503) {
+    return null;
+  }
+  try {
+    const code = (JSON.parse(bodyText) as { error?: { code?: unknown } } | null)?.error?.code;
+    return typeof code === "string" ? code : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isBusySavingAnswer(status: number, bodyText: string): boolean {
+  return ingestAnswerCode(status, bodyText) === BUSY_SAVING_CODE;
+}
+
+/**
+ * The server says a writer held its gate past the hold limit and has not finished. Waiting does not end on its
+ * own, so unlike a busy answer this keeps the attempt bound and ends the sync with
+ * {@link INGEST_STORAGE_STALLED_FAILURE_REASON}.
+ */
+export function isStorageStalledAnswer(status: number, bodyText: string): boolean {
+  return ingestAnswerCode(status, bodyText) === STORAGE_STALLED_CODE;
 }
 
 /**

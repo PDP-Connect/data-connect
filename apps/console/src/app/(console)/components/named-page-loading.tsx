@@ -26,7 +26,6 @@ export function NamedPageLoadingSkeleton({
   rowAction = true,
   rows = 5,
   shape,
-  showSlowLoad = false,
   title,
 }: {
   breadcrumbs?: readonly { href?: string; label: string }[];
@@ -40,11 +39,10 @@ export function NamedPageLoadingSkeleton({
   rowAction?: boolean;
   rows?: number;
   shape: LoadingShape;
-  showSlowLoad?: boolean;
   title: string;
 }) {
   const body = (
-    <LoadingRegion label={label} showSlowLoad={showSlowLoad}>
+    <LoadingRegion label={label}>
       <PageHeader breadcrumbs={breadcrumbs ? [...breadcrumbs] : undefined} title={title} />
       {shape === "rows" ? <RowsShape rows={rows} /> : null}
       {shape === "list" ? <ListShape action={rowAction} rows={rows} /> : null}

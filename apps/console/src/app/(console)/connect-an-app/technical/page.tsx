@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
 import { readPersonLanguage } from "../../history/server-day.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -27,6 +28,7 @@ import { Row } from "../../components/row.tsx";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
 import { claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
+import { SameWifiPausedNotice } from "../../components/same-wifi-paused.tsx";
 import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../../connect/remote-access.ts";
 import type { ServerAddress } from "../../connect/server-address.ts";
 import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from "../../connect/actions.ts";
@@ -306,6 +308,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     ? null
     : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
+  const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
   const notice = noticeText(params.notice);
@@ -336,7 +339,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}
-        {params.remove_error ? <InlineNotice kind="error" message="Access could not be removed. Try again." /> : null}
+        {params.remove_error ? <InlineNotice kind="error" message={APP_ACCESS_REMOVAL_FAILED} /> : null}
         {params.access_removed ? <InlineNotice kind="notice" message="Access removed." /> : null}
         {notice ? <InlineNotice kind="notice" message={notice} /> : null}
       </div>
@@ -349,6 +352,8 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
             title="DataConnect address"
             value={targets.mcpUrl}
           />
+        ) : sameWifiPaused !== undefined ? (
+          <SameWifiPausedNotice reason={sameWifiPaused} technical />
         ) : (
           <>
             <p className="rr-g-text-small text-muted-foreground">
