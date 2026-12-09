@@ -7,10 +7,7 @@ import {
 // SPDX-License-Identifier: Apache-2.0
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts";
-
-function actionMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Owner password operation failed.";
-}
+import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 
 export async function canOpenOwnerPasswordWindowAction(): Promise<boolean> {
   await requireDashboardAccess("/settings");
@@ -45,6 +42,8 @@ export async function requestOwnerPasswordWindowAction(): Promise<{ ok: true } |
     });
     return { ok: true };
   } catch (err) {
-    return { ok: false, message: actionMessage(err) };
+    // The error can carry a file path or an operating-system code, so the page gets words and the server log gets the error.
+    console.error("[owner-password] Could not open the password window", err);
+    return { ok: false, message: PASSWORD_WINDOW_FAILED };
   }
 }

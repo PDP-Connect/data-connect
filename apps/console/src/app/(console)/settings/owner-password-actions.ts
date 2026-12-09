@@ -15,6 +15,7 @@ import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { DESKTOP_PASSWORD_CHANGE_FAILED } from "./password-window-words.ts"
 
 export interface ChangeOwnerPasswordResult {
   ok: boolean
@@ -127,13 +128,9 @@ export async function requestDesktopOwnerPasswordChangeAction(): Promise<ChangeO
   try {
     return await requestReauthenticatedOwnerPasswordWindowAction()
   } catch (err) {
-    return {
-      ok: false,
-      message:
-        err instanceof Error
-          ? err.message
-          : "Could not start desktop password change.",
-    }
+    // The error can carry a file path or an operating-system code, so the page gets words and the server log gets the error.
+    console.error("[owner-password] Could not start the desktop password change", err)
+    return { ok: false, message: DESKTOP_PASSWORD_CHANGE_FAILED }
   }
 }
 

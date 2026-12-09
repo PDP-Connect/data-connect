@@ -7,6 +7,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock, test } from "node:test"
 
+import { DESKTOP_PASSWORD_CHANGE_FAILED, PASSWORD_WINDOW_FAILED } from "./password-window-words.ts"
+
 type OwnerPasswordActions = typeof import("./owner-password-actions.ts")
 type FirstPasswordActions = typeof import("./owner-password-first-setup-actions.ts")
 
@@ -14,6 +16,8 @@ const PROOF = "desktop-window-proof-0928"
 
 // The value of the local proof cookie on the next request; null sends none.
 let cookieValue: string | null = null
+// An error the next request writer throws; null lets the real writer run.
+let writerFailure: Error | null = null
 // How the desktop answers an OS re-auth request.
 let reauthStatus = "skipped_linux_polkit_unverified"
 
@@ -64,6 +68,12 @@ function loadActions() {
     mock.module("pdpp-reference-implementation/owner-password-owner-set", {
       namedExports: {
         ...ownerSet,
+        requestOwnerPasswordWindow: async (
+          ...args: Parameters<typeof ownerSet.requestOwnerPasswordWindow>
+        ) => {
+          if (writerFailure) throw writerFailure
+          return ownerSet.requestOwnerPasswordWindow(...args)
+        },
         readOwnerOsReauthRequest: async (
           _dataDir: string,
           requestId: number
@@ -194,3 +204,38 @@ test("the first-password window needs the verified local proof", async () => {
     `${window.files}`
   )
 })
+
+// A failed request writer throws an error with a file path and an operating-system code in it. The page must get
+// words for the person; the error goes to the server log.
+const INTERNAL = "EACCES: permission denied, open '/home/someone/.pdpp/owner-password-window-request-7.json'"
+
+for (const [label, run, words] of [
+  [
+    "the first-password window",
+    (actions: Awaited<ReturnType<typeof loadActions>>) => actions.remote.requestOwnerPasswordWindowAction(),
+    PASSWORD_WINDOW_FAILED,
+  ],
+  [
+    "a desktop password change",
+    (actions: Awaited<ReturnType<typeof loadActions>>) => actions.owner.requestDesktopOwnerPasswordChangeAction(),
+    DESKTOP_PASSWORD_CHANGE_FAILED,
+  ],
+] as const) {
+  test(`${label} that cannot be requested shows words, and the error goes to the log`, async () => {
+    const actions = await loadActions()
+    const logged = mock.method(console, "error", () => {})
+    writerFailure = new Error(INTERNAL)
+    try {
+      const { result } = await onDesktop(
+        { cookie: PROOF, platform: "darwin", proof: PROOF },
+        () => run(actions)
+      )
+      assert.deepEqual(result, { message: words, ok: false })
+      assert.equal(logged.mock.callCount(), 1)
+      assert.ok(logged.mock.calls[0]?.arguments.includes(writerFailure))
+    } finally {
+      writerFailure = null
+      logged.mock.restore()
+    }
+  })
+}
