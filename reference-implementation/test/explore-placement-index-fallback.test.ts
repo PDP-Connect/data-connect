@@ -195,6 +195,20 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
         const swapped = await executeExploreTimeline({ ...input, rewindToFirstPage: false }, forced("placed"));
         assert.deepEqual(swapped.data.map((r) => r.record_key), ["A"], "page 1 in the new ordering is A, so the pair would repeat A and drop B");
 
+        // An Upcoming-only Load more (no feed trail): the head comes from a fresh first page, shown above the resumed
+        // Upcoming trail. The first page is bound to the trail's first cursor, so both read in one ordering...
+        const upcomingTrail = page1.upcoming_next_cursor;
+        const [head, upcomingRest] = await Promise.all([
+          executeExploreTimeline({ ...input, upcomingTrailHead: upcomingTrail }, forced("emitted")),
+          executeExploreUpcoming({ limit: 1, upcomingCursor: upcomingTrail }, forced("emitted")),
+        ]);
+        assert.deepEqual([...head.upcoming, ...upcomingRest.upcoming].map((r) => r.record_key), ["F1", "F2"], "each upcoming record once");
+        // ...and a first page read in the other ordering is refused rather than shown above the trail. Unbound, it would
+        // show F2 (soonest by first copy) above the trail's F2, and F1 nowhere.
+        await refused(executeExploreTimeline({ ...input, upcomingTrailHead: upcomingTrail }, forced("placed")));
+        const unbound = await executeExploreTimeline(input, forced("placed"));
+        assert.deepEqual(unbound.upcoming.map((r) => r.record_key), ["F2"], "the unbound head would repeat F2 and drop F1");
+
         // Still before the index: both cursors resume.
         forgetPostgresReadIndexValidity();
         const page2 = await executeExploreTimeline({ ...input, cursor: page1.next_cursor }, deps().deps);
@@ -264,6 +278,11 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
         assert.deepEqual(placed2.data.map((r) => r.record_key), ["B"]);
         const placedMore = await executeExploreUpcoming({ limit: 1, upcomingCursor: placed1.upcoming_next_cursor }, deps().deps);
         assert.deepEqual(placedMore.upcoming.map((r) => r.record_key), ["F1"]);
+        // An index repair that briefly falls back to the older ordering and then returns: an Upcoming trail opened in the
+        // new ordering is shown under a head re-read during the fallback only if that head is refused.
+        await refused(executeExploreTimeline({ ...input, upcomingTrailHead: placed1.upcoming_next_cursor }, forced("emitted")));
+        const backAgain = await executeExploreTimeline({ ...input, upcomingTrailHead: placed1.upcoming_next_cursor }, forced("placed"));
+        assert.deepEqual(backAgain.upcoming.map((r) => r.record_key), ["F2"], "once the ordering is back, the head matches its trail");
       } finally {
         await closePostgresStorage();
         closeDb();

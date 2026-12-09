@@ -366,6 +366,13 @@ export interface ExploreTimelineInput {
    * `limit` when omitted (legacy). Normalized to the same [MIN, MAX] bounds.
    */
   readonly upcomingLimit?: number | null;
+  /**
+   * The first cursor of the Upcoming trail this page's Upcoming head will be shown with. The console sends it when it
+   * re-reads the head to put the trail's later pages under it. The operation checks that cursor's ordering against
+   * its own (`requireCursorPlacement`) and refuses a mismatch, so the head and the trail are never read in two
+   * different orders.
+   */
+  readonly upcomingTrailHead?: string | null;
 }
 
 export interface ExploreTimelineOutput {
@@ -1008,6 +1015,9 @@ export async function executeExploreTimeline(
   // Rewind only applies when a cursor is present (it pins page 1 to that cursor's
   // snapshot). With no cursor it is a no-op (first page already starts fresh).
   const rewindToFirstPage = Boolean(input.rewindToFirstPage) && Boolean(input.cursor);
+  if (input.upcomingTrailHead) {
+    requireCursorPlacement(await loadUpcomingCursor(input.upcomingTrailHead, deps), placementMode);
+  }
 
   // ── Phase 1: Resolve or initialize the composite cursor ─────────────────
 
@@ -1356,6 +1366,23 @@ async function buildUpcomingNextCursor(
 }
 
 /**
+ * Resolve an Upcoming cursor: a short opaque handle (`ecr1_…`) is loaded from the server-side store; a raw base64url
+ * blob is accepted directly (in-flight URLs / unit tests). An unknown or expired handle is the typed invalid_cursor
+ * refusal (the console restarts Explore).
+ */
+async function loadUpcomingCursor(upcomingCursor: string, deps: ExploreTimelineDependencies): Promise<UpcomingCursorPayload> {
+  let upcomingBlob: string = upcomingCursor;
+  if (isCursorHandle(upcomingCursor)) {
+    const loaded = deps.loadCursorBlob ? await deps.loadCursorBlob(upcomingCursor) : null;
+    if (loaded === null) {
+      throw staleExploreCursor();
+    }
+    upcomingBlob = loaded;
+  }
+  return decodeUpcomingCursor(upcomingBlob);
+}
+
+/**
  * Page subsequent UPCOMING (future) records, walking the future projection to
  * exhaustion. Independent of the main feed: decodes the upcoming composite cursor
  * (pinned snapshotSeq + nowCeiling + per-partition ASC positions), fetches the next
@@ -1388,18 +1415,7 @@ export async function executeExploreUpcoming(
       upcoming_next_cursor: null,
     };
   }
-  // Resolve the incoming cursor: a short opaque handle (`ecr1_…`) is loaded from the
-  // server-side store; a raw base64url blob is accepted directly (in-flight URLs /
-  // unit tests). An unknown/expired handle is a typed invalid_cursor (the console restarts Explore).
-  let upcomingBlob: string = input.upcomingCursor;
-  if (isCursorHandle(input.upcomingCursor)) {
-    const loaded = deps.loadCursorBlob ? await deps.loadCursorBlob(input.upcomingCursor) : null;
-    if (loaded === null) {
-      throw staleExploreCursor();
-    }
-    upcomingBlob = loaded;
-  }
-  const cursor = decodeUpcomingCursor(upcomingBlob);
+  const cursor = await loadUpcomingCursor(input.upcomingCursor, deps);
   requireCursorPlacement(cursor, placementMode);
   const limit = normalizeLimit(input.limit);
   // Resume only the partitions the cursor still carries (the rest were exhausted on
