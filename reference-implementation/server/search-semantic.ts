@@ -5533,8 +5533,8 @@ async function queryPostgresSemanticPlanEntries({
   const requests = buildPostgresSemanticPlanRequests(planEntries);
   const hits = await Promise.all(
     requests.map(async (request) => {
-      // postgresSemanticSearch takes no scope yet; a connection that is another
-      // person's is not searched even when the request names it.
+      // The index query takes the person too; this check also keeps another person's
+      // connection out of the candidate-key build below.
       if (!(await connectionVisibleToPerson(scope, request.connectorInstanceId ?? null))) {
         return [];
       }
@@ -5549,7 +5549,7 @@ async function queryPostgresSemanticPlanEntries({
               ...request.postgresCandidateFilter,
             })
           : null);
-      return postgresSemanticSearch({
+      return postgresSemanticSearch(scope, {
         connectorId,
         connectorInstanceId: request.connectorInstanceId as string,
         limit: perConnectorLimit,
@@ -5813,12 +5813,12 @@ interface SemanticSearchStore {
 }
 
 const postgresSemanticSearchStore: SemanticSearchStore = {
-  // postgresGetSemanticRecord takes no scope yet: another person's connection reads as no record.
+  // Another person's connection reads as no record.
   async getRecordRow({ scope, connectorId, connectorInstanceId, stream, recordKey }) {
     if (!(await connectionVisibleToPerson(scope, connectorInstanceId))) {
       return null;
     }
-    return (await postgresGetSemanticRecord({
+    return (await postgresGetSemanticRecord(scope, {
       connectorId,
       connectorInstanceId: connectorInstanceId as string,
       recordKey,

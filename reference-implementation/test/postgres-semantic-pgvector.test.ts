@@ -39,6 +39,7 @@ import {
   postgresQuery,
   runPostgresSemanticHnswMaintenance,
 } from "../server/postgres-storage.ts";
+import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -234,7 +235,7 @@ if (POSTGRES_URL) {
 
         // Post-migration query semantics match the brute-force replica.
         const queryVector = Array.from(deterministicVector(5, 99), (value) => Number(value));
-        const hits = await postgresSemanticSearch({
+        const hits = await postgresSemanticSearch(defaultOwnerScope, {
           connectorId: "legacy_conn",
           connectorInstanceId: "cin_legacy",
           limit: 8,
@@ -409,7 +410,7 @@ if (POSTGRES_URL) {
       const queryVector = Array.from(deterministicVector(dimensions, 42), (value) => Number(value));
       const expected = bruteForceRank(bodyRows, queryVector);
 
-      const hits = await postgresSemanticSearch({
+      const hits = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId,
         limit: 200,
@@ -434,7 +435,7 @@ if (POSTGRES_URL) {
       }
 
       // limit applies after exact ordering.
-      const topThree = await postgresSemanticSearch({
+      const topThree = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId,
         limit: 3,
@@ -452,7 +453,7 @@ if (POSTGRES_URL) {
       assert.ok(exp1, "expected[1] must exist");
       assert.ok(exp4, "expected[4] must exist");
       const candidates = [exp4.recordKey, exp1.recordKey, "absent_key"];
-      const narrowed = await postgresSemanticSearch({
+      const narrowed = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId,
         limit: 200,
@@ -466,7 +467,7 @@ if (POSTGRES_URL) {
         [exp1.recordKey, exp4.recordKey],
         "recordKeys narrowing preserves distance order over the candidate set"
       );
-      const emptyNarrowed = await postgresSemanticSearch({
+      const emptyNarrowed = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId,
         limit: 200,
@@ -505,7 +506,7 @@ if (POSTGRES_URL) {
         stream: "messages",
       });
 
-      const eightHits = await postgresSemanticSearch({
+      const eightHits = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId: instanceEight,
         limit: 10,
@@ -521,7 +522,7 @@ if (POSTGRES_URL) {
       assert.ok(eightHit0, "eightHits[0] must exist");
       assert.ok(eightHit0.distance < 1e-5, "self-match distance is ~0");
 
-      const sixHits = await postgresSemanticSearch({
+      const sixHits = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId: instanceSix,
         limit: 10,
@@ -596,7 +597,7 @@ if (POSTGRES_URL) {
         )
       );
 
-      const hits = await postgresSemanticSearch({
+      const hits = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId,
         limit: 5,
@@ -679,7 +680,7 @@ if (POSTGRES_URL) {
         stream: "messages",
       });
 
-      const hits = await postgresSemanticSearch({
+      const hits = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId,
         limit: 5,
@@ -770,7 +771,7 @@ if (POSTGRES_URL) {
       );
       assert.equal(built.rowCount, 1, "the canonical HNSW index exists for this case");
 
-      const hits = await postgresSemanticSearch({
+      const hits = await postgresSemanticSearch(defaultOwnerScope, {
         connectorId,
         connectorInstanceId,
         limit: 5,

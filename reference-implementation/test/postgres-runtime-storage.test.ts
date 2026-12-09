@@ -1617,7 +1617,7 @@ if (POSTGRES_URL) {
         recordKey: "shared",
         stream,
       });
-      const semanticHits = await postgresSemanticSearch({
+      const semanticHits = await postgresSemanticSearch(scopeFor(ownerSubjectId), {
         connectorId,
         limit: 10,
         queryVector: [1, 0, 0],
@@ -1625,7 +1625,7 @@ if (POSTGRES_URL) {
         stream,
       });
       assert.equal(semanticHits[0]?.recordKey, "a");
-      const accountASemanticHits = await postgresSemanticSearch({
+      const accountASemanticHits = await postgresSemanticSearch(scopeFor(ownerSubjectId), {
         connectorId,
         connectorInstanceId: accountA.connector_instance_id,
         limit: 10,

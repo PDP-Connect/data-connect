@@ -1614,22 +1614,27 @@ function semanticStreamsFromScopeKeys(scopeKeys: readonly string[] | null | unde
   return [...streams].sort();
 }
 
-async function postgresSemanticRetainedRowEstimate({
-  connectorInstanceId,
-  scopeKeys,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId">> & { scopeKeys: readonly string[] }) {
+async function postgresSemanticRetainedRowEstimate(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    scopeKeys,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId">> & { scopeKeys: readonly string[] }
+) {
   const streams = semanticStreamsFromScopeKeys(scopeKeys);
   if (streams.length === 0) {
     return null;
   }
+  const person = postgresPersonConnectionFilter(scope, 3, "$1::text");
   const result = await postgresQuery(
     `SELECT COALESCE(SUM(record_count), 0)::bigint AS total,
             COUNT(*)::integer AS matched,
             COALESCE(MAX(dirty), 0)::integer AS max_dirty
        FROM retained_size_stream
       WHERE connector_instance_id = $1
-        AND stream = ANY($2::text[])`,
-    [connectorInstanceId, streams]
+        AND stream = ANY($2::text[])
+        AND ${person.sql}`,
+    [connectorInstanceId, streams, person.param]
   );
   const row = result.rows[0] || {};
   if (Number(row.matched || 0) !== streams.length) {
@@ -1641,18 +1646,21 @@ async function postgresSemanticRetainedRowEstimate({
   return Number(row.total || 0);
 }
 
-async function postgresSemanticSearchVector({
-  connectorInstanceId,
-  scopeKeys,
-  queryVector,
-  limit,
-  recordKeys,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId">> & {
-  scopeKeys: readonly string[];
-  queryVector: Iterable<number>;
-  limit: number;
-  recordKeys: readonly string[] | null;
-}): Promise<SemanticHit[]> {
+async function postgresSemanticSearchVector(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    scopeKeys,
+    queryVector,
+    limit,
+    recordKeys,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId">> & {
+    scopeKeys: readonly string[];
+    queryVector: Iterable<number>;
+    limit: number;
+    recordKeys: readonly string[] | null;
+  }
+): Promise<SemanticHit[]> {
   const values = Array.from(queryVector || [], Number);
   const dims = values.length;
   // Typmods cannot be bound parameters; `dims` is validated as a small
@@ -1677,7 +1685,7 @@ async function postgresSemanticSearchVector({
   }
   const broadProductionSearch = dims === 384 && !Array.isArray(recordKeys);
   const retainedEstimate = broadProductionSearch
-    ? await postgresSemanticRetainedRowEstimate({ connectorInstanceId, scopeKeys })
+    ? await postgresSemanticRetainedRowEstimate(scope, { connectorInstanceId, scopeKeys })
     : null;
   // The candidate window takes a connector-wide ANN `LIMIT` before the grant
   // scope filter, so it approximates the scoped ranking. Completeness is
@@ -1701,12 +1709,17 @@ async function postgresSemanticSearchVector({
   // clamp to pgvector's [1, 1000] GUC range. Integer-validated above via
   // candidateLimit/boundedLimit (Number(...) || 200, Math.max 1).
   const efSearch = Math.min(Math.max(Math.trunc(candidateLimit), 40), 1000);
+  // The person guard names the connection by parameter, so it is one constant test per statement and
+  // leaves the ANN ordering and its index choice alone.
+  const person = postgresPersonConnectionFilter(scope, params.length + 1, "$1::text");
+  params.push(person.param);
   const exactScopedQuery = `SELECT connector_id, connector_instance_id, scope_key, record_key,
               (embedding::vector(${dims}) <=> $3::vector(${dims}))::float8 AS distance
        FROM semantic_search_blob
        WHERE connector_instance_id = $1
          AND scope_key = ANY($2::text[])
          AND vector_dims(embedding) = ${dims}
+         AND ${person.sql}
          ${recordClause}
        ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
        LIMIT $4`;
@@ -1728,6 +1741,7 @@ async function postgresSemanticSearchVector({
       // filtering leaves NO rows at all, and a per-row column would then have
       // nowhere to live and would read as "nothing was truncated" — exactly
       // backwards. The probe row is tagged and stripped below.
+      const windowPerson = postgresPersonConnectionFilter(scope, 6, "$1::text");
       const windowed = await client.query(
         `WITH ann AS MATERIALIZED (
            SELECT connector_id, connector_instance_id, scope_key, record_key,
@@ -1735,6 +1749,7 @@ async function postgresSemanticSearchVector({
              FROM semantic_search_blob
             WHERE connector_instance_id = $1
               AND vector_dims(embedding) = ${dims}
+              AND ${windowPerson.sql}
             ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
             LIMIT $4
          ), scoped AS (
@@ -1750,7 +1765,7 @@ async function postgresSemanticSearchVector({
           UNION ALL
          SELECT TRUE AS is_probe, NULL, NULL, NULL, NULL, NULL,
                 (SELECT COUNT(*) FROM ann)::bigint`,
-        [connectorInstanceId, scopeKeys, params[2], candidateLimit, boundedLimit]
+        [connectorInstanceId, scopeKeys, params[2], candidateLimit, boundedLimit, windowPerson.param]
       );
       const probeRow = windowed.rows.find((row) => row.is_probe === true);
       const scopedRows = windowed.rows.filter((row) => row.is_probe !== true);
@@ -1782,21 +1797,24 @@ async function postgresSemanticSearchVector({
     .sort(compareSemanticHits);
 }
 
-export async function postgresSemanticSearch({
-  connectorId,
-  connectorInstanceId = defaultConnectorInstanceId(connectorId),
-  scopeKeys,
-  queryVector,
-  limit = 200,
-  recordKeys = null,
-}: ConnectorStreamScope & {
-  scopeKeys: readonly string[];
-  queryVector: readonly number[];
-  limit?: number;
-  recordKeys?: readonly string[] | null;
-}): Promise<SemanticHit[]> {
+export async function postgresSemanticSearch(
+  scope: PersonScope,
+  {
+    connectorId,
+    connectorInstanceId = defaultConnectorInstanceId(connectorId),
+    scopeKeys,
+    queryVector,
+    limit = 200,
+    recordKeys = null,
+  }: ConnectorStreamScope & {
+    scopeKeys: readonly string[];
+    queryVector: readonly number[];
+    limit?: number;
+    recordKeys?: readonly string[] | null;
+  }
+): Promise<SemanticHit[]> {
   if (isPostgresSemanticVectorEmbedding()) {
-    return postgresSemanticSearchVector({ connectorInstanceId, limit, queryVector, recordKeys, scopeKeys });
+    return postgresSemanticSearchVector(scope, { connectorInstanceId, limit, queryVector, recordKeys, scopeKeys });
   }
   const params: unknown[] = [connectorInstanceId, scopeKeys, Math.max(Number(limit) || 200, 1)];
   let recordClause = "";
@@ -1807,11 +1825,14 @@ export async function postgresSemanticSearch({
     params.push(recordKeys);
     recordClause = `AND record_key = ANY($${params.length}::text[])`;
   }
+  const person = postgresPersonConnectionFilter(scope, params.length + 1, "$1::text");
+  params.push(person.param);
   const result = await postgresQuery(
     `SELECT connector_id, connector_instance_id, scope_key, record_key, embedding
      FROM semantic_search_blob
      WHERE connector_instance_id = $1
        AND scope_key = ANY($2::text[])
+       AND ${person.sql}
        ${recordClause}
      LIMIT $3`,
     params
@@ -1828,17 +1849,17 @@ export async function postgresSemanticSearch({
     .slice(0, limit);
 }
 
-export async function postgresGetSemanticRecord({
-  connectorId,
-  connectorInstanceId = defaultConnectorInstanceId(connectorId),
-  stream,
-  recordKey,
-}: RecordScope) {
+export async function postgresGetSemanticRecord(
+  scope: PersonScope,
+  { connectorId, connectorInstanceId = defaultConnectorInstanceId(connectorId), stream, recordKey }: RecordScope
+) {
+  const person = postgresPersonConnectionFilter(scope, 4, "$1::text");
   const result = await postgresQuery(
     `SELECT emitted_at, record_json
      FROM records
-     WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3 AND deleted = FALSE`,
-    [connectorInstanceId, stream, recordKey]
+     WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3 AND deleted = FALSE
+       AND ${person.sql}`,
+    [connectorInstanceId, stream, recordKey, person.param]
   );
   return result.rows[0] || null;
 }
