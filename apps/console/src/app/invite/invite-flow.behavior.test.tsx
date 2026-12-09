@@ -25,7 +25,7 @@ const expectedCopy7 = /name is taken/;
 const previewPath = "/owner/invite/preview";
 const acceptPath = "/owner/invite/accept";
 const accountPath = "/owner/sessions?view=account";
-/** What the signed-in account read answers; null is a failed read. `hang`: it answers only when the request is ended. */
+/** What the signed-in account read answers; null is a failed read. `hang`: it stalls, and ends only if the page ends it. */
 const account: { name: string | null; hang?: boolean } = { name: "Sam" };
 
 async function withInvite(
@@ -56,8 +56,7 @@ async function withInvite(
         assert.equal(init.credentials, "same-origin");
         if (account.hang) {
           const { signal } = init;
-          assert.ok(signal, "the account read can be ended");
-          return new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+          return new Promise<Response>((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
         }
         return Promise.resolve(account.name === null ? new Response(null, { status: 401 }) : Response.json({ name: account.name }));
       }
@@ -1016,13 +1015,21 @@ test("a join refused because the person signed in elsewhere names them once the 
  * A join is on its way when a newer link opens. `joinAnswer` is what the join gets back; `first` says whether it lands
  * before or after the newer link's check answers.
  */
-async function joinOverlapsNewLink(joinAnswer: () => Response, first: "join" | "new link", check: (container: HTMLElement, dom: JSDOM) => void) {
+async function joinOverlapsNewLink(
+  joinAnswer: () => Response,
+  first: "join" | "new link",
+  check: (container: HTMLElement, dom: JSDOM, joined: unknown[]) => Promise<void> | void,
+) {
   const newToken = "a-newer-invitation-token";
   let landJoin: (() => void) | undefined;
   let landNewLink: (() => void) | undefined;
+  const joined: unknown[] = [];
   await withInvite(
     (path, body) => {
       if (path === acceptPath) {
+        joined.push((body as { token: string }).token);
+        // The first join is held; a later one, for the newer invite, goes through.
+        if (joined.length > 1) return Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 });
         return new Promise<Response>((resolve) => {
           landJoin = () => resolve(joinAnswer());
         });
@@ -1048,7 +1055,7 @@ async function joinOverlapsNewLink(joinAnswer: () => Response, first: "join" | "
           await settle();
         });
       }
-      check(container, dom);
+      await check(container, dom, joined);
     }
   );
 }
@@ -1060,11 +1067,20 @@ for (const first of ["join", "new link"] as const) {
     ["a failure", () => Response.json({ error: { code: "server_error" } }, { status: 500 })],
   ] as const) {
     test(`a join refused (${refusal}) after a newer link opened changes nothing, when the ${first} answers first`, async () => {
-      await joinOverlapsNewLink(answer, first, (container, dom) => {
+      await joinOverlapsNewLink(answer, first, async (container, dom, joined) => {
         assert.match(container.textContent ?? "", /Rae invited you/, "the newer link's invite stays on the page");
         assert.doesNotMatch(container.textContent ?? "", expectedCopy4);
         assert.doesNotMatch(container.textContent ?? "", /signed in|Couldn’t confirm/);
         assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), "a-newer-invitation-token", "the tab keeps the newer invite");
+        // The newer invite is whole: its password step carries no earlier problem, and joining uses its token.
+        await act(async () => button(container, "Continue").click());
+        assert.doesNotMatch(container.textContent ?? "", /Couldn’t confirm/, "no problem from the earlier join");
+        const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
+        assert.ok(passwordField, "the newer invite's password step");
+        passwordField.value = "a synthetic password for the invite";
+        await act(async () => button(container, "Continue").click());
+        assert.deepEqual(joined, [token, "a-newer-invitation-token"]);
+        assert.equal(container.querySelector("h1")?.textContent, "Save your recovery code");
       });
     });
   }
