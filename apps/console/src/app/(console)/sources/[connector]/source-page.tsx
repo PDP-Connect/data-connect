@@ -1184,8 +1184,8 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
               {unrecognisedReason || recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
                 <details className="mt-4 border-t border-border pt-3" data-testid="sync-details">
                   <summary className="cursor-pointer text-sm text-muted-foreground">Sync details</summary>
-                  <ul className="mt-2 flex flex-col gap-2">
-                    {unrecognisedReason ? <li className="rr-g-second" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono">{unrecognisedReason}</code></li> : null}
+                  {unrecognisedReason ? <p className="rr-g-second" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono">{unrecognisedReason}</code></p> : null}
+                  {recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? <ul className="mt-2 flex flex-col gap-2">
                     {recentRuns.filter((sync) => sync.failure_reason || typeof sync.event_count === "number").map((sync) => (
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceTimeLabel(sync.first_at) ?? "Time unavailable"}: </span>
@@ -1193,7 +1193,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                         {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
                       </li>
                     ))}
-                  </ul>
+                  </ul> : null}
                 </details>
               ) : null}
               {schedule?.scheduler_backoff?.reason_class ? (
