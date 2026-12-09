@@ -123,7 +123,8 @@ export type StayOnStatus =
   | { state: "returning"; since: string | null }
   | { state: "on"; address: string; changedFrom: string | null }
   | { state: "needs-you"; reason: "approval-changed" | "setup" }
-  | { state: "off-since"; since: string; cause: string }
+  /** `oldAddress`: the last address that passed its check, which no longer works; shown, never offered to copy. */
+  | { state: "off-since"; since: string; cause: string; oldAddress: string | null }
   | { state: "cleanup-unconfirmed" };
 
 const isoOf = (ms: number) => new Date(ms).toISOString();
@@ -143,7 +144,7 @@ export function stayOnStatus(
   address: string | null
 ): StayOnStatus {
   if (read.unreadable) {
-    return { state: "off-since", since: read.at, cause: "saved_choice_unreadable" };
+    return { state: "off-since", since: read.at, cause: "saved_choice_unreadable", oldAddress: null };
   }
   if (snapshot.status === "cleanup-unconfirmed") {
     return { state: "cleanup-unconfirmed" };
@@ -154,17 +155,19 @@ export function stayOnStatus(
   if (snapshot.status === "needs-you") {
     return { state: "needs-you", reason: snapshot.step?.kind === "approve" ? "approval-changed" : "setup" };
   }
+  const { passed, failedAt } = checks;
+  const oldAddress = passed?.url ?? null;
   if (snapshot.status === "down" && !snapshot.down?.retrying) {
     return {
       state: "off-since",
       since: snapshot.down?.since ?? read.at,
       cause: snapshot.down?.cause ?? "provider_unavailable",
+      oldAddress,
     };
   }
   // A failed check of the address speaks at once, whatever the library still believes.
-  const { passed, failedAt } = checks;
   if (failedAt !== null && (!passed || failedAt > passed.at)) {
-    return { state: "off-since", since: isoOf(failedAt), cause: "address_stopped" };
+    return { state: "off-since", since: isoOf(failedAt), cause: "address_stopped", oldAddress };
   }
   const current = snapshot.address?.url ?? (snapshot.status === "down" ? address : null);
   // Not published, or published but not yet checked by the app (a new or changed address): not on yet.
@@ -172,7 +175,7 @@ export function stayOnStatus(
     return { state: "returning", since: snapshot.down?.since ?? null };
   }
   if (now - passed.at > STAY_ON_TRUST_MS) {
-    return { state: "off-since", since: isoOf(passed.at + STAY_ON_TRUST_MS), cause: "not_confirmed" };
+    return { state: "off-since", since: isoOf(passed.at + STAY_ON_TRUST_MS), cause: "not_confirmed", oldAddress };
   }
   return {
     state: "on",

@@ -13,7 +13,7 @@ export type StayOnState =
   | { state: "returning"; since: string | null; routeId: string | null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: string | null }
   | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: string | null }
-  | { state: "off-since"; since: string; cause: string; routeId: string | null }
+  | { state: "off-since"; since: string; cause: string; oldAddress: string | null; routeId: string | null }
   | { state: "cleanup-unconfirmed"; routeId: string | null };
 
 export const TURNING_ON_AGAIN = "Turning on again…";
@@ -21,12 +21,14 @@ export const TURN_ON_AGAIN = "Turn on again";
 export const REVIEW_AND_TURN_ON = "Review and turn on";
 /** The address changed: never a silent change. */
 export const NEW_ADDRESS_LEAD = "Apps that use the old address can't reach this server. Give them the new one:";
+/** Before the address that stopped working: shown, never with a Copy control, never listed as an address. */
+export const OLD_ADDRESS_LEAD = "Old address, no longer works:";
 /** For a way the app does not bring back by itself. */
 export const DOES_NOT_COME_BACK = "This way does not turn on again by itself after DataConnect restarts.";
 
 /** Why it is off, in one sentence. Unknown causes get the plain fallback, never a code. */
 const OFF_REASONS: Record<string, string> = {
-  address_stopped: "The temporary address stopped.",
+  address_stopped: "This temporary address stopped working. Turn it on again to get a new address, then give your assistant the new one.",
   not_confirmed: "DataConnect could not confirm that the address still works.",
   saved_choice_unreadable: "DataConnect could not read that it was left on.",
   owner_password_required: "Remote access needs your password first.",
@@ -47,6 +49,8 @@ export type StayOnWords = {
   action: typeof TURN_ON_AGAIN | typeof REVIEW_AND_TURN_ON | null;
   /** Set when the address changed since apps were given it. */
   newAddress: string | null;
+  /** The address that stopped working, shown under the sentence. */
+  oldAddress: string | null;
 };
 
 /** The words for one status. Null when there is nothing to say beyond the page's own Off. */
@@ -56,9 +60,9 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
     case "off":
       return null;
     case "returning":
-      return { headline: TURNING_ON_AGAIN, sentence: null, action: null, newAddress: null };
+      return { headline: TURNING_ON_AGAIN, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "on":
-      return { headline: "On", sentence: null, action: null, newAddress: status.changedFrom ? status.address : null };
+      return { headline: "On", sentence: null, action: null, newAddress: status.changedFrom ? status.address : null, oldAddress: null };
     case "needs-you":
       return {
         headline: NEEDS_YOU,
@@ -67,6 +71,7 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
           : "The temporary way needs a step from you before it can turn on again.",
         action: REVIEW_AND_TURN_ON,
         newAddress: null,
+        oldAddress: null,
       };
     case "off-since": {
       const since = Date.parse(status.since);
@@ -76,6 +81,7 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
         sentence: `${when ? `Off since ${when}. ` : ""}${OFF_REASONS[status.cause] ?? OFF_FALLBACK}`,
         action: TURN_ON_AGAIN,
         newAddress: null,
+        oldAddress: status.oldAddress ?? null,
       };
     }
     case "cleanup-unconfirmed":
@@ -84,6 +90,7 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
         sentence: "We couldn't confirm your address closed. It may still work. Turn it off to try again.",
         action: null,
         newAddress: null,
+        oldAddress: null,
       };
   }
 }

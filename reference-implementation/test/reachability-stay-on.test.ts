@@ -269,7 +269,7 @@ test(
     const target = await listener(t);
     let clock = Date.now();
     const world = await boot(t, dirs, target, { now: () => clock });
-    await world.turnOn();
+    const route = await world.turnOn();
     const realStatus = world.world.api.routeStatus;
     world.world.api.routeStatus = async () => {
       throw Object.assign(new Error("gone"), { code: "provider_unavailable" });
@@ -280,6 +280,7 @@ test(
       state: "off-since",
       since: new Date(clock).toISOString(),
       cause: "address_stopped",
+      oldAddress: URL.parse(route.published!)?.origin,
     });
     assert.equal(world.stayOn.publishedOrigin(clock), null);
     world.world.api.routeStatus = realStatus;
@@ -342,6 +343,7 @@ test(
       state: "off-since",
       since: new Date(clock).toISOString(),
       cause: "address_stopped",
+      oldAddress: origin,
     });
     assert.equal(world.stayOn.publishedOrigin(clock), null);
   }
@@ -564,6 +566,7 @@ test(
     assert.equal((off as { cause: string }).cause, "address_stopped");
     assert.ok(Date.parse((off as { since: string }).since) >= failedAt);
     assert.equal(off.routeId, route.handle.id);
+    assert.equal((off as { oldAddress: string | null }).oldAddress, URL.parse(route.published!)?.origin, "the page names the address that stopped");
     world.world.api.routeStatus = realStatus;
     await world.ticks.tick();
     assert.equal((await read()).state, "on");

@@ -17,29 +17,47 @@ const utc = { language: "en-US", zone: 0, now: NOON_UTC };
 
 /** The /state answer the server gives, with nothing else on. */
 const answer = (stayOn: StayOnState) => ({ routes: [], reasons: {}, stayOn });
-const view = (stayOn: StayOnState, settings = { language: "en-US", zone: 0 }) =>
+const view = (stayOn: StayOnState, settings = { language: "en-US", zone: 0 }, showAction = true) =>
   renderToStaticMarkup(
     <PersonDateProvider settings={settings}>
-      <StayOnNoticeView status={stayOnOf(answer(stayOn))} />
+      <StayOnNoticeView showAction={showAction} status={stayOnOf(answer(stayOn))} />
     </PersonDateProvider>
   );
 
-test("a failed check reads Off since <time>, with one button, on every surface", () => {
-  const status: StayOnState = { state: "off-since", since: new Date().toISOString(), cause: "address_stopped", routeId: "r1" };
+test("a stopped address reads Off since <time> and the old address, with no Copy, on Home, Connect and Settings", () => {
+  const status: StayOnState = {
+    state: "off-since",
+    since: new Date().toISOString(),
+    cause: "address_stopped",
+    oldAddress: "https://old-name.example",
+    routeId: "r1",
+  };
+  const stopped =
+    /Off since .+\. This temporary address stopped working\. Turn it on again to get a new address, then give your assistant the new one\./u;
   const words = stayOnWords(status, utc);
   assert.equal(words?.headline, "Off");
-  assert.match(words?.sentence ?? "", /^Off since .+\. The temporary address stopped\.$/u);
+  assert.match(words?.sentence ?? "", new RegExp(`^${stopped.source}$`, "u"));
   assert.equal(words?.action, "Turn on again");
-  const html = view(status);
-  assert.match(html, /Remote access is off/u);
-  assert.match(html, /Off since .+\. The temporary address stopped\./u);
-  assert.equal(html.match(/<a /gu)?.length, 1, "one button");
-  assert.match(remoteAccessWords(answer(status), Date.now(), { language: "en-US", zone: 0 }), /^Off since /u);
+  assert.equal(words?.oldAddress, "https://old-name.example");
+  // Home and Connect show StayOnNotice (this view with its button); the Settings card shows the same
+  // view without it, next to its own Turn on.
+  for (const [surface, html] of [
+    ["Home and Connect", view(status)],
+    ["the Settings card", view(status, undefined, false)],
+  ] as const) {
+    assert.match(html, stopped, surface);
+    assert.match(html, /Old address, no longer works: <span[^>]*>https:\/\/old-name\.example<\/span>/u, surface);
+    assert.doesNotMatch(html, /Copy|rr-g-copy|<code/u, `${surface}: no Copy control for the old address`);
+  }
+  assert.equal(view(status).match(/<a /gu)?.length, 1, "one button");
+  assert.doesNotMatch(view(status, undefined, false), /<a /u, "the card's own Turn on is its one button");
+  // The Settings row: the same status, shortest form.
+  assert.match(remoteAccessWords(answer(status), Date.now(), { language: "en-US", zone: 0 }), /^Off since [^.]+$/u);
   assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: answer(status) }), true);
 });
 
 test("Off since names the time in the person's own zone and the day when it was not today", () => {
-  const status: StayOnState = { state: "off-since", since: "2026-12-08T23:30:00.000Z", cause: "address_stopped", routeId: "r1" };
+  const status: StayOnState = { state: "off-since", since: "2026-12-08T23:30:00.000Z", cause: "address_stopped", oldAddress: null, routeId: "r1" };
   // 23:30 UTC is already the 9th at 00:30 one hour east: the day is named.
   const east = stayOnWords(status, { language: "en-US", zone: 60, now: Date.parse("2026-12-09T08:00:00.000Z") });
   const west = stayOnWords(status, { language: "en-US", zone: -300, now: Date.parse("2026-12-08T23:45:00.000Z") });
@@ -50,7 +68,7 @@ test("Off since names the time in the person's own zone and the day when it was 
 });
 
 test("an unknown cause reads the plain fallback, never a code", () => {
-  const words = stayOnWords({ state: "off-since", since: "2026-12-08T11:00:00.000Z", cause: "some_new_code", routeId: null }, utc);
+  const words = stayOnWords({ state: "off-since", since: "2026-12-08T11:00:00.000Z", cause: "some_new_code", oldAddress: null, routeId: null }, utc);
   assert.match(words?.sentence ?? "", /DataConnect could not turn it on again\.$/u);
   assert.doesNotMatch(words?.sentence ?? "", /some_new_code/u);
 });

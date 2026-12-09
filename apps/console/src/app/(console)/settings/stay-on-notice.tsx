@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CopyAddress } from "../connect/copy-address.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { NEW_ADDRESS_LEAD, type StayOnState, stayOnOf, stayOnWords } from "./stay-on-status.ts";
+import { NEW_ADDRESS_LEAD, OLD_ADDRESS_LEAD, type StayOnState, stayOnOf, stayOnWords } from "./stay-on-status.ts";
 
 /** How often the notice reads the status again; the same pace as the server's own check. */
 export const STAY_ON_NOTICE_POLL_MS = 5_000;
@@ -22,6 +22,12 @@ export function StayOnNoticeView({ status, showAction = true }: { status: StayOn
     <section aria-label="Remote access" className="grid gap-2" role="status">
       {words.headline !== "On" ? <p className="rr-g-text-body font-medium">{words.headline === "Off" ? "Remote access is off" : `Remote access: ${words.headline}`}</p> : null}
       {words.sentence ? <p className="rr-g-text-body">{words.sentence}</p> : null}
+      {words.oldAddress ? (
+        // Plain text on purpose: an address that no longer works is never offered to copy.
+        <p className="rr-g-text-body">
+          {OLD_ADDRESS_LEAD} <span className="break-all">{words.oldAddress}</span>
+        </p>
+      ) : null}
       {words.newAddress ? (
         <>
           <p className="rr-g-text-body">{NEW_ADDRESS_LEAD}</p>
