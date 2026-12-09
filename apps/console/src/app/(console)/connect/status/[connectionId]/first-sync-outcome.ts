@@ -261,10 +261,23 @@ function describeCause(
   const sentence = cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
   if (cause.credentialRejected && status.setup_kind === "static_secret") {
     return status.credential.credential_kind === "username_password"
-      ? `${sentence} Check the username and password.`
-      : `${sentence.replace(KEY_REJECTION_END, "that key.")} Check that all of the key was copied and that it has not expired.`;
+      ? `${sentence} ${words.checkSignIn}`
+      : `${sentence.replace(KEY_REJECTION_END, "that key.")} ${words.checkKey}`;
   }
   return sentence;
+}
+
+/**
+ * A key or sign-in the data source did not accept: the heading says that, and the note is only what the person checks.
+ * Said once: the heading is the cause, so the note does not repeat it.
+ */
+function credentialRejection(status: ConnectionSetupStatus, name: string | null): { title: string; check: string | null } {
+  if (status.setup_kind !== "static_secret") {
+    return { title: words.rejectedSignIn(name), check: null };
+  }
+  return status.credential.credential_kind === "username_password"
+    ? { title: words.rejectedSignIn(name), check: words.checkSignIn }
+    : { title: words.rejectedKey(name), check: words.checkKey };
 }
 
 function partialResult(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts) {
@@ -364,12 +377,19 @@ function failurePresentation(
   } else {
     note = cause.known ? describeCause(status, retryWorded(cause, name, facts)) : words.unknownStop;
   }
+  // The key or sign-in was refused: that is the cause, so the heading says it instead of "Nothing was copied".
+  const rejection = cause.credentialRejected && status.setup_kind !== "manual_upload" && !copiedRecords ? credentialRejection(status, name) : null;
+  if (rejection) {
+    note = rejection.check ?? "";
+  }
   // DataConnect closing mid-copy is a recorded cause, so the "doesn't know why" sentence does not apply.
   const cutOffByClose = !cause.known && reason === CUT_OFF_REASON && note === words.unknownStop;
   // "Nothing was copied" is true only when no batch reached storage; otherwise the outcome stays unproven.
   let title = words.copyFailed(name);
   if (copiedRecords) {
     title = words.partial(name);
+  } else if (rejection) {
+    title = rejection.title;
   } else if (!facts.copyingStarted && facts.timelineComplete === true) {
     title = words.nothingCopied(name);
   }
@@ -389,7 +409,7 @@ function failurePresentation(
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : note };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : (note || null) };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
@@ -475,6 +495,7 @@ function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | nu
     return {
       kind: "revoked",
       title: words.disconnected(account),
+      note: words.disconnectedNote,
       primary: { href: setupHref({ ...status, status: "revoked" }), label: words.setUpAgain },
       secondary,
     };
@@ -482,6 +503,7 @@ function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | nu
   return {
     kind: "paused",
     title: words.paused(account),
+    note: words.pausedNote,
     primary: { action: "resume", label: words.resume },
     secondary,
   };

@@ -153,6 +153,20 @@ export function manualStartRefused(source: Pick<RefConnectorSummary, "manual_sta
 }
 
 /**
+ * What happens next when the server has refused a manual start and no retry is coming: its own reason, and the time it
+ * gives. A row that has lost its sync button to the refusal would otherwise end on the stop and nothing after it.
+ * Reasons this page has no plain words for add nothing.
+ */
+export function manualStartRefusalWords(source: Pick<RefConnectorSummary, "manual_start">, now: Date): string | null {
+  const answer = source.manual_start;
+  if (answer?.admitted !== false) return null;
+  if (answer.reason === "run_already_active") return "A sync is already running.";
+  if (answer.reason !== "provider_pressure_cooldown") return null;
+  const until = answer.until ? new Date(answer.until) : null;
+  return until && until.getTime() > now.getTime() ? `DataConnect can sync it again ${formatRelative(until, now.getTime())}.` : "DataConnect can’t start a sync yet.";
+}
+
+/**
  * The one rule for "this source can be started by hand now": the kind of source and its lifecycle (structure), and the
  * server's own admission answer. The server decides admission; nothing here infers it from a stop, a hint or a schedule,
  * and an absent answer is unknown, which refuses nothing.
@@ -586,7 +600,10 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   const final = stop.bounded === true && (source.saving_chain_spent === true || savingStopStep(source.saving_resume_tries ?? 0)?.final === true);
   const retryByItself = stopRetriesByItself(source.schedule, run.trigger_kind, stop, now, final);
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
-  const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
+  const stopped = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
+  // With no retry coming and the sync button taken away by the server's refusal, the row ends on what the server said.
+  const refusal = retryByItself ? null : manualStartRefusalWords(source, now);
+  const sentence = refusal ? `${stopped} ${refusal}` : stopped;
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
   const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
@@ -619,6 +636,12 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
   }
   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false });
   return stop ? wordedStopAnswer(source, run, stop, name, options) : null;
+}
+
+/** The server's refusal as a trailing sentence, or nothing: for a row that ends on a stop with no sync to offer. */
+function refusalTail(source: RefConnectorSummary, options: SourceStatusOptions): string {
+  const refusal = manualStartRefusalWords(source, options.now);
+  return refusal ? ` ${refusal}` : "";
 }
 
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
@@ -659,7 +682,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
       ? `${name} has not synced since ${formatLocalTime(lastSynced, { language: options.language ?? DEFAULT_LANGUAGE, now: options.now.getTime(), zone: options.zone ?? options.offset ?? 0 })}. The last 3 checks did not finish.`
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
-        : `${cause.sentence}${armed ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
+        : `${cause.sentence}${armed ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : refusalTail(source, options)}`;
     return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
   }
   if (!(failed && any || cause.needsPerson || cause.unavailable)) {
@@ -672,7 +695,9 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+  // A stop that is fixed by a sync and has none to offer, because the server refused one, says what the server said.
+  const shown = cause.needsPerson || savedKey ? sentence : `${sentence}${refusalTail(source, options)}`;
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: shown, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: shown, slot: null }, problem: true };
 }
 
 function serviceNameOf(source: RefConnectorSummary): string {
@@ -1019,7 +1044,13 @@ export const firstSyncWords = {
   empty: (name: string | null) => name ? `DataConnect checked ${name} and found no records. If you expected some, check that this is the account you meant.` : "DataConnect checked and found no records. If you expected some, check that this is the account you meant.",
   unverifiedZero: "The sync finished with no records. DataConnect can’t tell whether there was nothing to copy or something went wrong. Trying again syncs once more.",
   unverifiedNoCount: "The sync finished without saying how many records arrived, so DataConnect can’t tell whether anything did. Trying again syncs once more.",
-  noneConfirmed: (name: string | null) => name ? `No ${name} records were confirmed.` : "No records were confirmed.",
+  noneConfirmed: (name: string | null) => name ? `DataConnect couldn’t confirm that any ${name} records were saved.` : "DataConnect couldn’t confirm that any records were saved.",
+  rejectedKey: (name: string | null) => name ? `${name} didn't accept the key.` : "The service didn't accept the key.",
+  rejectedSignIn: (name: string | null) => name ? `${name} didn't accept the sign-in.` : "The service didn't accept the sign-in.",
+  checkKey: "Check that all of the key was copied and that it has not expired.",
+  checkSignIn: "Check the username and password.",
+  pausedNote: "Nothing syncs until you resume it. Your records stay.",
+  disconnectedNote: "Nothing syncs until you set it up again. Your records stay.",
   unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result just now.` : "We couldn’t show the result just now.",
   unavailableNote: "Your data source may still have synced.",
   browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",

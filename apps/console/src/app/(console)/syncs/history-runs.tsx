@@ -4,6 +4,8 @@ import { personDayWindow } from "@pdpp/display/date-words"
 import { Row, RowGroup } from "../components/row.tsx"
 import { ConnectorMark } from "../components/connector-mark.tsx"
 import { StateMark } from "../components/state-mark.tsx"
+import { buttonClass } from "../components/button.tsx"
+import Link from "next/link"
 import {
   dayLabel,
   historyHref,
@@ -29,6 +31,11 @@ function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, na
   const cause = resolveSyncCause(row.evidence ?? { error: row.cause }, source?.serviceName ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? false })
   if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger, cause.stop))
   return row.outcome === "failed" ? cause.sentence : (label ?? "")
+}
+
+/** The history row opens the data source's page and does not do the step itself, so the button says that. */
+export function historyActionLabel(label: string): string {
+  return `Open source to ${label.charAt(0).toLowerCase()}${label.slice(1)}`
 }
 
 export function HistoryRuns({
@@ -61,7 +68,6 @@ export function HistoryRuns({
       row.at > latest.get(row.connection_id)!.at
     )
       latest.set(row.connection_id, row)
-  const attention = [...latest.values()].filter(needs)
   const dated = rows.map(row => ({ row, day: personDayWindow(row.at, zone)?.day ?? "" }))
   const days = [...new Set(dated.map(item => item.day))]
     .sort()
@@ -72,9 +78,13 @@ export function HistoryRuns({
       connection_id,
       ...(demo ? { demo: "history-day", fixture: demo } : {}),
     })
-  const render = (row: SyncEntry, day: string, urgent = false) => {
+  /** The source's step belongs under its newest run, and only when that run failed: a run is listed once, in its day. */
+  const newest = (row: SyncEntry, source: HistorySource | undefined) =>
+    source?.lastRunId != null ? row.id === source.lastRunId : latest.get(row.connection_id) === row
+  const render = (row: SyncEntry, day: string) => {
     const name = sourceName(sources, row.connection_id, row.connector_id)
     const source = sources.find(source => source.id === row.connection_id)
+    const step = needs(row) && newest(row, source) ? source?.currentAnswer?.action : undefined
     const withGaps = runStatusWithGaps(row.outcome, Boolean(row.missing?.length)) === "succeeded_with_gaps"
     const outcome =
       row.outcome === "finished"
@@ -91,46 +101,39 @@ export function HistoryRuns({
       <Row
         key={`${row.connection_id}:${row.history_id}`}
         href={
-          urgent
-            ? `/data-sources/${encodeURIComponent(row.connection_id)}`
-            : row.id
-              ? historyHref(
-                  `/sync-history/${encodeURIComponent(row.id)}`,
-                  {},
-                  demo
-                    ? {
-                        demo: "history-sync",
-                        fixture: demo,
-                        day,
-                        connection_id: row.connection_id,
-                      }
-                    : {}
-                )
-              : dayHref(day, row.connection_id)
+          row.id
+            ? historyHref(
+                `/sync-history/${encodeURIComponent(row.id)}`,
+                {},
+                demo
+                  ? {
+                      demo: "history-sync",
+                      fixture: demo,
+                      day,
+                      connection_id: row.connection_id,
+                    }
+                  : {}
+              )
+            : dayHref(day, row.connection_id)
         }
         mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
         name={name}
-        second={
-          urgent ? (
-            <StateMark tone="attention">
-              {outcome} {source?.currentAnswer?.action?.label}
-            </StateMark>
-          ) : (
-            outcome
-          )
-        }
+        second={step ? <StateMark tone="attention">{outcome}</StateMark> : outcome}
         time={historyTime(row.at, zone, now)}
         label="sync"
-      />
+      >
+        {step ? (
+          <div>
+            <Link className={buttonClass({ tone: "outlined" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>
+              {historyActionLabel(step.label)}
+            </Link>
+          </div>
+        ) : null}
+      </Row>
     )
   }
   return (
     <>
-      {attention.length ? (
-        <RowGroup label="Needs you">
-          {attention.map(row => render(row, "", true))}
-        </RowGroup>
-      ) : null}
       {days.map(day => {
         const folded = new Map<string, FoldedSyncs>()
         const visible = dated

@@ -10,7 +10,7 @@
  * remote media, while the direct-CDP canvas is sized by Remote Surface's assembled session. */
 "use client";
 
-import { interactionStepLabel } from "./interaction-step.ts";
+import { interactionDoneLabel, interactionStepLabel } from "./interaction-step.ts";
 import "./stream.css";
 import {
   assessNekoMediaSettle,
@@ -6161,10 +6161,7 @@ function StreamInteractionDock({
     submitInteraction();
   }
 
-  let submitLabel = "I've signed in";
-  if (interactionKind === "otp") {
-    submitLabel = "Continue";
-  }
+  let submitLabel = interactionDoneLabel(interactionKind, message);
   if (isPending) {
     submitLabel = interactionKind === "otp" ? "Checking…" : "Saving…";
   }

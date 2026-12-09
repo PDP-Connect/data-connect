@@ -12,7 +12,14 @@ import { setupHref } from "../../connect/status/[connectionId]/connect-status-li
 import { resolveRunConnectionId } from "./run-detail-labels.ts";
 import { getCollectedKinds, getCollectionTerminalEvent } from "./collected-kinds.ts";
 import { isRunHandleActive } from "./run-terminal-status.ts";
+import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { oneSyncKindNames, oneSyncPractice, recordKindName, type OneSyncModel } from "./one-sync-model.ts";
+/** The plain cause a gap names, or null when DataConnect has no words for it. */
+function gapCauseSentence(gap: { message?: string | null; reason?: string | null }, name: string): string | null {
+  const cause = resolveSyncCause({ error: gap.message ?? null, reason: gap.reason ?? null }, name);
+  return cause.known ? cause.sentence : null;
+}
+
 export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number; language: string }> {
   const offset = await readPersonOffset();
   const language = await readPersonLanguage();
@@ -59,10 +66,11 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     // The run's own gap evidence and the persisted list are two readings of the same gaps: show the
     // union, so a present-but-empty persisted list never hides a gap the run recorded, and a gap
     // with no stream still shows ("records").
-    missing: [...new Map([
-      ...gaps.map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })),
-      ...(persisted?.missing ?? []).map(gap => ({ name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })),
-    ].map(row => [row.name, row])).values()], setAside, assistance,
+    // A kind keeps the cause the run's own gap recorded when the persisted row has none.
+    missing: [...[
+      ...gaps.map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true, reason: gapCauseSentence(gap, sourceName(sources,connection,connector)) })),
+      ...(persisted?.missing ?? []).map(gap => ({ name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable, reason: null as string | null })),
+    ].reduce((byName, row) => byName.set(row.name, { ...row, reason: row.reason ?? byName.get(row.name)?.reason ?? null }), new Map<string, { name: string; canRetry: boolean; reason: string | null }>()).values()], setAside, assistance,
     retryHref: setup ? setupHref(setup) : connection ? `/data-sources/${encodeURIComponent(connection)}` : null,
     // Missing history owner context keeps the attribution neutral.
     viewerIsRunOwner,
