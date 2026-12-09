@@ -168,6 +168,11 @@ jobs:
       - name: Install reference dependencies
         uses: ./.github/actions/reference-dependencies
 
+      # dedicated-postgres-test-url.test.ts runs a PostgreSQL test file, which imports the
+      # built connector protocol.
+      - name: Build connector protocol
+        run: npm --prefix packages/connector-protocol run build
+
       - name: Run ratchets that inspect reference tests
         working-directory: reference-implementation
         env:

@@ -69,7 +69,7 @@ function isSupersededPrHead(): boolean {
     // which identifies the synthetic merge checkout captured by this event.
     const live = execFileSync("git", ["ls-remote", "origin", `refs/pull/${PR_NUMBER}/head`], {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8_000,
-    }).split("\t")[0];
+    }).split("\t")[0] ?? "";
     return /^[a-f0-9]{40}$/.test(live) && live !== PR_HEAD;
   } catch {
     // An unavailable remote supplies no evidence that a run can stop.
