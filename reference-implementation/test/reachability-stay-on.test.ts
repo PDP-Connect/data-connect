@@ -248,14 +248,20 @@ test("the app re-proves the carried address every round, and every round passes"
   const target = await listener(t);
   const world = await boot(t, dirs, target);
   await world.turnOn();
+  // Each round is a fresh proof through the address (routeStatus), never the library's watch.
+  const realStatus = world.world.api.routeStatus;
   const proofs: string[] = [];
+  world.world.api.routeStatus = async (request) => {
+    const route = await realStatus(request);
+    if (route.verification.status === "verified") {
+      proofs.push(route.verification.checkedAt ?? "");
+    }
+    return route;
+  };
   for (let round = 0; round < 8; round++) {
     await world.ticks.tick();
-    const route = world.stayOn.currentRoute();
-    assert.equal(route?.verification.status, "verified", `round ${round + 1}`);
-    if (route?.verification.validUntil.known) {
-      proofs.push(route.verification.validUntil.value);
-    }
+    assert.equal(world.stayOn.currentRoute()?.verification.status, "verified", `round ${round + 1}`);
+    assert.equal(proofs.length, round + 1, `round ${round + 1} was proved`);
   }
   assert.equal(proofs.length, 8, "8 of 8 checks verified");
   assert.equal(world.stayOn.status().state, "on");
@@ -334,7 +340,7 @@ test(
     let clock = Date.now();
     const world = await boot(t, dirs, target, { now: () => clock });
     const route = await world.turnOn();
-    const origin = URL.parse(route.published!)?.origin;
+    const origin = URL.parse(route.published!)!.origin;
     world.world.relay.status = 502;
     clock += 1000;
     await world.ticks.tick();
@@ -365,7 +371,12 @@ async function serviceBoot(t: TestContext, dirs: Dirs, target: string) {
     home: dirs.home,
     registryDir: dirs.registryDir,
     embedding: { identity, secretBackend: new FixtureSecretBackend(), hostCapabilities },
-    acknowledge: async (request) => service?.acknowledgeOrigin(request),
+    acknowledge: async (request) => {
+      if (!service) {
+        throw new Error("the service is not up yet");
+      }
+      return service.acknowledgeOrigin(request);
+    },
   });
   const ticks = manualPause();
   const query = {
@@ -464,7 +475,7 @@ test(
     await first.service.shutdown(3000, noJournal);
 
     const second = await serviceBoot(t, dirs, target);
-    const seen: string[] = [];
+    const seen: (string | undefined)[] = [];
     const resumed = second.service.resumeStayingOn();
     seen.push(second.service.state().stayOn?.state);
     await resumed;
