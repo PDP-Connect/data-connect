@@ -5,7 +5,12 @@
 
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/button.tsx";
-import { Dialog, DialogBackdrop, DialogPopup, DialogPortal } from "../ui/dialog.tsx";
+import {
+  IcDialog as Dialog,
+  IcDialogBackdrop as DialogBackdrop,
+  IcDialogPopup as DialogPopup,
+  IcDialogPortal as DialogPortal,
+} from "@pdpp/brand-react/dialog";
 
 interface MobileDrawerContextValue {
   close: () => void;
@@ -106,7 +111,7 @@ export function MobileDrawer({ children }: { children: ReactNode }) {
         <DialogBackdrop />
         <DialogPopup
           aria-label="Navigation"
-          className="fixed inset-y-0 top-0 left-0 m-0 flex h-full w-72 max-w-[85%] -translate-x-0 -translate-y-0 flex-col gap-0 rounded-none rounded-r-lg border-border/80 border-r border-l-0 bg-background p-0 shadow-2xl data-[ending-style]:-translate-x-full data-[starting-style]:-translate-x-full data-[ending-style]:scale-100 data-[starting-style]:scale-100"
+          className="pdpp-dialog--drawer"
         >
           <div className="flex items-center justify-between border-border/70 border-b px-5 py-3">
             <span className="pdpp-eyebrow">Navigation</span>

@@ -43,6 +43,10 @@ const CONTRACT_SITES = new Map<string, string>([
   ["ProviderInventory.reach", "where an address can be reached from"],
   ["ProviderInventory.transport", "what kind of connection an address is"],
   ["RouteView.cleanup.state", "whether a turned-off address is confirmed gone"],
+  ["RouteWay.reach", "where a way reaches from"],
+  ["RouteStep.reach", "where a setup step's listener can be reached from: the Remote access page names it in an approval"],
+  ["RouteSnapshot.address.reach", "where the address of the route can be reached from"],
+  ["RouteSnapshot.cleanup.state", "whether a turned-off address is confirmed gone"],
 ]);
 
 /** Every place a way's definition.json declares a watched value; `*` stands for any key at that level. */
@@ -60,11 +64,16 @@ const DEFINITION_SITES = new Set([
 const NOT_PRINTED = new Set([
   "Requirements.reach",
   "Requirements.transport",
+  "RouteNeeds.reach",
+  "RouteNeeds.transport",
+  // What a route approval covers, typed: the Remote access page draws an approval from its facts and words, not from these.
+  "ApprovalDisclosures.reach",
+  "ApprovalDisclosures.transport",
   "RouteView.state",
   "SetupActionResult.state",
   "InspectLegacyRouteResult.state",
   "RecordedSession.state",
-  // The setup card words each state in a sentence of its own (`status` in settings/provider-setup.tsx); a test below holds its keys to these values.
+  // The Remote access page draws the relay library's own words for each step (settings/remote-access-view.ts); no page prints this state.
   "SetupOperation.state",
   // What an adapter's author returns to Gozar. Gozar turns these into the Availability, SetupOperation and Candidate states above.
   "Adapter.detect.().state",
@@ -73,14 +82,21 @@ const NOT_PRINTED = new Set([
   "AdapterSetupResult.state",
 ]);
 
+// Setup endpoints are open, provider-declared instructions, not the closed transport enum of a way.
+function isOpenSetupTransport(path: string): boolean {
+  return /^(?:(?:Interactive)?SetupOperation\.nextAction|(?:Safe|Approved)?SetupAction|Action)\.(?:connect|listen)\.transport$/.test(path);
+}
+
 type Declared = { path: string; values: string[] };
 
 /** The string-literal members of a type the checker has resolved. A type it cannot list (a plain `string`, a number) throws. */
 function literalMembers(type: ts.Type, path: string): string[] {
   if (type.isUnion()) return type.types.flatMap((member) => literalMembers(member, path));
   if (type.isStringLiteral()) return [type.value];
+  // An optional or nullable place: an absent value is not a value a page could print.
+  if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) return [];
   // A place no page prints may declare free text; it is read, and the page test below proves it is not shown.
-  if (type.flags & ts.TypeFlags.String && NOT_PRINTED.has(path)) return [];
+  if (type.flags & ts.TypeFlags.String && (NOT_PRINTED.has(path) || isOpenSetupTransport(path))) return [];
   assert.fail(`${path}: this test cannot read a type with flags ${type.flags} as a list of values; teach it, or the value will go unchecked`);
 }
 
@@ -141,7 +157,9 @@ function contractDeclarations(): Declared[] {
     // The platform's own types (Promise, Error, AbortSignal) are not the contract; only their type arguments are read.
     if (!isRoot && !mapped && symbol && !inContract(symbol) && symbol.name !== "__type" && symbol.name !== "__object") return;
     for (const property of checker.getPropertiesOfType(type)) {
-      const name = mapped ? "*" : property.name;
+      const openEndpoint = (property.name === "connect" || property.name === "listen") &&
+        isOpenSetupTransport([...trail, property.name, "transport"].join("."));
+      const name = mapped && !openEndpoint ? "*" : property.name;
       const propertyType = checker.getTypeOfSymbol(property);
       const path = [...trail, name].join(".");
       if (WATCHED.has(property.name) && !mapped) {
@@ -196,13 +214,17 @@ const unnamed = (declared: Declared[]) =>
 
 test("every value the contract declares for a way has a name, and every declaration site is known", () => {
   const declared = contractDeclarations();
-  const unknownSites = declared.filter((entry) => !CONTRACT_SITES.has(entry.path) && !NOT_PRINTED.has(entry.path)).map((entry) => entry.path);
+  const unknownSites = declared.filter((entry) => !CONTRACT_SITES.has(entry.path) && !NOT_PRINTED.has(entry.path) && !isOpenSetupTransport(entry.path)).map((entry) => entry.path);
   assert.deepEqual(unknownSites, [], "the contract declares a value at a place this test does not list: name its values and add the place to CONTRACT_SITES");
   const missingSites = [...CONTRACT_SITES.keys(), ...NOT_PRINTED].filter((path) => !declared.some((entry) => entry.path === path));
   assert.deepEqual(missingSites, [], "this test lists a place the contract no longer declares: remove it");
   for (const entry of declared) {
-    if (!NOT_PRINTED.has(entry.path)) assert.ok(entry.values.length >= 2, `${entry.path} read as ${JSON.stringify(entry.values)}`);
+    if (isOpenSetupTransport(entry.path)) assert.deepEqual(entry.values, [], `${entry.path} must remain open setup detail`);
+    else if (!NOT_PRINTED.has(entry.path)) assert.ok(entry.values.length >= 2, `${entry.path} read as ${JSON.stringify(entry.values)}`);
   }
+  const openTransport = declared.filter((entry) => isOpenSetupTransport(entry.path));
+  assert.ok(openTransport.some(({ path }) => path.endsWith(".connect.transport")), "connect must be read as an open setup endpoint");
+  assert.ok(openTransport.some(({ path }) => path.endsWith(".listen.transport")), "listen must be read as an open setup endpoint");
   assert.deepEqual(unnamed(declared), [], "values with no name in lib/enum-labels.ts");
 });
 
@@ -422,23 +444,6 @@ test("the scan leaves alone a watched value that goes through a name, a prop or 
     "export const A = (v: { state: string }) => <p title={v.state === 'x' ? 'Yes' : 'No'}>x</p>;",
   ];
   for (const text of quiet) assert.deepEqual(rawPrints([{ path: join(SCANNED_ROOTS[0]!, "quiet-page.tsx"), text }]).printed, [], text);
-});
-
-test("the setup card has a sentence for every state a setup operation can be in, and no other", () => {
-  const file = join(new URL("../settings/", import.meta.url).pathname, "provider-setup.tsx");
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let keys: string[] | null = null;
-  const visit = (node: ts.Node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "status" && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
-      keys = node.initializer.properties.map((property) => (ts.isPropertyAssignment(property) && (ts.isStringLiteral(property.name) || ts.isIdentifier(property.name)) ? property.name.text : "?"));
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  assert.ok(keys, "provider-setup.tsx no longer holds the sentence for each setup state in `status`");
-  const declared = contractDeclarations().find((entry) => entry.path === "SetupOperation.state");
-  assert.ok(declared);
-  assert.deepEqual([...(keys as string[])].sort(), [...declared.values].sort());
 });
 
 test("the sentence about a missing name is written nowhere", () => {

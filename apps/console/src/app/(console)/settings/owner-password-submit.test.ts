@@ -14,7 +14,7 @@ const held = new Promise<void>((resolve) => {
   release = resolve;
 });
 
-mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh: () => {} }) } });
+mock.module("next/navigation", { namedExports: { usePathname: () => "/settings", useRouter: () => ({ refresh: () => {} }) } });
 mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
   namedExports: {
     changeOwnerPasswordAction: async (current: string, next: string) => {
@@ -27,9 +27,6 @@ mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
 });
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
-});
-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, {
-  namedExports: { revealOwnerCredentialAction: async () => ({ ok: true, password: "unused" }) },
 });
 
 test("two submits during one in-flight change send one request and keep the success message", async () => {

@@ -1,21 +1,32 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-export const firstQuestions = [
-  { kind: "owned_games", question: "Which of my games have I never played?" },
-  { kind: "messages", question: "What did I get messages about most this month?" },
-  { kind: "message_bodies", question: "Find the receipt for my last flight." },
-  { kind: "orders", question: "What did I order most recently?" },
-  { kind: "transactions", question: "How much did I spend on groceries last month?" },
-  { kind: "saved_tracks", question: "What have I saved to listen to?" },
-  { kind: "activities", question: "How did my activity change this month?" },
-  { kind: "repositories", question: "Which of my repositories changed most recently?" },
-  { kind: "events", question: "What events do I have coming up?" },
-  { kind: "bookmarks", question: "What have I saved to read recently?" },
-  { kind: "videos", question: "Which videos did I watch most recently?" },
-  { kind: "playlists", question: "What is in my playlists?" },
-] as const;
-/** Input contains only held kinds from sources this app is allowed to read. */
-export function questionsForKinds(kinds: readonly string[]) {
-  const held = new Set(kinds);
-  return firstQuestions.filter((row) => held.has(row.kind)).slice(0, 3);
+
+export type QuestionSource = {
+  connectionId: string;
+  label: string;
+  newest: number;
+  eventLastWeek: boolean;
+};
+
+/** The server returns only kinds with at least two records visible to this registration. */
+export function connectQuestions(sources: QuestionSource[]): string[] {
+  const usedSources = new Set<string>();
+  const usedQuestions = new Set<string>();
+  let summarized = false;
+  const questions: string[] = [];
+  for (const source of [...sources].sort((left, right) => right.newest - left.newest)) {
+    if (usedSources.has(source.connectionId)) continue;
+    // A source contributes its newest candidate, even when another source already used its wording.
+    usedSources.add(source.connectionId);
+    const summarize = source.eventLastWeek && !summarized;
+    const question = summarize
+      ? `Summarize my ${source.label} from last week.`
+      : `What’s new in my ${source.label}?`;
+    if (usedQuestions.has(question)) continue;
+    usedQuestions.add(question);
+    questions.push(question);
+    if (summarize) summarized = true;
+    if (questions.length === 3) break;
+  }
+  return questions;
 }

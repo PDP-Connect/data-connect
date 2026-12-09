@@ -21,6 +21,7 @@ class ResourceServerHttpError extends Error {
 
 mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getOwnerToken: async () => "test-token",
     getRsInternalUrl: () => "http://resource-server",
     ReferenceServerUnreachableError: class extends Error {},
@@ -89,8 +90,8 @@ test("unreported autostart state is returned as unknown and shown without an err
     );
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 
-    assert.match(container.textContent ?? "", /Not known yet/);
-    assert.doesNotMatch(container.textContent ?? "", /Desktop settings could not be read/);
+    assert.match(container.textContent ?? "", /DataConnect couldn’t read this setting\./);
+    assert.doesNotMatch(container.textContent ?? "", /Not known yet|Desktop settings could not be read/);
     assert.equal(container.querySelector<HTMLInputElement>("#autostart-enabled")?.disabled, true);
     assert.equal(container.querySelector<HTMLInputElement>("#start-minimized")?.disabled, false);
   } finally {

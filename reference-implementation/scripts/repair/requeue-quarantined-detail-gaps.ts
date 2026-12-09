@@ -84,6 +84,7 @@ import {
   createPostgresConnectorDetailGapStore,
   TERMINAL_REQUEUE_REASON_ALLOWLIST,
 } from "../../server/stores/connector-detail-gap-store.ts";
+import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 
 const DEFAULT_REQUEUE_REASON = "quarantined";
 
@@ -268,6 +269,7 @@ async function main(): Promise<void> {
   // Repair tools target an already-migrated live database. Opening through the
   // existing-schema path is essential: full runtime bootstrap performs DDL in
   // one transaction and can deadlock with normal records writes.
+  declareOwnerOperation("requeue-quarantined-detail-gaps");
   await initExistingPostgresRepairStorage(
     { backend: "postgres", databaseUrl },
     { requiredTables: POSTGRES_DETAIL_GAP_REPAIR_REQUIRED_TABLES }

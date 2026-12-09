@@ -73,7 +73,7 @@
  * opt-in-only live proof) rather than crashing at module-import time under
  * a plain `pnpm test` run, which has no per-file way to forward these
  * flags (scripts/run-tests.ts's `effectiveArgs` is shared across every
- * discovered file). Use `npm run test:whatsapp-no-whole-file-read` (which
+ * discovered file). Use `pnpm run test:whatsapp-no-whole-file-read` (which
  * does pass both flags) to actually exercise both proofs.
  */
 
@@ -294,7 +294,7 @@ async function waitForArtifact(
 test("production staged WhatsApp .txt upload never calls fs/promises.readFile on the staged artifact path", {
   skip: MODULE_MOCKS_AVAILABLE
     ? false
-    : "requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)",
+    : "requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");
@@ -378,7 +378,7 @@ type MemoryMeasurement = MemoryGrowthMiB & { majorGcs: number; meanMajorGcMs: nu
 // old-generation garbage, so a heap above the live-heap limit after it is only
 // an upper bound: that tick runs a full GC at once to measure the live heap.
 const SAMPLE_WAIT_PER_MAJOR_GC_MS = 9;
-// The dedicated npm script passes --expose-gc and sets this, so a run that
+// The dedicated package script passes --expose-gc and sets this, so a run that
 // lost the flag fails instead of skipping or measuring without collection.
 const MEMORY_PROOF_REQUIRED = process.env.PDPP_TEST_REQUIRE_GC === "1" || FULL_SCALE_UPLOAD;
 
@@ -402,7 +402,7 @@ function procStatusKiB(field: RegExp): number {
 
 function requireGc(): NodeJS.GCFunction {
   const { gc } = global;
-  assert.ok(gc, "run with --expose-gc (npm run test:manual-upload-no-whole-file-read)");
+  assert.ok(gc, "run with --expose-gc (pnpm run test:manual-upload-no-whole-file-read)");
   return gc;
 }
 
@@ -489,14 +489,14 @@ function exceededMemoryLimits(growth: MemoryGrowthMiB): string[] {
   );
 }
 
-// A required run (the npm script, full size) never skips: measureMemoryGrowth
+// A required run (the package script, full size) never skips: measureMemoryGrowth
 // fails instead when --expose-gc or the peak-RSS reset is missing.
 function memoryProofSkip(): string | false {
   if (MEMORY_PROOF_REQUIRED) {
     return false;
   }
   if (typeof global.gc !== "function") {
-    return "requires --expose-gc (npm run test:manual-upload-no-whole-file-read)";
+    return "requires --expose-gc (pnpm run test:manual-upload-no-whole-file-read)";
   }
   return HAS_PEAK_RSS_RESET ? false : `requires Linux procfs (${CLEAR_REFS}) to reset peak RSS`;
 }
@@ -663,7 +663,7 @@ function largeWhatsAppBodyStream(targetBytes: number): Readable {
 test("manual-upload-final-redteam-0810 #1: production validation-preview never calls fs/promises.readFile on the staged artifact path", {
   skip: MODULE_MOCKS_AVAILABLE
     ? false
-    : "requires --experimental-test-module-mocks (npm run test:whatsapp-no-whole-file-read)",
+    : "requires --experimental-test-module-mocks (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");
@@ -705,7 +705,7 @@ test("manual-upload-final-redteam-0810 #1: production validation-preview never c
 });
 
 test("manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB validation-preview upload does not raise server external memory anywhere near the file size", {
-  skip: typeof global.gc === "function" ? false : "requires --expose-gc (npm run test:whatsapp-no-whole-file-read)",
+  skip: typeof global.gc === "function" ? false : "requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");
@@ -746,7 +746,7 @@ test("manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB validation-p
 });
 
 test("manual-upload-final-redteam-0810 #1: outcome proof, a 150 MiB legacy manual-upload-draft-connection upload does not raise server external memory anywhere near the file size", {
-  skip: typeof global.gc === "function" ? false : "requires --expose-gc (npm run test:whatsapp-no-whole-file-read)",
+  skip: typeof global.gc === "function" ? false : "requires --expose-gc (pnpm run test:whatsapp-no-whole-file-read)",
 }, async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "whatsapp");

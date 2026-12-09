@@ -15,8 +15,8 @@
 // the lane does with it:
 //
 //   - The checked-in claude-code pin is not the proof-producing release in
-//     this journey. The test registers a 0.3.0 fixture release with inventories
-//     on the server through __setLocalCollectorReleaseForTest and on the device
+//     this journey. The test registers a fixture release with inventories on
+//     the server through __setLocalCollectorReleaseForTest and on the device
 //     through bindOptionalRunCoverageToRelease, as prepareConnectorSpec binds
 //     a pinned release.
 //   - Enrolment registers the eleven-stream claude-code catalog manifest. The
@@ -27,11 +27,6 @@
 //
 // Records, cursors and the terminal verdict all come from the child, through
 // the runner. The test seeds none of them.
-
-// The local-collector bin reaches the untyped installer core. This names the
-// local collector's own shim for it, which the reference-implementation program
-// does not otherwise include.
-/// <reference path="../../packages/local-collector/src/managed/installer-core.d.ts" />
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -91,12 +86,12 @@ const STREAMS = ["sessions", "messages"];
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const CSRF_FIELD_PATTERN = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 
-// The fixture release: a claude-code 0.2.0 profile that opts into the
-// independent store-evidence extension and inventories both streams.
+// The fixture release uses Collection Profile 0.1.0 and the independent
+// store-evidence extension to inventory both streams.
 const PROFILE = {
   connector_id: CONNECTOR_ID,
   protocol_capabilities: ["RUN_COVERAGE_V1"],
-  protocol_version: "0.2.0",
+  protocol_version: "0.1.0",
   streams: [
     { coverage_stores: ["projects"], name: "sessions", primary_key: ["id"] },
     { coverage_stores: ["derived_messages"], name: "messages", primary_key: ["id"] },

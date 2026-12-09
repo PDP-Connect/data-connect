@@ -14,14 +14,14 @@ const live = async () => { liveCalls++; throw Error("Practice called a live load
 mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }), usePathname: () => "/settings", useSearchParams: () => new URLSearchParams() } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) } });
-mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: live } });
+mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidDesktopWindowProofCookie: live } });
 mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: live } });
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: live } });
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: { loadOwnerPasswordSet: live, loadOwnerPasswordSource: live } });
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, { namedExports: { canOpenOwnerPasswordWindowAction: live, requestOwnerPasswordWindowAction: live } });
 mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, { namedExports: { changeOwnerPasswordAction: live, requestDesktopOwnerPasswordChangeAction: live } });
-mock.module(new URL("./owner-credential-actions.ts", import.meta.url).href, { namedExports: { revealOwnerCredentialAction: live } });
 mock.module(new URL("./recovery-key-actions.ts", import.meta.url).href, { namedExports: { exportRecoveryKitAction: live } });
 mock.module(new URL("./owner-sessions-actions.ts", import.meta.url).href, { namedExports: { revokeAllOwnerSessionsAction: live, revokeOtherOwnerSessionsAction: live, revokeOwnerSessionAction: live } });
 mock.module(new URL("./reachability-client.ts", import.meta.url).href, { namedExports: { requestReachability: live } });
@@ -46,18 +46,15 @@ for (const demo of settingsPracticeNames) {
     assert.equal(container.querySelectorAll("main").length, 1);
     assert.ok(container.querySelector("#remote-access"), "keeps the #remote-access anchor");
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
-    assert.deepEqual([...container.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter((node) => node.querySelector("summary")?.textContent !== "Use a different way"), [], "no disclosure other than More ways and Use a different way");
+    assert.deepEqual([...container.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter(() => true), [], "no disclosure on the page");
     if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
-    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
+    else assert.match(text, /Off|On|Turn on|Turning on|Needs you|did not turn on|Choose a password|Sign in|ngrok|Down|couldn.t confirm|Opening the address|Checked this computer/);
     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
-    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /To turn on remote access, choose your own password first/); }
+    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /An app may ask for this password/); }
     if (demo === "on-private") { assert.match(text, /Works on your devices/); assert.doesNotMatch(text, /Next: connect ChatGPT/); }
     if (demo.startsWith("on-")) {
       assert.equal(container.querySelector("[aria-label='Choose a way']"), null, "a way that is on never opens on the chooser");
-      const fold = [...container.querySelectorAll("details")].find((node) => node.querySelector("summary")?.textContent === "Use a different way");
-      assert.ok(fold, "another way is one folded step away");
-      assert.equal(fold.hasAttribute("open"), false);
       assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn off"));
     }
     if (demo === "windows") {
@@ -73,14 +70,14 @@ for (const demo of settingsPracticeNames) {
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
     assert.ok(container.querySelector("#owner-password"), "keeps the #owner-password anchor");
     assert.match(text, /Where you.re signed in/);
-    assert.match(text, /Signed in on \d+ devices/);
+    assert.match(text, /\d+ sign-ins active/);
     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
     if (demo === "desktop-fresh") {
-      assert.match(text, /You haven’t set a password/);
-      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Set a password"));
+      assert.match(text, /You haven’t chosen a password yet/);
+      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Choose a password"));
     }
     assert.doesNotMatch(text, /Turn on|Your address/);
-    for (const label of ["Show password", "Set a password", "Change password"]) {
+    for (const label of ["Choose a password", "Change password"]) {
       const button = [...container.querySelectorAll("button")].find(row => row.textContent === label);
       if (button) await act(async () => button.click());
     }

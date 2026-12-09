@@ -18,8 +18,8 @@ let loaded: Promise<Page> | null = null
 let currentAdmin = true
 let loadedRemoteAccess: Promise<RemoteAccessPage> | null = null
 // Whether the request carries the desktop window's reveal proof cookie.
-let revealProof = false
-let credentialRevealPeopleAllowed = true
+let desktopWindowProof = false
+let severalPeople = false
 
 // The real settings page and real Section chrome, rendered per host. Replaced:
 // the shell (needs the command-palette context), the data loaders (need a
@@ -34,6 +34,7 @@ function loadPage(): Promise<Page> {
           [exportName]: () => createElement("div", { "data-widget": marker }),
         },
       })
+    mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } })
     mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) } })
     mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: async () => ({ kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp" }) } })
     stub("./remote-access-setting.tsx", "RemoteAccessSetting", "remote-access")
@@ -59,7 +60,7 @@ function loadPage(): Promise<Page> {
     )
     mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, {
       namedExports: {
-        hasValidLocalOwnerCredentialRevealProofCookie: async () => revealProof,
+        hasValidDesktopWindowProofCookie: async () => desktopWindowProof,
       },
     })
     mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
@@ -70,7 +71,7 @@ function loadPage(): Promise<Page> {
     mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
       namedExports: {
         loadOwnerPasswordSet: async () => true,
-        loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed, isAdmin: currentAdmin, source: "app" }),
+        loadOwnerPasswordState: async () => ({ severalPeople, isAdmin: currentAdmin, source: "app" }),
         loadOwnerPasswordSource: async () => "app",
       },
     })
@@ -103,11 +104,11 @@ async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesk
   const previousAdmin = currentAdmin
   process.env.PDPP_MANAGED_DESKTOP_HOST = managedDesktopHost ? "1" : "0"
   currentAdmin = isAdmin
-  revealProof = inDesktopWindow
+  desktopWindowProof = inDesktopWindow
   try {
     return renderToStaticMarkup(await SettingsPage({}))
   } finally {
-    revealProof = false
+    desktopWindowProof = false
     currentAdmin = previousAdmin
     if (previous === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST
     else process.env.PDPP_MANAGED_DESKTOP_HOST = previous
@@ -136,13 +137,13 @@ test("in the desktop app window a managed desktop host renders the Desktop and V
   assert.match(html, /Show recovery code/)
   assert.match(html, /your saved sign-ins/)
 
-  credentialRevealPeopleAllowed = false
+  severalPeople = true
   try {
     const shared = await render(true)
     assert.match(shared, /Show recovery code/)
     assert.match(shared, /everyone&#x27;s saved sign-ins/)
   } finally {
-    credentialRevealPeopleAllowed = true
+    severalPeople = false
   }
 })
 

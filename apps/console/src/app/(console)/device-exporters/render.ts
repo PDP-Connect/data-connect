@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount } from "@pdpp/display/plain-words";
 import type { DeviceExporter, DeviceSourceInstance } from "../lib/ref-client.ts";
 
 export type FreshnessState = "fresh" | "stale" | "never";
@@ -43,7 +44,7 @@ export interface IngestCounts {
 
 /** Formats a count for display, refusing to print a total it cannot prove. */
 export function formatIngestCount(count: IngestCount): string {
-  return count.complete ? count.total.toLocaleString() : "unknown";
+  return count.complete ? formatCount(count.total, "en-US") : "unknown";
 }
 
 export function summarizeIngestCounts(device: Pick<DeviceExporter, "source_instances">): IngestCounts {

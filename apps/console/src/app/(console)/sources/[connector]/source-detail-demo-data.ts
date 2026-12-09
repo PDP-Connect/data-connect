@@ -18,6 +18,7 @@ import type {
 import type { StreamSummary } from "../../lib/rs-client.ts";
 import { type SourceStatusRow, sourceStatusWords } from "../../lib/source-status-words.ts";
 import type { ConnectorPageModel } from "./source-page.tsx";
+import type { SourceUpdateModel } from "./source-update-section.tsx";
 
 function demoSuccess() { return new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(); }
 
@@ -692,5 +693,16 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     source,
     sourceBindingKind: source.source_binding_kind ?? null,
     sourceInstances: row === 1 || includePendingDetails ? model.sourceInstances : [],
+  };
+}
+
+export function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
+  return {
+    confirmed: true,
+    connectorKey: "claude-code",
+    currentVersion: "1.4.0",
+    otherSources: shared ? ["Claude Code personal", "Claude Code work"] : [],
+    targetDigest: `sha256:${"b".repeat(64)}`,
+    targetVersion: "1.5.0",
   };
 }

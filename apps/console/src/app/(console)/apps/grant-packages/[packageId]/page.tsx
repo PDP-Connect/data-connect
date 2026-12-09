@@ -15,10 +15,12 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
+import { APP_ACCESS_REMOVAL_FAILED } from "../../app-action-words.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
-import { approvalAppName, formatRelative } from "@pdpp/display";
-import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { approvalAppName } from "@pdpp/display";
+import { countWords } from "@pdpp/display/plain-words";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { readPersonDateSettings } from "../../../history/server-day.ts";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
@@ -101,9 +103,10 @@ export default async function GrantPackageDetailPage({
   // looking for them in its first page misses them once the client holds many.
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   // The reads are capped, and one that fails leaves the page standing: only the name and Last read depend on them.
-  const [childGrantRead, namesRead] = await Promise.all([
+  const [childGrantRead, namesRead, { language, zone }] = await Promise.all([
     readChildGrants([...childIds], (grantId) => listGrants({ grant_id: grantId, limit: 1 })),
     readServerData(optionalServerData(loadSourceNames())),
+    readPersonDateSettings(),
   ]);
   const childGrants = childGrantRead.grants;
   const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
@@ -117,7 +120,6 @@ export default async function GrantPackageDetailPage({
   // A newest time found among only some of the grants is not the newest read, so it is not shown.
   const snapshot = lastReadSnapshot(childGrants, childIds);
   const now = snapshot.now;
-  const person = await readPersonDateSettings();
   const lastRead = childGrantRead.complete ? snapshot.lastRead : null;
 
   // Reference-experimental cumulative per-client view across the lineage this
@@ -141,11 +143,7 @@ export default async function GrantPackageDetailPage({
   const childCount = pkg.children.length;
   const activeChildCount = activeChildren.length;
   const subscriptionsHref = "/webhooks";
-  const relative = (value: string | null) => {
-    if (!value) return "Not available";
-    const words = formatRelative(value, now, person);
-    return words === TIME_NOT_AVAILABLE ? "Not available" : words;
-  };
+  const relative = (value: string | null) => relativeTime(value, { language, zone, now });
 
   return (
     <RecordroomShellWithPalette>
@@ -154,7 +152,7 @@ export default async function GrantPackageDetailPage({
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
       {sp.revoke_error ? (
-        <p className="rr-g-text-small mb-4 text-destructive">Access could not be removed. Try again.</p>
+        <p className="rr-g-text-small mb-4 text-destructive">{APP_ACCESS_REMOVAL_FAILED}</p>
       ) : null}
 
       {pkg.status === "revoked" ? (
@@ -234,7 +232,7 @@ export default async function GrantPackageDetailPage({
       </Section>
 
       <Section
-        description={activeChildCount === 1 ? "1 active access." : `${activeChildCount} active accesses.`}
+        description={`${countWords(activeChildCount, { one: "active access", other: "active accesses" }, language)}.`}
         title="Children"
       >
         {childCount === 0 ? (
@@ -272,7 +270,7 @@ export default async function GrantPackageDetailPage({
                     <div className="flex items-center gap-2">
                       <StatusBadge status={member.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
                       <span className="pdpp-caption text-muted-foreground">
-                        {member.member_count === 1 ? "1 child" : `${member.member_count} children`}
+                        {countWords(member.member_count, { one: "child", other: "children" }, language)}
                       </span>
                     </div>
                   </div>

@@ -5,6 +5,7 @@ import { mock, test } from "node:test";
 
 let fail = false;
 let duplicateLabels = false;
+let archivedSecond = false;
 const cursors: (string | undefined)[] = [];
 mock.module("../lib/ref-client.ts", {
   namedExports: {
@@ -21,6 +22,7 @@ mock.module("../lib/ref-client.ts", {
             connector_id: "gmail",
             connector_display_name: "Gmail",
             display_name: duplicateLabels ? "Gmail" : cursor ? "Gmail (personal)" : "Gmail (work)",
+            ...(archivedSecond && cursor ? { display_name: "gmail", source_visibility: "archived" } : {}),
           },
         ],
         has_more: !cursor,
@@ -43,4 +45,9 @@ test("unnamed accounts share the source list’s account ordinals across invento
   fail = false;
   duplicateLabels = true;
   assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail · Account 2", "Gmail · Account 1"]);
+});
+
+test("a removed data source's kept records stand alone as \"<name> (removed)\" and give the live account no number", async () => {
+  archivedSecond = true;
+  assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail", "Gmail (removed)"]);
 });

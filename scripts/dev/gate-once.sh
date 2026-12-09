@@ -71,7 +71,7 @@ cmd="$(printf '%q ' "$@")"
 key="$(
   {
     echo "tree=${tree}"
-    echo "locks=$(git ls-files -s -- '*package-lock.json' | sha256sum | cut -c1-64)"
+    echo "locks=$(git ls-files -s -- '*pnpm-lock.yaml' '*package-lock.json' | sha256sum | cut -c1-64)"
     echo "prefix=$(git rev-parse --show-prefix)"
     echo "cmd=${cmd}"
     echo "node=$(node --version 2>/dev/null || echo none) $(uname -sm)"

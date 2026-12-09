@@ -48,7 +48,7 @@ function plain(element: React.ReactElement) {
     text || "",
     /\b(?:grant|client|scope|OAuth|bearer|token|registration|package|trace|challenge|digest|consent|revoke|revoked|issued|active|events|state|peek|manifest|connector|operator|instance|dashboard|credential|seal|browser-backed|MCP)\b/i
   );
-  assert.doesNotMatch(text || "", /Status not available|Not shown|An app(?! that gave no name)/);
+  assert.doesNotMatch(text || "", /Status not available|Not shown|An app(?! that gave no name| wants to read)/);
   return text || "";
 }
 for (const state of APP_PRACTICE_STATES) {
@@ -184,7 +184,7 @@ test("app and history practice authorize the same sources and reading clocks",as
 test("a verified app's page says which host DataConnect checked and does not lead with Remove access", () => {
   const app = { ...buildAppPractice("one").apps[0]!, verified: true, verifiedHost: "chatgpt.com", state: "reading" as const };
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /DataConnect checked that chatgpt\.com runs this app\./);
+  assert.match(html, /DataConnect checked this app’s details at chatgpt\.com\./);
   assert.doesNotMatch(html, /couldn.t confirm|verified/i);
   assert.ok(html.indexOf("DataConnect checked") < html.indexOf("What it can read"));
   assert.ok(html.indexOf("What it can read") < html.indexOf("Remove access"), "Remove access is not the first thing under the title");
@@ -194,9 +194,9 @@ test("a self-named app shows its known host and offers removal beside it", () =>
   const app = { ...buildAppPractice("app-unverified").apps[0]!, state: "reading" as const };
   assert.equal(app.verified, false);
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /This app gave its own name\. Its access goes to chatgpt\.com\./);
-  assert.doesNotMatch(html, /DataConnect checked|not confirmed/);
-  assert.ok(html.indexOf("Its access goes to") < html.indexOf("Remove access"));
+  assert.match(html, /This app gave its own name\. It is registered to return to chatgpt\.com\./);
+  assert.doesNotMatch(html, /DataConnect checked|not confirmed|runs this app|access goes/);
+  assert.ok(html.indexOf("It is registered to return to") < html.indexOf("Remove access"));
   assert.ok(html.indexOf("Remove access") < html.indexOf("What it can read"));
 });
 
@@ -272,7 +272,7 @@ test("an app's page lists its approvals inside it and folds the older ones", () 
     sourceAccess: [row("a", "2026-12-04T10:00:00Z"), row("b", "2026-12-04T10:05:00Z"), row("c", "2026-11-20T09:00:00Z"), row("d", "2026-10-02T09:00:00Z")],
   };
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /Allowed Dec 4(, 2026)?, 2 data sources/);
-  assert.doesNotMatch(html, /Allowed Nov 20|Allowed Oct 2/);
+  assert.match(html, /Allowed Dec\u00a04(,\u00a02026)?, 2 data sources/);
+  assert.doesNotMatch(html, /Allowed Nov\u00a020|Allowed Oct\u00a02/);
   assert.match(html, /2 earlier approvals/);
 });

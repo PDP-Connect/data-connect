@@ -717,7 +717,7 @@ export function selectCohortTests(
  * rejected the baseline, and cost the attempt every mutant's verdict.
  *
  * Withholding is not skipping, and here it removes no coverage the baseline
- * otherwise had: the package's own `npm test` still runs these, and they still
+ * otherwise had: the package's own `pnpm test` still runs these, and they still
  * fail if broken. They are held out only of a cohort baseline whose single
  * command was never able to execute them.
  *

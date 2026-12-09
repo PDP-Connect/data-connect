@@ -131,7 +131,7 @@ test(
     // any in-memory bookkeeping is gone.
     simulateRestart(dbPath);
 
-    const projection = await getConnectorAttentionProjection("chatgpt");
+    const projection = await getConnectorAttentionProjection("chatgpt", { connectorInstanceId: "cin_chatgpt_a" });
     assert.equal(projection.unreliable, false);
     assert.deepEqual(projection.records, []);
 

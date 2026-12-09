@@ -79,7 +79,7 @@ for (const state of SYNC_DETAIL_STATES) test(`one sync practice ${state} uses pl
 for (const state of ACTIVITY_STATES) test(`activity practice ${state} names apps and counts only data reads`, () => {
   const {history,apps} = practiceAppHistory(state,120); if (history.mode !== "days") return;
   const doc = assertPlain(<ActivityView language="en-US" rows={groupAppHistory(history.data,apps)} changes={history.changes} apps={apps} sources={historyPracticeSources()} offset={120} params={state === "changes" ? {only_access:"true"} : {}} demo={state} />);
-  if (state === "mixed") { assert.match(doc.body.textContent ?? "",/ChatGPT read Amazon, Reddit and 2 more/); }
+  if (state === "mixed") { assert.match(doc.body.textContent ?? "",/ChatGPT read Amazon, Reddit, and 2 more/); }
 });
 for (const state of READ_STATES) test(`app reading day ${state} describes each stored kind in words`, () => {
   const history = readPractice(state); if (history.mode !== "reads") return;

@@ -27,6 +27,7 @@ import { containsTarget, normalizeReply, sameRefusal, unknownTarget } from "./se
 import {
   gmailManifest,
   OWNER_PASSWORD,
+  SEED_SHAPE,
   type PeopleWorld,
   type Person,
   type PersonId,
@@ -481,6 +482,9 @@ function request(
   if (template.startsWith("/_ref/clients")) {
     query.set("owner", "true");
   }
+  if (template === "/_ref/app-access/connect-questions") {
+    query.set("client_id", value("appClientId"));
+  }
   if (template === "/_ref/dataset/size") {
     query.set("grain", "connection");
   }
@@ -539,6 +543,7 @@ function request(
     body = { request_uri: select(p.pendingConsent.requestUri) };
     if (template === "/consent/approve") {
       body.approval_review_revision = ids.approvalReviewRevision;
+      body.confirm_reviewed_decision = "1";
     }
   }
   if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup") {
@@ -854,6 +859,26 @@ export async function runIsolationRow(
   const ownPersonId = listener === "RS" ? "B" : "A";
   const otherPersonId = listener === "RS" ? "A" : "B";
   const ownPerson = world.people[ownPersonId];
+  if (template === "/_ref/app-access/connect-questions") {
+    // This control must see a real suggestion. The shared world starts with one message.
+    const query = new URLSearchParams({
+      connector_id: ownPerson.connectorId,
+      connector_instance_id: ownPerson.connectionId,
+    });
+    const key = `${ownPerson.recordKey}_second`;
+    const at = SEED_SHAPE[ownPersonId].at;
+    const owner = actAs(world, credentialActor(ownPersonId, ownPerson.subject, "owner_token"));
+    const seeded = await owner.rs(`/v1/ingest/messages?${query}`, {
+      body: `${JSON.stringify({
+        data: { id: key, received_at: at, subject: "Second message for Connect" },
+        emitted_at: at,
+        key,
+      })}\n`,
+      headers: { "Content-Type": "application/x-ndjson" },
+      method: "POST",
+    });
+    assert.equal(seeded.status, 200, "the Connect questions control needs a second readable message");
+  }
   const a = actAs(
     world,
     listener === "RS"

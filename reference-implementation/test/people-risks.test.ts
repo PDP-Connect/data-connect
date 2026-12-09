@@ -34,6 +34,7 @@ import { getGrantPackageAccess, introspect, registerConnector } from "../server/
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
 import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { installCollectionProfiles } from "./helpers/installed-collection-profiles.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -75,17 +76,15 @@ let remoteEnabled = true;
 let notifyStopped = () => {};
 const reachabilityService = {
 	publishedOrigins: () => [],
-	routeReference: (id: string, generation: number) => ({ id, generation, kind: "durable" }),
-	authorizeDisconnect: async () => {},
+	mayCarryOutsideRequests: () => false,
 	stop: async () => { remoteEnabled = false; notifyStopped(); },
-	reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
 };
 
 before(async () => {
 	autostartDir = await mkdtemp(join(tmpdir(), "people-autostart-"));
 	world = await startPeopleWorld({
 		autostartStore: createAutostartStore(autostartDir, () => {}, { pollIntervalMs: 10, timeoutMs: 3000 }),
-		reachability: { service: reachabilityService as never, usage: () => { throw new Error("unused"); } },
+		reachability: { service: reachabilityService as never },
 		appConfigStore: appConfigStore as never,
 	});
 	consoleHarness = await startConsoleHarness(world);
@@ -776,6 +775,12 @@ peopleTest("review-8-provider-app-settings-require-admin", async () => {
 	const manifest = readShippedManifests().find((entry) => entry.file === "google_calendar.json");
 	assert.ok(manifest);
 	await registerConnector(manifest.manifest as Record<string, unknown>);
+	// The app settings page offers the settings of installed connectors: install the calendar connector into the
+	// server's own install store (its artifacts under that store's data directory), and put back what was there.
+	const installStore = createConnectorInstallStore();
+	const previousInstall = await installStore.getActive("google-calendar");
+	assert.ok(installStore.dataDir, "the server's install store has a data directory");
+	await installCollectionProfiles(installStore.dataDir, [manifest.manifest as Record<string, unknown>], installStore);
 	const previousKey = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "people-provider-settings-test-key";
 	const group = "shared-google-oauth-app";
@@ -804,6 +809,8 @@ peopleTest("review-8-provider-app-settings-require-admin", async () => {
 		await store.delete({ identityGroup: group, logicalKey: "client_secret" });
 		if (previousKey === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = previousKey;
+		if (previousInstall) await installStore.activate(previousInstall);
+		else await installStore.deactivate("google-calendar");
 	}
 });
 
@@ -1199,28 +1206,6 @@ peopleTest("console-hybrid-search-bearer-belongs-to-caller", async () => {
 	assert.equal(subject, B().subject, "hybrid search used another person's bearer");
 });
 
-peopleTest("console-credential-reveal-requires-admin", async () => {
-	const client = await import(new URL("owner-credential-client.ts", consoleLibUrl).href) as { revealOwnerCredential: () => Promise<string> };
-	const originalFetch = globalThis.fetch;
-	let forwardedCookie = "";
-	let authorization: string | null = null;
-	globalThis.fetch = async (input, init) => {
-		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-		if (url.origin === world.rsUrl && url.pathname === "/v1/owner/credential/reveal") {
-			const headers = new Headers(init?.headers);
-			forwardedCookie = headers.get("cookie") ?? "";
-			authorization = headers.get("authorization");
-		}
-		return originalFetch(input, init);
-	};
-	try {
-		for (const person of ["A", "B"] as const) {
-			await assert.rejects(() => consoleHarness.asRequest(person, () => client.revealOwnerCredential()));
-			assert.ok(forwardedCookie.includes(world.people[person].sessionCookie), `${person}'s session is forwarded`);
-			assert.equal(authorization, null, "no shared bearer is forwarded");
-		}
-	} finally { globalThis.fetch = originalFetch; }
-});
 peopleTest("console-connector-install-requires-admin", async () => {
 	const client = await import(new URL("connector-install-client.ts", consoleLibUrl).href) as { uninstallConnector: (key: string) => Promise<void> };
 	const store = createConnectorInstallStore();
@@ -1244,8 +1229,8 @@ peopleTest("console-connector-install-requires-admin", async () => {
 });
 peopleTest("console-reachability-requires-admin", async () => {
 	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<{ status: number }> };
-	const path = "/routes/test-route/stop";
-	const body = { generation: 1, acknowledgeDisconnect: true };
+	const path = "/stop";
+	const body = {};
 	remoteEnabled = true;
 	const stopped = new Promise<void>((resolve) => { notifyStopped = resolve; });
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
@@ -1344,7 +1329,7 @@ peopleTest("P2-consent-approval-is-by-the-person-signed-in", async () => {
 	const approve = await asB().as("/consent/approve", {
 		body: {
 			approval_review_revision: revision,
-			request_uri: pending.requestUri,
+			confirm_reviewed_decision: "1", request_uri: pending.requestUri,
 		},
 		method: "POST",
 	});
@@ -1440,7 +1425,7 @@ peopleTest(
 		assert.ok(csrfCookie, "control: sign-in page issues CSRF cookie");
 		const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
 		const legacyForm = new URLSearchParams({
-			_csrf: csrf, consent_challenge: legacyChallenge, access_mode: "continuous",
+			_csrf: csrf, confirm_reviewed_decision: "1", consent_challenge: legacyChallenge, access_mode: "continuous",
 			grant_expiry: legacyPicker.grantExpiry.defaultId, review_digest: legacyPicker.reviewDigest,
 			decision_digest: computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId,
 				grantExpiry: legacyPicker.grantExpiry.defaultId,
@@ -1519,7 +1504,7 @@ peopleTest(
 		const selected = picker.sources;
 		const approval = await asB().as(`/oauth/authorize/consent-challenges/${challengeId}/accept`, {
 			method: "POST",
-			body: {
+			body: { confirm_reviewed_decision: true,
 				access_mode: "continuous",
 				decision_digest: computeHostedMcpDecisionDigest({
 					accessMode: "continuous", clientId, grantExpiry: picker.grantExpiry.defaultId,
@@ -2009,6 +1994,81 @@ test("the mcp-package routes bind a consent challenge to the person who started 
 	assert.equal(foreignCancel.status, 404, "B cannot cancel A's challenge");
 	const stillPending = await asA.as(`/oauth/authorize/consent-challenges/${challengeId}`);
 	assert.equal(stillPending.status, 200, "B's attempts left A's challenge pending");
+});
+
+test("a day picked with Pick a date is saved for the person who picked it, and the other person cannot approve it", async () => {
+	const drained = async (pending: Promise<Response>) => { const reply = await pending; await reply.arrayBuffer(); return reply; };
+	const redirectUri = "https://client.example.test/cb";
+	const registered = await fetch(`${world.asUrl}/oauth/register`, {
+		body: JSON.stringify({
+			application_type: "web", client_name: "People end-date client", grant_types: ["authorization_code"],
+			redirect_uris: [redirectUri], response_types: ["code"], token_endpoint_auth_method: "none",
+		}),
+		headers: { "Content-Type": "application/json" }, method: "POST",
+	});
+	const { client_id: clientId } = (await registered.json()) as { client_id: string };
+	const { randomBytes } = await import("node:crypto");
+	const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+	// One person's picker decision for "Pick a date", as the page's script would post it.
+	const pickedDecision = async (who: "A" | "B", date: string) => {
+		const verifier = randomBytes(32).toString("base64url");
+		const query = new URLSearchParams({
+			client_id: clientId, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+			redirect_uri: redirectUri, response_type: "code", state: `end-date-${who}`,
+		});
+		const actor = actAs(world, personActor(world, who));
+		const start = await actor.as(`/oauth/authorize?${query}`);
+		const challengeId = new URL(start.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
+		assert.ok(challengeId, `control: ${who} starts a consent challenge`);
+		const picker = (await actor.as(`/oauth/authorize/consent-challenges/${challengeId}`)).body as HostedMcpConsentChallengeModel;
+		assert.ok(picker.sources.length, `control: ${who}'s picker offers sources`);
+		const form = new URLSearchParams({
+			consent_challenge: challengeId, confirm_reviewed_decision: "1", decision: "allow", grant_duration: "custom", grant_end_date: date,
+			review_digest: picker.reviewDigest,
+			decision_digest: computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId, grantExpiry: date,
+				sources: picker.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) }),
+		});
+		for (const source of picker.sources) { form.append("selection", source.selectionValue); for (const stream of source.streams) form.append("stream", stream.selectionValue); }
+		return { form, verifier };
+	};
+	const postAs = async (cookie: string, form: URLSearchParams) => {
+		const loginPage = await drained(fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } }));
+		const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+		assert.ok(csrfCookie, "control: the sign-in page issues a CSRF cookie");
+		const body = new URLSearchParams(form);
+		body.set("_csrf", csrfCookie.slice("pdpp_owner_csrf=".length));
+		return fetch(`${world.asUrl}/oauth/authorize/mcp-package`, {
+			body, method: "POST", redirect: "manual",
+			headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${cookie}; ${csrfCookie}` },
+		});
+	};
+	const savedEnd = async (reply: Response, verifier: string) => {
+		assert.equal(reply.status, 302, await reply.clone().text());
+		await reply.arrayBuffer();
+		const code = new URL(reply.headers.get("location") ?? "").searchParams.get("code");
+		assert.ok(code, "the approval returns a code");
+		const token = await fetch(`${world.asUrl}/oauth/token`, {
+			body: new URLSearchParams({ client_id: clientId, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri }),
+			headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST",
+		});
+		const { grant_package_id: packageId } = (await token.json()) as { grant_package_id: string };
+		const access = (await getGrantPackageAccess(packageId)) as { members: Array<{ grant: Record<string, unknown> }> } | null;
+		assert.ok(access?.members.length, "the package holds the grants");
+		return access.members.map((member) => Date.parse(String(member.grant.expires_at)));
+	};
+
+	const dayA = day(33);
+	const dayB = day(77);
+	const a = await pickedDecision("A", dayA);
+	const b = await pickedDecision("B", dayB);
+	assert.equal((await drained(postAs(B().sessionCookie, a.form))).status, 404, "B cannot approve A's picked day");
+	const forB = new URLSearchParams(b.form);
+	forB.set("grant_end_date", dayA);
+	assert.equal((await drained(postAs(B().sessionCookie, forB))).status, 400, "B cannot swap in another day under B's own digest");
+	const endsA = await savedEnd(await postAs(A().sessionCookie, a.form), a.verifier);
+	assert.deepEqual(new Set(endsA), new Set([Date.parse(`${dayA}T23:59:59.999Z`)]), "A's grants end at the end of A's day");
+	const endsB = await savedEnd(await postAs(B().sessionCookie, b.form), b.verifier);
+	assert.deepEqual(new Set(endsB), new Set([Date.parse(`${dayB}T23:59:59.999Z`)]), "B's grants end at the end of B's day");
 });
 
 test("sync history lists only the runs of the signed-in person's connections", async () => {

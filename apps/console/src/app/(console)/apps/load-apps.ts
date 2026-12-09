@@ -10,7 +10,7 @@ import { type AppAccess, findApprovalOutcome, listAppAccess, listAppLastReads, l
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
 import { appSourceNamer, appSourceNames, groupGrantAccessByApp, pendingApprovalAppName } from "./app-access.ts";
 import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
-import { loadSourceNames } from "./load-source-names.ts";
+import { loadSourceInventory } from "./load-source-names.ts";
 export async function loadRefusedApp(approvalId: string | undefined) {
   if (!isConnectRequestId(approvalId)) return null;
   try {
@@ -43,15 +43,17 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
   // One instant for the whole projection: which reads happened, the person's day, and the reading overlay.
   const now = Date.now();
   const offset = clock ? personOffsetAt(now, clock) : personOffset(undefined);
-  const [list, approvals, sourceNames, manifestRead, lastReads] = await Promise.all([
+  const [list, approvals, sourceInventory, manifestRead, lastReads] = await Promise.all([
     reads.appAccess ?? listAppAccess(),
     reads.approvals ?? listPendingApprovals(),
-    loadSourceNames(),
+    loadSourceInventory(),
     loadGrantConnectorManifests(),
     listAppLastReads(historyRange(offset)),
   ]);
   const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
+  const sourceNames = sourceInventory.names;
   const apps = groupGrantAccessByApp(list.data, now, approvals.data, sourceNames, {
+    archivedSources: sourceInventory.archived,
     namePendingSource: appSourceNamer(manifests),
   });
   for (const app of apps) {
@@ -61,7 +63,7 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
         (item) => canonicalConnectorKey(item.connector_id) === canonicalConnectorKey(connector)
       );
       row.declaredSourceId = manifest?.source?.id;
-      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind,canonicalConnectorKey(connector))).map((name) => sourceRecordLabel(name, manifest?.streams));
+      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind, manifest?.streams)).map((name) => sourceRecordLabel(name, manifest?.streams));
     }
   }
   for (const app of apps) {

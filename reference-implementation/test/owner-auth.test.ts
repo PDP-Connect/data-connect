@@ -3,6 +3,7 @@
 
 import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
+import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -30,7 +31,7 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 const SERVER_PAGES_RE_1 = /Choose a less common password\./u;
 const SERVER_PAGES_RE_2 = /Set up DataConnect/;
 const SERVER_PAGES_RE_3 = /name="token" value="" required autocomplete="off"/;
-const SERVER_PAGES_RE_4 = /type="password" name="password" required minlength="15"\s+autocomplete="new-password"/;
+const SERVER_PAGES_RE_4 = /type="password" name="password" minlength="15" autocomplete="new-password"[^>]* required/;
 const SERVER_PAGES_RE_5 = /<form class="hosted-ui-surface" method="post"/;
 const SERVER_PAGES_RE_6 = /<form[^>]+action=/;
 const SERVER_PAGES_RE_7 = /Your password is set\. You can sign in now\./;
@@ -473,6 +474,9 @@ test("hosted first run stays locked until /setup claims the install once", async
       const html = await setupPage.text();
       assert.equal(setupPage.status, 200, html);
       assert.match(html, /id="setup-token"[^>]*aria-describedby="setup-token-help"/);
+      assert.match(html, /<label for="setup-password">Password<\/label>/);
+      assert.match(html, /id="setup-password" type="password"[^>]*minlength="15"/);
+      assert.match(html, /<span id="setup-password-hint">At least 15 characters\.<\/span><button [^>]*data-show-password="setup-password"[^>]*>Show<\/button>/);
       assert.match(html, /id="setup-token-help"[^>]*>Find the setup code in your server(?:'|&#39;)s log, on the line that says setupToken\./);
       assert.equal((await fetch(`${asUrl}/owner/session`)).status, 401, "owner gate is closed before claim");
       const loginBeforeClaim = await fetch(`${asUrl}/owner/login`, {
@@ -522,6 +526,34 @@ test("owner-auth: /setup rejects a common password and accepts a long unlisted o
       assert.ok(Array.from(longPassword).length >= 64);
       assert.equal((await claim(longPassword)).status, 201);
       assert.equal((await login(asUrl, longPassword)).status, 302);
+    }
+  );
+});
+
+test("owner-auth: /setup turns away a password one character short with the shared sentence, and takes one of exactly the minimum", async () => {
+  const setupToken = "setup-token-for-minimum";
+  await withServer(
+    {
+      referenceOrigin: "https://setup.example.test",
+      trustedMetadataHosts: "localhost",
+      ownerSetupToken: setupToken,
+    },
+    async ({ asUrl }) => {
+      const claim = (password: string) =>
+        fetch(`${asUrl}/setup`, {
+          body: new URLSearchParams({ token: setupToken, password }).toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        });
+      const unlisted = "maple-orbit-canyon-velvet-lantern";
+      const oneShort = unlisted.slice(0, NEW_PASSWORD_MIN_LENGTH - 1);
+      assert.equal(Array.from(oneShort).length, NEW_PASSWORD_MIN_LENGTH - 1);
+      const refused = await claim(oneShort);
+      assert.equal(refused.status, 400);
+      assert.ok((await refused.text()).includes(NEW_PASSWORD_TOO_SHORT), "the setup page says the shared sentence, the one the other pages say");
+      const exact = unlisted.slice(0, NEW_PASSWORD_MIN_LENGTH);
+      assert.equal(Array.from(exact).length, NEW_PASSWORD_MIN_LENGTH);
+      assert.equal((await claim(exact)).status, 201);
     }
   );
 });
@@ -701,7 +733,7 @@ test("owner-auth placeholder: open local-dev HTML display defers subject-bound r
     const approved = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: reviewBody.approval_review_revision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: {
         Accept: "application/json",
@@ -750,7 +782,7 @@ test("owner-auth placeholder: enabled — unauthenticated /consent and /device r
 
     const approveRefererPath = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
     const approve = await fetch(`${asUrl}/consent/approve`, {
-      body: new URLSearchParams({ request_uri: requestUri }).toString(),
+      body: new URLSearchParams({ confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
       headers: {
         Accept: "text/html",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -1069,7 +1101,7 @@ test("owner-auth placeholder: authenticated /consent/approve issues a grant and 
     const approveResp = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: approvalReviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: {
         Accept: "application/json",
@@ -1166,7 +1198,7 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     const resp = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: approvalReviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: {
         Accept: "application/json",
@@ -1806,15 +1838,15 @@ test("owner-auth: an app-managed password change rejects a common password and a
   }
 });
 
-test("owner-auth: /owner/password offers credential reveal to one person only", async () => {
+test("owner-auth: /owner/password says whether several people share the install", async () => {
   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
     assert.ok(cookie);
     const read = async () =>
       ((await (
         await fetch(`${asUrl}/owner/password`, { headers: { Accept: "application/json", Cookie: cookie } })
-      ).json()) as { credential_reveal_people_allowed?: unknown; is_admin?: unknown });
-    assert.equal((await read()).credential_reveal_people_allowed, true);
+      ).json()) as { several_people?: unknown; is_admin?: unknown });
+    assert.equal((await read()).several_people, false);
     assert.equal((await read()).is_admin, true);
     await createPeopleStore().createPerson({
       isAdmin: false,
@@ -1823,7 +1855,7 @@ test("owner-auth: /owner/password offers credential reveal to one person only", 
       subjectId: "owner_second_person",
       verifier: null,
     });
-    assert.equal((await read()).credential_reveal_people_allowed, false);
+    assert.equal((await read()).several_people, true);
   });
 });
 
@@ -1839,7 +1871,7 @@ test("owner-auth: env-managed password change is rejected and source remains env
       source: "env",
       is_admin: true,
       minimumLength: 15,
-      credential_reveal_people_allowed: true,
+      several_people: false,
     });
     const response = await fetch(`${asUrl}/owner/password/change`, {
       body: JSON.stringify({

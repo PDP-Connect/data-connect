@@ -26,11 +26,26 @@ export {
   approvalRefused,
   approvalBreadth,
   approvalConfirmation,
+  approvalCheckDates,
+  approvalBrowserZone,
+  approvalChooseEndDate,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalEndDayBounds,
+  approvalEndDayPrefill,
+  approvalEndOfDay,
+  approvalConfirmFirst,
+  approvalZoneChanged,
+  approvalNeedsConfirmation,
   approvalCopies,
+  approvalHeldDataDisclosure,
+  approvalHeldDataLabel,
   approvalDuration,
   approvalDurationChoiceLabels,
   approvalDurationWords,
   approvalHeadline,
+  approvalHeadlineName,
+  approvalSentenceName,
   approvalLabels,
   approvalPickerNeedsSource,
   approvalHostedSingleUseLabel,
@@ -38,11 +53,18 @@ export {
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
+  approvalPlace,
+  approvalServerPlace,
+  unreadableReturnPlace,
   approvalIdentity,
+  approvalNameVouched,
   appConnectionsLine,
   appIdentityDescription,
   appNameSharedLine,
   connectedAppIdentity,
+  returnAddressUnreadable,
+  saysItIs,
+  couldNotCheckWhy,
   localAppName,
   unknownAppName,
   approvalReviewNote,
@@ -58,7 +80,22 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
-export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
+export { isThisDeviceHost } from "./identity/this-device-host.ts";
+export {
+  APPROVAL_REVIEW_SOURCE_SEARCH_FROM,
+  APPROVAL_SOURCE_SEARCH_FROM,
+  approvalNothingCopied,
+  approvalSourceCount,
+  approvalSourceMatches,
+  approvalSourceSearchFrom,
+  approvalSourceWords,
+  approvalTypeCount,
+  compareApprovalNames,
+  compareApprovalSources,
+  groupApprovalSources,
+} from "./identity/approval-sources.ts";
+export { archivedEntryLine, archivedNameDetails, type ArchivedEntryFacts, type ArchivedEntryWords } from "./identity/archived-entry.ts";
+export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
@@ -69,8 +106,8 @@ export {
   formatSourceForDisplay,
   formatSourceWithConnectionForDisplay,
   isFallbackConnectionLabel,
-  stripConnectorPackageSuffix,
 } from "./identity/connector-display.ts";
+export { isApprovalOfferedKind } from "./identity/approval-offer.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
 export type {
@@ -106,6 +143,7 @@ export type {
 } from "./record/record-kind.ts";
 export { classifyRecordKind } from "./record/record-kind.ts";
 export type { GenericField, RecordPreview } from "./record/record-preview.ts";
+export type { RecordPlacement } from "./record/record-placement.ts";
 export { buildRecordPreview, humanRecordTitle, rowPrimary, rowSecondary } from "./record/record-preview.ts";
 export { isPageCode, recordWebUrl } from "./record/record-text.ts";
 export { ATTACHMENTS_ROLE, attachmentFields, attachmentsText, declaredAttachmentsFromMetadata, type DeclaredAttachment } from "./record/attachments-text.ts";
@@ -125,11 +163,13 @@ export type {
   TerminalSetupDispositionCopy,
 } from "./source/source-status.ts";
 export {
+  ARCHIVED_SOURCE_SENTENCE,
   deriveRenderedSourceStatus,
   deriveSourceLifecycleFacts,
   deriveSourceVerdictStatus,
   freshnessNoteFromVerdict,
   isActiveSourceRunStatus,
+  countsAsConnectedSource,
   isArchivedSource,
   isPausedSource,
   isRevokedSource,

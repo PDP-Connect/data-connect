@@ -29,7 +29,7 @@ one restore database the backup oracle resets, and
 `pdpp_test_%` database on the cluster, killing other files' live databases at
 any concurrency above 2. The runner now allocates a cold restore database per
 file and owns every database it creates, and that test drops only the databases
-its nested runner reports. `npm run test:postgres` also gives each run its own
+its nested runner reports. `pnpm run test:postgres` also gives each run its own
 disposable cluster, so concurrent runs do not share a server. Direct test
 invocations outside the runner still require caller-owned targets.
 
@@ -141,10 +141,10 @@ known and a measurement for the same profile justifies it:
 
 ```sh
 # Memory profile, overriding the default cap of 8.
-PDPP_TEST_PROFILE=memory-default PDPP_TEST_CONCURRENCY=4 npm --prefix reference-implementation test
+PDPP_TEST_PROFILE=memory-default PDPP_TEST_CONCURRENCY=4 pnpm --dir reference-implementation test
 
 # PostgreSQL on a private, disposable cluster (cap 8, clamped by CPUs).
-npm --prefix reference-implementation run test:postgres
+pnpm --dir reference-implementation run test:postgres
 ```
 
 Whether 8 suits hardware larger than the measured host is not settled here;

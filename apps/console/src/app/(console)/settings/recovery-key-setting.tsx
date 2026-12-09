@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { RECOVERY_KEY_NO_PASSWORD, RECOVERY_KEY_TOO_MANY_TRIES, RECOVERY_KEY_WRONG_PASSWORD } from "./recovery-key-words.ts";
 import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useRef, useState } from "react"
 import { exportRecoveryKitAction } from "./recovery-key-actions.ts"
@@ -26,9 +27,9 @@ import { StateMark } from "../components/state-mark.tsx";
 type Notice = "wrong" | "not-set" | "too-many" | "failed"
 
 const NOTICE_WORDS: Record<Exclude<Notice, "failed">, string> = {
-  "not-set": "Choose a password first.",
-  "too-many": "Too many tries. Wait a little, then try again.",
-  wrong: "That password isn't right.",
+  "not-set": RECOVERY_KEY_NO_PASSWORD,
+  "too-many": RECOVERY_KEY_TOO_MANY_TRIES,
+  wrong: RECOVERY_KEY_WRONG_PASSWORD,
 }
 
 /** Fixed inputs for the development-only practice states (`?demo=recovery-*`). */
@@ -51,7 +52,7 @@ export function RecoveryKeySetting({
   severalPeople = false,
 }: {
   exportKit?: typeof exportRecoveryKitAction
-  /** "desktop" means DataConnect made the password, so the owner may not know it. */
+  /** "desktop" means the desktop app keeps the password, so it is changed in the app. */
   passwordSource?: "app" | "env" | "desktop" | null
   practice?: boolean
   practiceState?: RecoveryPracticeState
@@ -180,7 +181,7 @@ export function RecoveryKeySetting({
       {view === "asking" ? (
         <form className="rr-g-form" onSubmit={runExport}>
           <Field
-            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
+            help={passwordSource === "desktop" ? <>You can change your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
             id="recovery-password"
             label="Enter your password to show your recovery code"
           >

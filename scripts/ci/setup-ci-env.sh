@@ -6,9 +6,9 @@
 # implementation` and `test reference implementation shard N` start from, then
 # optionally run one command in that state.
 #
-# Why this exists: a shell's default Node and npm are not CI's, and the test
-# tree needs build output that `npm ci` alone does not make. On a machine with
-# Node 26 / npm 12, or on a fresh worktree with no `dist/` folders, the
+# Why this exists: a shell's default Node and pnpm are not CI's, and the test
+# tree needs build output that `pnpm install --frozen-lockfile` alone does not make. On a machine with
+# Node 26 / another pnpm, or on a fresh worktree with no `dist/` folders, the
 # typecheck reports errors and whole shards exit 1, although CI is
 # green on the same commit. That reads as a red base branch. It is not: it is a
 # different environment. Run this script first and "red on my machine" means the
@@ -16,12 +16,12 @@
 #
 # What it does, in CI's order (.github/workflows/reference-implementation.yml):
 #   1. require the Node version the workflow pins, loaded through nvm;
-#   2. in CI, `npm ci --allow-git=all`; locally, reuse provisioned dependencies;
+#   2. in CI, `pnpm install --frozen-lockfile`; locally, reuse provisioned dependencies;
 #   3. build connector-protocol, collector-runtime, read-core, mcp-server and
 #      cli, which the reference implementation imports from `dist/`;
 #   4. install Patchright's Chromium;
 #   5. build apps/console (composed-origin.test.ts needs it built).
-# Every step prints a line first. A wrong Node, or a wrong npm, stops the script.
+# Every step prints a line first. A wrong Node, or a wrong pnpm, stops the script.
 #
 # PostgreSQL tests: they run only against the dedicated listener's address
 # (reference-implementation/test/helpers/dedicated-postgres-test-url.ts): scheme
@@ -30,7 +30,7 @@
 # `pdpp_test_..._<8 hex>_<counter>` name. With PDPP_TEST_POSTGRES_URL unset the
 # tests skip. With it set to anything else the test file now fails, naming the
 # rule broken. Do not write the URL by hand.
-# `--postgres` runs COMMAND the way `npm run test:postgres` does: a disposable
+# `--postgres` runs COMMAND the way `pnpm run test:postgres` does: a disposable
 # cluster from test-sandbox, the databases and URL made by
 # reference-implementation/scripts/test-postgres-private.sh (which runs
 # scripts/provision-test-database.ts), PDPP_TEST_PROFILE=postgres. It then
@@ -44,11 +44,11 @@
 # Usage:
 #   scripts/ci/setup-ci-env.sh [--skip-install] [--skip-console] [--postgres] [-- COMMAND...]
 # Examples:
-#   scripts/ci/setup-ci-env.sh -- npm --prefix reference-implementation run typecheck
+#   scripts/ci/setup-ci-env.sh -- pnpm --dir reference-implementation run typecheck
 #   scripts/ci/setup-ci-env.sh --skip-install --skip-console -- \
 #     env PDPP_TEST_PROFILE=memory-default PDPP_TEST_SHARD_INDEX=3 PDPP_TEST_SHARD_COUNT=5 \
 #     PDPP_OWNER_PASSWORD=reference-implementation-ci TEST_SANDBOX_DISABLE=1 \
-#     npm --prefix reference-implementation run test
+#     pnpm --dir reference-implementation run test
 #   scripts/ci/setup-ci-env.sh --skip-install --skip-console --postgres -- \
 #     node --import tsx --test test/search-index-repair-correctness.postgres.test.ts
 # (the COMMAND of a --postgres run starts in reference-implementation/).
@@ -76,19 +76,19 @@ die() { echo "setup-ci-env: ERROR: $*" >&2; exit 1; }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-# `npm ci` deletes and rewrites node_modules. In the main clone, or in a folder
+# `pnpm install --frozen-lockfile` deletes and rewrites node_modules. In the main clone, or in a folder
 # whose node_modules is a symlink into another checkout, that rewrites an install
 # other worktrees share. Only a helper's own worktree or a container is safe.
 if [[ -d "${repo_root}/.git" ]]; then
   die "${repo_root} is a main clone, and its node_modules is shared by the worktrees made from it, so running here would rewrite a shared install; run this in your own worktree (git worktree add) or in a container"
 fi
 if [[ "${CI:-}" != "true" && "${CI:-}" != "1" ]]; then
-  [[ -d "${repo_root}/node_modules/.bin" ]] || die "dependencies are not provisioned: run npm ci --no-audit --no-fund --allow-git=all explicitly in your worktree or container before running this helper"
+  [[ -d "${repo_root}/node_modules/.bin" ]] || die "dependencies are not provisioned: run pnpm install --frozen-lockfile explicitly in your worktree or container before running this helper"
   skip_install=1
 fi
 if [[ "${skip_install}" -eq 0 ]]; then
   linked="$(find "${repo_root}" -name node_modules -type l -not -path '*/node_modules/*' -print -quit)"
-  [[ -z "${linked}" ]] || die "${linked} is a symlink to another checkout's install, so npm ci would rewrite a shared install; remove the symlink (unlink) and run again, or pass --skip-install"
+  [[ -z "${linked}" ]] || die "${linked} is a symlink to another checkout's install, so pnpm install --frozen-lockfile would rewrite a shared install; remove the symlink (unlink) and run again, or pass --skip-install"
 fi
 
 workflow="${repo_root}/.github/workflows/reference-implementation.yml"
@@ -114,15 +114,20 @@ hash -r
 
 got_node="$(node --version)"
 [[ "${got_node}" == "v${want_node}" ]] || die "Node is ${got_node}, CI uses v${want_node}"
-[[ "$(command -v npm)" == "${node_bin}/npm" ]] || die "npm is $(command -v npm), not the one that ships with Node ${want_node} (${node_bin}/npm)"
-step "node ${got_node}, npm $(npm --version) (CI's pair)"
+# pnpm comes from Corepack, which ships with Node, at the version package.json pins.
+step "corepack enable (pnpm at the version package.json pins)"
+corepack enable
+want_pnpm="$(node -p "require('${repo_root}/package.json').packageManager.replace(/^pnpm@/, '')")"
+got_pnpm="$(cd "${repo_root}" && pnpm --version)"
+[[ "${got_pnpm}" == "${want_pnpm}" ]] || die "pnpm is ${got_pnpm}, package.json pins ${want_pnpm}"
+step "node ${got_node}, pnpm ${got_pnpm} (CI's pair)"
 
 cd "${repo_root}"
 if [[ "${skip_install}" -eq 0 ]]; then
-  step "npm ci --allow-git=all"
-  npm ci --no-audit --no-fund --allow-git=all
+  step "pnpm install --frozen-lockfile"
+  pnpm install --frozen-lockfile
 else
-  step "skipping npm ci"
+  step "skipping pnpm install --frozen-lockfile"
 fi
 
 # Same order as the workflow's "Run install lifecycle scripts" step.
@@ -130,15 +135,15 @@ for pkg in packages/connector-protocol packages/collector-runtime \
   reference-implementation/vendor/read-core reference-implementation/vendor/mcp-server \
   reference-implementation/vendor/cli; do
   step "build ${pkg}"
-  npm --prefix "${pkg}" run build
+  pnpm --dir "${pkg}" run build
 done
 
 step "install Patchright Chromium"
-npx --no-install patchright install chromium
+pnpm exec patchright install chromium
 
 if [[ "${skip_console}" -eq 0 ]]; then
   step "build apps/console"
-  NEXT_TELEMETRY_DISABLED=1 npm --prefix apps/console run build
+  NEXT_TELEMETRY_DISABLED=1 pnpm --dir apps/console run build
 else
   step "skipping apps/console build"
 fi

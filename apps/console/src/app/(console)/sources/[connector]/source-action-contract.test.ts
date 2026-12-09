@@ -24,7 +24,7 @@ for (const file of readdirSync(root).filter((name) => name.endsWith(".tsx"))) {
         const name = action.initializer.expression?.getText(source) ?? "";
         const fields: string[] = [];
         function field(child: ts.Node) {
-          if ((ts.isJsxSelfClosingElement(child) || ts.isJsxOpeningElement(child)) && child.tagName.getText(source) === "input") {
+          if ((ts.isJsxSelfClosingElement(child) || ts.isJsxOpeningElement(child)) && ["input", "Input"].includes(child.tagName.getText(source))) {
             const attrs = child.attributes.properties.filter((attr) => ts.isJsxAttribute(attr) && ["name", "value"].includes(attr.name.getText(source)));
             fields.push(attrs.map((attr) => compact(attr.getText(source))).sort().join(" "));
           }

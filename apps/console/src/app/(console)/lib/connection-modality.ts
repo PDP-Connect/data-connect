@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isBrowserSessionBindingKind } from "@pdpp/display/binding-kinds";
+
 /**
  * Console-side projection of the shared "how do I add a connection of type X?"
  * setup planner.
@@ -53,12 +55,8 @@ export function canonicalConnectorKey(connectorId: string): string {
  * by browser/session repair (re-establish the session) — NOT static-secret
  * credential capture — even when the connector also supports a username_password
  * static secret at the connector level (e.g. a ChatGPT connection that logs in
- * via SSO through the browser). Mirrors the server-side
- * `BROWSER_SESSION_BINDING_KINDS` in `ref-control.ts`; the two must stay in sync.
- */
-const BROWSER_SESSION_BINDING_KINDS = new Set(["browser_collector", "browser_enrollment_shell"]);
-
-/**
+ * via SSO through the browser).
+ *
  * True when THIS connection is bound as a browser session (from its
  * connection-scoped `source_binding_kind`), so repair must route to
  * browser/session repair rather than static-secret credential capture. This is
@@ -66,5 +64,5 @@ const BROWSER_SESSION_BINDING_KINDS = new Set(["browser_collector", "browser_enr
  * connector-level browser-binding and static-secret-capability facts.
  */
 export function isBrowserSessionBoundConnection(sourceBindingKind: string | null | undefined): boolean {
-  return typeof sourceBindingKind === "string" && BROWSER_SESSION_BINDING_KINDS.has(sourceBindingKind);
+  return isBrowserSessionBindingKind(sourceBindingKind);
 }

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { programCopy } from "./connect-copy.ts";
 import { StartFailed } from "./connect-parts.tsx";
 import { createProgramCommandAction, type ProgramCommandResult, readProgramProgressAction } from "./program-actions.ts";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { copyText, type CopyOutcome } from "../../settings/copy-text.ts";
 
@@ -48,7 +49,7 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
   if (view.kind === "waiting") instructions = view.reach === "this-computer" ? programCopy.localTerminal : programCopy.terminal;
   return (
     <div className="grid max-w-2xl gap-4" data-testid="program-connect">
-      {view.kind === "preparing" ? <p role="status">{programCopy.preparing}</p> : null}
+      {view.kind === "preparing" ? <BoundedLoading><p role="status">{programCopy.preparing}</p></BoundedLoading> : null}
       {view.kind === "local-only" || view.kind === "remote-required" ? (
         <p>{programCopy.remoteRequired} <Link className="underline underline-offset-2" href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p>
       ) : null}
@@ -124,9 +125,15 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
   const preparation = useRef<{ connectorKey: string; request: typeof request; result: Promise<ProgramCommandResult> } | null>(null);
   const issuedAt = view.kind === "waiting" || view.kind === "checked-in" ? view.issuedAt : null;
 
+  // A new connector or request starts over from preparing, in the render that sees it.
+  const [preparedFor, setPreparedFor] = useState({ connectorKey, request });
+  if (preparedFor.connectorKey !== connectorKey || preparedFor.request !== request) {
+    setPreparedFor({ connectorKey, request });
+    setView({ kind: "preparing" });
+  }
+
   useEffect(() => {
     let cancelled = false;
-    setView({ kind: "preparing" });
     if (preparation.current?.connectorKey !== connectorKey || preparation.current.request !== request) {
       preparation.current = { connectorKey, request, result: createProgramCommandAction(connectorKey, request.allowLocal) };
     }

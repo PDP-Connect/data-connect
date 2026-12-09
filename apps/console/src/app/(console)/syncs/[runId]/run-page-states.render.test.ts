@@ -30,10 +30,12 @@ function Link({ children, href, ...props }: React.ComponentProps<"a"> & { href: 
   return createElement("a", { ...props, href }, children);
 }
 
-function IcButton({ children, size: _size, variant: _variant, ...props }: React.ComponentProps<"button"> & {
+function IcButton({ children, ...props }: React.ComponentProps<"button"> & {
   size?: string;
   variant?: string;
 }) {
+  delete props.size;
+  delete props.variant;
   return createElement("button", { ...props, type: props.type ?? "button" }, children);
 }
 
@@ -97,6 +99,7 @@ mock.module("next/navigation", {
   },
 });
 mock.module("next/link", { defaultExport: Link });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }) } });
 mock.module("@pdpp/brand-react", {
   namedExports: { IcButton, IcInput, buttonVariants: () => "button" },
 });
@@ -116,7 +119,7 @@ mock.module(new URL("../../components/connector-mark.tsx", import.meta.url).href
   namedExports: { ConnectorMark: () => createElement("span", { "aria-hidden": true }) },
 });
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
-  namedExports: { ReferenceServerUnreachableError },
+  namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError },
 });
 mock.module(new URL("../../history/server-day.ts", import.meta.url).href, {
   namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }) },

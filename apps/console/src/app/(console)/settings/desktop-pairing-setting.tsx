@@ -9,7 +9,7 @@ import { StateMark } from "../components/state-mark.tsx"
 import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useState } from "react"
 import { createDesktopPairingAction } from "./desktop-pairing-actions.ts"
-import { countdownLabel, secondsRemaining } from "./desktop-pairing.ts"
+import { PAIRING_CODE_FAILED, countdownLabel, secondsRemaining } from "./desktop-pairing.ts"
 import { Button } from "../components/button.tsx";
 
 interface IssuedPairing {
@@ -80,18 +80,16 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
 
   useEffect(() => {
     if (deadlineMs === null) return
-    setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [deadlineMs])
 
   // Drop the secret from memory once it has expired; the panel keeps showing
-  // the "Expired" line.
-  useEffect(() => {
-    if (pairing?.code && remaining <= 0) {
-      setPairing({ ...pairing, code: "", link: "" })
-    }
-  }, [pairing, remaining])
+  // the "Expired" line. Done during the render that sees the expiry, so the
+  // secret is never drawn after it.
+  if (pairing?.code && remaining <= 0) {
+    setPairing({ ...pairing, code: "", link: "" })
+  }
 
   async function create() {
     if (practice) { setError("This is a practice state. No computer was connected."); return }
@@ -116,7 +114,7 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
       setError(
         reason instanceof Error
           ? reason.message
-          : "Could not create a pairing code."
+          : PAIRING_CODE_FAILED
       )
     } finally {
       setBusy(false)

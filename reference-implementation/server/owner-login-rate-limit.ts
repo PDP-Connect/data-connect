@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { BlockList, isIP } from "node:net";
 
 /**
@@ -98,7 +99,7 @@ function peerAddress(req: OwnerLoginRateLimitRequest): string {
 }
 
 function isLoopbackAddress(address: string): boolean {
-  return address === "::1" || address === "127.0.0.1" || address === "localhost" || address.startsWith("127.");
+  return isThisDeviceHost(address);
 }
 
 type TrustedProxy = {
@@ -152,18 +153,10 @@ function forwardedClientIp(req: OwnerLoginRateLimitRequest): string | null {
 
 function isPrivateNetworkHostname(hostname: string): boolean {
   const normalized = hostname.trim().toLowerCase();
-  if (
-    normalized === "localhost" ||
-    normalized === "::1" ||
-    normalized.startsWith("127.") ||
-    normalized === "0.0.0.0"
-  ) {
+  if (isThisDeviceHost(normalized)) {
     return true;
   }
-  if (normalized.endsWith(".local")) {
-    return true;
-  }
-  const ipv4 = normalized.match(IPV4_RE);
+  const ipv4 = isIP(normalized) === 4 ? normalized.match(IPV4_RE) : null;
   if (ipv4) {
     const first = Number(ipv4[1]);
     const second = Number(ipv4[2]);
@@ -174,7 +167,7 @@ function isPrivateNetworkHostname(hostname: string): boolean {
       (first === 169 && second === 254)
     );
   }
-  return normalized.startsWith("fc") || normalized.startsWith("fd") || normalized.startsWith("fe80:");
+  return isIP(normalized) === 6 && (normalized.startsWith("fc") || normalized.startsWith("fd") || normalized.startsWith("fe80:"));
 }
 
 function requestKey(req: OwnerLoginRateLimitRequest, trustedProxies: readonly TrustedProxy[]): string {

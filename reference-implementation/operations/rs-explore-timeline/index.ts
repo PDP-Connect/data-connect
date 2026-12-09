@@ -49,6 +49,8 @@
  *   - All substrate reads flow through the dependency contract.
  */
 
+import type { RecordPlacement } from "../../vendor/display/src/record/record-placement.ts";
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
@@ -212,6 +214,7 @@ export interface ExploreTimelineRecord {
   readonly data: unknown;
   readonly emitted_at: string;
   readonly object: "timeline_record";
+  readonly placement?: RecordPlacement | null;
   readonly parent_facts?: TimelineParentFacts;
   readonly child_line?: string;
   readonly record_key: string;
@@ -281,6 +284,7 @@ export interface PartitionRow {
   readonly data: unknown;
   /** Ingest time (when the runtime wrote the row). Surfaced on the response. */
   readonly emittedAt: string;
+  readonly placement?: RecordPlacement | null;
   readonly recordKey: string;
   /**
    * SEMANTIC time (when the thing happened): the substrate's
@@ -604,7 +608,7 @@ function decodePlacementMode(value: unknown, kind: string): PlacementMode {
  * error. Anything else that must also bind a cursor to the state it was cut in (a repair generation) extends this
  * function and the payload field beside `placementMode`, not a second mechanism.
  */
-export function requireCursorPlacement(cursor: { readonly placementMode: PlacementMode }, current: PlacementMode): void {
+export function requireCursorPlacement(cursor: { readonly placementMode?: unknown }, current: PlacementMode): void {
   if (cursor.placementMode === current) {
     return;
   }
@@ -937,6 +941,7 @@ function partitionRowToRecord(row: PartitionRow): ExploreTimelineRecord {
     data: row.data,
     emitted_at: row.emittedAt,
     object: "timeline_record",
+    ...(row.placement !== undefined && { placement: row.placement }),
     record_key: row.recordKey,
     semantic_time: row.semanticTime,
     stream: row.stream,

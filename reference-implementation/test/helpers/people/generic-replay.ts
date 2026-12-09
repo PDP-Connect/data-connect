@@ -29,7 +29,6 @@ import {
 	createRequestManualUploadArtifactStore,
 	createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
-import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
@@ -539,6 +538,10 @@ const floorHour = (time: string) => {
  * The dense hourly chart a person's own records give: one bucket per hour from the first record's hour to the last,
  * zero where nothing happened, and the extent of the records themselves. Other granularities are not derived here.
  */
+function canonicalTime(time: string): string {
+	return new Date(time).toISOString();
+}
+
 async function hourlyBuckets(subject: string, request: string) {
 	const query = queryOf(request);
 	const granularity = query.get("granularity");
@@ -570,7 +573,8 @@ async function hourlyBuckets(subject: string, request: string) {
 		buckets.push({ count: counts.get(at) ?? 0, end: new Date(at + 3_600_000).toISOString(), start: new Date(at).toISOString() });
 	return {
 		buckets,
-		extent: { count: times.length, end: times.at(-1), start: times[0] },
+		// The server places a record at its canonical millisecond time, so the extent names it that way.
+		extent: { count: times.length, end: canonicalTime(times.at(-1) as string), start: canonicalTime(times[0] as string) },
 		granularity,
 		object: "explore_record_buckets",
 		time_zone: "UTC",
@@ -585,7 +589,7 @@ const CONNECTOR_NOT_COMPARED = ["data.streams.freshness"];
 export const EXACT_ANSWER: Record<string, ExactSpec> = {
 	"AS GET /owner/password": {
 		expected: async ({ person, world }) => ({
-			credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
+			several_people: (await createPeopleStore().count()) > 1,
 			is_admin: person.admin,
 			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
 			object: "owner_password",
@@ -1316,6 +1320,8 @@ function build(
 	if (/^\/v1\/state\//.test(template))
 		query = `connector_instance_id=${A.connectionId}`;
 	if (/^\/_ref\/clients/.test(template)) query = "owner=true";
+	if (template === "/_ref/app-access/connect-questions")
+		query = new URLSearchParams({ client_id: A.app.clientId }).toString();
 	if (/\/runs\/:runId\/observations/.test(template))
 		query = `connector_id=gmail&connector_instance_id=${A.connectionId}`;
 	if (template === "/_ref/dataset/size") query = "grain=connection";
@@ -1404,7 +1410,9 @@ function build(
 	if (template === "/_ref/connectors/:connectorId/manual-upload-set")
 		body = { artifact_ids: [t.ids.artifactId as string] };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
-		body = { request_uri: A.pendingConsent.requestUri };
+		body = template === "/consent/approve"
+			? { confirm_reviewed_decision: "1", request_uri: A.pendingConsent.requestUri }
+			: { request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };

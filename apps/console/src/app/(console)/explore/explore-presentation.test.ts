@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
@@ -10,8 +11,12 @@ import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 import {
   exploreCountLine,
   exploreDataSourceRows,
+  declaredKindLabels,
+  exploreKindFacetCount,
   exploreKindLabel,
   exploreRecordRow,
+  groupDateFallbackRuns,
+  kindLabeler,
   exploreResultsLine,
   exploreScopeWords,
   exploreRecordCalendarDate,
@@ -98,7 +103,7 @@ test("Explore rows show one title, a human kind and data-source name, and a rela
     time: "3 hours ago",
     title: "Demo order D-1048",
   });
-  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct 1");
+  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct\u00a01");
 });
 
 test("Explore rejects impossible stored dates and keeps a written clock as written", () => {
@@ -108,8 +113,8 @@ test("Explore rejects impossible stored dates and keeps a written clock as writt
   assert.equal(exploreRecordTime(invalid, now, zone, "en-US"), "");
   assert.equal(exploreRecordMoment(invalid, now, zone, "en-US"), "");
   assert.equal(exploreRecordCalendarDate(invalid, zone, "en-US", now), "");
-  assert.equal(exploreRecordMoment(" 2026-03-08T02:30:00 ", now, zone, "en-US"), "Mar 8, 2:30 AM");
-  assert.equal(exploreRecordTime("2026-03-08T02:30:00", now, zone, "en-US"), "Mar 8, 2:30 AM");
+  assert.equal(exploreRecordMoment(" 2026-03-08T02:30:00 ", now, zone, "en-US"), "Mar\u00a08, 2:30\u00a0AM");
+  assert.equal(exploreRecordTime("2026-03-08T02:30:00", now, zone, "en-US"), "Mar\u00a08, 2:30\u00a0AM");
   assert.equal(exploreRecordTime("2026-03-09T11:58:25Z", now, zone, "en-US"), "1 minute ago");
 });
 
@@ -136,7 +141,7 @@ test("all Explore demo samples keep visible copy free of system words", () => {
       }),
       ...data.connections.flatMap((connection) => [
         connection.displayName,
-        ...connection.streams.map(exploreKindLabel),
+        ...connection.streams.map((stream) => exploreKindLabel(stream)),
       ]),
       ...data.feed.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1), 0, "en-US")).join(" · ")),
       ...data.upcoming.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1), 0, "en-US")).join(" · ")),
@@ -162,13 +167,13 @@ test("empty and failed Explore demos contain no record decorations", () => {
 // round-4.md: raw identifiers and empty-name placeholders must fall back to the kind.
 test("record names reject placeholders, identifiers and field-name values", () => {
   for (const title of ["(no name)", "g-user_id", "550e8400-e29b-41d4-a716-446655440000"]) {
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user_stats", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", title} }), "User stat from Nov 30");
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user_stats", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", title} }), "User stat from Nov\u00a030");
   }
-  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User from Nov 30");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User from Nov\u00a030");
 });
 
 test("exploreScopeWords names the chosen kind and source in words", () => {
-  const connections = [{ connectionId: "c1", displayName: "Gmail" }];
+  const connections = [{ connectionId: "c1", displayName: "Gmail", streams: ["message_bodies", "labels"] }];
   const none = { connections, excludeConnectionIds: [], excludeStreams: [], selectedConnectionIds: [], selectedStreams: [] };
   assert.equal(exploreScopeWords(none), null);
   assert.equal(exploreScopeWords({ ...none, selectedStreams: ["message_bodies"], selectedConnectionIds: ["c1"] }), "Message bodies · Gmail");
@@ -179,4 +184,60 @@ test("exploreResultsLine never invents a total", () => {
   assert.equal(exploreResultsLine({ kind: "filtered_exact", total: 1 } as never, 1), "1 result");
   assert.equal(exploreResultsLine({ kind: "relevance_bounded", total: 40 } as never, 10), "Top 10 of 40 results");
   assert.equal(exploreResultsLine({ kind: "keyword_pageable", has_more: true } as never, 20), "20 or more results");
+});
+
+// The real shipped Gmail manifest: `message_bodies` is declared "The text of your emails".
+const gmailManifest = JSON.parse(
+  readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8")
+) as { streams: Array<{ name: string; display?: { label?: string } }> };
+const gmailLabels = declaredKindLabels(gmailManifest.streams);
+const gmail: ExplorerConnectionFacet = { connectionId: "g1", connectorId: "gmail", displayName: "Gmail", streamLabels: gmailLabels, streams: ["message_bodies", "messages"] };
+
+test("a kind reads its manifest's declared label in the sidebar, and the filter key stays the stream name", () => {
+  assert.equal(gmailLabels.message_bodies, "The text of your emails");
+  const groups: SourceStreamGroup[] = [{ connectionId: "g1", connectorId: "gmail", displayName: "Gmail", loadedTotal: 5, streams: [
+    { excluded: false, loadedCount: 3, selected: true, stream: "message_bodies" },
+    { excluded: false, loadedCount: 2, selected: false, stream: "messages" },
+  ] }];
+  const kinds = exploreDataSourceRows([gmail], groups)[0]?.kinds ?? [];
+  assert.deepEqual(kinds.map((kind) => [kind.stream, kind.label]), [["message_bodies", "The text of your emails"], ["messages", "Your messages"]]);
+});
+
+test("the chosen-kind heading and the filter chips use the same declared label, and a kind with none keeps the plain-word fallback", () => {
+  const none = { connections: [gmail], excludeConnectionIds: [], excludeStreams: [], selectedConnectionIds: ["g1"], selectedStreams: ["message_bodies"] };
+  assert.equal(exploreScopeWords(none), "The text of your emails · Gmail");
+  assert.equal(kindLabeler([gmail])("message_bodies", "g1"), "The text of your emails");
+  assert.equal(kindLabeler([gmail])("unknown_kind", "g1"), "Unknown kind");
+  // Two sources that both own `messages` with different labels: no connection means no guess.
+  const other: ExplorerConnectionFacet = { connectionId: "s1", connectorId: "slack", displayName: "Slack", streamLabels: { messages: "Chat messages" }, streams: ["messages"] };
+  assert.equal(kindLabeler([gmail, other])("messages"), "Messages");
+  assert.equal(kindLabeler([gmail, other])("messages", "s1"), "Chat messages");
+});
+
+test("a kind uses a shared declaration only across accounts that actually contain it", () => {
+  const unrelated: ExplorerConnectionFacet = { connectionId: "s1", connectorId: "fixture", displayName: "Other account", streams: ["messages"] };
+  const input = { connections: [gmail, unrelated], excludeConnectionIds: [], excludeStreams: [], selectedConnectionIds: [], selectedStreams: ["message_bodies"] };
+  assert.equal(kindLabeler(input.connections)("message_bodies"), "The text of your emails");
+  assert.equal(exploreScopeWords(input), "The text of your emails");
+  const unlabeled = { ...unrelated, streams: ["message_bodies"] };
+  assert.equal(kindLabeler([gmail, unlabeled])("message_bodies"), "Message bodies");
+  const agrees = { ...unlabeled, streamLabels: { message_bodies: "The text of your emails" } };
+  assert.equal(kindLabeler([gmail, agrees])("message_bodies"), "The text of your emails");
+});
+
+test("date-fallback runs use the shared mid-sentence casing without flattening the declared name", () => {
+  const rows = [1, 2].map((id) => ({
+    connectionId: "same-account", connectorId: "fixture", displayAt: "2026-06-19", recordId: String(id),
+    sourceName: "Fixture source", stream: "activity",
+  }));
+  assert.deepEqual(groupDateFallbackRuns(rows, undefined, "en-GB", undefined, () => "Your API events on Device X"), [
+    { label: "2 API events on Device X from Fixture source", run: rows },
+  ]);
+});
+
+test("the chosen kind's sidebar number is the heading's exact total; a total that is not known says so", () => {
+  assert.equal(exploreKindFacetCount({ loaded: 32, total: 1500, language: "en-US" }), "1,500");
+  assert.equal(exploreKindFacetCount({ loaded: 32, total: 1500, language: "de-DE" }), "1.500");
+  assert.equal(exploreKindFacetCount({ loaded: 32, total: null, language: "en-US" }), "32 so far");
+  assert.equal(exploreKindFacetCount({ loaded: 0, total: null, language: "en-US" }), null);
 });

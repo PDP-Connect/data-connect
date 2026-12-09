@@ -1,0 +1,312 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// What the Remote access page shows, decided from the two answers the server gives: the managed route's
+// status object (`route`, written by the relay library) and the ways it lists (`/ways`). Pure: no
+// fetching, no React. The page (remote-access-setting.tsx) draws this and sends the answers back.
+//
+// Two rules live here and nowhere else:
+//   1. The library writes the words for a step, its progress and a route that is down (`words`); they are
+//      shown as given. This file adds words only for what the library does not say.
+//   2. Only an approval shows what an action will do (`facts`, the listener, who can reach it). A value,
+//      secret, choice, open or wait step shows its own words and nothing operational, whatever its facts hold.
+import type { RouteExposure, RouteSnapshot, RouteStep, RouteWay } from "@tnunamak/gozar";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
+import { enumLabel } from "../lib/enum-labels.ts";
+import type { LocalTimeOptions } from "./plain-text.ts";
+import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
+import { CLEANUP_UNCONFIRMED_SENTENCE } from "./route-display.ts";
+import { CHECKING_WHAT_WAS_LEFT_ON, NEW_ADDRESS_LEAD, stayOnForDisplay, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
+import { newAddressNote, stableAddressNeeded } from "./way-words.ts";
+
+export type NeedReach = "internet" | "tailnet" | "lan";
+export type ListedWay = RouteWay & { need: NeedReach };
+/**
+ * What GET /state answers. `route` is null before the library has said anything. `exposure` is what may be
+ * reachable now: "unknown" until the server's first startup check succeeds.
+ */
+export type StateAnswer = { passwordSet: boolean | null; route: RouteSnapshot | null; stayOn: StayOnState | null; exposure?: RouteExposure };
+/** What GET /ways answers. */
+export type WaysAnswer = { ways: ListedWay[]; absent: { way: string | null; need: NeedReach }[] };
+
+// --- Words -----------------------------------------------------------------------------------------
+
+export const TURN_ON = "Turn on";
+export const TURN_OFF = "Turn off";
+export const ALLOW = "Allow";
+export const DONT_ALLOW = "Don't allow";
+export const OPEN_STEP_DONE = "Done";
+export const CONTINUE = "Continue";
+export const SAVE_SECRET = "Save";
+export const HEADLINE_ON = "On";
+export const HEADLINE_TURNING_ON = "Turning on";
+export const HEADLINE_TURNING_OFF = "Turning off";
+export const HEADLINE_DOWN = "Down";
+/** The server cannot rule out a reachable address and is not reporting a startup check in progress. */
+export const POSSIBLY_LIVE = "Unknown, possibly live";
+export const CHOOSE_A_WAY = "Choose a way";
+export const WORKS_FROM_INTERNET = "Works from the internet";
+export const WORKS_ON_DEVICES = "Works on your devices";
+export const WORKS_ON_NETWORK = "Works on this network";
+export const INTERNET_NOT_CONFIRMED = "Checked from this computer, not from the internet";
+export const STILL_GETTING_READY = "DataConnect is still getting ready. Try again in a moment.";
+export const CHECK_AGAIN = "Check again";
+export const NO_WAYS = "No way to reach this computer is ready.";
+export const PASTE_HINT = "Paste it here";
+export const VALUE_PLACEHOLDER = "Type it here";
+
+/** Where an address can be reached from, in the names every page uses; a public check vantage is the internet. */
+const place = (value: string | null | undefined): string | null =>
+  value == null ? null : enumLabel(value === "public" ? "internet" : value);
+
+// --- Polling ---------------------------------------------------------------------------------------
+
+/** While the route moves, the page reads it this often; otherwise it only keeps the page current. */
+export const ACTIVE_POLL_MS = 2_000;
+export const IDLE_POLL_MS = 5_000;
+
+export function pollDelay(route: RouteSnapshot | null): number {
+  const status = route?.status;
+  return status === "starting" || status === "needs-you" || status === "stopping" ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+}
+
+// --- What the page shows ---------------------------------------------------------------------------
+
+export type WayRow = {
+  /** What POST /start takes as `way`. */
+  id: string;
+  need: NeedReach;
+  /** Unique across the list: the same way may be listed for more than one reach. */
+  key: string;
+  /** Where the way reaches from, as a heading over the ways that share it. */
+  heading: string;
+  name: string;
+  description: string | null;
+  needs: string | null;
+  readers: string;
+  /** Said under a way whose address can change, for an assistant that keeps the address it was given. */
+  note: string | null;
+};
+
+export type FactRow = { label: string; value: string };
+
+export type StepView = {
+  kind: RouteStep["kind"];
+  title: string | null;
+  body: string | null;
+  help: string | null;
+  /** The label of the one input a value, secret or choice step has. */
+  field: string | null;
+  format: string | null;
+  options: { value: string; label: string }[];
+  /** An https address the person may open; never anything else. */
+  link: string | null;
+  /** The secret store was unavailable: nothing was saved. */
+  blockedNote: string | null;
+  /** The next four are filled for an approval only. */
+  facts: FactRow[];
+  target: string | null;
+  reach: string | null;
+  checkedFrom: string | null;
+};
+
+export type RemoteAccessView =
+  | { screen: "unknown" }
+  | { screen: "off"; headline: string; passwordMissing: boolean; possiblyLive: boolean; notice: string | null; guidance: string | null; ways: WayRow[]; turnOnLabel: string }
+  | { screen: "starting"; headline: string; words: string | null }
+  | { screen: "needs-you"; headline: string; step: StepView | null }
+  | {
+      screen: "on";
+      headline: string;
+      address: string;
+      where: string;
+      checked: string | null;
+      /** Said above the address when apps were given another one before. */
+      changed: string | null;
+    }
+  | { screen: "down"; headline: string; words: string; retrying: boolean }
+  | { screen: "closing"; headline: string; words: string; detail: string | null };
+
+export type ViewInput = {
+  state: StateAnswer | null;
+  ways: WaysAnswer | null;
+  /** The assistant being connected, when the page is for one; and whether it runs on the internet. */
+  assistant?: { name?: string; reach?: "internet" } | undefined;
+  now: number;
+  dates: Pick<LocalTimeOptions, "language" | "zone">;
+};
+
+const text = (value: string | null | undefined): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
+
+/** An address a person may be sent to: https, no embedded login. */
+export function safeLink(href: string | null | undefined): string | null {
+  const url = href ? URL.parse(href) : null;
+  return url && url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+}
+
+function factValue(fact: RouteStep["facts"][number]): string {
+  if (!fact.known) return "Not known";
+  const value = fact.value;
+  return typeof value === "boolean" ? (value ? "Yes" : "No") : value === null ? "None" : String(value);
+}
+
+/** Who can read the traffic. `service` is the name of the way's own service, as the library gives it. */
+function trafficReaders(disclosures: RouteWay["disclosures"] | undefined, service: string | null): string {
+  const readers = disclosures?.readers;
+  if (!readers) return "Not known";
+  const names = [...(readers.provider === true ? [service ?? "The service that carries your address"] : []), ...readers.others];
+  const traffic = readers.provider === null
+    ? (names.length ? `${names.join("; ")}. Whether ${service ?? "the service that carries your address"} can read it is not known.` : "Not known")
+    : (names.length ? names.join("; ") : "No one else");
+  return readers.metadata.length
+    ? `${traffic}${traffic.endsWith(".") ? "" : "."} Connection details can be seen by: ${readers.metadata.join("; ")}`
+    : traffic;
+}
+
+/** One step, as the page draws it. Operational detail reaches the page only through an approval. `service`: the way's name. */
+export function stepView(step: RouteStep, service: string | null = null): StepView {
+  const approval = step.kind === "approve";
+  return {
+    kind: step.kind,
+    title: text(step.words.title),
+    body: text(step.words.body),
+    help: text(step.words.help),
+    field: text(step.words.field),
+    format: step.kind === "value" ? (step.format ?? "text") : null,
+    options: step.kind === "choice" ? (step.options ?? []).map(({ value, label }) => ({ value, label })) : [],
+    link: safeLink(step.link),
+    blockedNote: step.kind === "secret" && step.blocked ? ERROR_MESSAGES.secret_backend_unavailable! : null,
+    facts: approval
+      ? [
+          ...step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })),
+          ...(step.disclosures !== undefined ? [{ label: "Who can read your traffic", value: trafficReaders(step.disclosures, service) }] : []),
+        ]
+      : [],
+    target: approval ? text(step.target) : null,
+    reach: approval ? place(step.reach) : null,
+    checkedFrom: approval ? place(step.check?.vantage) : null,
+  };
+}
+
+/** Why a value cannot be sent yet, in words; null when it may be. The library checks it again. */
+export function valueProblem(format: string | null, value: string): string | null {
+  const given = value.trim();
+  if (given === "") return null;
+  const bad = ERROR_MESSAGES.invalid_input!;
+  if (format === "https-origin") {
+    const url = URL.parse(given);
+    return url && url.protocol === "https:" && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash ? null : bad;
+  }
+  if (format === "domain") return /^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/iu.test(given) ? null : bad;
+  return null;
+}
+
+/** The body of POST /answer for the step shown: echoes its identity so a step that moved on is refused. */
+export function answerFor(
+  step: Pick<RouteStep, "id" | "revision" | "generation">,
+  given: { approve: boolean } | { value: string } | { choice: string } | { secret: string }
+): Record<string, unknown> {
+  return { stepId: step.id, stepRevision: step.revision, generation: step.generation, ...given };
+}
+
+function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
+  const forAssistant = assistant?.reach === "internet" && assistant.name && way.addressMayChange;
+  return {
+    id: way.id,
+    need: way.need,
+    key: `${way.id}/${way.need}`,
+    heading: way.need === "internet" ? WORKS_FROM_INTERNET : way.need === "tailnet" ? WORKS_ON_DEVICES : WORKS_ON_NETWORK,
+    name: way.words.name,
+    description: text(way.words.description),
+    needs: text(way.words.needs),
+    readers: trafficReaders(way.disclosures, way.words.name),
+    note: forAssistant ? newAddressNote(assistant.name!) : null,
+  };
+}
+
+/** The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. */
+export function wayRows(ways: WaysAnswer | null, assistant: ViewInput["assistant"]): WayRow[] {
+  const listed = (ways?.ways ?? []).filter((way) => assistant?.reach !== "internet" || way.need === "internet");
+  return listed.map((way) => wayRow(way, assistant));
+}
+
+function placeAddressWorks(address: NonNullable<RouteSnapshot["address"]>): string {
+  if (address.reach === "tailnet") return WORKS_ON_DEVICES;
+  if (address.reach === "lan") return WORKS_ON_NETWORK;
+  return address.check.vantage === "public" ? WORKS_FROM_INTERNET : INTERNET_NOT_CONFIRMED;
+}
+
+function checkedAgo(verifiedAt: string, input: ViewInput): string | null {
+  const phrase = relativeTime(verifiedAt, { now: input.now, language: input.dates.language, zone: input.dates.zone });
+  return phrase === TIME_NOT_AVAILABLE ? null : `checked ${phrase}`;
+}
+
+/** The sentence for a start that ended: the owner's own words for its code, never the library's message. */
+function startError(error: NonNullable<RouteSnapshot["error"]>): string {
+  return publicError(error.code, error.message, "turn-on").message;
+}
+
+/** The address other programs may be given: what GET /state names while the route is on, and only inside its proof's validity. Null otherwise. */
+export function provenAddress(data: unknown, now = Date.now()): NonNullable<RouteSnapshot["address"]> | null {
+  const route = (data as { route?: RouteSnapshot | null } | null)?.route;
+  return route?.status === "on" && route.address && Date.parse(route.address.validUntil) > now ? route.address : null;
+}
+
+export function remoteAccessView(input: ViewInput): RemoteAccessView {
+  const { state } = input;
+  if (!state) return { screen: "unknown" };
+  const route = state.route;
+  if (route && route.cleanup.state === "unconfirmed" && route.status !== "on") {
+    // The route's removal could not be confirmed: its Turn off is the way to try again.
+    return { screen: "closing", headline: NEEDS_YOU, words: CLEANUP_UNCONFIRMED_SENTENCE, detail: text(route.cleanup.next?.words) };
+  }
+  switch (route?.status) {
+    case "starting":
+      return { screen: "starting", headline: HEADLINE_TURNING_ON, words: text(route.progress?.words) };
+    case "needs-you":
+      return { screen: "needs-you", headline: NEEDS_YOU, step: route.step ? stepView(route.step, route.way?.words.name ?? null) : null };
+    case "on": {
+      const address = provenAddress(state, input.now);
+      if (!address) {
+        return { screen: "down", headline: HEADLINE_DOWN, words: "DataConnect couldn't confirm the address still works.", retrying: true };
+      }
+      const changed = state.stayOn?.state === "on" && state.stayOn.changedFrom ? NEW_ADDRESS_LEAD : null;
+      return {
+        screen: "on",
+        headline: HEADLINE_ON,
+        address: address.url,
+        where: placeAddressWorks(address),
+        checked: checkedAgo(address.verifiedAt, input),
+        changed,
+      };
+    }
+    case "down":
+      return { screen: "down", headline: HEADLINE_DOWN, words: text(route.down?.words) ?? "", retrying: route.down?.retrying === true };
+    case "stopping":
+      return { screen: "closing", headline: HEADLINE_TURNING_OFF, words: HEADLINE_TURNING_OFF, detail: null };
+    case "cleanup-unconfirmed":
+      return { screen: "closing", headline: NEEDS_YOU, words: CLEANUP_UNCONFIRMED_SENTENCE, detail: text(route.cleanup.next?.words) };
+    default: {
+      const rows = wayRows(input.ways, input.assistant);
+      const assistant = input.assistant;
+      const checking = stayOnForDisplay(state)?.state === "checking-left-on";
+      // Keep Turn off whenever the server cannot yet rule out a reachable address.
+      const possiblyLive = (state.exposure ?? route?.exposure ?? "none") !== "none";
+      return {
+        screen: "off",
+        headline: checking ? CHECKING_WHAT_WAS_LEFT_ON : possiblyLive ? POSSIBLY_LIVE : "Off",
+        passwordMissing: state.passwordSet === false,
+        possiblyLive,
+        notice: route?.error ? startError(route.error) : null,
+        guidance:
+          assistant?.reach === "internet" && assistant.name && input.ways !== null && rows.length > 0 && rows.every((row) => row.note !== null)
+            ? stableAddressNeeded(assistant.name, null)
+            : null,
+        ways: rows,
+        turnOnLabel: route?.error ? TURN_ON_AGAIN : TURN_ON,
+      };
+    }
+  }
+}

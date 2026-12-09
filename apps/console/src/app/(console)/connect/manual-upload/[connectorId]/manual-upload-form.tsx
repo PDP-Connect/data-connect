@@ -3,10 +3,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { type ReactNode, type SyntheticEvent, useState } from "react";
+import { IcInput } from "@pdpp/brand-react";
+import { Select } from "@/components/ui/select.tsx";
+import { type ReactNode, type SyntheticEvent, useId, useState } from "react";
 import { manualUploadSingleFileMessage } from "../../../../../../../../reference-implementation/server/manual-upload-limits.ts";
 import { FilePicker } from "../../../components/file-picker.tsx";
-import { accountCopy, acceptedFilesLine, fileCopy, fileRejectionCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
+import { accountCopy, acceptedFilesLine, fileCopy, fileRejectionCopy, formatBytes, isWrongFileKind, notThisKindOfFile, youChoseFile } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
 import { Button, buttonClass } from "../../../components/button.tsx";
 import { Field } from "../../../components/field.tsx";
@@ -45,6 +47,8 @@ interface UploadState {
   message?: string;
   ok: boolean | null;
   preview?: ManualUploadPreview;
+  /** The line above the message when a file was refused (default: that the file could not be imported). */
+  sentence?: string;
   progress?: {
     fileName: string;
     percent: number | null;
@@ -171,14 +175,19 @@ function acceptedFile(file: File, setup: ManualUploadSetupForForm): boolean {
   return names.has(lowerName) || setup.accepted_file_extensions.some((extension) => lowerName.endsWith(extension));
 }
 
-function fileRejectedMessage(file: File, setup: ManualUploadSetupForForm): string | null {
+interface FileRejection {
+  readonly code?: string;
+  readonly message: string;
+}
+
+function fileRejectedMessage(file: File, setup: ManualUploadSetupForForm): FileRejection | null {
   if (!acceptedFile(file, setup)) {
-    return fileRejectionCopy("import_file_name_rejected", setup.display_name);
+    return { code: "import_file_name_rejected", message: fileRejectionCopy("import_file_name_rejected", setup.display_name) };
   }
   const maxFileBytes = setup.max_file_bytes;
   if (maxFileBytes && file.size > maxFileBytes) {
     const fallback = setup.large_file_fallback ? ` ${setup.large_file_fallback}` : "";
-    return `This file is ${formatBytes(file.size)}. The upload limit is ${formatBytes(maxFileBytes)}.${fallback}`;
+    return { message: `This file is ${formatBytes(file.size)}. The upload limit is ${formatBytes(maxFileBytes)}.${fallback}` };
   }
   return null;
 }
@@ -384,12 +393,12 @@ function submitIntent(event: SyntheticEvent<HTMLFormElement>): PreparedSubmissio
   return submitter instanceof HTMLButtonElement && submitter.value === "preview" ? "preview" : "import";
 }
 
-function selectedFilesError(files: File[], setup: ManualUploadSetupForForm): string | null {
+function selectedFilesError(files: File[], setup: ManualUploadSetupForForm): FileRejection | null {
   if (files.length === 0) {
-    return "Choose an export file.";
+    return { message: "Choose an export file." };
   }
   if (files.length > 1) {
-    return manualUploadSingleFileMessage(setup.display_name);
+    return { message: manualUploadSingleFileMessage(setup.display_name) };
   }
   for (const file of files) {
     const rejection = fileRejectedMessage(file, setup);
@@ -403,12 +412,12 @@ function selectedFilesError(files: File[], setup: ManualUploadSetupForForm): str
 function prepareSubmission(
   event: SyntheticEvent<HTMLFormElement>,
   setup: ManualUploadSetupForForm
-): { error: string } | PreparedSubmission {
+): { error: string; code?: string; fileName?: string } | PreparedSubmission {
   const form = event.currentTarget;
   const files = selectedFiles(form);
   const fileError = selectedFilesError(files, setup);
   if (fileError) {
-    return { error: fileError };
+    return { error: fileError.message, ...(fileError.code ? { code: fileError.code } : {}), ...(files[0] ? { fileName: files[0].name } : {}) };
   }
   const target = targetFromForm(form);
   if ("error" in target) {
@@ -525,6 +534,8 @@ export function ManualUploadForm({
 }) {
   const [state, setState] = useState<UploadState>({ ok: null });
   const [pending, setPending] = useState(false);
+  const [fileChosen, setFileChosen] = useState(false);
+  const chooseFirstId = useId();
   const [addToExisting, setAddToExisting] = useState(false);
   const acceptAttribute = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(",");
   const rejected = state.ok === false;
@@ -533,6 +544,13 @@ export function ManualUploadForm({
   const firstExisting = existingSources[0];
   const targetSource = existingSources.find((source) => source.connection_id === targetConnectionId);
 
+  /** A file of the wrong kind is named for what it is not and what was chosen; the data source's own declared label says what is expected. */
+  function refusedFile(message: string, code: string | undefined, fileName: string | undefined): UploadState {
+    return isWrongFileKind(code) && fileName
+      ? { message: youChoseFile(fileName), ok: false, sentence: notThisKindOfFile(fileLabel ?? `${name} export`) }
+      : { message, ok: false };
+  }
+
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || rejected) {
@@ -540,7 +558,7 @@ export function ManualUploadForm({
     }
     const submission = prepareSubmission(event, setup);
     if ("error" in submission) {
-      setState({ message: submission.error, ok: false });
+      setState(refusedFile(submission.error, submission.code, submission.fileName));
       return;
     }
 
@@ -554,7 +572,7 @@ export function ManualUploadForm({
       if (href) window.location.href = href;
     } catch (err) {
       const rejection = err instanceof ManualUploadRejected ? err : undefined;
-      setState({ message: fileRejectionCopy(rejection?.code, name, rejection?.message || undefined), ok: false });
+      setState(refusedFile(fileRejectionCopy(rejection?.code, name, rejection?.message || undefined), rejection?.code, submission.file.name));
     } finally {
       setPending(false);
     }
@@ -566,7 +584,7 @@ export function ManualUploadForm({
         <h2>{fileCopy.alreadyImported}</h2>
         <p>{fileCopy.nothingNew}</p>
         <a className={buttonClass({ tone: "outlined" })} href={sourceRecordsHref({ connection_id: state.importedConnectionId })}>{firstSyncWords.openRecords}</a>
-        <Button tone="quiet" onClick={() => setState({ ok: null })}>{firstSyncWords.chooseDifferentFile}</Button>
+        <Button tone="quiet" onClick={() => { setFileChosen(false); setState({ ok: null }); }}>{firstSyncWords.chooseDifferentFile}</Button>
       </section>
     );
   }
@@ -589,7 +607,7 @@ export function ManualUploadForm({
             <span>{fileCopy.addTo(existingSources.length === 1 ? firstExisting.display_name : name)}</span>
           </label>
           {addToExisting && existingSources.length > 1 ? (
-            <select
+            <Select
               aria-label={fileCopy.addTo(name)}
               className="rr-g-select"
               name="existing_connection_id"
@@ -599,7 +617,7 @@ export function ManualUploadForm({
                   {source.display_name}
                 </option>
               ))}
-            </select>
+            </Select>
           ) : null}
           {addToExisting && existingSources.length === 1 ? (
             <input name="existing_connection_id" type="hidden" value={firstExisting.connection_id} />
@@ -618,7 +636,7 @@ export function ManualUploadForm({
       ) : null}
       {choosesTarget && !addToExisting ? (
         <Field id="manual-upload-display-name" label={accountCopy.nameLabel}>
-          <input
+          <IcInput
             id="manual-upload-display-name"
             maxLength={200}
             name="display_name"
@@ -628,7 +646,7 @@ export function ManualUploadForm({
         </Field>
       ) : null}
       {state.ok === false && state.message ? (
-        <StartFailed detail={state.message} sentence={fileCopy.failed} />
+        <StartFailed detail={state.message} sentence={state.sentence ?? fileCopy.failed} />
       ) : null}
       <Field
         help={
@@ -645,7 +663,7 @@ export function ManualUploadForm({
           disabled={pending}
           id="manual-upload-file"
           name="import_file"
-          onChange={() => setState({ ok: null })}
+          onChange={(fileCount) => { setFileChosen(fileCount > 0); setState({ ok: null }); }}
           replacementLabel={rejected ? firstSyncWords.chooseDifferentFile : undefined}
           required
         />
@@ -655,16 +673,17 @@ export function ManualUploadForm({
       {note}
       {rejected ? null : (
         <div className="rr-g-form__submit">
-          <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
+          <Button aria-describedby={fileChosen ? undefined : chooseFirstId} tone="filled" disabled={pending || !fileChosen} name="intent" type="submit" value="import">
             {pending ? "Importing…" : fileCopy.button}
           </Button>
           {canCheck ? (
-            <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
+            <Button aria-describedby={fileChosen ? undefined : chooseFirstId} tone="outlined" disabled={pending || !fileChosen} name="intent" type="submit" value="preview">
               {pending ? "Checking…" : fileCopy.checkFirst}
             </Button>
           ) : null}
         </div>
       )}
+      {rejected || fileChosen ? null : <p className="rr-g-second" id={chooseFirstId}>{fileCopy.chooseFirst}</p>}
     </form>
   );
 }

@@ -19,9 +19,11 @@
 
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getAsInternalUrl, getReferencePublicOrigin, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
+import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
+import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
+import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import { resolveConsentDemoState } from "@/components/consent-screen/consent-screen-demo.ts";
 import type {
   ConsentActionResult,
@@ -41,7 +43,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 async function loadChallenge(challenge: string): Promise<ConsentScreenModel | null> {
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`,
     {
       ...(await withOwnerSessionCookie({ headers: { accept: "application/json" } })),
@@ -79,7 +81,7 @@ export default async function ConsentPage({
     const { buildHostedMcpHeldDataDisclosure } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
     const basicDemoModel = buildConsentDemoModel(demo);
     const demoModel = { ...basicDemoModel, afterGrant: buildHostedMcpHeldDataDisclosure(basicDemoModel.client.name) };
-    async function acceptDemoAction(_decision: ConsentDecision): Promise<ConsentActionResult> {
+    async function acceptDemoAction(): Promise<ConsentActionResult> {
       "use server";
       return demo === "picker-error" ? {ok:false,message:"This request has expired. Go back to the app and connect again."} : { ok: true, redirectUrl: "" };
     }
@@ -89,7 +91,7 @@ export default async function ConsentPage({
     }
     if (demo === "review" || demo === "review-unverified") {
       const { buildConsentDemoReviewFacts } = await import("@/components/consent-screen/consent-screen-demo.ts");
-      async function demoForm(_formData: FormData): Promise<void> {
+      async function demoForm(): Promise<void> {
         "use server";
       }
       return (
@@ -140,11 +142,12 @@ export default async function ConsentPage({
     return rejectConsentChallenge(challenge);
   }
 
-  const origin = await getReferencePublicOrigin();
+  const [origin, { manifests }] = await Promise.all([getReferencePublicOrigin(), loadGrantConnectorManifests()]);
+  const presentedModel = withConsentStreamPresentation(model, manifests);
   return (
     <>
       <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
-      <ConsentScreen acceptAction={acceptAction} model={model} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />
+      <ConsentScreen acceptAction={acceptAction} model={presentedModel} rejectAction={rejectAction} dataConnectAddress={origin ?? undefined} />
     </>
   );
 }

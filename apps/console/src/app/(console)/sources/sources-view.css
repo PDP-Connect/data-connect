@@ -532,6 +532,12 @@
 
 /* R6: Data sources only */
 @media (max-width: 600px) {
+  .rr-g-need-row[data-menu] .rr-g-row__mark { align-self: start; }
+  .rr-g-need-row > .rr-s-menu-trigger {
+    top: calc(var(--row-pad) + var(--row-mark) / 2);
+    translate: 0 -50%;
+  }
+
   .rr-s-count-row[data-time-flow] {
     grid-template-columns: var(--row-mark) minmax(0, 1fr);
   }

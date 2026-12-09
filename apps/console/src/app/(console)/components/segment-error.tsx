@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "./button.tsx";
+import { Button, buttonClass } from "./button.tsx";
 import { useEffect } from "react";
 
 /**
@@ -54,9 +54,9 @@ export function SegmentError({
       <h1 className="pdpp-heading text-foreground">{title}</h1>
       <p className="pdpp-body max-w-prose text-muted-foreground">{description}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button className={buttonClass({ tone: "filled" })} onClick={() => reset()} type="button">
+        <Button onClick={() => reset()} tone="filled">
           Try again
-        </button>
+        </Button>
         <a className={buttonClass({ tone: "outlined" })} href={backHref}>
           {backLabel}
         </a>

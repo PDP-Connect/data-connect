@@ -41,7 +41,7 @@ test("append keeps earlier rows, adds the next page once, and states where histo
       document.querySelector("button")?.click();
       await Promise.resolve();
     });
-    assert.match(document.body.textContent ?? "",/First 50 rowsNext 40 rowsHistory starts 13 Aug(?: 2026)?\./);
+    assert.match(document.body.textContent ?? "",/First 50 rowsNext 40 rowsHistory starts 13\u00a0Aug(?: 2026)?\./);
     assert.equal(calls,2);assert.equal(document.querySelector("button"),null);
     await act(async()=>root.render(<PersonDateProvider settings={{language:"en-GB",zone:0}}><AppendHistory initial={{content:<p>Updated first 50 rows</p>,next:"page2"}} label="Show more" load={async()=>({content:null,next:null})} /></PersonDateProvider>));
     assert.match(document.body.textContent ?? "",/Updated first 50 rowsNext 40 rows/);
@@ -60,7 +60,7 @@ test("filters apply once on change and preserve native GET without scripts",asyn
     await act(async()=>{select.dispatchEvent(new dom.window.Event("change",{bubbles:true}))});
     assert.equal(submitted,1);assert.equal(form.getAttribute("action"),"/sync-history");
     assert.equal(filterHref("/sync-history",new dom.window.FormData(form).entries()),"/sync-history?connection_id=mail");
-    assert.equal(historyStartLabel("2026-08-13","en-GB",Date.UTC(2027,0,1)),"History starts 13 Aug 2026.");
+    assert.equal(historyStartLabel("2026-08-13","en-GB",Date.UTC(2027,0,1)),"History starts 13\u00a0Aug\u00a02026.");
   }finally{await act(async()=>root.unmount());Object.assign(globalThis,previous);dom.window.close()}
 });
 
@@ -93,4 +93,27 @@ test("a failed activity page can be retried", async () => {
     assert.equal(calls, 2);
     assert.equal(document.querySelector("button"), null);
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+});
+
+test("the Earlier control is a labelled button, not a bare word that reads as an empty heading",async()=>{
+  const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/activity"});
+  const previous={document:globalThis.document,window:globalThis.window,HTMLElement:globalThis.HTMLElement,Element:globalThis.Element};
+  Object.assign(globalThis,{document:dom.window.document,window:dom.window,HTMLElement:dom.window.HTMLElement,Element:dom.window.Element});
+  const root=createRoot(document.getElementById("root") as HTMLElement);
+  try{
+    await act(async () => root.render(
+      <PersonDateProvider settings={{ language: "en-GB", zone: 0 }}><AppendHistory initial={{ content: <p>Today</p>, next: "page2" }} label="Earlier" load={() => Promise.resolve({ content: <p>Yesterday</p>, next: null })} /></PersonDateProvider>
+    ));
+    const button=document.querySelector("button");
+    assert.equal(button?.textContent,"Show earlier days");
+    assert.doesNotMatch(button?.className ?? "",/rr-g-btn--quiet/);
+    assert.doesNotMatch(document.body.textContent ?? "",/\bEarlier\b/u);
+    await act(async () => { button?.click(); await Promise.resolve(); });
+    assert.ok(document.body.textContent?.includes("Yesterday"),"the records stay reachable");
+    assert.equal(document.querySelector("button"),null,"nothing is left to ask for once history has ended");
+  }finally{
+    await act(async () => root.unmount());
+    Object.assign(globalThis,previous);
+    dom.window.close();
+  }
 });

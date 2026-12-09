@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needsYouOf } from "@pdpp/display/standing-words";
 import type { Metadata } from "next";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { WebPushSettings } from "@/app/(console)/components/web-push-settings.tsx";
@@ -35,14 +36,12 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   if (practice) return <RecordroomShellWithPalette><NotificationsFrame><WebPushSettings plain practice={practice} deviceZone={deviceZone} deviceNow={deviceNow} config={{ object: "web_push_config", enabled: true, public_key: "practice", unavailable_reason: null }} subscriptions={[]} /></NotificationsFrame></RecordroomShellWithPalette>;
   let state: Awaited<ReturnType<typeof loadNotificationState>> | null = null;
   let unreachable = false;
-  let loadError = "Notifications could not be loaded";
 
   try {
     state = await loadNotificationState();
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       unreachable = true;
-      loadError = err.message;
     } else {
       throw err;
     }
@@ -72,7 +71,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
 function NotificationsFrame({ children }: { children: ReactNode }) {
   return (
-    <ListPage intro="A message on this device when a data source needs you." title="Notifications" trail={settingsTrail("Notifications")}>
+    <ListPage intro={`A message on this device when ${needsYouOf("a data source")}.`} title="Notifications" trail={settingsTrail("Notifications")}>
       {children}
     </ListPage>
   );

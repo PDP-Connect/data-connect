@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { explorerPeekParam } from "../components/views/explorer-utils.ts";
+import type { DashboardDataSource } from "../lib/data-source.ts";
+import type { RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import { buildPeek } from "./explore-data-assembler.ts";
 
 const PEEK = explorerPeekParam({ connectionId: null, connectorId: "health", recordId: "r1", stream: "visits" });
@@ -81,4 +83,99 @@ test("a field with granted:true stays visible even if usable is false", async ()
   );
   assert.ok(peek);
   assert.deepEqual(peek.fields.map((f) => [f.name, f.state]), [["subject", "visible"]]);
+});
+
+const LIVE = { id: "connection-live", name: "Live account", visibility: "active", subject: "Live record" } as const;
+const ARCHIVED = { id: "connection-archived", name: "Saved account", visibility: "archived", subject: "Saved record" } as const;
+
+function peekSummary(source: typeof LIVE | typeof ARCHIVED): RefConnectorIdentitySummary {
+  return {
+    connection_id: source.id,
+    connector_display_name: "Mail",
+    connector_id: "mail",
+    connector_instance_id: source.id,
+    display_name: source.name,
+    membership_state: "complete",
+    streams: ["messages"],
+  };
+}
+
+function sameServiceFixture(options: { rejectArchivedRead?: boolean; exactLookup?: "sibling" | "absent" } = {}) {
+  const facetPage = new Map([[LIVE.id, peekSummary(LIVE)]]);
+  const calls: Array<readonly [string, string | null | undefined]> = [];
+  const adapter = {
+    async listConnectorSummaries(selection: { connectionRouteId?: string; profile: string }) {
+      assert.equal(selection.profile, "identity_inventory");
+      calls.push(["summary", selection.connectionRouteId]);
+      return { data: options.exactLookup === "absent" ? [] : [
+        peekSummary(options.exactLookup === "sibling" ? LIVE : ARCHIVED),
+      ] };
+    },
+    async getRecord(connector: string, stream: string, recordId: string, scope: { connectorInstanceId?: string | null }) {
+      assert.equal(connector, "mail");
+      assert.equal(stream, "messages");
+      assert.equal(recordId, "same-record");
+      calls.push(["record", scope.connectorInstanceId]);
+      const source = [LIVE, ARCHIVED].find((row) => row.id === scope.connectorInstanceId);
+      assert.ok(source, "The adapter must receive the row's exact connection selector");
+      if (options.rejectArchivedRead && source.visibility === "archived") {
+        throw new Error("The record's connection has ended.");
+      }
+      return { data: { subject: source.subject }, emitted_at: "2026-12-01T00:00:00Z", id: recordId };
+    },
+    async getStreamMetadata(_connector: string, _stream: string, scope: { connectorInstanceId?: string | null }) {
+      calls.push(["metadata", scope.connectorInstanceId]);
+      return { field_capabilities: { subject: { granted: true, type: "text" } } };
+    },
+  } as unknown as DashboardDataSource;
+  const open = (connectionId: string) => buildPeek(
+    explorerPeekParam({ connectionId, connectorId: "mail", stream: "messages", recordId: "same-record" }),
+    facetPage,
+    adapter,
+    "http://rs",
+  );
+  return { calls, open };
+}
+
+test("Peek reads and names each exact connection when the archive is off the facet page", async () => {
+  // This adapter supplies synthetic readable records; it does not change which
+  // archived records the live owner resource server authorizes.
+  const { calls, open } = sameServiceFixture();
+  for (const source of [LIVE, ARCHIVED]) {
+    const peek = await open(source.id);
+    assert.ok(peek);
+    assert.equal(peek.error, null);
+    assert.equal(peek.connectionId, source.id);
+    assert.equal(peek.connectionDisplayName, source.name);
+    assert.deepEqual(JSON.parse(peek.bodyJson ?? "null"), { subject: source.subject });
+  }
+  assert.deepEqual(calls, [
+    ["record", LIVE.id], ["metadata", LIVE.id],
+    ["summary", ARCHIVED.id], ["record", ARCHIVED.id], ["metadata", ARCHIVED.id],
+  ]);
+});
+
+test("Peek keeps the archive's name and never retries the live sibling when the exact archive read is refused", async () => {
+  const { calls, open } = sameServiceFixture({ rejectArchivedRead: true });
+  const peek = await open(ARCHIVED.id);
+  assert.ok(peek);
+  assert.equal(peek.connectionId, ARCHIVED.id);
+  assert.equal(peek.connectionDisplayName, ARCHIVED.name);
+  assert.equal(peek.bodyJson, null);
+  assert.equal(peek.error, "The record's connection has ended.");
+  assert.deepEqual(calls, [["summary", ARCHIVED.id], ["record", ARCHIVED.id]]);
+});
+
+test("Peek keeps an unresolved requested id without a service-key read or address", async () => {
+  for (const exactLookup of ["sibling", "absent"] as const) {
+    const { calls, open } = sameServiceFixture({ exactLookup });
+    const peek = await open(ARCHIVED.id);
+    assert.ok(peek);
+    assert.equal(peek.connectionId, ARCHIVED.id);
+    assert.equal(peek.connectionDisplayName, null);
+    assert.equal(peek.bodyJson, null);
+    assert.equal(peek.readUrl, "");
+    assert.equal(peek.error, "The record address is currently unavailable.");
+    assert.deepEqual(calls, [["summary", ARCHIVED.id]]);
+  }
 });

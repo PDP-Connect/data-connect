@@ -16,8 +16,8 @@
  * Proves:
  *   1. The pinned field set is exactly `connection_id`, `connector_id`,
  *      `connector_instance_id`, `display_name`, `connector_display_name`,
- *      `status`, `revoked_at`, `total_records`, `total_records_state`,
- *      `acquisition_coverage`.
+ *      `status`, `revoked_at`, `source_visibility`, `total_records`,
+ *      `total_records_state`, `acquisition_coverage`.
  *   2. `total_records`/`total_records_state` mirror the evidence-first
  *      derivation exactly (known/known_zero/stale/unobserved).
  *   3. `acquisition_coverage.latest_batch` is the most recent acquisition
@@ -41,7 +41,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -102,6 +102,7 @@ const PINNED_KEYS = [
   "connector_instance_id",
   "display_name",
   "revoked_at",
+  "source_visibility",
   "status",
   "total_records",
   "total_records_state",
@@ -147,6 +148,11 @@ async function seedConnector(connectorId: string, streams: readonly string[] = [
     streams: streams.map((name) => ({ name, primary_key: ["id"] })),
     version: "1.0.0",
   };
+  await seedRegisteredManifest(manifest);
+}
+
+async function seedRegisteredManifest(manifest: { connector_id: string }): Promise<void> {
+  const connectorId = manifest.connector_id;
   if (isPostgresStorageBackend()) {
     await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES($1, $2::jsonb, $3)", [
       connectorId,
@@ -408,6 +414,7 @@ withBothBackends(
     assert.equal(retainedRow.connector_display_name, fullRow.connector_display_name);
     assert.equal(retainedRow.status, fullRow.status);
     assert.equal(retainedRow.revoked_at, fullRow.revoked_at ?? null);
+    assert.equal(retainedRow.source_visibility, fullRow.source_visibility);
     assert.equal(retainedRow.total_records, fullRow.total_records);
     assert.equal(retainedRow.total_records_state, fullRow.total_records_state);
     assert.equal(
@@ -418,6 +425,30 @@ withBothBackends(
       retainedRow.acquisition_coverage?.latest_batch?.status,
       fullRow.acquisition_coverage?.latest_batch?.status
     );
+  }
+);
+
+withBothBackends(
+  "connection summaries say Discord using the shipped browser sign-in manifest",
+  async () => {
+    const manifest = JSON.parse(readFileSync(
+      new URL("./fixtures/shipped-manifests/connectors/discord_browser/manifest.json", import.meta.url),
+      "utf8"
+    )) as { connector_id: string };
+    await seedRegisteredManifest(manifest);
+    const connectionId = "cin_rcs_discord";
+    await seedInstance({ connectorId: manifest.connector_id, connectorInstanceId: connectionId, displayName: "Weekends" });
+
+    const summaries = await Promise.all([
+      getConnectorSummaryForRoute(connectionId),
+      getConnectorSummaryForRoute(connectionId, null, { profile: "identity_inventory" }),
+      getConnectorSummaryForRoute(connectionId, null, { profile: "retained_count_summary" }),
+    ]);
+    for (const summary of summaries) {
+      assert.ok(summary);
+      assert.equal(summary.connector_display_name, "Discord");
+      assert.equal(summary.display_name, "Weekends");
+    }
   }
 );
 

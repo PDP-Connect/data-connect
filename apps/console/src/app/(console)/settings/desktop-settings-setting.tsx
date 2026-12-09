@@ -5,6 +5,8 @@
 
 import { useState } from "react"
 import { cn } from "@/lib/utils.ts"
+import { Button } from "../components/button.tsx"
+import { BoundedLoading } from "../components/bounded-loading.tsx"
 import { LiveReadAt, useLiveMutation, useLiveQuery } from "../components/live-provider.tsx"
 import type { AppConfig } from "../lib/app-config-client.ts"
 import type { AutostartState } from "../lib/autostart-client.ts"
@@ -121,6 +123,13 @@ export function DesktopSettingsSetting({
   const busyStartMinimized = startMinimizedMutation.isPending
   const busyCloseToTray = closeToTrayMutation.isPending
 
+  // One way forward from a read that did not work: read the failed ones again.
+  const readAgain = () => {
+    if (autostart.data === undefined || autostart.data.known === false) void autostart.refetch()
+    if (appConfig.data === undefined) void appConfig.refetch()
+  }
+  const autostartNotReported = stateIsKnown && !autostartStateKnown
+
   const reportResult = {
     // A thrown error carries framework text, not words for the person.
     onError: () => setError("The change could not be saved. Try again."),
@@ -147,14 +156,17 @@ export function DesktopSettingsSetting({
   return (
     <div className="grid gap-3">
       {loadState === "loading" ? (
-        <p className="pdpp-caption text-muted-foreground">
-          Reading the current desktop settings…
-        </p>
+        <BoundedLoading>
+          <p className="pdpp-caption text-muted-foreground" data-testid="desktop-settings-checking" role="status">
+            Checking…
+          </p>
+        </BoundedLoading>
       ) : null}
       {loadState === "failed" ? (
-        <p className="pdpp-caption text-muted-foreground">
-          Desktop settings could not be read.
-        </p>
+        <div className="rr-g-buttons">
+          <p className="rr-g-text-small text-muted-foreground">DataConnect couldn’t read these settings.</p>
+          <Button onClick={readAgain} tone="outlined" type="button">Try again</Button>
+        </div>
       ) : null}
       <LiveReadAt updatedAt={Math.min(autostart.dataUpdatedAt, appConfig.dataUpdatedAt)} />
 
@@ -175,11 +187,6 @@ export function DesktopSettingsSetting({
           <span className="grid gap-1">
             <span className="pdpp-caption font-medium text-foreground">
               Launch at login
-              {stateIsKnown && !autostartStateKnown ? (
-                <span className="ml-2 font-normal text-muted-foreground" data-testid="autostart-unknown">
-                  Not known yet
-                </span>
-              ) : null}
               {autostartStateKnown && autostartApplying ? (
                 <span
                   className="ml-2 font-normal text-muted-foreground"
@@ -195,6 +202,12 @@ export function DesktopSettingsSetting({
             </span>
           </span>
         </label>
+        {autostartNotReported ? (
+          <div className="rr-g-buttons" data-testid="autostart-unknown">
+            <p className="rr-g-text-small text-muted-foreground">DataConnect couldn’t read this setting.</p>
+            <Button onClick={readAgain} tone="outlined" type="button">Try again</Button>
+          </div>
+        ) : null}
       </div>
 
       <div

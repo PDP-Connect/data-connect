@@ -75,8 +75,16 @@ function validMs(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+export function stripAnsiCsi(log: string): string {
+  return log.split("\u001b").map((chunk, index) => {
+    if (index === 0) return chunk;
+    const sequence = /^\[[0-?]*[ -/]*[@-~]/.exec(chunk)?.[0];
+    return sequence ? chunk.slice(sequence.length) : `\u001b${chunk}`;
+  }).join("");
+}
+
 export function parseShardLog(log: string, lane: string): Totals {
-  const cleanLog = log.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+  const cleanLog = stripAnsiCsi(log);
   const workersLine = cleanLog.split(/\r?\n/).find((line) => line.includes("PDPP_TEST_FILE_WORKERS "));
   if (!workersLine) throw new Error(`${lane}: missing worker record`);
   let workers: Record<string, unknown>;

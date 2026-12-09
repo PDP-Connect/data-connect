@@ -6,12 +6,11 @@ import { SignedOutError, assertOwnerResponse } from "../lib/owner-fetch.ts";
 import { isConnectRequestId } from "../lib/connect-request-id.ts";
 import type { ViewerTimeZone } from "../explore/record-calendar-day.ts";
 import { ConnectView } from "./connect-page.tsx";
-import { connectedRecordKinds } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 import { useConnectRead, useConnectStatus } from "./use-connect-status.ts";
 import { usePasswordGate } from "../settings/password-gate.ts";
 import { isConfirmedAdmin } from "./server-address.ts";
-const passwordWindowUnavailable = async () => ({ ok: false as const, message: "Open DataConnect on this computer to set a password." });
+const passwordWindowUnavailable = async () => ({ ok: false as const, message: "Open DataConnect on this computer to choose a password." });
 
 type ConnectOutcome = {
   state: "waiting" | "approved" | "refused" | "expired";
@@ -84,23 +83,41 @@ export function RefreshConnect({
     ? model.apps.find((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
     : undefined;
   if (!practice && outcome?.state === "approved" && outcomeApp?.grantIds.length) {
-    return <LiveConnectRead model={model} grantIds={outcomeApp.grantIds} appId={appId} outcome={outcome} zone={zone} />;
+    return <LiveConnectRead model={model} questionClientId={outcomeClientId ?? undefined} grantIds={outcomeApp.grantIds} appId={appId} outcome={outcome} zone={zone} />;
   }
   if (!outcome && !practice && model.approvedGrantIds?.length) {
-    return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} zone={zone} />;
+    return <LiveConnectRead model={model} questionClientId={requestId ? undefined : model.approvedClientId} grantIds={model.approvedGrantIds} appId={appId} zone={zone} />;
   }
-  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} zone={zone} remoteAccess={hostSetup ? remoteAccess : undefined} passwordGate={hostSetup ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} appId={appId} zone={zone} remoteAccess={hostSetup ? remoteAccess : undefined} passwordGate={hostSetup ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
 }
 
-/** An approved request's questions come only from its own reading app: a fresh load has no wait list, and another app's kinds are not this request's. */
-export function outcomeHeldKinds(model: Pick<ConnectModel, "apps" | "heldKinds" | "heldSources">, outcome: { state: string; clientId?: string | null } | null): string[] {
-  if (outcome?.state !== "approved") return model.heldKinds;
-  const clientId = outcome.clientId;
-  const app = clientId ? model.apps.find((candidate) => candidate.state === "reading" && candidate.clientIds.includes(clientId)) : undefined;
-  return app ? connectedRecordKinds([app], model.heldSources) : [];
-}
-
-function LiveConnectRead({ model, grantIds, appId, outcome, zone }: { model: ConnectModel; grantIds: string[]; appId?: string; outcome?: ConnectOutcome; zone: ViewerTimeZone }) {
+function LiveConnectRead({ model, grantIds, appId, outcome, questionClientId, zone }: {
+  model: ConnectModel;
+  grantIds: string[];
+  appId?: string;
+  outcome?: ConnectOutcome;
+  questionClientId?: string;
+  zone: ViewerTimeZone;
+}) {
   const read = useConnectRead(grantIds);
-  return <ConnectView {...model} heldKinds={outcomeHeldKinds(model, outcome ?? null)} appId={appId} latestRead={read.data} latestReadFailed={read.isError} outcome={outcome} zone={zone} />;
+  const [suggestions, setSuggestions] = useState<{ clientId: string; questions: string[] } | null>(null);
+  useEffect(() => {
+    if (!questionClientId) return;
+    const controller = new AbortController();
+    fetch(`/api/connect-questions?client=${encodeURIComponent(questionClientId)}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        assertOwnerResponse(response, "Questions unavailable");
+        return response.json() as Promise<{ questions: string[] }>;
+      })
+      .then(({ questions }) => {
+        if (!controller.signal.aborted) setSuggestions({ clientId: questionClientId, questions });
+      })
+      .catch(() => { if (!controller.signal.aborted) setSuggestions(null); });
+    return () => controller.abort();
+  }, [questionClientId]);
+  const questions = suggestions?.clientId === questionClientId ? suggestions?.questions : undefined;
+  return <ConnectView {...model} questions={questions} appId={appId} latestRead={read.data} latestReadFailed={read.isError} outcome={outcome} zone={zone} />;
 }

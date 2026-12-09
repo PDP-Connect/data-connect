@@ -95,5 +95,8 @@ test("the logo and name in the header and sidebar link to Home", async () => {
   const source = await readFile(SHELL_FRAME, "utf8");
   assert.match(source, /<Link className="rr-head__brand" href="\/">/);
   assert.match(source, /<Link className="rr-side__brand-link" href="\/">/);
-  assert.match(source, /viewBox="120 190 606 452"/);
+  // The mark's drawing lives in one place, shared with the server-rendered approval pages.
+  assert.match(source, /NAV_BRAND_MARK\.viewBox/);
+  const marks = await readFile(new URL("./approval-marks.ts", import.meta.url), "utf8");
+  assert.match(marks, /viewBox: "120 190 606 452"/);
 });

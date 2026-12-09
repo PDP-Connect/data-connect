@@ -27,7 +27,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
-import { ForwardAnalyzer, diskFiles } from "./console-forward.ts";
+import { CONSOLE_SERVER_FETCH, ForwardAnalyzer, diskFiles } from "./console-forward.ts";
 import { consoleKeys } from "./inventory.ts";
 import { startConsoleHarness } from "./console-harness.ts";
 import type { PeopleWorld } from "./world.ts";
@@ -411,6 +411,8 @@ export function consoleSiteOf(stack: string | undefined, sendAt: (file: string, 
 		if (!frame) continue;
 		const file = resolve((frame[1] as string).startsWith("file://") ? fileURLToPath(frame[1] as string) : (frame[1] as string));
 		if (!file.startsWith(`${join(CONSOLE, "src")}${sep}`) || /\.(test|harness)\.[a-z]+$/.test(file)) continue;
+		// The console's server fetch is the transport, not a send site: the send is the frame that called it.
+		if (line.includes(` ${CONSOLE_SERVER_FETCH} (`)) continue;
 		return sendAt(file, Number(frame[2]));
 	}
 	return null;
@@ -436,7 +438,6 @@ export async function driveSessionForward(world: PeopleWorld): Promise<SessionFo
 	const configClient = await load<{ patchAppConfig(patch: { field: "closeToTray"; value: boolean }, revision: string): Promise<unknown> }>("lib", "app-config-client.ts");
 	const reachability = await load<{ forwardReachability(path: string, body?: Record<string, unknown>): Promise<unknown> }>("settings", "reachability-forward.ts");
 	const accountScope = await load<{ readDashboardOwnerAccountScope(): Promise<unknown> }>("lib", "owner-account-scope.ts");
-	const credentialClient = await load<{ revealOwnerCredential(): Promise<unknown> }>("lib", "owner-credential-client.ts");
 	const quiet = async (run: () => Promise<unknown>) => {
 		try {
 			await run();
@@ -456,7 +457,6 @@ export async function driveSessionForward(world: PeopleWorld): Promise<SessionFo
 		{ entry: null, expect: { method: "POST", origin: "RS", path: "/v1/owner/app-config" }, run: () => quiet(() => configClient.patchAppConfig({ field: "closeToTray", value: false }, "no-such-revision")) },
 		{ entry: null, expect: { method: "POST", origin: "RS", path: "/v1/owner/reachability/host-settings" }, run: () => quiet(() => reachability.forwardReachability("/host-settings", { expectedRevision: "no-such-revision", mode: "off", port: null })) },
 		{ entry: null, expect: { method: "GET", origin: "AS", path: "/owner/sessions" }, run: () => quiet(() => accountScope.readDashboardOwnerAccountScope()) },
-		{ entry: null, expect: { method: "GET", origin: "RS", path: "/v1/owner/credential/reveal" }, run: () => quiet(() => credentialClient.revealOwnerCredential()) },
 	];
 	const sent: Record<"A" | "B", ForwardedRequest[]> = { A: [], B: [] };
 	const issuedCsrf: string[] = [];

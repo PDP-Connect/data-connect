@@ -13,7 +13,7 @@ import {
   parseTimestampValue,
 } from "./timestamp.ts";
 
-const JANUARY_SECOND_2024_RE = /Jan 2, 2024/;
+const JANUARY_SECOND_2024_RE = /Jan\u00a02,\u00a02024/;
 
 test("parses valid instants and rejects unparseable input", () => {
   assert.equal(parseTimestampValue(""), null);
@@ -30,7 +30,7 @@ test("keeps calendar dates timezone-stable and validates their calendar values",
   assert.ok(calendarDate);
   assert.equal(calendarDate.kind, "calendar-date");
   assert.equal(calendarDate.dateTime, "2024-03-15");
-  assert.equal(formatCalendarDate(calendarDate.date), "Mar 15, 2024");
+  assert.equal(formatCalendarDate(calendarDate.date), "Mar\u00a015,\u00a02024");
   assert.equal(parseTimestampValue("2024-02-30"), null);
 });
 
@@ -54,7 +54,7 @@ test("keeps offset-less SQL and ISO date-times as written wall times", () => {
 
 test("uses UTC output before mount for SSR-stable absolute labels and titles", () => {
   const date = new Date("2024-01-02T03:04:05Z");
-  assert.equal(formatInstantAbsolute(date, "date", false), "Jan 2, 2024");
+  assert.equal(formatInstantAbsolute(date, "date", false), "Jan\u00a02,\u00a02024");
   assert.match(formatInstantAbsolute(date, "datetime", false), JANUARY_SECOND_2024_RE);
   assert.match(formatInstantAbsolute(date, "time", false), JANUARY_SECOND_2024_RE);
   assert.equal(formatTimestampTitle(date, false), "2024-01-02T03:04:05.000Z");
@@ -69,7 +69,7 @@ test("formats relative labels at the established cutoffs", () => {
   // A time still to come keeps its own phrase: callers say "will try again in 2 hours".
   assert.equal(formatRelative(new Date(now + 2 * 60 * 60_000), now, person), "in 2 hours");
   // From 7 days back, a date.
-  assert.equal(formatRelative(new Date(now - 7 * 86_400_000), now, person), "Dec 25, 2023");
+  assert.equal(formatRelative(new Date(now - 7 * 86_400_000), now, person), "Dec\u00a025,\u00a02023");
 });
 
 // Risk: a stored time was worded in the process's own zone and language, so a viewer west of UTC saw the next day.
@@ -78,20 +78,20 @@ test("words a stored value in the person's own zone and language, as stored", ()
   const los = { language: "en-US", zone: "America/Los_Angeles" };
   const utc = { language: "en-US", zone: 0 };
   const tokyo = { language: "en-GB", zone: "Asia/Tokyo" };
-  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, los), "Nov 29");
-  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, utc), "Nov 30");
-  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, { language: "en-US", zone: -480 }), "Nov 29");
-  assert.equal(formatRelative("2026-11-30T20:00:00Z", now, tokyo), "1 Dec");
-  assert.equal(formatRelative("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: "UTC" }), "30 Nov");
-  assert.equal(formatRelative(Date.parse("2026-11-30T03:00:00Z"), now, los), "Nov 29");
-  assert.equal(formatRelative(new Date("2026-11-30T03:00:00Z"), now, los), "Nov 29");
+  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, los), "Nov\u00a029");
+  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, utc), "Nov\u00a030");
+  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, { language: "en-US", zone: -480 }), "Nov\u00a029");
+  assert.equal(formatRelative("2026-11-30T20:00:00Z", now, tokyo), "1\u00a0Dec");
+  assert.equal(formatRelative("2026-11-30T20:00:00Z", now, { language: "en-GB", zone: "UTC" }), "30\u00a0Nov");
+  assert.equal(formatRelative(Date.parse("2026-11-30T03:00:00Z"), now, los), "Nov\u00a029");
+  assert.equal(formatRelative(new Date("2026-11-30T03:00:00Z"), now, los), "Nov\u00a029");
   // A zone that is not known (out of range, fractional) is UTC, never the process's own.
-  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, { language: "en-US", zone: 99_999 }), "Nov 30");
-  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, { language: "en-US", zone: -480.5 }), "Nov 30");
+  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, { language: "en-US", zone: 99_999 }), "Nov\u00a030");
+  assert.equal(formatRelative("2026-11-30T03:00:00Z", now, { language: "en-US", zone: -480.5 }), "Nov\u00a030");
   // A written clock keeps its day and clock in every zone, with no distance from now; a day has no clock.
   for (const person of [los, utc, tokyo]) {
-    assert.equal(formatRelative("2026-12-08T19:55:00", now, { ...person, language: "en-US" }), "Dec 8, 7:55 PM");
-    assert.equal(formatRelative("2026-11-30", now, { ...person, language: "en-US" }), "Nov 30");
+    assert.equal(formatRelative("2026-12-08T19:55:00", now, { ...person, language: "en-US" }), "Dec\u00a08, 7:55\u00a0PM");
+    assert.equal(formatRelative("2026-11-30", now, { ...person, language: "en-US" }), "Nov\u00a030");
   }
   assert.equal(formatRelative("2026-12-06", now, utc), "2 days ago");
   // Unreadable and missing.
@@ -112,11 +112,14 @@ test("words a stored value in the person's own zone and language, as stored", ()
 // Risk: the hover over a recorded time lost its weekday, seconds and zone name.
 test("the hover of an instant gives the full date, the clock with seconds and the zone's short name", () => {
   const at = Date.parse("2026-11-30T03:04:05Z");
-  assert.equal(personInstantTitle(at, "America/Los_Angeles", "en-US"), "Sun, Nov 29, 2026, 7:04:05 PM PST");
-  assert.equal(personInstantTitle(at, "UTC", "en-US"), "Mon, Nov 30, 2026, 3:04:05 AM UTC");
-  assert.equal(personInstantTitle(at, -480, "en-US"), "Sun, Nov 29, 2026, 7:04:05 PM UTC-8");
-  assert.equal(personInstantTitle(at, 330, "en-US"), "Mon, Nov 30, 2026, 8:34:05 AM UTC+5:30");
-  assert.equal(personInstantTitle(at, 0, "en-GB"), "Mon, 30 Nov 2026, 3:04:05 UTC");
-  assert.equal(personInstantTitle(at, 99_999, "en-US"), "Mon, Nov 30, 2026, 3:04:05 AM UTC");
+  const N = "\u00a0";
+  assert.equal(personInstantTitle(at, "America/Los_Angeles", "en-US"), `Sun, Nov${N}29,${N}2026, 7:04:05${N}PM${N}PST`);
+  assert.equal(personInstantTitle(at, "UTC", "en-US"), `Mon, Nov${N}30,${N}2026, 3:04:05${N}AM${N}UTC`);
+  assert.equal(personInstantTitle(at, -480, "en-US"), `Sun, Nov${N}29,${N}2026, 7:04:05${N}PM${N}UTC-8`);
+  assert.equal(personInstantTitle(at, 330, "en-US"), `Mon, Nov${N}30,${N}2026, 8:34:05${N}AM${N}UTC+5:30`);
+  assert.equal(personInstantTitle(at, 0, "en-GB"), `Mon, 30${N}Nov${N}2026, 3:04:05${N}UTC`);
+  assert.equal(personInstantTitle(at, 99_999, "en-US"), `Mon, Nov${N}30,${N}2026, 3:04:05${N}AM${N}UTC`);
+  // The weekday, the date and the clock with its zone are the only places the title may wrap.
+  for (const zone of ["America/Los_Angeles", -480, 330]) assert.equal(personInstantTitle(at, zone, "en-US").split(" ").length, 3, String(zone));
   assert.equal(personInstantTitle(at, "Not/AZone", "en-US"), "Time not available");
 });

@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "./button.tsx";
+import { Button, buttonClass } from "./button.tsx";
 
 /** The one label for reading a page's data again by hand. No page tells a person to reload or refresh. */
 export const TRY_AGAIN_LABEL = "Try again";
@@ -15,8 +15,20 @@ export const TRY_AGAIN_LABEL = "Try again";
  */
 export function TryAgain({ tone = "outlined" }: { tone?: "filled" | "outlined" | "quiet" }) {
   return (
-    <button className={buttonClass({ tone })} onClick={() => window.location.reload()} type="button">
+    <Button onClick={() => window.location.reload()} tone={tone}>
       {TRY_AGAIN_LABEL}
-    </button>
+    </Button>
+  );
+}
+
+/**
+ * "Try again" that goes to an address the page already knows (the page itself, or one query away), drawn as a button.
+ * Use it where the retry must keep an exact destination; use TryAgain where asking the server for this page is enough.
+ */
+export function TryAgainLink({ href, tone = "outlined" }: { href: string; tone?: "filled" | "outlined" }) {
+  return (
+    <a className={buttonClass({ tone })} href={href}>
+      {TRY_AGAIN_LABEL}
+    </a>
   );
 }

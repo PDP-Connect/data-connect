@@ -25,12 +25,14 @@ const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@t
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
 let calls: { client_ids: string[] }[] = [];
 let failRemoval = false;
+let failMessage = "No.";
+let failureReason: "partial" | "unknown" | undefined;
 let removalGate: Promise<void> | undefined;
 mock.module("./remove-app-action.ts", {
   namedExports: {
     removeAppAction: (input: { client_ids: string[] }) => {
       calls.push(input);
-      const result = failRemoval ? { ok: false, message: "No." } : { ok: true, message: null };
+      const result = failRemoval ? { ok: false, message: failMessage, failureReason } : { ok: true, message: null };
       return removalGate ? removalGate.then(() => result) : Promise.resolve(result);
     },
   },
@@ -42,6 +44,8 @@ afterEach(() => {
   cleanup();
   calls = [];
   failRemoval = false;
+  failMessage = "No.";
+  failureReason = undefined;
   removalGate = undefined;
 });
 after(() => dom.window.close());
@@ -97,7 +101,7 @@ test("the connections fold after three, and show all on request", async () => {
 test("a group that returns to a verified address says so quietly, and Remove all is not the first control", async () => {
   render(React.createElement(AppPage, { app: nextToVerified }));
   const text = document.body.textContent ?? "";
-  assert.match(text, /Its access goes to claude\.ai\./);
+  assert.match(text, /It is registered to return to claude\.ai\./);
   assert.doesNotMatch(text, /couldn’t confirm who runs this app|If you don’t recognize it/);
   assert.doesNotMatch(text, /Another app also calls itself/);
   const removeAll = screen.getByRole("button", { name: "Remove all" });
@@ -313,7 +317,7 @@ function detail(grants = originalGrants, earlierRead = originalRead, otherReads:
 
 const questionName = "Remove this earlier connection?";
 const removeName = "Remove connection";
-const connectionName = /Nov 12.*last used/;
+const connectionName = /Nov[ \u00a0]12.*last used/;
 function openConfirmation() {
   const row = screen.getByRole("link", { name: connectionName }).parentElement;
   assert.ok(row);
@@ -366,9 +370,9 @@ for (const transition of transitions) {
       removalGate = held?.promise;
       const view = render(detail(transition.before));
       assert.equal(screen.getByRole("link", { name: connectionName }).getAttribute("href"), `/apps/${urlGrant}`);
-      assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
+      assert.ok(screen.getByRole("link", { name: /Nov[ \u00a0]10.*never used/ }));
       if (transition.before) {
-        assert.equal(screen.getByRole("link", { name: /Nov 11.*never used/ }).getAttribute("href"), `/apps/${peerGrant}`);
+        assert.equal(screen.getByRole("link", { name: /Nov[ \u00a0]11.*never used/ }).getAttribute("href"), `/apps/${peerGrant}`);
       }
       const confirmation = openConfirmation();
       if (status !== "pending") {
@@ -380,11 +384,11 @@ for (const transition of transitions) {
         });
         assert.deepEqual(calls, [{ client_ids: [earlierClient] }]);
         assert.ok(screen.getByRole("link", { name: connectionName }));
-        assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
+        assert.ok(screen.getByRole("link", { name: /Nov[ \u00a0]10.*never used/ }));
       }
 
       view.rerender(detail([...transition.grants], transition.lastRead, transition.otherReads));
-      if (transition.before) assert.ok(!screen.queryByRole("link", { name: /Nov 11/ }));
+      if (transition.before) assert.ok(!screen.queryByRole("link", { name: /Nov[ \u00a0]11/ }));
       if (status !== "succeeded") {
         const updated = screen.getByRole("alertdialog", { name: questionName });
         assert.equal(
@@ -441,4 +445,53 @@ test("a new grant on the same details link brings back Remove connection", async
   view.rerender(detail([...originalGrants, storedGrant(earlierClient, "grt_earlier_d", "12")]));
   assert.equal(screen.getByRole("link", { name: connectionName }).getAttribute("href"), `/apps/${urlGrant}`);
   assert.ok(screen.getByRole("button", { name: removeName }));
+});
+
+async function failRemovalOf(message: string, reason?: "partial" | "unknown") {
+  failRemoval = true;
+  failMessage = message;
+  failureReason = reason;
+  render(React.createElement(AppPage, { app: group }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+  const question = screen.getByRole("alertdialog");
+  await React.act(async () => { fireEvent.click(within(question).getByRole("button", { name: "Remove all" })); });
+  assert.ok(screen.getByText("Access could not be removed."));
+}
+
+test("a failed removal says why only when known, never prints raw failure text, and keeps Try again", async () => {
+  await failRemovalOf("fixture failure: internal request detail");
+  assert.ok(screen.getByText("DataConnect doesn’t know why."));
+  assert.equal(screen.queryByText(/fixture failure|internal request detail/), null, "no raw error text");
+  failRemoval = false;
+  await React.act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+  assert.equal(screen.queryByText("Access could not be removed."), null);
+  assert.deepEqual(calls, [{ client_ids: group.clientIds }, { client_ids: group.clientIds }]);
+});
+
+test("a partial removal receipt says some access is still in place", async () => {
+  await failRemovalOf("Some access could not be removed. Try again.", "partial");
+  assert.ok(screen.getByText("Some of this access is still in place."));
+  assert.equal(screen.queryByText("DataConnect doesn’t know why."), null);
+  assert.ok(screen.getByRole("button", { name: "Try again" }));
+});
+
+test("failure text alone does not count as a partial receipt", async () => {
+  await failRemovalOf("Some access could not be removed. Try again.", "unknown");
+  assert.ok(screen.getByText("DataConnect doesn’t know why."));
+  assert.equal(screen.queryByText("Some of this access is still in place."), null);
+});
+
+test("an earlier connection with a partial removal receipt keeps its scoped retry", async () => {
+  failRemoval = true;
+  failureReason = "partial";
+  render(detail());
+  const confirmation = openConfirmation();
+  await React.act(async () => { fireEvent.click(within(confirmation).getByRole("button", { name: removeName })); });
+  assert.ok(screen.getByText("Access could not be removed."));
+  assert.ok(screen.getByText("Some of this access is still in place."));
+  assert.deepEqual(calls, [{ client_ids: [earlierClient] }]);
+  failRemoval = false;
+  await React.act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+  assert.equal(screen.queryByText("Access could not be removed."), null);
+  assert.deepEqual(calls, [{ client_ids: [earlierClient] }, { client_ids: [earlierClient] }]);
 });

@@ -183,8 +183,7 @@ test(
   withTmpDir(async (tmpDir) => {
     const v1 = writeVersion(tmpDir, "v1");
     const v2 = writeVersion(tmpDir, "v2");
-    let harness!: Harness;
-    harness = makeHarness(v1.path, {
+    const harness: Harness = makeHarness(v1.path, {
       duringRuntimeAdmission: () =>
         // The update publishes v2 under the lifecycle lock while the runtime is still admitting.
         withConnectorLifecycleLock("unused", CONNECTOR_ID, () => {

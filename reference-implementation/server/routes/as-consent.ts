@@ -29,6 +29,7 @@ import type {
   AsConsentDecisionPendingRow,
 } from "../../operations/as-consent-decision/index.ts";
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
+import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
 import { isDamagedPendingRequestError, type PendingConsentAccessOptions } from "../auth.ts";
@@ -526,6 +527,24 @@ function parseApprovedSourceIndexes(body: Readonly<Record<string, unknown>> | un
   return indexes;
 }
 
+// A page that showed a source's type choices marks it (`narrow_choice_<index>`). Such a source with every type
+// unticked shares nothing, as the page's own count says, so it is dropped instead of falling back to the types
+// first asked for. A source with no marker (another client, or no choices shown) keeps its meaning.
+function withoutSourcesLeftEmpty(
+  indexes: number[] | undefined,
+  body: Readonly<Record<string, unknown>> | undefined
+): number[] | undefined {
+  if (!(indexes && body)) {
+    return indexes;
+  }
+  return indexes.filter((index) => {
+    if (body[`narrow_choice_${index}`] === undefined) {
+      return true;
+    }
+    return asStringArray(body[`narrow_streams_${index}`]).length > 0;
+  });
+}
+
 function isApproveAllConfirmed(body: Readonly<Record<string, unknown>> | undefined): boolean {
   const confirm = body?.confirm_approve_all;
   return confirm === true || confirm === "true" || confirm === "1" || confirm === "on";
@@ -541,7 +560,7 @@ function parseBatchApproveSelection(body: Readonly<Record<string, unknown>> | un
     confirmedApproveAll?: boolean;
     sourceNarrowing?: Record<number, SourceNarrowing>;
   } = {};
-  const approvedSourceIndexes = parseApprovedSourceIndexes(body);
+  const approvedSourceIndexes = withoutSourcesLeftEmpty(parseApprovedSourceIndexes(body), body);
   if (approvedSourceIndexes) {
     out.approvedSourceIndexes = approvedSourceIndexes;
   }
@@ -574,10 +593,6 @@ function hasBatchOnlyApproveSelection(selection: {
   confirmedApproveAll?: boolean;
 }): boolean {
   return selection.approvedSourceIndexes !== undefined || selection.confirmedApproveAll === true;
-}
-
-function isReviewedDecisionConfirmed(value: unknown): boolean {
-  return value === true || value === "true" || value === "1" || value === "on";
 }
 
 // ─── Route mount ─────────────────────────────────────────────────────────────
@@ -719,10 +734,6 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     }
     if (hasBatchApproveSelection(batchSelection)) {
       ctx.pdppError(res, 400, "invalid_request", "Reviewed batch approval must not submit source choices again");
-      return true;
-    }
-    if (!isReviewedDecisionConfirmed(req.body.confirm_reviewed_decision)) {
-      ctx.pdppError(res, 400, "invalid_request", "Reviewed batch approval requires confirmation");
       return true;
     }
     return false;
@@ -886,6 +897,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
+        // One request or a batch: nothing is approved without the person's confirmation.
+        if (!isApprovalConfirmed(req.body)) {
+          ctx.pdppError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
+          return;
+        }
         const batchSelection = parseBatchApproveSelection(req.body);
         const requestUri = requestUriFrom(req);
         if (rejectFinalApprovalFrozenFacts(req, res)) {

@@ -1,32 +1,37 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-import type { PersonClock } from "../history/day-cut.ts";
+import { compareNames, countWords, joinList } from "@pdpp/display/plain-words";
 import type { PersonZone } from "@pdpp/display/date-words";
+import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 import { appNameSharedLine, localAppName } from "@pdpp/display";
-import { appAccessEndingSoon, appIdentityLine } from "./app-access-words.ts";
+import { appAccessNextEnd, appIdentityLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
 export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "name">>(apps: readonly T[]): T[] {
   return [...apps].sort(
-    (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name, "en", { numeric: true })
+    (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
   );
 }
 
 /** What an app can read, in one phrase: the data sources' names when there are one or two, else how many. */
 export function appReadsPhrase(app: AppAccess): string {
+  return readsPhrase(app, "en-US");
+}
+
+function readsPhrase(app: AppAccess, language: string): string {
   const names = [...new Set(app.sources)];
   if (names.length > 0 && names.length <= 2 && !app.readsAllSources) {
-    return names.join(" and ");
+    return joinList(names, language);
   }
   const count = appSourceCount(app);
-  return count ? `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}` : "No data sources";
+  return count ? countWords(count, { one: "data source", other: "data sources" }, language) : "No data sources";
 }
 
 /** When an app last read, in the words a row shows: a time, or "Never read". */
@@ -65,8 +70,8 @@ export function appRowData(
   const detail = [
     appIdentityLine(app),
     appLastReadPhrase(grouped ?? app, now, person),
-    sources ? (sources.length > 2 ? `${sources.length} data sources` : sources.join(" and ") || "No data sources") : appReadsPhrase(app),
-    grouped ? "" : appAccessEndingSoon(app, clock, now, language),
+    sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
+    grouped ? "" : appAccessNextEnd(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`

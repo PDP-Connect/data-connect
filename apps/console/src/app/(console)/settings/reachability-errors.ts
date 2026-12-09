@@ -29,7 +29,7 @@ const STEP_GONE = "That step is no longer available. Try again.";
 const KEYCHAIN = "DataConnect couldn't use your saved sign-in details. Enter them again.";
 
 export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  owner_password_required: "Set a password first so only you can sign in.",
+  owner_password_required: "Choose a password first so only you can sign in.",
   provider_unavailable: "Couldn't reach the service. It may be busy or down. Try again.",
   verification_failed: "The address isn't working from the internet yet. Try again.",
   proof_refresh_unsupported:
@@ -60,7 +60,6 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   cleanup_unconfirmed: CLEANUP_UNCONFIRMED,
   setup_required: "A step is needed before remote access can turn on. Finish setup, then try again.",
   prepare_timed_out: "This is taking longer than it should. Try again.",
-  host_path_too_long: "The folder DataConnect keeps remote access files in has a path that is too long. Copy the details for support to see the folder, the longest path allowed and the setting that moves it.",
   host_home_unusable: "DataConnect can't use the folder it keeps remote access files in. The rest of DataConnect works. Copy the details for support to see which folder and what to do.",
   host_supervisor_unavailable: SERVICE_DOWN,
   host_runtime_unavailable: SERVICE_DOWN,

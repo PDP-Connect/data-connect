@@ -58,14 +58,14 @@ test("arrow navigation and Tab focus keep the last palette row in the scrolling 
   try {
     // The dialog's focus trap is covered by the primitive. Keep this test on
     // palette navigation rather than JSDOM's lack of viewport geometry.
-    mock.module("../../../../../../reference-implementation/vendor/operator-ui/src/ui/dialog.tsx", {
+    mock.module("@pdpp/brand-react/dialog", {
       namedExports: {
-        Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
+        IcDialog: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
           open ? children : null,
-        DialogPortal: ({ children }: { children: React.ReactNode }) => children,
-        DialogBackdrop: () => null,
-        DialogPopup: ({ initialFocus: _, ...props }: { initialFocus?: unknown }) =>
-          createElement("div", props),
+        IcDialogPortal: ({ children }: { children: React.ReactNode }) => children,
+        IcDialogBackdrop: () => null,
+        IcDialogPopup: ({ "aria-label": label, children, className }: React.ComponentProps<"div">) =>
+          createElement("div", { "aria-label": label, className }, children),
       },
     });
     const { CommandPalette, CommandPaletteProvider, CommandPaletteTrigger } = await import(
@@ -119,7 +119,7 @@ test("arrow navigation and Tab focus keep the last palette row in the scrolling 
     const { default: userEvent } = await import("@testing-library/user-event");
     const user = userEvent.setup({ document: dom.window.document });
     await act(async () => input.focus());
-    for (const _row of rows) await act(async () => user.tab());
+    for (let index = 0; index < rows.length; index += 1) await act(async () => user.tab());
     assert.equal(calls.at(-1)?.element.dataset.testid, rows.at(-1)?.dataset.testid);
     assert.deepEqual(calls.at(-1)?.options, { block: "nearest" });
   } finally {

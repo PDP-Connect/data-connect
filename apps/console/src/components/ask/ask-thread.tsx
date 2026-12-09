@@ -3,6 +3,8 @@
 
 "use client";
 
+import { CHAT_ACCESS_ENDED_NOTICE } from "../../lib/ask/harness/failure-words.ts";
+import { Button } from "../../app/(console)/components/button.tsx";
 import {
 	AssistantRuntimeProvider,
 	AuiIf,
@@ -121,7 +123,7 @@ function ThreadBody({
 }) {
 	const aui = useAui();
 	const running = useAuiState((s) => s.thread.isRunning);
-	const follow = useFollowNewest(running);
+	const { content, end, onScroll: onFollowScroll, viewport } = useFollowNewest(running);
 	const epoch = useSyncExternalStore(
 		harness.subscribe,
 		() => harness.epoch,
@@ -158,9 +160,16 @@ function ThreadBody({
 	useEffect(() => {
 		if (epoch > 0) {
 			aui.thread().reset();
-			setOpen(null);
 		}
 	}, [epoch, aui]);
+	// A reset closes the open sheet in the same render, so it never shows over the cleared thread.
+	const [sheetEpoch, setSheetEpoch] = useState(epoch);
+	if (sheetEpoch !== epoch) {
+		setSheetEpoch(epoch);
+		if (epoch > 0) {
+			setOpen(null);
+		}
+	}
 
 	// One stable component type: a new one per render would remount every message, and the row that opened the sheet with it.
 	const messageComponents = useMemo(
@@ -189,13 +198,13 @@ function ThreadBody({
 				</div>
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4">
 					{headerAction}
-					<button
+					<Button tone="link"
 						className="rr-g-text-body min-h-11 text-primary"
 						onClick={() => harness.reset()}
 						type="button"
 					>
 						New chat
-					</button>
+					</Button>
 				</div>
 			</header>
 			{panel ? (
@@ -213,9 +222,9 @@ function ThreadBody({
 							"data-scrolled",
 							event.currentTarget.scrollTop > 0,
 						);
-						follow.onScroll();
+						onFollowScroll();
 					}}
-					ref={follow.viewport}
+					ref={viewport}
 				>
 					<p
 						className="rr-g-text-body mb-4 text-muted-foreground"
@@ -236,14 +245,14 @@ function ThreadBody({
 							<p>Chats aren't saved.</p>
 						</div>
 					</ThreadPrimitive.Empty>
-					<div ref={follow.content}>
+					<div ref={content}>
 						<ThreadPrimitive.Messages
 							components={messageComponents}
 						/>
 					</div>
 					<AuiIf condition={(s) => !s.thread.isEmpty}>
 						{/* Room below the last answer, so a new question can sit at the top of the view. */}
-						<div aria-hidden="true" className="h-[50dvh] shrink-0" ref={follow.end} />
+						<div aria-hidden="true" className="h-[50dvh] shrink-0" ref={end} />
 					</AuiIf>
 				</ThreadPrimitive.Viewport>
 				{aboveComposer}
@@ -423,26 +432,26 @@ function ExchangeView({
 				</p>
 			) : null}
 			{exchange.status === "cut-off" ? (
-				<button
-					className="rr-g-inline min-h-11"
+				<Button tone="link"
+					className="min-h-11"
 					onClick={onContinue}
 					type="button"
 				>
 					Continue
-				</button>
+				</Button>
 			) : null}
 			{exchange.status === "step-cap" ||
 			(exchange.status === "error" &&
 				exchange.message !== DOWNLOAD_DECLINED_MESSAGE) ? (
 				<>
 					<AnswerRecords records={records} />
-					<button
+					<Button tone="link"
 						className="rr-g-text-body min-h-11 text-primary"
 						onClick={onRetry}
 						type="button"
 					>
 						Try again
-					</button>
+					</Button>
 				</>
 			) : (
 				<AnswerRecords records={records} />
@@ -466,7 +475,7 @@ function ExchangeView({
 function notice(exchange: Exchange, foundRecords: boolean): string | null {
 	switch (exchange.status) {
 		case "access-ended":
-			return exchange.message ?? "Chat's access ended. Sign in again to keep going.";
+			return exchange.message ?? CHAT_ACCESS_ENDED_NOTICE;
 		case "step-cap":
 			return foundRecords
 				? `${exchange.message} Here's what I found:`

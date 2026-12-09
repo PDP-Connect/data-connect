@@ -8,7 +8,7 @@ import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
 
 type Row = { code: string; status: "off" | "needs-action"; message: RegExp; buttons: string[] };
 const rows: Row[] = [
-  { code: "owner_password_required", status: "off", message: /Set a password first/, buttons: [] },
+  { code: "owner_password_required", status: "off", message: /Choose a password first/, buttons: [] },
   // RAISE rule 4: failed-state copy uses plain words and ends with a next step.
   { code: "provider_unavailable", status: "off", message: /Couldn't reach the service\. It may be busy or down\. Try again\./, buttons: ["Try again", "Try another way"] },
   { code: "verification_failed", status: "needs-action", message: /address isn't working from the internet yet/, buttons: ["Try again"] },
@@ -18,7 +18,6 @@ const rows: Row[] = [
   { code: "configuration_stale", status: "off", message: /Something changed while we were connecting\. Try again\./, buttons: ["Try again"] },
   { code: "candidate_stale", status: "off", message: /Something changed while we were connecting\. Try again\./, buttons: ["Try again"] },
   { code: "unsafe_state_path", status: "needs-action", message: /A DataConnect folder can be changed by other accounts on this computer\. Fix its permissions to continue\./, buttons: ["Fix permissions"] },
-  { code: "host_path_too_long", status: "needs-action", message: /has a path that is too long\./, buttons: ["Copy diagnostics"] },
   { code: "host_home_unusable", status: "needs-action", message: /can't use the folder it keeps remote access files in\./, buttons: ["Copy diagnostics"] },
   { code: "host_supervisor_unavailable", status: "needs-action", message: /background service isn't running\. On the computer that hosts DataConnect, quit and reopen the desktop app\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },
   { code: "host_runtime_unavailable", status: "needs-action", message: /background service isn't running\. On the computer that hosts DataConnect, quit and reopen the desktop app\./, buttons: ["Restart DataConnect", "Copy diagnostics"] },

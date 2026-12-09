@@ -9,7 +9,8 @@
  * from here; call-sites do not need to change their import paths.
  */
 
-import type { RecordKind, RecordPreview } from "@pdpp/display";
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
+import type { RecordKind, RecordPlacement, RecordPreview } from "@pdpp/display";
 import { personDayHeading } from "@pdpp/display/date-words";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
@@ -28,6 +29,8 @@ export interface ExplorerConnectionFacet {
   connectorId: string;
   /** Display name; falls back to `connector_display_name` then `connector_id`. */
   displayName: string;
+  /** The manifest's own words for a kind, by stream name; a stream with none is absent. */
+  streamLabels?: Readonly<Record<string, string>> | undefined;
   /** Streams visible on this connection, used to build the stream facet line. */
   streams: string[];
 }
@@ -43,10 +46,16 @@ export interface ExplorerFeedEntry {
   blobAffordance?: ExplorerBlobAffordance | undefined;
   /** The account this record's connection is for, without the source's name in front; absent when there is none to show. */
   accountLabel?: string | undefined;
+  /** True when a search hit named no connection, so `connectionId` is only the one its connector type matched. */
+  connectionInferred?: true | undefined;
   /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
   belongsToParent?: boolean | undefined;
   /** Parent context projected by the owner feed from declared relations. */
   parentFacts?: { readonly recordKey: string; readonly stream: string; readonly title?: string } | undefined;
+  /** Declared body-backed list text, never values copied from ids or guessed count fields. */
+  declaredListTitle?: string | undefined;
+  declaredListEventAt?: string | undefined;
+  declaredListSender?: string | undefined;
   /** Exact wire instance, not a connector-type fallback. */
   timelineInstanceId?: string | undefined;
   /** True when the record's connection is one of the known connections, matched by its own instance id and not by source type. */
@@ -74,6 +83,7 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  placement?: RecordPlacement | null;
   /** The displayed event time when it is more precise than the timeline’s sort key. */
   eventAt?: string | undefined;
   emittedAt: string;
@@ -763,6 +773,20 @@ export function hasFieldCapabilities(metadata: { field_capabilities?: unknown } 
 }
 
 /**
+ * The field policy a stream's metadata carries, in the form `omitWithheldFields` takes: `null` when the metadata
+ * (or its `field_capabilities`) is missing, so a record read with it is never shown raw.
+ */
+export function fieldPolicyOf(metadata: { field_capabilities?: unknown } | null | undefined): ExplorerFieldCapability[] | null {
+  if (!hasFieldCapabilities(metadata)) {
+    return null;
+  }
+  return Object.entries(metadata?.field_capabilities as Record<string, { granted?: unknown } | null>).map(([name, capability]) => ({
+    granted: isFieldGranted(capability),
+    name,
+  }));
+}
+
+/**
  * The record body without any field the capabilities mark as not granted, or `null` when the capabilities are
  * unknown (`null`). Unknown policy never falls back to the raw body: callers show a no-body view instead. Run this
  * on the server before deriving any UI value (dates, titles, links) or serializing the body to a client
@@ -822,7 +846,7 @@ export function buildPeekFields(
 }
 
 export function exactWindowSummaryText(window: { earliestAt: string | null; latestAt: string | null; total: number }) {
-  const count = window.total.toLocaleString();
+  const count = formatCount(window.total, COUNT_LANGUAGE);
   if (window.earliestAt && window.latestAt) {
     return `exact for loaded streams: ${count} records from ${window.earliestAt.slice(0, 10)} to ${window.latestAt.slice(0, 10)}`;
   }
@@ -886,7 +910,7 @@ export function feedCountLabel(count: number, fromSearch: boolean, truncated: bo
     noun = singular ? "match" : "matches";
   }
   const suffix = truncated ? "+" : "";
-  return `${count.toLocaleString()}${suffix} ${noun}`;
+  return `${formatCount(count, COUNT_LANGUAGE)}${suffix} ${noun}`;
 }
 
 export function feedDescription(lens: ExplorerLens): string {

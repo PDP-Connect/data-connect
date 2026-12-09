@@ -6,9 +6,9 @@ import { consentAccessWords } from "../server/routes/as-consent-ui-helpers.ts";
 test("consent uses permission expiry, never a data-retention duration, for how long access lasts", () => {
   assert.equal(consentAccessWords("continuous"), "The end date will be shown when you review this request.");
   assert.equal(consentAccessWords("continuous", null), "Until you remove it.");
-  assert.equal(consentAccessWords("continuous", "2027-01-02T12:00:00Z"), "Until Jan 2, 2027.");
+  assert.equal(consentAccessWords("continuous", "2027-01-02T12:00:00Z"), "Until Jan\u00a02,\u00a02027.");
   assert.equal(consentAccessWords("single_use"), "The end date will be shown when you review this request.");
-  assert.equal(consentAccessWords("single_use", "2027-01-02T12:00:00Z"), "Until Jan 2, 2027.");
+  assert.equal(consentAccessWords("single_use", "2027-01-02T12:00:00Z"), "Until Jan\u00a02,\u00a02027.");
   assert.equal(consentAccessWords("one_time"), "Access duration is not known yet.");
   assert.equal(consentAccessWords(undefined), "Access duration is not known yet.");
 });
@@ -74,11 +74,11 @@ test("the console review, console picker and server pages use the shared approva
   ] as const) {
     const imports = source.split('} from "@pdpp/display";')[0] ?? "";
     for (const name of names) assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
-    for (const typed of ["says this is for:", "It says it will:", "Account ending in"]) {
+    for (const typed of ["says this is for:", " says: “", "says it wants your data", "It says it will:", "Account ending in"]) {
       assert.ok(!source.includes(typed), `${renderer} has no copy of "${typed}"`);
     }
   }
-  assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says this is for: Plan meals.");
+  assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says: “Plan meals.”");
   // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
   const server = read(renderers[0]!);
   assert.match(server.split('} from "@pdpp/display";')[0] ?? "", /\bapprovalConfirmation\b/, "the server page imports the confirmation sentence");
@@ -88,7 +88,7 @@ test("the console review, console picker and server pages use the shared approva
 
 test("the Allow bar's summary line is one shared sentence", async () => {
   const { approvalDuration, approvalEndSentence, approvalSummaryLine } = await import("@pdpp/display");
-  assert.equal(approvalSummaryLine(2, approvalDuration("continuous", "2027-02-27T00:00:00Z")), "2 data sources · until Feb 27, 2027");
+  assert.equal(approvalSummaryLine(2, approvalDuration("continuous", "2027-02-27T00:00:00Z")), "2 data sources · until Feb\u00a027,\u00a02027");
   assert.equal(approvalSummaryLine(1, approvalDuration("continuous", null)), "1 data source · until you remove it");
   // An end not known yet stays under "For how long"; the bar does not repeat it.
   assert.equal(approvalSummaryLine(3, approvalDuration("continuous")), "3 data sources");
@@ -106,9 +106,15 @@ test("approval purpose displays known codes, prefers free text and omits unknown
   const { approvalPurpose } = await import("@pdpp/display");
   const app = "Practice Reader";
   const code = "https://pdpp.dev/purpose/personalization";
-  assert.equal(approvalPurpose(app, null, code), "Practice Reader says this is for: to personalize what it shows you.");
-  assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says this is for: to find what you asked for.");
-  assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says this is for: Plan meals.");
+  assert.equal(approvalPurpose(app, null, code), "Practice Reader says it wants your data to personalize what it shows you.");
+  assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says it wants your data to find what you asked for.");
+  // The app's own words are quoted as its words, never run on after "this is for:".
+  assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says: “Plan meals.”");
+  // Quoted exactly: its own punctuation stays, and none is added.
+  assert.equal(approvalPurpose(app, "Help me plan meals?", null), "Practice Reader says: “Help me plan meals?”");
+  assert.equal(approvalPurpose(app, "  Plan meals  ", null), "Practice Reader says: “Plan meals”");
+  // A description that is itself a known code reads as the code does.
+  assert.equal(approvalPurpose(app, code, null), "Practice Reader says it wants your data to personalize what it shows you.");
   assert.equal(approvalPurpose(app, null, "unknown"), "");
   assert.equal(approvalPurpose(app, null, "https://pdpp.dev/purpose/unknown"), "");
   assert.equal(approvalPurpose(app, "https://example.test/purpose"), "");
@@ -127,7 +133,36 @@ test("account labels prefer sign-in, then saved name, then added date", async ()
     { id: "cin_to_hide1234", service, displayName: "hide1234" },
     { id: "cin_legacy5678", service: "mail", displayName: "Account · gacy5678" },
   ]);
-  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added Mar 3", "", ""]);
+  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added Mar\u00a03", "", ""]);
+});
+
+test("a service with one connection has no added date; two of them keep the date to tell them apart", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const one = connectionAccountLabels([{ id: "only", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null }]);
+  assert.equal(one.get("only"), "", "a single connection says nothing about when it was added");
+  const two = connectionAccountLabels([
+    { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
+  ]);
+  assert.deepEqual([...two.values()], ["added Dec\u00a09", "added Dec\u00a08"]);
+  const other = connectionAccountLabels([
+    { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "g", service: "github", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+  ]);
+  assert.deepEqual([...other.values()], ["", ""], "each service is counted on its own");
+  // A recovered archive is saved records, not another account, so one live connection beside it still has no date.
+  const withArchive = connectionAccountLabels([
+    { id: "live", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "kept", service: "spotify", addedAt: "2026-12-01T10:00:00Z", displayName: null, archived: true },
+  ]);
+  assert.equal(withArchive.get("live"), "", "an archive beside one live connection does not make it need a date");
+  assert.equal(withArchive.get("kept"), "", "the archive is named by what it stated, not by a date");
+  const twoWithArchive = connectionAccountLabels([
+    { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
+    { id: "kept", service: "spotify", addedAt: "2026-12-01T10:00:00Z", displayName: null, archived: true },
+  ]);
+  assert.deepEqual([twoWithArchive.get("a"), twoWithArchive.get("b")], ["added Dec\u00a09", "added Dec\u00a08"]);
 });
 
 test("same-name accounts get stable numbers from the complete account inventory", async () => {

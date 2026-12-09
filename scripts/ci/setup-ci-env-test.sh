@@ -2,7 +2,7 @@
 # Copyright The PDP-Connect Contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Checks that setup-ci-env.sh refuses to run where `npm ci` would rewrite an
+# Checks that setup-ci-env.sh refuses to run where `pnpm install --frozen-lockfile` would rewrite an
 # install other checkouts share: in a main clone, and in a folder whose
 # node_modules (root or a workspace's) is a symlink. Each case copies the script
 # into a throwaway tree, so nothing real is touched and no install runs.

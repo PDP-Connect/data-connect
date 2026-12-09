@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
+import { usePersonDate } from "../../app/(console)/history/person-date-context.tsx";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
@@ -27,14 +29,18 @@ const realClock: StepClock = {
  * `settled` moves when a step begins or ends, so time already in a finished step's own duration is never counted again.
  */
 function useSinceSettled(settled: string, running: boolean, clock: StepClock) {
-	const [ms, setMs] = useState(0);
+	// The count belongs to the step state it was made for; any other state starts again at zero.
+	const [counted, setCounted] = useState<{ clock: StepClock; ms: number; running: boolean; settled: string } | null>(null);
+	const ms =
+		counted !== null && counted.settled === settled && counted.running === running && counted.clock === clock
+			? counted.ms
+			: 0;
 	useEffect(() => {
-		setMs(0);
 		if (!running) {
 			return;
 		}
 		const start = clock.now();
-		const id = clock.every(() => setMs(Math.max(0, clock.now() - start)));
+		const id = clock.every(() => setCounted({ clock, ms: Math.max(0, clock.now() - start), running, settled }));
 		return () => clock.clear(id);
 	}, [settled, running, clock]);
 	return ms;
@@ -113,7 +119,8 @@ export function StepsView({
 	const ms = steps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
 	// While running, the line is the finished steps plus the time since the last one began or ended, so it never reads less than the rows under it.
 	const runningTotal = ((ms + sinceMs) / 1000).toFixed(1);
-	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
+	const { language } = usePersonDate();
+	const count = countWords(steps.length, { one: "step", other: "steps" }, language);
 	const stopped =
 		unfinished && !running && steps.length > 0 ? `Stopped after ${count}` : null;
 	// The person's own tap wins from then on. A change the page makes (folding when the answer lands) fires the same event, so only a difference from what was asked for counts.

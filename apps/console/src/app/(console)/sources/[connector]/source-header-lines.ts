@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a source page's head says: the title is the source's own name ("ChatGPT"), and only when two or more
- * connections of the same source exist does the line under it say which account this page is for. The count of
+ * What a source page's head says: the title is the source's own name ("ChatGPT"), and the line below names the
+ * account unless a complete inventory proved it is the service's only account. The count of
  * records has its own line (the page kind draws it), never squeezed beside the title.
  */
 export interface SourceHeaderLines {
   title: string;
-  /** The account, on the line under the title. Null when the source has one connection or the account has no name of its own. */
+  /** The saved account, omitted only with proof of a singleton or when it has no name of its own. */
   account: string | null;
 }
 
@@ -28,6 +28,6 @@ export function accountPartOfName(displayName: string, serviceName: string): str
   return rest && rest.toLowerCase() !== service.toLowerCase() ? rest : null;
 }
 
-export function sourceHeaderLines({ displayName, serviceName, sameSourceConnections }: { displayName: string; serviceName: string; sameSourceConnections: number }): SourceHeaderLines {
-  return { account: sameSourceConnections >= 2 ? accountPartOfName(displayName, serviceName) : null, title: serviceName };
+export function sourceHeaderLines({ displayName, serviceName, sameSourceConnections }: { displayName: string; serviceName: string; sameSourceConnections?: number | undefined }): SourceHeaderLines {
+  return { account: sameSourceConnections === undefined || sameSourceConnections >= 2 ? accountPartOfName(displayName, serviceName) : null, title: serviceName };
 }

@@ -42,20 +42,20 @@ test("SQLite bootstrap rolls back the whole schema, restores foreign keys and cl
   const originalExec = prototype.exec;
   const originalClose = prototype.close;
   const tracker = trackConnections();
-  let failedConnection: Connection | undefined;
+  const failure: { connection?: Connection } = {};
   // initDb closes the failed handle, so read its state at the moment it closes.
   let stateAtClose:
     | { foreignKeys: unknown; schema: unknown; preserved: unknown }
     | undefined;
   prototype.exec = function (sql: string) {
     if (sql.includes("CREATE TRIGGER stamp_terminal_manifest_generation")) {
-      failedConnection = this;
+      failure.connection = this;
       throw injectedFailure;
     }
     return originalExec.call(this, sql);
   };
   prototype.close = function (this: Connection) {
-    if (this === failedConnection) {
+    if (this === failure.connection) {
       stateAtClose = {
         foreignKeys: this.pragma("foreign_keys", { simple: true }),
         schema: this.prepare("SELECT name, sql FROM sqlite_master ORDER BY name").all(),
@@ -66,7 +66,7 @@ test("SQLite bootstrap rolls back the whole schema, restores foreign keys and cl
   };
   try {
     assert.throws(() => initDb(path), (error) => error === injectedFailure);
-    assert.ok(failedConnection);
+    assert.ok(failure.connection);
     assert.ok(stateAtClose, "initDb must close the handle it could not publish");
     assert.equal(stateAtClose.foreignKeys, 1);
     assert.deepEqual(stateAtClose.schema, before);

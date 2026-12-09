@@ -19,7 +19,7 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts"
 
 interface Backend { databaseUrl?: string; name: "postgres" | "sqlite" }
-interface JsonObject { [key: string]: any }
+type JsonObject = Record<string, unknown>
 
 const POSTGRES_URL = configuredPostgresTestUrl
 const OWNER_ID = "owner_local"
@@ -136,7 +136,7 @@ async function readAfterHiding(backend: Backend): Promise<void> {
     })
     assert.equal(review.status, 200, JSON.stringify(review.body))
     const approved = await fetchJson(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: review.body.approval_review_revision, request_uri: initiated.body.request_uri }),
+      body: JSON.stringify({ approval_review_revision: review.body.approval_review_revision, confirm_reviewed_decision: "1", request_uri: initiated.body.request_uri }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     })
@@ -146,7 +146,7 @@ async function readAfterHiding(backend: Backend): Promise<void> {
       headers: { Authorization: `Bearer ${approved.body.token}` },
     })
     assert.equal(records.status, 200, JSON.stringify(records.body))
-    assert.deepEqual(records.body.data.map((row: JsonObject) => row.data), [{ id: `item-${suffix}`, label: "still readable" }])
+    assert.deepEqual((records.body.data as JsonObject[]).map((row) => row.data), [{ id: `item-${suffix}`, label: "still readable" }])
   } finally {
     if (server) await closeTestServer(server)
     configureNativeManifest(null)

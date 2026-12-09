@@ -5,6 +5,8 @@
  * old schema data, never runtime selection or setup authority. The new service
  * uses the package's public inventory, actions and lifecycle instead. */
 
+import { isThisDeviceHost } from "./this-device-host.ts"
+
 export type RemoteAccessPosture = "off" | "my_devices_only" | "public_url"
 
 export type RemoteAccessProvider = "user_supplied_origin" | "ngrok" | "cloudflare_tunnel"
@@ -246,11 +248,10 @@ export interface InvalidOrigin {
   message: string
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "0.0.0.0", "::1"])
-
+/** A remote origin must be reachable from elsewhere: this device, the `0.0.0.0` wildcard and LAN-only `.local` names are not. */
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase()
-  return LOOPBACK_HOSTS.has(host) || host === "[::1]" || host.startsWith("127.") || host.endsWith(".local")
+  return isThisDeviceHost(host) || host === "0.0.0.0" || host.endsWith(".local")
 }
 
 /** Parse the owner-supplied URL into the exact four reachability fields. */
@@ -378,12 +379,12 @@ function isPrivateLanHost(hostname: string): boolean {
 function validateMyDevicesOnlyConfig(config: RemoteAccessConfig): { ok: true; config: RemoteAccessConfig } | InvalidOrigin {
   const lanHost = config.my_devices_only?.lan_host?.trim()
   if (!lanHost) {
-    return { ok: false, message: "My devices only requires a detected LAN address." }
+    return { ok: false, message: "“Your local network only” needs this computer's address on your network, and DataConnect could not find one." }
   }
   if (!isPrivateLanHost(lanHost)) {
     return {
       ok: false,
-      message: "My devices only requires a private network address; the detected address is not on a private range.",
+      message: "“Your local network only” works only with an address on your own network. The address DataConnect found is a public one.",
     }
   }
   const port = config.console_port

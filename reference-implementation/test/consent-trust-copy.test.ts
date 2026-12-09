@@ -22,7 +22,8 @@ test("server approval headings and identity shorten a 500-character app name", (
     const client = { ...base, client_display: { name } };
     const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
     const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
-    assert.ok(html.includes(`<h1><bdi>${shortened}</bdi> wants to read`));
+    // Only the app whose address DataConnect verified is named in the headline; the other says "An app".
+    assert.ok(html.includes(base === domainClient ? `<h1><bdi>${shortened}</bdi> wants to read` : "<h1>An app wants to read"));
     assert.ok(html.includes(`<p><bdi>`));
     assert.match(html, new RegExp(shortened + "(?: · verified at example.com|\\.)</bdi></p>"));
     assert.ok(!html.includes("W".repeat(60)));
@@ -94,6 +95,21 @@ test("a client ID URL does not stand in for an unknown callback", () => {
 });
 
 
+test("a return place that cannot be read: the identity says DataConnect can't tell, and the text as sent is only under Technical details", () => {
+  const client = { ...operatorClient, client_id: "https://unverified.example/client" };
+  const raw = "exa mple.com";
+  const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } }, returnHost: raw };
+  const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui, undefined, true);
+  const identity = html.slice(html.indexOf("hosted-ui-consent-identity"), html.indexOf("</section>", html.indexOf("hosted-ui-consent-identity")));
+  assert.match(identity, /class="hosted-ui-client-trust"><bdi>DataConnect can&#39;t tell where you go after you approve\.<\/bdi>/);
+  assert.ok(!identity.includes(raw), "the text as sent is not in the Who is asking lines");
+  assert.doesNotMatch(identity, /No address given/, "an unreadable place is not told as no place");
+  const technical = html.slice(html.indexOf("Technical details"));
+  assert.match(technical, /<dt>Return host as sent<\/dt><dd>exa mple\.com<\/dd>/, "under Technical details, as plain text");
+  assert.equal(html.split(raw).length - 1, 1, "and nowhere else");
+  assert.doesNotMatch(html, /href="[^"]*exa mple/, "never a link");
+});
+
 test("the hosted approval names the selected return host, including loopback, and distinguishes server setup", async () => {
   const caps = { listRegisteredConnectorIds: async () => [], listActiveBindingsForGrant: async () => [] } as never;
   const redirects = ["https://unused.example/callback", "https://chosen.example/callback", "http://127.0.0.1:9000/callback"];
@@ -104,10 +120,30 @@ test("the hosted approval names the selected return host, including loopback, an
   assert.match(publicHtml, /After you approve, you go back to chosen\.example\./);
   assert.doesNotMatch(publicHtml, /unused\.example/);
   const local = await render(redirects[2]!, operatorClient);
-  assert.match(local, /It runs on this computer\./);
+  assert.match(local, /After you approve, you come back to this computer\./);
   assert.match(local, /Approve only if you started this yourself a moment ago\./);
   const localDocument = { ...domainClient, set_up_on_server: true };
   const configured = await render(redirects[1]!, localDocument);
   assert.match(configured, /Example · set up on this server/);
   assert.doesNotMatch(configured, /Approve only if/);
+});
+
+test("the hosted approval keeps a return address's port whenever it is not the usual one for its scheme, and never its path", async () => {
+  const caps = { listRegisteredConnectorIds: async () => [], listActiveBindingsForGrant: async () => [] } as never;
+  const cases = [
+    ["https://notes.example:80/private/callback?hint=secret", "notes.example:80"],
+    ["http://notes.example:443/private/callback?hint=secret", "notes.example:443"],
+    ["https://notes.example:443/private/callback?hint=secret", "notes.example"],
+    ["http://notes.example:80/private/callback?hint=secret", "notes.example"],
+    ["https://notes.example:8443/private/callback?hint=secret", "notes.example:8443"],
+  ] as const;
+  for (const [redirect_uri, said] of cases) {
+    const html = await renderHostedMcpSourceSelection("owner", { redirect_uri }, "csrf", "DataConnect", caps, ui, {
+      client: operatorClient,
+      registeredRedirectUris: [redirect_uri],
+    });
+    const shown = html.match(/After you approve, you go back to ([^<]*)\./u)?.[1];
+    assert.equal(shown, said, redirect_uri);
+    assert.doesNotMatch(html.replace(/value="[^"]*"/gu, ""), /private\/callback|hint=secret/u, "the path and query stay off the page");
+  }
 });

@@ -4,7 +4,10 @@
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
-import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { approvalConfirmation } from "@pdpp/display";
+import { Callout, MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Textarea } from "@pdpp/operator-ui/components/ui/textarea";
+import { approvalLabels } from "@pdpp/display";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { DeveloperModeGate } from "../developer-mode-gate.tsx";
@@ -71,13 +74,13 @@ function HeaderMeta({ workspace }: { workspace: Workspace | null }) {
 
 function WorkspaceError({ message }: { message: string }) {
   return (
-    <div className="pdpp-caption mb-6 rounded-md border border-destructive/30 border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-2.5">
+    <Callout className="pdpp-caption mb-6" tone="danger">
       <p className="font-medium text-destructive">The request could not be completed.</p>
       <details className="mt-2">
         <summary className="min-h-11 cursor-pointer text-muted-foreground">Details</summary>
         <p className="break-words text-muted-foreground">{message}</p>
       </details>
-    </div>
+    </Callout>
   );
 }
 
@@ -139,8 +142,7 @@ function DraftFormFields({ connectionOptions, draft }: { connectionOptions: Conn
       <FormField defaultValue={draft.view} label="View" name="view" />
       <label className="flex flex-col gap-1 md:col-span-2 xl:col-span-3" htmlFor="grant-request-purpose-description">
         <span className="pdpp-caption font-medium text-muted-foreground">Purpose description</span>
-        <textarea
-          className="pdpp-input"
+        <Textarea
           defaultValue={draft.purposeDescription}
           id="grant-request-purpose-description"
           name="purpose_description"
@@ -180,7 +182,7 @@ function ConnectionPinField({ connectionOptions, draft }: { connectionOptions: C
           data-testid="connection-pin-server-resolution-only"
           id="grant-request-connection_id"
         >
-          {connectionOptions.length === 1 ? "One eligible connection — the server resolves it." : "No listed connection — the server must have an explicit configured default."}
+          {connectionOptions.length > 0 ? "One eligible connection — the server resolves it." : "No listed connection — the server must have an explicit configured default."}
         </span>
       </label>
     );
@@ -321,20 +323,23 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
+            <label>
+              <input name="confirm_reviewed_decision" required type="checkbox" value="1" /> {approvalConfirmation}
+            </label>
             <PendingButton tone="filled" formAction={approveGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Allow</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /consent/approve</span>
             </PendingButton>
           </form>
         </details>
         <details className="rounded-md border border-border p-3">
-          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">Don't allow</summary>
+          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">{approvalLabels.deny}</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">The app will not get access to the requested data.</p>
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
             <PendingButton tone="outlined" formAction={denyGrantRequestAction} type="submit" pendingLabel="Working…">
-              <span>Don't allow</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
+              <span>{approvalLabels.deny}</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
             </PendingButton>
           </form>
         </details>

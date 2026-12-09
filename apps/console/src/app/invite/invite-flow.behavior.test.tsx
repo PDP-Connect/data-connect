@@ -6,9 +6,10 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { STILL_LOADING_DELAY_MS } from "../(console)/components/bounded-loading.tsx";
 import { InviteFlow } from "./invite-flow.tsx";
 
-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
+const preview = { name: "Maya", invitedBy: "Sam", expiresAt: Date.parse("2000-01-20T12:00:00Z") / 1000 };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
 const expectedCopy2 = /Your name and password/;
@@ -21,7 +22,7 @@ const previewPath = "/owner/invite/preview";
 const acceptPath = "/owner/invite/accept";
 
 async function withInvite(
-  respond: (path: string, body: unknown) => Response,
+  respond: (path: string, body: unknown, signal: AbortSignal | null | undefined) => Response | Promise<Response>,
   check: (container: HTMLElement, dom: JSDOM) => Promise<void> | void,
   hash = `#token=${token}`,
   provider:
@@ -58,7 +59,7 @@ async function withInvite(
         Accept: "application/json",
         "Content-Type": "application/json",
       });
-      return Promise.resolve(respond(input, JSON.parse(String(init.body))));
+      return Promise.resolve(respond(input, JSON.parse(String(init.body)), init.signal));
     },
   });
   const container = dom.window.document.querySelector<HTMLElement>("#root");
@@ -110,7 +111,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(dom.window.location.hash, "");
       assert.deepEqual(calls, [previewPath]);
       assert.match(container.textContent ?? "", expectedCopy1);
-      assert.match(container.textContent ?? "", /This invite expires on/);
+      assert.match(container.textContent ?? "", /This invite expires on Jan\u00a02[01],\u00a02000\./);
       assert.equal(dom.window.sessionStorage.length, 0);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
@@ -145,6 +146,34 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       await act(async () => acknowledgement.click());
       assert.equal(container.querySelector('a[href="/"]')?.textContent?.trim(), "Continue");
       assert.deepEqual(calls, [previewPath, acceptPath]);
+    }
+  );
+});
+
+test("a stalled preview can be retried after the invite fragment has been cleared", async (t) => {
+  const deadline = new AbortController();
+  let calls = 0;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, STILL_LOADING_DELAY_MS);
+    return calls === 0 ? deadline.signal : new AbortController().signal;
+  });
+  await withInvite(
+    (path, body, signal) => {
+      assert.equal(path, previewPath);
+      assert.deepEqual(body, { token });
+      if (++calls > 1) return Response.json(preview);
+      assert.ok(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+    async (container, dom) => {
+      assert.equal(dom.window.location.hash, "");
+      await act(async () => deadline.abort());
+      assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy6);
+      await act(async () => button(container, "Try again").click());
+      assert.match(container.textContent ?? "", expectedCopy1);
+      assert.equal(calls, 2);
     }
   );
 });
@@ -239,6 +268,12 @@ test("does not wait for provider lookup before allowing password sign-in", async
       assert.match(container.textContent ?? "", /Checking for a sign-in service/);
       await act(async () => button(container, "Set a password").click());
       assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+      // The password box says what it takes before anyone types, and can show what was typed.
+      const password = container.querySelector<HTMLInputElement>("#invite-password");
+      assert.ok(password);
+      assert.equal(container.querySelector("#invite-password-hint")?.textContent, "At least 15 characters.");
+      await act(async () => button(container, "Show").click());
+      assert.equal(password.type, "text");
       resolveProvider(Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" }));
       await act(async () => Promise.resolve());
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
@@ -294,6 +329,9 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
     (container) => {
       assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy4);
       assert.equal(container.querySelector("form"), null);
+      const signIn = container.querySelector('a[href="/owner/login"]');
+      assert.equal(signIn?.textContent, "Sign in");
+      assert.match(signIn?.className ?? "", /pdpp-btn/, "Sign in looks pressable");
     },
     `#token=${token}`,
     () => assert.fail("A rejected invite must not read provider metadata")

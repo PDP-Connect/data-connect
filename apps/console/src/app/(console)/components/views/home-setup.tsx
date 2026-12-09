@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { productNouns, productPageNames } from "@pdpp/display/product-words";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { TaskPage } from "../page-kinds.tsx";
@@ -14,14 +15,14 @@ import { SkipSetup } from "./skip-setup.tsx";
 export function HomeSetup({ data, offeredSourcesSlot, invited = false }: { data: HomeData; offeredSourcesSlot?: ReactNode; invited?: boolean }) {
   return (
     <TaskPage
-      title="Set up DataConnect"
+      title={productPageNames.setup}
       intro="Connect your data, connect your assistant, then ask it something only your data can answer."
     >
       <NeedsBlock data={data} />
       <Steps
         steps={[
           {
-            title: "Add a data source",
+            title: productPageNames.addDataSource,
             state: "current",
             content: (
               <>
@@ -34,12 +35,12 @@ export function HomeSetup({ data, offeredSourcesSlot, invited = false }: { data:
                   ))}
                 </div>}
                 <Link className={buttonClass({ tone: "filled", size: "large" })} href={data.addSourceHref}>
-                  Add a data source
+                  {productPageNames.addDataSource}
                 </Link>
               </>
             ),
           },
-          { title: "Connect your assistant", state: "later" },
+          { title: `Connect your ${productNouns.assistant.one}`, state: "later" },
           { title: "Ask it something", state: "later" },
         ]}
       />

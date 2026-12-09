@@ -3,6 +3,10 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { JSDOM } from "jsdom";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -55,21 +59,18 @@ const RECORD_DETAIL_IMPORTS_HELPER_RE =
 const RECORD_DETAIL_NO_STREAM_HREF_APPEND_RE =
   /const streamHref = buildStreamRecordsHref\(recordsBasePath, entry\);\s*return \[streamHref, encodeURIComponent\(entry\.recordId\)\]\.join\("\/"\);/;
 const INSPECTOR_STREAM_HREF_RE =
-  /streamRecordsHref=\{!feedStateOnly && data\.peek \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
+  /streamRecordsHref=\{!feedStateOnly && data\.peek\?\.readUrl \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
 const INSPECTOR_STREAM_LINK_RE =
   /<a className="rr-x-stream-all" href=\{streamRecordsHref\}>\{browseKindLinkText\(streamLabel \?\? humanizeFieldLabel\(record\.stream\)\)\}<\/a>/;
 const CANVAS_PASSES_RECORDS_BASE_RE =
   /<RecordInspector[\s\S]*record=\{feedStateOnly \? null : data\.peek\}[\s\S]*relationships=\{peekRelationships\}/;
 const HEADER_FULL_STREAM_USES_HELPER_RE =
   /const fullListHref =[\s\S]*buildCompleteStreamHref\(\s*recordsBasePath,[\s\S]*connectionId: scopedConnection\.connectionId,[\s\S]*connectorId: scopedConnection\.connectorId,[\s\S]*stream: selectedStreams\[0\] \?\? ""[\s\S]*fullListHref=\{fullListHref\}/;
-const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\} · \{sourceName\}<\/div>/;
 // R2: feed rows MUST render a per-record time-of-day in the LIVE FeedRow (the
 // console renders explore-canvas.tsx FeedRow, not the operator-ui card). Pin the
 // semantic contract: the row carries the time wrapper, labels non-semantic rows
 // as "ingested", and still renders a `precision="time"` Timestamp. Keep the
 // assertions loose enough to tolerate JSX reshaping.
-const ROW_TIME_TEXT_RE = /<span className="rr-x-row__time">\{time\}<\/span>/;
-const ROW_TIME_CSS_RE = /\.explore-page \.rr-x-row__time\s*\{[\s\S]*?font-family:\s*var\(--font-sans\)/;
 // Future-dated records (e.g. YNAB future budget months) must NOT sit above today:
 // the recent timeline partitions them into a collapsed "Upcoming" section. Pin the
 // partition call, the section render, and its CSS so it can't regress to interleaving.
@@ -85,7 +86,6 @@ const UPCOMING_TOTAL_FROM_SERVER_RE = /const upcomingCount = data\.upcomingTotal
 const UPCOMING_NO_CLIENT_PARTITION_RE = /partitionFeedByTime/;
 const UPCOMING_SECTION_RENDER_RE = /upcomingCount > 0 \?[\s\S]*<UpcomingSection/;
 const UPCOMING_CSS_RE = /\.rr-x-upcoming__toggle\s*\{/;
-const DESKTOP_ROW_PEEK_ONCLICK_RE = /className=\{`\$\{rowClassName\} rr-x-row--desktop`\}[\s\S]{0,240}onClick=\{onSelect\}/;
 // Slice 3: selection is machine-readable + visible. The desktop row is a toggle
 // BUTTON, so aria-pressed is the correct ARIA selected-state (aria-selected is not
 // valid on a button role); data-selected carries the machine-readable selected
@@ -98,7 +98,6 @@ const ROW_FOCUS_VISIBLE_CSS_RE = /\.rr-x-row:focus-visible\s*\{/;
 // through the PURE resolveRowKeyAction decision (Enter peeks, Cmd/Ctrl-Enter opens
 // the full route, Escape clears, arrows move). The behavior is unit-tested in
 // explore-control-state.test.ts; here we pin that the row wires all four actions.
-const ROW_KEYBOARD_USES_RESOLVER_RE = /const \{ action, preventDefault \} = resolveRowKeyAction\(event\);/;
 const ROW_KEYBOARD_ARROW_DOWN_RE = /onArrow\(1\)/;
 const ROW_KEYBOARD_ARROW_UP_RE = /onArrow\(-1\)/;
 const ROW_KEYBOARD_PEEK_RE = /action === "peek"[\s\S]{0,40}onSelect\(\)/;
@@ -113,7 +112,6 @@ const COPY_VIEW_LINK_RE = /copy view link/;
 const MULTI_SELECT_CHECKBOX_RE = /type="checkbox"/;
 const MULTI_SELECT_STATE_RE = /selectedRecordIds|bulkSelect|selectedRows\b/;
 const DESKTOP_ROW_DATA_SELECTED_RE = /data-selected=\{selected \? "true" : undefined\}/;
-const MOBILE_ROW_LABEL_OWNS_ACTION_RE = /aria-label=\{`Open \$\{title\} · \$\{kind\} · \$\{sourceName\}`\}/;
 // The search-mode header must have an explicit layout, or the descriptor-claim
 // title and the escape ramp render inline and run together ("…'query'Browse…").
 const SEARCH_HEADER_CSS_RE = /\.rr-x-search-header\s*\{[\s\S]*?display:\s*flex/;
@@ -128,9 +126,7 @@ const GO_TO_RECORD_UNSCOPED_RE =
 const GO_TO_RECORD_FEEDBACK_RE =
   /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
-  /The full list opens the whole kind; text search, date range, and local filters stay in Explore/;
-const HEADER_FULL_LIST_DETAILS_RE =
-  /<details className="rr-x-technical-details rr-x-explore-details">[\s\S]*fullListHref[\s\S]*<Link className="rr-link" href=\{fullListHref\}>Open the full list →/;
+  /The full list opens every record of this type; text search, date range, and local filters stay in Explore/;
 const SEARCH_HAS_MORE_RE =
   /hasMoreRecords = page\.has_more === true[\s\S]*search_page_limited[\s\S]*truncated: hasMoreRecords/;
 // Slice 2: facet rows are now built by the shared FacetRow (an INCLUDE toggle +
@@ -148,8 +144,6 @@ const SORT_OLDEST_ARIA_RE = /aria-pressed=\{order === "oldest"\}/;
 const DATE_PRESET_ARIA_CHECKED_RE = /aria-checked=\{selected\}/;
 const RAW_JSON_DISCLOSURE_RE =
   /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>\{anyHidden \? RAW_JSON_NORMALIZED_LABEL : RAW_JSON_LABEL\}<\/summary>[\s\S]*<pre>\{rawJson\}<\/pre>/;
-const INSPECTOR_OPEN_FULL_RECORD_TOP_RE = /<SheetHead>[\s\S]*recordHref \? <a href=\{recordHref\}>Open full record →<\/a>/;
-const CANVAS_RECORD_HREF_RE = /recordHref=\{!feedStateOnly && data\.peek \? buildRecordDetailHref\(recordsBasePath, data\.peek\) : null\}/;
 const CANVAS_COUNT_LINE_RE = /<ExploreScopeLine[\s\S]*countLine=\{exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\) : null\}/;
 const CANVAS_NO_OLD_VIEWS_COUNT_RE = /<div className="rr-x-views"|<span className="rr-x-views__name">/;
 const CANVAS_COUNT_HELPER_CALL_RE =
@@ -176,12 +170,7 @@ const ASSEMBLER_ROLES_SEAM_RE =
   /function declaredRolesFromCapabilities\([\s\S]*\):\s*DeclaredFieldRoles\s*\{[\s\S]*parseFieldRole\(cap\.role\)/;
 const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles(?:, [^)]*\)?)?\)/;
 // The live feed uses one shared presentation rule for its title and context.
-const CANVAS_RECORD_ROW_HELPER_RE = /const \{ title, source: sourceName, kind, time \} = exploreRecordRow\(entry, useExploreNow\(\)\);/;
-const CANVAS_ROW_CONTEXT_RE = /<span className="rr-x-row__meta">\{kind\} · \{sourceName\}<\/span>/;
-const CANVAS_ROW_TITLE_TEXT_RE = /<span className="rr-x-row__title">\{title\}<\/span>/;
-const CANVAS_ROW_NO_LEGACY_SUMMARY_RE = /entry\.summary|matchExcerpt/;
 const CANVAS_NO_MATCH_EXCERPT_RE = /matchExcerpt|rr-x-mark/;
-const CANVAS_NO_EXTRA_ROW_CONTROLS_RE = /className="rr-x-row__action"|className="rr-x-row-open"|className="rr-x-row__snippet/;
 
 // ─── honesty-copy cell: no engine-vocabulary badge leaks (THE-LENS Part 0 / Gate 1) ──
 //
@@ -258,6 +247,8 @@ const SELECTION_TRANSITION_RE =
   /\.rr-x-row \{[\s\S]*?transition:\s*background var\(--duration-state\) var\(--ease-standard\),\s*box-shadow var\(--duration-state\) var\(--ease-standard\);/;
 // The burst expanded rows are wrapped in the reveal container in the canvas.
 const BURST_REVEAL_WRAPPER_RE = /<div className="rr-x-burst__rows">/;
+
+const FEED_ROW_WITH_COMMITTED_SOURCE_RE = /return\s*<RecordRow\b(?=[^>]*\bentry=\{entry\})(?=[^>]*\bhideKind=\{kindChosen\})(?=[^>]*\bhideSource=\{singleSource\})[^>]*\/>/;
 
 test("time-range explorer keeps connection identity instead of using connector-scoped timeline rows", async () => {
   const src = await readFile(ASSEMBLER_FILE, "utf8");
@@ -362,21 +353,39 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
+  assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
-  assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
+  assert.ok(row.includes("const second = detail ?? subtitle ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
-test("Explore burst headers humanize stream keys without changing stream identity", async () => {
-  const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-
-  assert.match(
-    src,
-    BURST_STREAM_LABEL_RE,
-    "burst headers must render a human label instead of exposing a raw stream key"
-  );
+test("Explore burst headers humanize stream keys without changing stream identity", () => {
+  const entry = {
+    stream: "raw_record_kind",
+    connectionId: "connection-2",
+    connectionDisplayName: "work@example.com",
+    sourceName: "Example service",
+  };
+  const calls: Array<[string, string | null | undefined]> = [];
+  const html = renderToStaticMarkup(createElement(ExploreBurstHeading, {
+    entry,
+    kindOf: (stream, connectionId) => {
+      calls.push([stream, connectionId]);
+      return stream === "raw_record_kind" && connectionId === "connection-2" ? "Messages" : "Other content";
+    },
+  }));
+  const dom = new JSDOM(html);
+  try {
+    const heading = dom.window.document.querySelector(".rr-x-burst__head");
+    assert.deepEqual(calls, [["raw_record_kind", "connection-2"]], "lookup uses the exact stream and connection identity");
+    assert.equal(heading?.textContent, "Messages · work@example.com");
+    assert.equal(heading?.querySelectorAll("wbr").length, 2);
+    assert.doesNotMatch(heading?.textContent ?? "", /raw_record_kind/u);
+  } finally {
+    dom.window.close();
+  }
 });
 
 test("Explore rows omit retrieval labels and match excerpts", async () => {
@@ -490,9 +499,10 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
+  assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
-  assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
+  assert.ok(row.includes("const second = detail ?? subtitle ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
@@ -701,9 +711,6 @@ const FEED_STATE_ONLY_RE = /const feedStateOnly = demoState === "empty" \|\| dem
 const NEW_COUNT_FEED_STATE_GUARD_RE = /!\(feedStateOnly \|\| data\.fromSearch\) && data\.newSinceAnchor/;
 const INSPECTOR_FEED_STATE_GUARD_RE = /record=\{feedStateOnly \? null : data\.peek\}/;
 const NO_FEED_DECORATIONS_IN_STATE_BRANCH_RE = /rr-x-new-pill|rr-x-see-all/;
-const DETAILS_SUMMARY_RE = /<summary>Details<\/summary>/g;
-const WARNINGS_IN_TOOLBAR_DETAILS_RE = /<CopyViewLinkButton href=\{currentViewHref\} \/>[\s\S]*<WarningList warnings=\{warnings\} \/>/;
-const SEPARATE_WARNINGS_DETAILS_RE = /data\.warnings\.length > 0 \? \(\s*<details/;
 const BURST_VISIBLE_ENTRIES_PREVIEW_RE = /const visibleEntries = expanded \? burst\.entries : burst\.preview;/;
 const BURST_HEAD_LEFT_ALIGN_RE = /\.rr-x-burst__head \{[\s\S]*?text-align:\s*left;/;
 const ROW_TITLE_ELLIPSIS_CSS_RE =

@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Input } from "@pdpp/operator-ui/ui/input";
+import { Select } from "@/components/ui/select.tsx";
+import { Textarea } from "@/components/ui/textarea.tsx";
 import { type PersonZone } from "../../history/day-cut.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
@@ -73,7 +76,7 @@ function HorizonEvidence({ horizons, language, zone }: { horizons: readonly RefC
       {horizons.map((horizon) => (
     <div className="border-t border-border pt-3" key={horizon.horizonId}>
           <dl className="grid gap-3 sm:grid-cols-2">
-            <EvidenceField language={language} zone={zone} label="Kind of record" value={horizon.stream} />
+            <EvidenceField language={language} zone={zone} label="Type of data" value={horizon.stream} />
             <EvidenceField language={language} zone={zone} label="Earliest available" value={horizon.earliestAvailable} />
             <EvidenceField language={language} zone={zone} label="Basis" value={horizon.basis} />
             <EvidenceField language={language} zone={zone} label="Reason" value={horizon.reason} />
@@ -112,7 +115,7 @@ function HorizonForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Basis
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.basis ?? ""}
             name="basis"
@@ -126,11 +129,11 @@ function HorizonForm({
                 {formatChoice(basis)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Reason
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.reason ?? ""}
             name="reason"
@@ -144,12 +147,12 @@ function HorizonForm({
                 {formatChoice(reason)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Earliest available (optional)
-        <input
+        <Input
           className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           defaultValue={formatInputDate(candidate.earliestAvailable)}
           name="earliest_available"
@@ -158,7 +161,7 @@ function HorizonForm({
       </label>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Note (optional)
-        <textarea
+        <Textarea
           className="min-h-16 rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           defaultValue={candidate.note ?? ""}
           name="note"
@@ -182,7 +185,7 @@ function LossEvidence({ record, language, zone }: { record: RefAcknowledgedLossR
         <EvidenceField language={language} zone={zone} label="Scope" value={record.scope} />
         <EvidenceField language={language} zone={zone} label="Acknowledged by" value={record.acknowledgedBy} />
         <EvidenceField language={language} zone={zone} label="Acknowledged at" value={record.acknowledgedAt} />
-        <EvidenceField language={language} zone={zone} label="Kinds of record" value={record.streams?.join(", ") || "All kinds of record"} />
+        <EvidenceField language={language} zone={zone} label="Types of data" value={record.streams?.join(", ") || "All types of data"} />
         <EvidenceField language={language} zone={zone} label="Note" value={record.note} />
       </dl>
     </div>
@@ -211,7 +214,7 @@ function LossForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Cause
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.cause ?? ""}
             name="cause"
@@ -225,11 +228,11 @@ function LossForm({
                 {formatChoice(cause)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Scope
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.scope ?? ""}
             name="scope"
@@ -243,12 +246,12 @@ function LossForm({
                 {formatChoice(scope)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Your name
-        <input
+        <Input
           className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           name="acknowledged_by"
           required
@@ -257,7 +260,7 @@ function LossForm({
       </label>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Note (optional)
-        <textarea
+        <Textarea
           className="min-h-16 rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           defaultValue={candidate.note ?? ""}
           name="note"

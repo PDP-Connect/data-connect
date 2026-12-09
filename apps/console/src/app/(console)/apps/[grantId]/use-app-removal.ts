@@ -1,4 +1,5 @@
 "use client";
+import type { AppAccessRemovalFailure } from "../app-action-words.ts";
 import { useRouter } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -7,7 +8,8 @@ import type { AppAccessSourceIdentity } from "../../lib/ref-client.ts";
 import { removeAppAction } from "../remove-app-action.ts";
 
 export type EarlierRemoval =
-  | { status: "confirming" | "removing" | "failed"; words: string; confirmationOpen: boolean }
+  | { status: "confirming" | "removing"; words: string; confirmationOpen: boolean }
+  | { status: "failed"; reason: AppAccessRemovalFailure; words: string; confirmationOpen: boolean }
   | { status: "removed"; grantIds: readonly string[] };
 
 function closeEarlierConfirmations(removals: ReadonlyMap<string, EarlierRemoval>) {
@@ -28,8 +30,8 @@ export function useAppRemoval(
 ) {
   const router = useRouter();
   const [question, setAppQuestion] = useState<string | null>(initialQuestion);
-  const [error, setError] = useState<{ source: string; message: string } | null>(
-    failed ? { source: "all", message: "The practice server could not be reached." } : null
+  const [error, setError] = useState<{ source: string; reason: AppAccessRemovalFailure } | null>(
+    failed ? { source: "all", reason: "unknown" } : null
   );
   const [removed, setRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -42,14 +44,14 @@ export function useAppRemoval(
 
   async function performRemoval(
     input: Parameters<typeof removeAppAction>[0],
-    onResult: (result: { ok: boolean; message: string | null }) => void,
+    onResult: (result: { ok: boolean; failureReason?: AppAccessRemovalFailure | null }) => void,
   ) {
     setBusy(true);
     const result = practice
-      ? { ok: true, message: null }
+      ? { ok: true }
       : await removeAppAction(input).catch(() => ({
           ok: false,
-          message: "Access could not be removed. Try again.",
+          failureReason: "unknown" as const,
         }));
     onResult(result);
     setBusy(false);
@@ -62,7 +64,7 @@ export function useAppRemoval(
     setError(null);
     await performRemoval({ client_ids: only ?? clientIds, ...(source ? { source } : {}) }, (result) => {
       if (!result.ok) {
-        setError({ source: key, message: result.message || "Access could not be removed. Try again." });
+        setError({ source: key, reason: result.failureReason ?? "unknown" });
         return;
       }
       setAppQuestion(null);
@@ -74,24 +76,28 @@ export function useAppRemoval(
     setAppQuestion(null);
     setEarlierRemovals((previous) => {
       const next = closeEarlierConfirmations(previous);
-      const status = next.get(clientId)?.status === "failed" ? "failed" : "confirming";
-      return next.set(clientId, { status, words, confirmationOpen: true });
+      const entry = next.get(clientId);
+      return next.set(clientId, entry?.status === "failed"
+        ? { ...entry, words, confirmationOpen: true }
+        : { status: "confirming", words, confirmationOpen: true });
     });
   }
 
   async function removeEarlier(clientId: string, words: string, grantIds: readonly string[]) {
     if (busy) return;
-    const update = (status: "removing" | "failed" | "removed") => {
+    const update = (outcome: { status: "removing" } | { status: "removed" } | { status: "failed"; reason: AppAccessRemovalFailure }) => {
       setEarlierRemovals((previous) => {
         const entry = previous.get(clientId);
         const confirmationOpen = entry !== undefined && entry.status !== "removed" && entry.confirmationOpen;
-        return new Map(previous).set(clientId, status === "removed"
-          ? { status, grantIds }
-          : { status, words, confirmationOpen });
+        return new Map(previous).set(clientId, outcome.status === "removed"
+          ? { status: "removed", grantIds }
+          : { ...outcome, words, confirmationOpen });
       });
     };
-    update("removing");
-    await performRemoval({ client_ids: [clientId] }, (result) => update(result.ok ? "removed" : "failed"));
+    update({ status: "removing" });
+    await performRemoval({ client_ids: [clientId] }, (result) => update(result.ok
+      ? { status: "removed" }
+      : { status: "failed", reason: result.failureReason ?? "unknown" }));
   }
 
   return {

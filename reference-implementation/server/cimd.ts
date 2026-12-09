@@ -11,6 +11,7 @@
  * See openspec/changes/add-mcp-cimd-client-identity/design.md
  */
 
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { createHash } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { fetch as undiciFetch } from "undici";
@@ -243,8 +244,7 @@ export function validateCimdRedirectUris(doc: CimdDocument, clientId: string): v
 
     // Localhost exception: http://localhost:*, http://127.0.0.1:*, http://[::1]:*
     if (parsed.protocol === "http:") {
-      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-      if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+      if (isThisDeviceHost(parsed.hostname)) {
         continue;
       }
     }
