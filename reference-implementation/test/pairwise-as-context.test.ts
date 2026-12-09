@@ -430,7 +430,7 @@ async function listening() {
 	return { close, server };
 }
 
-const readyContext = { initializeFromStorage: async (_system: unknown, _issuer: unknown) => undefined };
+const readyContext = { initializeFromStorage: async () => undefined };
 
 // Everything the AS does after it binds and before startup completes (read the recorded issuer, initialise the
 // identity context, backfill the bindings) is one block: a failure in any step closes the listener.
@@ -451,7 +451,7 @@ for (const [label, steps, failure] of [
 		{
 			backfill: async () => undefined,
 			context: {
-				initializeFromStorage: async (_system: unknown, _issuer: unknown) => {
+				initializeFromStorage: async () => {
 					throw new Error("PairwiseIdentityDeploymentError fixture");
 				},
 			},
