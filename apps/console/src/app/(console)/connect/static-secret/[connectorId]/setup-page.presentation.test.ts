@@ -14,7 +14,7 @@ const PAGE_FILE = fileURLToPath(
 );
 const ROUTE_FILE = fileURLToPath(new URL("./page.tsx", import.meta.url));
 
-// Design "Key services": lead, fields, one storage sentence, "Where to find it", one button.
+// Design "Key services": lead, fields, one storage sentence, a link named for the page it opens, one button.
 test("static-secret setup preserves the fields and uses matching connect and reconnect copy", async () => {
 	const [page, copy, route] = await Promise.all([
 		readFile(PAGE_FILE, "utf8"),
@@ -33,7 +33,7 @@ test("static-secret setup preserves the fields and uses matching connect and rec
 		copy,
 		/\$\{name\} gives you a key that lets DataConnect read your data\./,
 	);
-	assert.match(copy, /whereToFind: "Where to find it"/);
+	assert.doesNotMatch(copy, /whereToFind|Where to find it|Sign-in help/);
 	assert.match(copy, /This server is not set up to store sign-in keys yet\./);
 	assert.match(route, /setup\.credential_capture\.fields\.map/);
 	// RAISE-RULES.md 7: provider help links must work as labelled and have touch-sized targets.

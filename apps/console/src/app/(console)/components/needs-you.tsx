@@ -63,20 +63,20 @@ export function NeedsYou({ entries, label, id, children }: {
               const toggle = () => setOpen(expanded ? null : entry.id);
               const actionLabel = expanded ? "Hide" : entry.kind === "collector" ? "Check your devices" : "Review";
               return (
-                <li data-need-kind={entry.kind} key={entry.id}>
+                <li className="rr-g-need-row" data-need-kind={entry.kind} key={entry.id}>
                   <Row
-                    action={<Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>}
                     expanded={expanded}
                     name={entry.name}
                     onClick={toggle}
+                    showChevron={false}
                     second={<>{entry.names}{entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null}</>}
-                  >
-                    {expanded ? (
-                      <ul className="rr-g-needs-list">
-                        {entry.items.map((item) => <PrimaryNeed.Provider key={item.id} value={false}>{item.row}</PrimaryNeed.Provider>)}
-                      </ul>
-                    ) : null}
-                  </Row>
+                  />
+                  <Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} className="rr-g-need-action" onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>
+                  {expanded ? (
+                    <ul className="rr-g-needs-list rr-g-need-more">
+                      {entry.items.map((item) => <PrimaryNeed.Provider key={item.id} value={false}>{item.row}</PrimaryNeed.Provider>)}
+                    </ul>
+                  ) : null}
                 </li>
               );
             })}
