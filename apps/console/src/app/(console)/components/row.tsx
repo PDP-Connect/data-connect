@@ -16,6 +16,7 @@
  * something passes `onClick` from a client component.
  */
 
+import { SourceName } from "../../../components/source-name.tsx";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import type { AriaAttributes, ReactNode } from "react";
@@ -221,6 +222,8 @@ export type ListRowData = {
   href?: string | undefined;
   /** For tests and pictures: what the row is. */
   label?: string | undefined;
+  /** The title (a string) names data sources or accounts: it wraps after "@", "." and "-" and is never cut. */
+  breakName?: boolean;
 } & ({ time: ReactNode; control?: never } | { time?: never; control: ReactNode } | { time?: never; control?: never });
 
 /** A group of rows as data: an optional heading with at most one action, and the words shown when it holds no rows. */
@@ -239,8 +242,8 @@ export type ListGroupData = {
 export function RowList({ rows }: { rows: readonly ListRowData[] }) {
   return (
     <>
-      {rows.map(({ id, title, ...rest }) => (
-        <Row key={id} name={title} {...rest} />
+      {rows.map(({ id, title, breakName, ...rest }) => (
+        <Row key={id} name={breakName && typeof title === "string" ? <SourceName value={title} /> : title} {...rest} />
       ))}
     </>
   );

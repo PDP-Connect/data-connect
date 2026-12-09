@@ -89,11 +89,12 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   });
 }
 
-/** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. */
+/** Who "and N more from …" names: the one name the person's data sources go by everywhere; a record whose source the page did not read keeps the name it came with. */
 function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string {
-  if (entry.sourceName) return twice ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") : entry.sourceName;
   const known = entry.connectionId !== undefined && sources.some((source) => source.id === entry.connectionId);
-  return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : entry.connectionDisplayName ?? "this data source";
+  if (known) return readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
+  if (entry.sourceName) return twice ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") : entry.sourceName;
+  return entry.connectionDisplayName ?? "this data source";
 }
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
@@ -123,7 +124,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
   const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone);
   // The account is named beside the source only for a source the person has twice.
   const twice = new Set(sources.filter((source, index) => sources.findIndex(other => other.connector === source.connector) !== index).map(source => source.connector));
-  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") || undefined : undefined;
+  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? moreFromName(sources, entry, true) || undefined : undefined;
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;

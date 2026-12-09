@@ -19,7 +19,7 @@ import type {
   TraceSummary,
 } from "../../lib/ref-client.ts";
 import { connectionPresentationNames, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
-import { personDay, type PersonClock } from "../../history/day-cut.ts";
+import { personDate, personDay, type PersonClock } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
@@ -268,7 +268,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   // Named as the lists and the source page name them: from every connection of the service, not only those shown here.
-  const names = connectionPresentationNames(sources);
+  const names = connectionPresentationNames(sources, (at) => personDate(at, offset ?? 0, language));
   return visible.map((source) => {
     const name = names.get(source.connection_id)?.line ?? sourceConnectionDisplayName(source);
     return {

@@ -160,7 +160,13 @@
   display: block;
   -webkit-line-clamp: initial;
   overflow: visible;
-  overflow-wrap: anywhere;
+}
+/* A name wraps at its "@", "." and "-" first; a word with none breaks only when it would overflow. */
+.rr-source-name {
+  overflow: visible;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  white-space: normal;
 }
 .rr-g-page__count {
   margin: 0;
@@ -1040,7 +1046,7 @@ button.rr-g-chip:focus-visible {
   }
 }
 
-/* A chosen filter: one chip-like line; the words give way (ellipsis), the clear control and the count stay. */
+/* A chosen filter: a chip-like line; the words wrap (never an ellipsis), the clear control and the count stay. */
 .rr-g-chosen {
   display: flex;
   align-items: center;
@@ -1053,9 +1059,8 @@ button.rr-g-chip:focus-visible {
 }
 .rr-g-chosen__words {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  white-space: normal;
 }
 .rr-g-chosen__clear {
   display: inline-flex;

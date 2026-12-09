@@ -44,6 +44,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
+import { SourceName } from "../../../components/source-name.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
@@ -1164,7 +1165,7 @@ function ActiveFilterChips({ chips, onClearAll }: { chips: readonly FilterChip[]
             <span className={`rr-x-chip__op${c.negated ? "rr-x-chip__op--negated" : ""}`}>{c.operator}</span>
           )}
           {/* Value zone */}
-          <span className="rr-x-chip__value">{c.value}</span>
+          <span className="rr-x-chip__value"><SourceName value={c.value} /></span>
           {/* Remove × */}
           <button aria-label={`Remove filter: ${c.label}`} className="rr-x-chip__x" onClick={c.clear} type="button">
             ×
@@ -1639,7 +1640,7 @@ export function FacetRow({
           title={label}
         >
           {leading}
-          <span className="rr-x-facet__label">{label}</span>
+          <span className="rr-x-facet__label"><SourceName value={label} /></span>
         </span>
         {/* The selected row carries a check as well as a background, so a row
             reads plainly as an on/off toggle (explore brief decision 3). */}
@@ -1883,7 +1884,7 @@ function BurstRow({
   };
   return (
     <div className="rr-x-burst">
-      <div className="rr-x-burst__head">{kindLabel} · {sourceName}</div>
+      <div className="rr-x-burst__head"><SourceName value={`${kindLabel} · ${sourceName}`} /></div>
       {/* Rows ALWAYS mount (preview or full) — the feed never shows zero content.
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}

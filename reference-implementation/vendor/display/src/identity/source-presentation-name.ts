@@ -10,7 +10,7 @@ export interface SourcePresentationInput {
 }
 
 /** What stands between a service's name and the account in the full name. One place to change it. */
-export const SERVICE_ACCOUNT_SEPARATOR = " - ";
+export const SERVICE_ACCOUNT_SEPARATOR = " · ";
 
 /** The one name a source is shown under: page title, breadcrumb, lists, sync pages, Remove, and every sentence about it. */
 export interface SourcePresentationName {
@@ -39,4 +39,13 @@ export function sourcePresentationName(
     ? formatDate(source.connectedAt).trim() : "";
   const under = account ?? (date ? `added ${date}` : null);
   return { line: under ? `${service}${SERVICE_ACCOUNT_SEPARATOR}${under}` : service };
+}
+
+/**
+ * Where a name may wrap: after "@", "." and "-". A name is drawn in these pieces with a break
+ * opportunity after each, so a long address wraps at its own punctuation before any word is split.
+ * The pieces joined are the name itself.
+ */
+export function sourceNameBreakParts(name: string): string[] {
+  return name.match(/[^@.-]*[@.-]|[^@.-]+$/gu) ?? [];
 }

@@ -156,7 +156,7 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
 
 /**
  * The name Explore gives a connection on a heading, a run of rows or a row's second line: the one the Explore data builder
- * worked out for the connection, which is the name its source page shows ("Steam" when connected once, "Steam - Game room" when connected more than once). Only a
+ * worked out for the connection, which is the name its source page shows ("Steam" when connected once, "Steam · Game room" when connected more than once). Only a
  * row with no such name falls back to the service's own name.
  */
 export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>, fallback = "Data source"): string {

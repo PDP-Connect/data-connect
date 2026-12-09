@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { connectionAccountLabels, statedConnectionAccount } from "./approval-words.ts";
-import { sourcePresentationName, type SourcePresentationInput, type SourcePresentationName } from "./source-presentation-name.ts";
+import { connectionAccountLabels, connectionAddedDate, statedConnectionAccount } from "./approval-words.ts";
+import { SERVICE_ACCOUNT_SEPARATOR, sourcePresentationName, type SourcePresentationInput, type SourcePresentationName } from "./source-presentation-name.ts";
 import { formatConnectionDisplayName, formatConnectorKeyForDisplay } from "./connector-display.ts";
 
 /** What `formatConnectionDisplayName` returns when neither the connection nor its service has a name. */
@@ -71,7 +71,7 @@ export function sourceAccountLabels(rows: readonly ConnectionNameRow[]): Map<str
 export function sourceConnectionDisplayName(row: ConnectionNameRow, accountLabel = row.connection_account_label): string {
   const service = connectionDisplayName(null, row.connector_display_name, row.connector_id);
   const saved = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
-  return !accountLabel || saved === accountLabel || saved === `${service} - ${accountLabel}`
+  return !accountLabel || saved === accountLabel
     ? saved
     : sourcePresentationName({ id: row.connection_id, serviceId: row.connector_id, service, account: accountLabel }).line;
 }
@@ -96,7 +96,7 @@ function presentationInput(row: ConnectionNameRow): SourcePresentationInput {
 /** The visible connector inventory contains all available siblings; never add a sibling solely by its name. */
 export function connectionPresentationNames(
   rows: readonly ConnectionNameRow[],
-  formatDate?: (date: string) => string,
+  formatDate: (date: string) => string = connectionAddedDate,
 ): Map<string, SourcePresentationName> {
   const grouped = new Map<string, SourcePresentationInput[]>();
   for (const row of rows) {
@@ -118,7 +118,7 @@ export function connectionPresentationNames(
 export function connectionPresentationName(
   row: ConnectionNameRow,
   others?: readonly ConnectionNameRow[],
-  formatDate?: (date: string) => string,
+  formatDate: (date: string) => string = connectionAddedDate,
 ): SourcePresentationName {
   const self = presentationInput(row);
   return sourcePresentationName(self, others?.filter(other => other.connection_id !== row.connection_id).map(presentationInput), formatDate);

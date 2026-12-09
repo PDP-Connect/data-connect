@@ -18,7 +18,7 @@ export function emptyListNote(warnings: readonly CanonicalReadWarning[]): string
 
 /**
  * The data source's name on its record list, the one its source page shows: the service's name when the person has one
- * connection of it, "Service - Account" when they have more. `others` is their other connections of the service, read as the
+ * connection of it, "Service · Account" when they have more. `others` is their other connections of the service, read as the
  * source page reads them; left out (could not be read), the name keeps the account it was saved with. Never the lowercase
  * connector key.
  */

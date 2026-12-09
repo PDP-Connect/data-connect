@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { storedTimeSortKey } from "@pdpp/display/date-words";
-import { attachmentFields, connectionPresentationNames, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
+import { attachmentFields, connectionPresentationNames, SERVICE_ACCOUNT_SEPARATOR, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -236,7 +236,7 @@ function withSourceLine(entry: ExplorerFeedEntry, sourceLines: ReadonlyMap<strin
 
 /**
  * The one name each connection is shown under on Explore's facets, rows and record inspector: the name its source page
- * shows. A service connected once is the service's name; connected more than once it is "Service - Account", the account
+ * shows. A service connected once is the service's name; connected more than once it is "Service · Account", the account
  * being the explicit label the server worked out for that connection.
  *
  * `summaries` is the connection inventory the page holds, not the records on the page, so a short page of records never
@@ -255,7 +255,7 @@ export function exploreSourceLines(
   }
   return new Map(
     summaries.map((summary) => {
-      // A service with no name of its own has nothing to build "Service - Account" from: it keeps the shared "this data source".
+      // A service with no name of its own has nothing to build "Service · Account" from: it keeps the shared "this data source".
       const named = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id) !== NO_NAME_FALLBACK;
       const known = named && (inventoryComplete || (perService.get(summary.connector_id) ?? 0) > 1);
       return [summary.connection_id, (known ? names.get(summary.connection_id)?.line : undefined) ?? connectorSummaryDisplayName(summary)] as const;
@@ -269,7 +269,8 @@ function connectorAccountLabel(summary: TimelineSource, sourceName: string, conn
   if (own) {
     return own;
   }
-  const rest = connectionDisplayName.startsWith(`${sourceName} - `) ? connectionDisplayName.slice(sourceName.length + 3).trim() : connectionDisplayName === sourceName ? "" : connectionDisplayName;
+  const prefix = [`${sourceName}${SERVICE_ACCOUNT_SEPARATOR}`, `${sourceName} - `].find((start) => connectionDisplayName.startsWith(start));
+  const rest = prefix ? connectionDisplayName.slice(prefix.length).trim() : connectionDisplayName === sourceName ? "" : connectionDisplayName;
   return rest || undefined;
 }
 

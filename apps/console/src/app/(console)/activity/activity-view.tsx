@@ -107,14 +107,14 @@ export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,
     heading: dayLabel(day,zone,language,now),
     rows: items.filter(item=>item.day===day).map((item): ListRowData => {
       if ("row" in item && item.row) {
-        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language,now) };
+        return { id: item.key, breakName: true, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language,now) };
       }
       if ("refusal" in item && item.refusal) {
-        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
+        return { id: item.key, breakName: true, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
       }
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
-      return { id: item.key, title: `${changeSentence(change,app,sources)}${change.count>1 ? ` · ${change.count.toLocaleString("en-US")} times` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
+      return { id: item.key, breakName: true, title: `${changeSentence(change,app,sources)}${change.count>1 ? ` · ${change.count.toLocaleString("en-US")} times` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
     }),
   }));
 }

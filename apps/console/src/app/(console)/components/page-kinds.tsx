@@ -19,6 +19,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { SourceName } from "../../../components/source-name.tsx";
 import { type ListGroupData, RowGroups } from "./row.tsx";
 import { SupportCopy } from "./support-copy.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
@@ -94,12 +95,6 @@ export function TechnicalDisclosure({ label, children, open }: { label: string; 
   );
 }
 
-/** Explicit punctuation break points; the label itself stays unchanged when copied. */
-function SourceNameBreaks({ value }: { value: string }) {
-  return value.split(/(?<=[@.])/u).map((part, index) =>
-    <span key={`${index}:${part}`}>{part}{/[@.]$/u.test(part) ? <wbr /> : null}</span>);
-}
-
 function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
@@ -110,7 +105,7 @@ function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, stat
           <div className="rr-g-page__name">
             {mark ? <span className="rr-g-page__mark">{mark}</span> : null}
             {sourceHeading && typeof title === "string" ? <div className="rr-g-page__source-name">
-              <h1 className="rr-g-page__title"><bdi><SourceNameBreaks value={title} /></bdi></h1>
+              <h1 className="rr-g-page__title"><SourceName value={title} /></h1>
             </div> : <h1 className="rr-g-page__title">{title}</h1>}
           </div>
           {action ? <div>{action}</div> : null}

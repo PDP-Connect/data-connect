@@ -26,6 +26,7 @@ import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory 
 import { buildDuplicateSourceReview, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
+import { SourceName } from "../../../components/source-name.tsx";
 import "./sources-view.css";
 
 interface SourcesViewProps {
@@ -234,7 +235,7 @@ function SourceRow({
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.rowTitle, router, runNowAction]);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={<SourceName value={instance.rowTitle} />} timeInDetails
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.rowTitle} />}
         second={<SourceRowStatus instance={instance} />}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
