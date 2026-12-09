@@ -44,6 +44,8 @@ import {
   approvalHeadline,
   approvalLabels,
   approvalCheckDates,
+  approvalConfirmFirst,
+  approvalConfirmation,
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
@@ -78,6 +80,9 @@ import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts"
 import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
+
+/** The review's own form, so the tick (drawn at the end of the page) posts with it. */
+const REVIEW_FORM_ID = "console-approval-review";
 import type {
   ConsentActionResult,
   ConsentDecision,
@@ -739,6 +744,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
   const submitting = useRef(false);
+  // The person's own tick on "This is what I want to share." It starts unticked and nothing else sets it.
+  const [confirmed, setConfirmed] = useState(false);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -970,6 +977,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
     return {
       accessMode,
+      confirmed,
       grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,
       ...(durationChoice === "custom" && endZone ? { grantExpiryZone: endZone } : {}),
       reviewDigest: model.reviewDigest,
@@ -1052,7 +1060,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
-  const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
+  const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
   let summary = "";
   if (model.sources.length) {
     const count = chosenSources.length;
@@ -1062,6 +1070,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       summary = approvalChooseEndDate;
     } else if (invalidRange) {
       summary = approvalCheckDates;
+    } else if (!confirmed) {
+      summary = approvalConfirmFirst;
     } else {
       summary = approvalSummaryLine(count, durationSentence);
     }
@@ -1091,8 +1101,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
-          <form action={review.approveAction}>
-            <input name="approval_confirmation" type="hidden" value="approve" />
+          <form action={review.approveAction} id={REVIEW_FORM_ID}>
             <input name="approval_id" type="hidden" value={review.facts.approvalId} />
             <input name="kind" type="hidden" value="consent" />
             <input name="request_uri" type="hidden" value={review.facts.requestUri} />
@@ -1323,6 +1332,19 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {identity}
         <fieldset disabled={busy} className={styles.controls}>
           {controls}
+          {model.sources.length > 0 ? (
+            <label className={styles.confirmTick}>
+              <input
+                checked={confirmed}
+                form={review ? REVIEW_FORM_ID : undefined}
+                name="confirm_reviewed_decision"
+                onChange={(event) => setConfirmed(event.target.checked)}
+                type="checkbox"
+                value="1"
+              />{" "}
+              {approvalConfirmation}
+            </label>
+          ) : null}
         </fieldset>
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>

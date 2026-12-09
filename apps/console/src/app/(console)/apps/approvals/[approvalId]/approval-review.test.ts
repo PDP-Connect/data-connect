@@ -13,6 +13,7 @@ import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
 (globalThis as { React?: typeof React }).React = React;
 
 const APPROVAL_BUTTON_RE = /Allow<\/button>/;
+const TICK_RE = /<input[^>]*name="confirm_reviewed_decision"[^>]*type="checkbox"|<input[^>]*type="checkbox"[^>]*name="confirm_reviewed_decision"/;
 const APPROVAL_CONFIRMATION_RE = /name="approval_confirmation"[^>]*value="approve"/;
 const APPROVAL_REVISION_RE =
   /name="approval_review_revision"[^>]*value="reference\.approval-review\.v1:sha256:reviewDigest"/;
@@ -133,11 +134,21 @@ test("single consent review links authority evidence and offers Allow in one ste
   assert.doesNotMatch(html, NO_DEVICE_SECRET_RE);
 });
 
+/** The one checkbox a review has is the person's confirmation; the choices themselves are fixed. */
+function withoutConfirmationTick(html: string): string {
+  return html.replace(/<input[^>]*name="confirm_reviewed_decision"[^>]*>/g, "");
+}
+
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
   assert.match(html, /Concert Finder wants to read Spotify/);
-  assert.match(html, APPROVAL_CONFIRMATION_RE);
+  // The confirmation is the person's own tick, unticked as drawn; no hidden field stands in for it.
+  assert.match(html, TICK_RE);
+  assert.doesNotMatch(html, /name="confirm_reviewed_decision"[^>]*checked|checked[^>]*name="confirm_reviewed_decision"/);
+  assert.doesNotMatch(html, APPROVAL_CONFIRMATION_RE);
+  assert.doesNotMatch(html, /type="hidden"[^>]*name="confirm_reviewed_decision"|name="confirm_reviewed_decision"[^>]*type="hidden"/);
+  assert.match(html, /This is what I want to share\./);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
   assert.doesNotMatch(html, NO_APPROVAL_ID_RE);
@@ -386,7 +397,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
 });
 
 test("review mode shows the choices as made: no ticks, no select-all, no filter box for a small request", () => {
-  const html = visibleMarkup(render(consent()));
+  const html = withoutConfirmationTick(visibleMarkup(render(consent())));
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
   // The terms come before the sources, so the pinned Allow never comes before them.
@@ -403,7 +414,7 @@ test("a review of more than 12 data sources gets a filter box and still no ticks
   const detail = consent({
     approval_review: artifact({ resolved_streams: [{ ...base.resolved_streams[0]!, instance_ids: ids }] }),
   });
-  const html = visibleMarkup(render(detail));
+  const html = withoutConfirmationTick(visibleMarkup(render(detail)));
   assert.match(html, /Find a data source/);
   assert.match(html, /13 data sources/);
   assert.doesNotMatch(html, /type="checkbox"|Select all/);

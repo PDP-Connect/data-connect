@@ -140,8 +140,8 @@ export async function acceptConsentChallenge(
 
   return postChallenge(challenge, "accept", {
     access_mode: decision.accessMode,
-    // The person pressed Allow on this review; the AS refuses an approval without this confirmation.
-    confirm_reviewed_decision: true,
+    // Only the person's own tick makes this true; the AS refuses an approval without it.
+    confirm_reviewed_decision: decision.confirmed === true,
     decision_digest: decisionDigest,
     grant_expiry: decision.grantExpiry,
     ...(decision.grantExpiryZone ? { grant_expiry_zone: decision.grantExpiryZone } : {}),

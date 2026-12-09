@@ -154,6 +154,8 @@ export interface ConsentSelectedSource {
  */
 export interface ConsentDecision {
   readonly accessMode: string;
+  /** True only while the person's own tick on "This is what I want to share." is set. Nothing else makes it true. */
+  readonly confirmed: boolean;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;
   /** The person's named zone the picked day ends in; absent when no day was picked or the zone is not known (UTC). */
