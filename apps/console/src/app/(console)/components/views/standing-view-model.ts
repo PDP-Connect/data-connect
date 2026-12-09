@@ -18,7 +18,7 @@ import type {
   RefConnectorSummary,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
+import { connectionPresentationNames, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
 import { personDay, type PersonClock } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
@@ -267,16 +267,20 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, language: string, offset?:number): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
-  const labels = sourceAccountLabels(visible);
-  return visible.map((source) => ({
-    actionSurface: sourceActionSurface(source),
-    href: hrefs.source(source.connection_id),
-    id: source.connection_id,
-    name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
-    sortAt: sourceSortTime(source),
-    source,
-    status: sourceStatusWords(source, { language, now, offset }),
-  }));
+  // Named as the lists and the source page name them: from every connection of the service, not only those shown here.
+  const names = connectionPresentationNames(sources);
+  return visible.map((source) => {
+    const name = names.get(source.connection_id)?.line ?? sourceConnectionDisplayName(source);
+    return {
+      actionSurface: sourceActionSurface(source),
+      href: hrefs.source(source.connection_id),
+      id: source.connection_id,
+      name,
+      sortAt: sourceSortTime(source),
+      source,
+      status: sourceStatusWords(source, { language, name, now, offset }),
+    };
+  });
 }
 
 function approvalRow(

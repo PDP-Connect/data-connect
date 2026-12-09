@@ -17,7 +17,7 @@ export function manifestFieldLabels(
 /**
  * "Your owned games" -> "Browse all owned games →": the link names the kind it opens, in the source's own spelling
  * ("Chase transactions" keeps its capital). A service connected more than once says which connection it opens:
- * "Browse all Chase transactions in Chase · Joint →".
+ * "Browse all Chase transactions in Chase - Joint →".
  */
 export function browseKindLinkText(kindLabel: string, source?: { line: string; serviceName: string } | null): string {
   const kind = midSentenceKind(kindLabel, source ? { displayName: source.serviceName } : undefined);

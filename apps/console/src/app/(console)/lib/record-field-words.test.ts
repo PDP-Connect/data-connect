@@ -24,9 +24,9 @@ test("the link keeps the source's own spelling and says which connection it open
   assert.equal(browseKindLinkText("Your Chase transactions", once), "Browse all Chase transactions →");
   assert.equal(browseKindLinkText("Chase transactions", once), "Browse all Chase transactions →");
   assert.equal(browseKindLinkText("Your owned games", { line: "Steam", serviceName: "Steam" }), "Browse all owned games →");
-  const twice = { line: "Chase · Joint", serviceName: "Chase" };
-  assert.equal(browseKindLinkText("Your Chase transactions", twice), "Browse all Chase transactions in Chase · Joint →");
-  assert.equal(browseKindLinkText("Your owned games", { line: "Steam · Game room", serviceName: "Steam" }), "Browse all owned games in Steam · Game room →");
+  const twice = { line: "Chase - Joint", serviceName: "Chase" };
+  assert.equal(browseKindLinkText("Your Chase transactions", twice), "Browse all Chase transactions in Chase - Joint →");
+  assert.equal(browseKindLinkText("Your owned games", { line: "Steam - Game room", serviceName: "Steam" }), "Browse all owned games in Steam - Game room →");
   assert.equal(browseKindLinkText("", twice), "Browse all →");
 });
 

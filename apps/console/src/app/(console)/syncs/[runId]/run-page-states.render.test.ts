@@ -120,7 +120,12 @@ mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
   namedExports: { ReferenceServerUnreachableError },
 });
 mock.module(new URL("../../history/server-day.ts", import.meta.url).href, {
-  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }) },
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }), readPersonOffset: async () => 0 },
+});
+// The owner's sources, as the sync page reads them: each already carries the one shared name.
+let historySources: Array<{ id: string; connector: string; name: string; presentation?: { line: string } }> = [];
+mock.module(new URL("../../history/load-sources.ts", import.meta.url).href, {
+  namedExports: { loadHistorySources: async () => historySources },
 });
 mock.module(new URL("../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
@@ -400,6 +405,20 @@ test("sync page, running: the technical page says when it started in the words t
   const [, started] = /Syncing now\.( Started .+\.)$/.exec(syncingSentence(startedAt(), { language: "en-US", now: new Date(NOW), zone: 0 })) ?? [];
   assert.ok(started, "the shared running sentence names when it started");
   assert.ok(visible.includes(started.trim()), `expected "${started.trim()}" in:\n${visible}`);
+});
+
+test("sync page names the source as the lists do: the service when connected once, the full name when more than once", async () => {
+  const source = { id: CONNECTION_ID, connector: CONNECTOR_ID, name: "Strava" };
+  try {
+    historySources = [{ ...source, presentation: { line: "Strava" } }];
+    assert.match((await renderScenario("running")).visible, /Strava sync/);
+    historySources = [{ ...source, presentation: { line: "Strava - Work" } }];
+    const { visible } = await renderScenario("running");
+    assert.match(visible, /Strava - Work sync/, "the trail names the full name");
+    assert.doesNotMatch(visible.replace(/Strava - Work/g, ""), /Strava sync/, "no place names only the service");
+  } finally {
+    historySources = [];
+  }
 });
 
 test("sync page, needs-browser: remote browser steps link to the browser page", async () => {

@@ -15,6 +15,7 @@ import { listConnectorManifests } from "../lib/rs-client.ts";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, RowGroup } from "../components/row.tsx";
+import { connectionPresentationNames } from "../lib/connection-display-name.ts";
 import { ScheduleRow } from "./schedule-row.tsx";
 import { buildSchedulePractice, scheduleSummaryLine } from "./schedule-presentation.ts";
 import { SchedulesPoller } from "./schedules-poller.tsx";
@@ -78,6 +79,8 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   const summaries = page.items;
   const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
   const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name ?? undefined]));
+  // Named as the lists and the source page name them.
+  const names = connectionPresentationNames(summaries);
   const hasActiveRun = summaries.some(
     (s) => typeof s.schedule?.active_run_id === "string" && s.schedule.active_run_id.length > 0
   );
@@ -91,6 +94,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
             {summaries.map((summary) => (
               <ScheduleRow
                 connectorIcon={connectorIcons[summary.connector_id]}
+                name={names.get(summary.connection_id)?.line}
                 key={summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id}
                 deviceName={practice ? "Work computer" : deviceNames.get(summary.connection_id)}
                 presentation="plain"

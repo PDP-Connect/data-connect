@@ -243,7 +243,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, source =
     <Sheet className="rr-inspector">
       <SheetHead>
         <SheetTitle>{humanizeFieldLabel(record.stream)}</SheetTitle>
-        <p className="rr-x-facets__note">{record.connectionDisplayName ?? "Data source"}</p>
+        <p className="rr-x-facets__note">{source?.line ?? record.connectionDisplayName ?? "Data source"}</p>
         {recordHref ? <a href={recordHref}>Open full record →</a> : null}
       </SheetHead>
       <SheetBody>

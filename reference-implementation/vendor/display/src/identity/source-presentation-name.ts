@@ -10,7 +10,7 @@ export interface SourcePresentationInput {
 }
 
 /** What stands between a service's name and the account in the full name. One place to change it. */
-export const SERVICE_ACCOUNT_SEPARATOR = " · ";
+export const SERVICE_ACCOUNT_SEPARATOR = " - ";
 
 /** The one name a source is shown under: page title, breadcrumb, lists, sync pages, Remove, and every sentence about it. */
 export interface SourcePresentationName {
@@ -21,7 +21,7 @@ export interface SourcePresentationName {
  * Name a source without manufacturing an account from the device, internal id, or date.
  *
  * A service connected once is the service's name. A service connected more than once is the full name
- * ("Service · account", the separator being SERVICE_ACCOUNT_SEPARATOR), so each connection is told from the others everywhere it is named.
+ * ("Service - account", the separator being SERVICE_ACCOUNT_SEPARATOR), so each connection is told from the others everywhere it is named.
  * `siblings` is every connection the person has, the source itself included or not; leaving it out means
  * the caller does not know the count and already decided whether the account is needed.
  */

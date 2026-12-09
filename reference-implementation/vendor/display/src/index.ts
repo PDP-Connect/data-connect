@@ -54,6 +54,9 @@ export {
 } from "./identity/approval-words.ts";
 export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
+export { connectionPresentationName, connectionPresentationNames } from "./identity/connection-display-name.ts";
+export { SERVICE_ACCOUNT_SEPARATOR, sourcePresentationName } from "./identity/source-presentation-name.ts";
+export type { SourcePresentationName } from "./identity/source-presentation-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
   deriveSourceDisplayNameFallback,

@@ -3696,6 +3696,7 @@ export function ExploreCanvas({
         record={feedStateOnly ? null : data.peek}
         recordHref={!feedStateOnly && data.peek ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
         relationships={peekRelationships}
+        source={!feedStateOnly && data.peek?.connectionSourceName && data.peek.connectionServiceName ? { line: data.peek.connectionSourceName, serviceName: data.peek.connectionServiceName } : null}
         streamRecordsHref={!feedStateOnly && data.peek ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
       />
     </div>

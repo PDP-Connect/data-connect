@@ -322,9 +322,9 @@ function RemoveForm({
 							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
 							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
 							{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
-							{neverConnected ? <input name="typed_name" type="hidden" value={confirmName} /> : <Field id="confirm-delete-input" label={`Type ${confirmName} to confirm.`}>
+							{neverConnected ? <input name="typed_name" type="hidden" value={confirmName} /> : <Field id="confirm-delete-input" label={confirmName === displayName ? `Type ${confirmName} to confirm.` : `Type ${confirmName} to confirm. That is the name it was saved under; it is shown here as ${displayName}.`}>
 								<IcInput
-									aria-label="Type the data source name to confirm deletion"
+									aria-label={`Type ${confirmName} to confirm deletion`}
 									autoComplete="off"
 									id="confirm-delete-input"
 									name="typed_name"

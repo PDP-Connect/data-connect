@@ -17,28 +17,28 @@ test("a service connected once is the service's name, whatever the account is ca
 
 test("a caller that does not know how many connections exist keeps the account it chose", () => {
   assert.deepEqual(sourcePresentationName({ ...mail, account: "casey.reader@example.test" }, undefined, format),
-    { line: "Example Mail · casey.reader@example.test" });
+    { line: "Example Mail - casey.reader@example.test" });
 });
 
 test("two connections of one service are each the full name", () => {
   const first = named("one", "casey.reader@example.test");
   const second = named("two", "Work");
-  assert.equal(sourcePresentationName(first, [first, second], format).line, "Example Mail · casey.reader@example.test");
-  assert.equal(sourcePresentationName(second, [first, second], format).line, "Example Mail · Work");
+  assert.equal(sourcePresentationName(first, [first, second], format).line, "Example Mail - casey.reader@example.test");
+  assert.equal(sourcePresentationName(second, [first, second], format).line, "Example Mail - Work");
 });
 
 test("three connections of one service are each told apart; a connection of another service does not count", () => {
   const rows = [named("one", "Personal"), named("two", "Work"), { ...mail, id: "three", connectedAt: "2026-11-09T12:00:00Z" }];
   assert.deepEqual(rows.map(row => sourcePresentationName(row, rows, format).line),
-    ["Example Mail · Personal", "Example Mail · Work", "Example Mail"]);
+    ["Example Mail - Personal", "Example Mail - Work", "Example Mail"]);
   const other = { id: "elsewhere", serviceId: "different", service: "Different Service" };
   assert.equal(sourcePresentationName(named("one", "Personal"), [named("one", "Personal"), other], format).line, "Example Mail");
 });
 
 test("two connections with no account are told apart by when each was added", () => {
   const second = { ...mail, id: "two", connectedAt: "2026-11-09T12:00:00Z" };
-  assert.equal(sourcePresentationName(mail, [mail, second], format).line, "Example Mail · added Nov 7");
-  assert.equal(sourcePresentationName(second, [mail, second], format).line, "Example Mail · added Nov 9");
+  assert.equal(sourcePresentationName(mail, [mail, second], format).line, "Example Mail - added Nov 7");
+  assert.equal(sourcePresentationName(second, [mail, second], format).line, "Example Mail - added Nov 9");
   assert.equal(sourcePresentationName({ ...mail, connectedAt: "invalid" }, [{ ...mail, connectedAt: "invalid" }, second], format).line, "Example Mail");
 });
 
@@ -48,26 +48,26 @@ const row = (connection_id: string, display_name: string, extra: Partial<Connect
 test("the visible inventory does not print a connection identifier or duplicate a folded service prefix", () => {
   const names = connectionPresentationNames([
     row("cin_fixture_1", "cin_fixture_1"),
-    row("cin_fixture_2", "Example Mail · casey.reader@example.test"),
+    row("cin_fixture_2", "Example Mail - casey.reader@example.test"),
   ], format);
   assert.equal(names.get("cin_fixture_1")?.line, "Example Mail");
-  assert.equal(names.get("cin_fixture_2")?.line, "Example Mail · casey.reader@example.test");
+  assert.equal(names.get("cin_fixture_2")?.line, "Example Mail - casey.reader@example.test");
 });
 
 test("a connection's account label takes precedence over its combined display name once the service has another connection", () => {
   const combined = row("cin_fixture_1", "Example Mail - reader@example.test - mailbox@example.test", { connection_account_label: "mailbox@example.test" });
   assert.equal(connectionPresentationNames([combined]).get("cin_fixture_1")?.line, "Example Mail");
-  assert.equal(connectionPresentationNames([combined, row("cin_fixture_2", "Example Mail · Work")]).get("cin_fixture_1")?.line, "Example Mail · mailbox@example.test");
+  assert.equal(connectionPresentationNames([combined, row("cin_fixture_2", "Example Mail - Work")]).get("cin_fixture_1")?.line, "Example Mail - mailbox@example.test");
 });
 
 test("one page reading its own connection and the person's others names it as the whole inventory does", () => {
-  const inventory = [row("a", "Example Mail · Personal"), row("b", "Example Mail · Work", { connection_account_label: "Work address" }), row("c", "Example Mail")];
+  const inventory = [row("a", "Example Mail - Personal"), row("b", "Example Mail - Work", { connection_account_label: "Work address" }), row("c", "Example Mail")];
   const whole = connectionPresentationNames(inventory, format);
   for (const entry of inventory) assert.deepEqual(connectionPresentationName(entry, inventory.filter(other => other !== entry), format), whole.get(entry.connection_id), entry.connection_id);
   assert.equal(connectionPresentationName(inventory[0]!, [], format).line, "Example Mail", "a service connected once is the service's name");
 });
 
 test("a page that could not read the person's other connections keeps the account it was told", () => {
-  assert.equal(connectionPresentationName(row("a", "Example Mail · Personal")).line, "Example Mail · Personal");
+  assert.equal(connectionPresentationName(row("a", "Example Mail - Personal")).line, "Example Mail - Personal");
   assert.equal(connectionPresentationName(row("a", "Example Mail")).line, "Example Mail");
 });

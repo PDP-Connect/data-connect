@@ -167,7 +167,7 @@ mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
       return {
         ...model,
         source: { ...model.source, connection_account_label: longAccountName, display_name: longAccountName },
-        otherConnections: [{ connection_id: "cin_heading_second", connector_display_name: "Northwind", connector_id: "northwind", display_name: "Northwind · Home" }],
+        otherConnections: [{ connection_id: "cin_heading_second", connector_display_name: "Northwind", connector_id: "northwind", display_name: "Northwind - Home" }],
         sourceInstances: [device, {
           ...device,
           connector_instance_id: "cin_heading_second",
@@ -193,7 +193,7 @@ test("a service connected twice is its full name in the title, and breaks after 
   const { window } = await renderDemo("heading-account-wrap");
   const header = window.document.querySelector("header.rr-g-page__head");
   const title = header?.querySelector("h1");
-  assert.equal(title?.textContent, `Northwind · ${longAccountName}`);
+  assert.equal(title?.textContent, `Northwind - ${longAccountName}`);
   assert.equal(header?.querySelector(".rr-g-page__source-account"), null, "one name, not a title with a second line");
   assert.deepEqual(
     [...(title?.querySelectorAll("wbr") ?? [])].map((point) => point.previousSibling?.textContent?.slice(-1)),
@@ -609,6 +609,16 @@ test("management questions show their sentence once with compact confirmation co
   }
 });
 
+test("the delete question names exactly the saved name the server expects when it differs from the name shown", async () => {
+  const same = (await renderDemo("dialog-delete")).window.document;
+  assert.doesNotMatch(same.body.textContent ?? "", /That is the name it was saved under/, "no explanation when the two names are the same");
+  const differs = (await renderDemo("dialog-delete-long-name")).window.document;
+  const text = (differs.body.textContent ?? "").replace(/\s+/gu, " ");
+  assert.match(text, /Type Northwind - a deliberately long account\. to confirm\. That is the name it was saved under; it is shown here as Northwind\./);
+  assert.equal(differs.querySelector("#confirm-delete-input")?.getAttribute("aria-label"), "Type Northwind - a deliberately long account. to confirm deletion");
+  assert.match(text, /Delete and erase the records|Remove Northwind/, "the question itself still names the source as shown");
+});
+
 test("settings show one explanation per choice, a narrow number, and only useful controls", async () => {
   const document = (await renderDemo("settings-choices")).window.document;
   const settings = document.querySelector("#configuration");
@@ -681,10 +691,10 @@ test("one name for the source: the service when it is connected once, the full n
   assert.match(one.body.textContent ?? "", /Remove Northwind\b/);
   const two = (await renderDemo("two-accounts")).window.document;
   const text = (two.body.textContent ?? "").replace(/\s+/gu, " ");
-  assert.equal(two.querySelector("h1")?.textContent, "Northwind · Work", "the title");
-  assert.match(two.querySelector('nav[aria-label="Breadcrumb"]')?.textContent ?? "", /Northwind · Work/, "the breadcrumb");
-  assert.match(text, /Remove Northwind · Work/, "the Remove button");
-  assert.match(text, /Stops syncing Northwind · Work\./, "the sentence under it");
+  assert.equal(two.querySelector("h1")?.textContent, "Northwind - Work", "the title");
+  assert.match(two.querySelector('nav[aria-label="Breadcrumb"]')?.textContent ?? "", /Northwind - Work/, "the breadcrumb");
+  assert.match(text, /Remove Northwind - Work/, "the Remove button");
+  assert.match(text, /Stops syncing Northwind - Work\./, "the sentence under it");
   assert.doesNotMatch(text, /Stops syncing Northwind\./, "no sentence names only the service");
   const count = two.querySelector(".rr-g-page__count");
   assert.ok(count, "the count has a line of its own");

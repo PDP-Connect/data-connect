@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { storedTimeSortKey } from "@pdpp/display/date-words";
-import { attachmentFields, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
+import { attachmentFields, connectionPresentationNames, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -3074,6 +3074,8 @@ export async function buildPeek(
     return null;
   }
   const connection = resolvePeekConnection(parsed, byConnectionId);
+  // The one name the lists and source pages show this connection under: the service when connected once, the full name otherwise.
+  const connectionSourceName = connection ? connectionPresentationNames([...byConnectionId.values()]).get(connection.connection_id)?.line ?? null : null;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
   const connectorInstanceId = connection?.connector_instance_id ?? connection?.connection_id ?? null;
 
@@ -3115,6 +3117,8 @@ export async function buildPeek(
       return {
         bodyJson: null,
         connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+        connectionServiceName: connection ? formatConnectionDisplayName(null, connection.connector_display_name, connection.connector_id) : null,
+        connectionSourceName,
         // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
         connectionId: connection?.connection_id ?? null,
         connectorId: parsed.connectorId,
@@ -3142,6 +3146,8 @@ export async function buildPeek(
     return {
       bodyJson: JSON.stringify(data, null, 2),
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+      connectionServiceName: connection ? formatConnectionDisplayName(null, connection.connector_display_name, connection.connector_id) : null,
+      connectionSourceName,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
       connectionId: connection?.connection_id ?? null,
       connectorId: parsed.connectorId,
@@ -3157,6 +3163,8 @@ export async function buildPeek(
     return {
       bodyJson: null,
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+      connectionServiceName: connection ? formatConnectionDisplayName(null, connection.connector_display_name, connection.connector_id) : null,
+      connectionSourceName,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
       connectionId: connection?.connection_id ?? null,
       connectorId: parsed.connectorId,

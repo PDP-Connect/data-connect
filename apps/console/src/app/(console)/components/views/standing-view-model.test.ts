@@ -1427,6 +1427,26 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
   assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
 });
 
+test("Home, the lists and the sync lists name one source the same way: the service once, the full name when connected twice", () => {
+  const pair = (suffix: string) => ["Work", "Home"].map((account, index) =>
+    statusSource(20 + index, `Steam${suffix}`, {
+      connection_account_label: account,
+      connection_id: `cin_steam_${account.toLowerCase()}${suffix}`,
+      connector_display_name: "Steam",
+      connector_id: `steam${suffix}`,
+      display_name: "Steam",
+    }));
+  const twice = pair("");
+  const [once] = pair("-solo");
+  const home = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: twice } })), language: "en-US" });
+  const homeNames = [...home.dataSources, ...home.needingSources].map((row) => row.name).sort();
+  assert.deepEqual(homeNames, ["Steam - Home", "Steam - Work"]);
+  assert.deepEqual(toSourcesView(twice, { now: NOW }).map((row) => row.rowTitle).sort(), homeNames, "the Sources list");
+  assert.deepEqual(buildSyncsViewModel({ connectors: twice, runs: [] }).groups.map((group) => group.name).sort(), homeNames, "the sync list");
+  const alone = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [once!] } })), language: "en-US" });
+  assert.deepEqual([...alone.dataSources, ...alone.needingSources].map((row) => row.name), ["Steam"]);
+});
+
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
   const sources = [statusSource(20, "A"), statusSource(20, "B")];
   const complete = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });

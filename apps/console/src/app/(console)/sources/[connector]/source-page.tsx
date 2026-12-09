@@ -36,8 +36,7 @@ import {
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
-import { listConnectionsByConnector } from "../../lib/ref-client.ts";
-import { connectionNameRowOf, readOtherConnections } from "../../lib/other-connections.ts";
+import { readOtherConnections } from "../../lib/other-connections.ts";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { DataList, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../components/page-kinds.tsx";
@@ -498,7 +497,7 @@ export default async function ConnectorPage({
   } else {
     try {
       model = await loadConnectorPageModel(routeId, sp.connection_id ?? null);
-      otherAccounts = <Suspense fallback={null}><OtherAccounts connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} connectorDisplayName={model.source.connector_display_name} /></Suspense>;
+      otherAccounts = <Suspense fallback={null}><OtherAccounts others={model.otherConnections} own={{ connection_account_label: model.source.connection_account_label, connection_id: model.connectorInstanceId ?? model.connectionId, connector_display_name: model.source.connector_display_name ?? null, connector_id: model.connectorId, display_name: model.source.display_name }} /></Suspense>;
       addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
@@ -1097,13 +1096,13 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
   </RowGroup>;
 }
 
-async function OtherAccounts({ connectionId, connectorInstanceId, connectorId, connectorDisplayName }: { connectionId: string; connectorInstanceId: string | null; connectorId: string; connectorDisplayName?: string | null | undefined }) {
-  const [accounts, zone, language] = await Promise.all([listConnectionsByConnector(connectorId), readPersonZone(), readPersonLanguage()]);
-  const others = accounts.filter((account) => account.connector_instance_id !== connectionId && account.connector_instance_id !== connectorInstanceId && account.status !== "revoked" && Boolean(account.display_name?.trim()) && account.display_name !== "this data source");
-  if (others.length === 0) return null;
+async function OtherAccounts({ others, own }: { others: readonly ConnectionNameRow[] | undefined; own: ConnectionNameRow }) {
+  const shown = (others ?? []).filter((account) => Boolean(account.display_name?.trim()) && account.display_name !== "this data source");
+  if (shown.length === 0) return null;
+  const [zone, language] = await Promise.all([readPersonZone(), readPersonLanguage()]);
   // Named as the lists name them: from every connection of this service, this one included.
-  const names = connectionPresentationNames(accounts.map((account) => connectionNameRowOf(account, connectorDisplayName)), (at) => personDate(at, zone, language));
-  return <OtherAccountsLine accounts={others.map((account) => ({ connectionId: account.connector_instance_id, displayName: names.get(account.connector_instance_id)?.line ?? connectionDisplayName(account.display_name, null, connectorId) }))} />;
+  const names = connectionPresentationNames([own, ...(others ?? [])], (at) => personDate(at, zone, language));
+  return <OtherAccountsLine accounts={shown.map((account) => ({ connectionId: account.connection_id, displayName: names.get(account.connection_id)?.line ?? connectionDisplayName(account.display_name, null, account.connector_id) }))} />;
 }
 
 function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: string; displayName: string }[] }) {

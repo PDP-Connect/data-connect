@@ -11,7 +11,9 @@ import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { relativeTime } from "@pdpp/display/relative-time";
-import { readPersonDateSettings } from "../../history/server-day.ts";
+import { readPersonDateSettings, readPersonOffset } from "../../history/server-day.ts";
+import { loadHistorySources } from "../../history/load-sources.ts";
+import { sourceName } from "../../history/source-names.ts";
 import Link from "next/link";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { notFound } from "next/navigation";
@@ -162,9 +164,18 @@ export default async function RunDetailPage({
   const connectionId = resolveRunConnectionId(runStatus, events);
   const sourceHref = connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : null;
   const connectorId = events.find((e) => e.actor_type === "runtime")?.actor_id ?? null;
-  const connectorManifests = sample ? [] : await listConnectorManifests();
+  const [connectorManifests, namedSources] = await Promise.all([
+    sample ? Promise.resolve([]) : listConnectorManifests(),
+    // The same owner inventory the sync page reads; a read that fails costs only the account in the name.
+    sample ? Promise.resolve(null) : readPersonOffset().then((offset) => readServerData(loadHistorySources(true, offset, language), () => true)),
+  ]);
   const connectorManifest = connectorId ? findManifestForConnectorId(connectorManifests, connectorId) : null;
   const connectorName = sample ? "Northwind" : connectorManifest?.display_name ?? "Data source";
+  // The one name this source is shown under, as the sync page and the lists show it. The service's own name stays for
+  // sign-in steps, which are about the service and not about one saved connection.
+  const sourceTitle = namedSources?.available && connectionId && namedSources.data.some((source) => source.id === connectionId)
+    ? sourceName(namedSources.data, connectionId, connectorId)
+    : connectorName;
 
   const checkpoints = summarizeCheckpoints(events);
   const progress = summarizeProgress(events);
@@ -211,7 +222,7 @@ export default async function RunDetailPage({
       envelopeTerminal,
       inPageTerminalStatus,
     }) ?? mapRunHandleStatusToDisplay(runStatus?.status ?? null);
-  const failureRows = summarizeFailure(failure, runStatus, connectorName);
+  const failureRows = summarizeFailure(failure, runStatus, sourceTitle);
 
   const detailsContent = (
     <>
@@ -230,7 +241,7 @@ export default async function RunDetailPage({
         informationalGaps={gapClassification.informationalGaps}
         protocolViolationCount={gapClassification.protocolViolationGaps.length}
         skipped={summarizeSkippedStreams(events)}
-        sourceName={connectorName}
+        sourceName={sourceTitle}
         summary={terminalKnownGaps.summary ?? gapClassification.summary}
       />
       <RejectedRecordsSection
@@ -257,7 +268,7 @@ export default async function RunDetailPage({
   const pivotLinks = getRunPivotLinks(events);
 
   const page = (
-      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/sync-history", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/sync-history/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
+      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={sourceTitle} /> : undefined} title="Technical details for this sync" trail={navTrail("/sync-history", ...(sourceHref ? [{ href: sourceHref, label: sourceTitle }] : []), { href: `/sync-history/${encodeURIComponent(runId)}`, label: `${sourceTitle} sync` }, { label: "Technical details" })} intro={
           <>
             <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> {started === TIME_NOT_AVAILABLE ? `${started}.` : `Started ${started}.`}
           </>
