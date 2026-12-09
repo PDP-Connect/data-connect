@@ -7,22 +7,24 @@
  * nothing after the abort, and its in-flight key must stay held until the work it left running has stopped.
  */
 
-import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { systemScope } from "../server/person-scope.ts";
 import { registerConnector } from "../server/auth.ts";
 import { connectorInstanceWriteCoordinatorStatsForTests } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
-import { runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import {
-	__setSqliteRecordSortBackfillPhaseHookForTest,
-	ingestRecord,
-} from "../server/records.ts";
+	__setRecordDerivedRepairHookForTest,
+	runRecordDerivedRepairRound,
+} from "../server/record-derived-repair.ts";
+import { ingestRecord } from "../server/records.ts";
 import { markRecordDerivedRepairPendingSqlite } from "../server/stores/record-derived-repair-store.ts";
+
+const system = systemScope("test record-derived repair");
 
 const CONNECTOR_ID = "repair_sqlite_stop_probe";
 const INSTANCE_ID = "cin_repair_sqlite_stop_probe";
@@ -101,7 +103,7 @@ async function withDriftedRecord(fn: () => Promise<void>): Promise<void> {
 		);
 		await fn();
 	} finally {
-		__setSqliteRecordSortBackfillPhaseHookForTest(null);
+		__setRecordDerivedRepairHookForTest(null);
 		closeDb();
 		rmSync(dir, { force: true, recursive: true });
 	}
@@ -123,13 +125,13 @@ async function untilIdle(): Promise<void> {
 	}
 }
 
-// The backfill is paused after it holds its instance's write turn and before its first write. The abort lands
+// The repair is paused after it holds its instance's write turn and before its page's first write. The abort lands
 // there. Whatever it does once released, it must not write.
 function pauseBackfill() {
 	const entered = deferred();
 	const release = deferred();
-	__setSqliteRecordSortBackfillPhaseHookForTest(async (point: string) => {
-		if (point === "inside-instance-fence") {
+	__setRecordDerivedRepairHookForTest(async (point) => {
+		if (point === "before-page") {
 			entered.resolve();
 			await release.promise;
 		}
@@ -141,7 +143,7 @@ test("a SQLite repair stopped in the middle of its backfill writes nothing after
 	withDriftedRecord(async () => {
 		const { entered, release } = pauseBackfill();
 		const controller = new AbortController();
-		const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
+		const round = runRecordDerivedRepairRound(system, {
 			connectorId: CONNECTOR_ID,
 			signal: controller.signal,
 			stopGraceMs: 20,
@@ -164,7 +166,7 @@ test("the stopped repair's round waits for the backfill to stop, and its key sta
 		const { entered, release } = pauseBackfill();
 		const controller = new AbortController();
 		let roundSettled = false;
-		const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
+		const round = runRecordDerivedRepairRound(system, {
 			connectorId: CONNECTOR_ID,
 			signal: controller.signal,
 			stopGraceMs: 5000,
@@ -188,7 +190,7 @@ test("a round that gives up on a backfill still running keeps its key held until
 	withDriftedRecord(async () => {
 		const { entered, release } = pauseBackfill();
 		const controller = new AbortController();
-		const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
+		const round = runRecordDerivedRepairRound(system, {
 			connectorId: CONNECTOR_ID,
 			signal: controller.signal,
 			stopGraceMs: 20,
@@ -201,7 +203,7 @@ test("a round that gives up on a backfill still running keeps its key held until
 			connectorId: CONNECTOR_ID,
 			nowIso: "2999-01-01T00:00:00.000Z",
 		};
-		const whileRunning = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), later);
+		const whileRunning = await runRecordDerivedRepairRound(system, later);
 		assert.equal(
 			whileRunning.attempted,
 			0,
@@ -211,8 +213,8 @@ test("a round that gives up on a backfill still running keeps its key held until
 
 		release.resolve();
 		await untilIdle();
-		__setSqliteRecordSortBackfillPhaseHookForTest(null);
-		const afterwards = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), later);
+		__setRecordDerivedRepairHookForTest(null);
+		const afterwards = await runRecordDerivedRepairRound(system, later);
 		assert.equal(
 			afterwards.completed,
 			1,
