@@ -241,8 +241,8 @@ test("source-list rows show a declared thread title and event date; a failed chi
   const [named, unnamed, one] = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US"));
   assert.equal(named?.title, "Weekend plans");
   assert.equal(named?.subtitle, "Dec 3");
-  assert.equal(unnamed?.title, "Thread from Dec 3", "an unassociated number is not a child count");
-  assert.equal(one?.title, "Thread from Dec 3");
+  assert.equal(unnamed?.title, "Your conversation from Dec 3", "an unassociated number is not a child count");
+  assert.equal(one?.title, "Your conversation from Dec 3");
 });
 
 test("source-list byline prefers a declared person name, then a declared email, never an id", async () => {

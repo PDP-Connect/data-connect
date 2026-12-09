@@ -41,8 +41,8 @@ test("the proposed Gmail thread relation reads the shipped message kind in recei
   };
   const window = await loadReadingWindow({ edge, parentKey: "fixture-thread", query });
   assert.deepEqual(readingEntries(window.records, edge), [
-    { by: null, eventAt: older.data.received_at, id: "older", kind: "message", text: "First message" },
-    { by: null, eventAt: newer.data.received_at, id: "newer", kind: "message", text: "Next message" },
+    { by: { name: "Fixture Sender", who: "other" }, eventAt: older.data.received_at, id: "older", kind: "message", text: "First message" },
+    { by: { name: "Fixture Sender", who: "other" }, eventAt: newer.data.received_at, id: "newer", kind: "message", text: "Next message" },
   ]);
   assert.equal(readingEntries([older], edge).length, 1);
 });
