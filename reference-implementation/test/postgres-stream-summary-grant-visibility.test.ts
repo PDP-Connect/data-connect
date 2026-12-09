@@ -15,6 +15,7 @@
  * service). The test provisions its own disposable database.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -95,6 +96,7 @@ if (POSTGRES_URL) {
 
           const summarize = async (entry: Record<string, unknown>) => {
             const [summary] = await postgresListStreams(
+              scopeFor("owner_local"),
               target,
               { streams: [{ name: STREAM, ...entry }] } as never,
               manifest as never
@@ -132,6 +134,7 @@ if (POSTGRES_URL) {
 
           // A constrained entry must not change the totals of an unconstrained one in the same grant.
           const mixed = await postgresListStreams(
+            scopeFor("owner_local"),
             target,
             { streams: [{ name: STREAM, resources: ["rec-2"] }, { name: OPEN_STREAM }] } as never,
             manifest as never

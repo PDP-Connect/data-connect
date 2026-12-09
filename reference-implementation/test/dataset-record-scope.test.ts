@@ -12,7 +12,9 @@ import {
   getDatasetRecordTimeBounds,
   getRecord,
   getRecordFieldWindow,
+  listAllStreams,
   listRowsForAggregation,
+  listStreams,
 } from "../server/records.ts";
 import { createBlobStore } from "../server/stores/blob-store.ts";
 import {
@@ -168,4 +170,22 @@ eachBackend("record checkpoints bind generation and counters to the checked conn
     streams: [{ max_version: "11", stream: "events" }],
   });
   assert.deepEqual(await readRecordSourceCheckpoint(PERSON_B, "a"), { reset_generation: "0", streams: [] });
+});
+
+eachBackend("stream summaries bind grouped and grant-filtered counts to the checked connection owner", async () => {
+  await seedConnector();
+  await seedConnection("a", PERSON_A);
+  await seedConnection("b", PERSON_B);
+  await seedDataset("a", EARLIER, 7);
+
+  const target = { connector_id: CONNECTOR, connector_instance_id: "a" };
+  const manifest = { streams: [{ name: "events" }] };
+  const unrestricted = { streams: [{ name: "events" }] };
+  const restricted = { streams: [{ name: "events", resources: ["key"] }] };
+  assert.equal((await listAllStreams(PERSON_A, target))[0]?.record_count, 1);
+  assert.deepEqual(await listAllStreams(PERSON_B, target), []);
+  assert.equal((await listStreams(PERSON_A, target, unrestricted, manifest))[0]?.record_count, 1);
+  assert.equal((await listStreams(PERSON_B, target, unrestricted, manifest))[0]?.record_count, 0);
+  assert.equal((await listStreams(PERSON_A, target, restricted, manifest))[0]?.record_count, 1);
+  assert.equal((await listStreams(PERSON_B, target, restricted, manifest))[0]?.record_count, 0);
 });

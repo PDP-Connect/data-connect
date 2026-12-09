@@ -6313,9 +6313,10 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
   return 1;
 }
 
-export function listAllStreams(storageTarget: RecordStorageTarget) {
+export function listAllStreams(scope: PersonScope, storageTarget: RecordStorageTarget) {
+  requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
-    return postgresListAllStreams(storageTarget);
+    return postgresListAllStreams(scope, storageTarget);
   }
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -6325,7 +6326,7 @@ export function listAllStreams(storageTarget: RecordStorageTarget) {
   // the registry's @max_rows=256 cap on the records table read.
   const rows = allowUnboundedReadAcknowledged<StreamSummaryRow>(
     referenceQueries.recordsAggregateStreamsByConnectorInstance,
-    [connectorId, connectorInstanceId]
+    [connectorId, connectorInstanceId, scope.personId]
   );
 
   return rows.map((row) => ({
@@ -6974,15 +6975,17 @@ export async function teardownConnectionSearchProjection({
  * List streams available under a grant, with record counts
  */
 export async function listStreams(
+  scope: PersonScope,
   storageTarget: RecordStorageTarget,
   grant: ReadGrant,
   manifest: ReadManifest | null = null
 ): Promise<StreamListEntry[]> {
+  requirePersonScope(scope);
   // Authority is checked before either backend enumerates physical history.
   // A stale grant is a closed rejection, never an empty filtered list.
   assertGrantedManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, grant, null);
   if (isPostgresStorageBackend()) {
-    return requireStreamList(await Reflect.apply(postgresListStreams, undefined, [storageTarget, grant, manifest]));
+    return requireStreamList(await Reflect.apply(postgresListStreams, undefined, [scope, storageTarget, grant, manifest]));
   }
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -6993,6 +6996,7 @@ export async function listStreams(
     const rows = iterate<StreamVisibleRow>(referenceQueries.recordsListStreamVisibleCandidates, [
       connectorInstanceId,
       sg.name,
+      scope.personId,
     ]);
     const effective = buildEffectiveReadScope(sg, {});
     let visibleCount = 0;
@@ -8686,11 +8690,13 @@ function decorateStreamSummary(summary: StreamListEntry, binding: ReadBinding): 
  * intact and reconstruct stream-major, binding-major order after bounded I/O.
  */
 export async function listStreamsByResolvedBindings(
+  scope: PersonScope,
   grant: ReadGrant,
   manifest: ReadManifest | null,
   resolveBindingsForStream: NonNullable<FanInOptions["resolveBindingsForStream"]>,
   opts: FanInOptions = {}
 ): Promise<StreamListEntry[]> {
+  requirePersonScope(scope);
   const namedGrants = grant.streams.filter((streamGrant) => streamGrant?.name);
   const resolved = await mapWithConcurrency(
     namedGrants,
@@ -8720,6 +8726,7 @@ export async function listStreamsByResolvedBindings(
     fanInReadConcurrency(opts),
     async ({ binding, streams, indices }) => {
       const rows = await (opts.streamStore?.listStreams ?? listStreams)(
+        scope,
         buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
         { ...grant, streams },
         manifest
@@ -8758,11 +8765,13 @@ export async function listStreamsByResolvedBindings(
  * that do not need per-stream constraint accuracy).
  */
 export async function listStreamsAcrossBindings(
+  scope: PersonScope,
   defaultBindings: readonly ReadBinding[],
   grant: ReadGrant,
   manifest: ReadManifest | null,
   opts: FanInOptions = {}
 ): Promise<StreamListEntry[]> {
+  requirePersonScope(scope);
   assertGrantedManifestReadAuthority(manifest, grant, null);
   ensureBindingsOrThrow(defaultBindings, { connectorId: defaultBindings?.[0]?.connectorId });
 
@@ -8779,7 +8788,7 @@ export async function listStreamsAcrossBindings(
       fanInReadConcurrency(opts),
       async (binding) => {
         const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, grant, manifest);
+        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(scope, target, grant, manifest);
         return perBinding.map((summary) => decorateStreamSummary(summary, binding));
       },
       fanInMapOptions(opts)
@@ -8790,7 +8799,7 @@ export async function listStreamsAcrossBindings(
     return summaries;
   }
 
-  return listStreamsByResolvedBindings(grant, manifest, resolveBindingsForStream, opts);
+  return listStreamsByResolvedBindings(scope, grant, manifest, resolveBindingsForStream, opts);
 }
 
 /**
@@ -8801,12 +8810,14 @@ export async function listStreamsAcrossBindings(
  * if they want to follow up with a `connection_id` filter.
  */
 export async function getStreamDetailAcrossBindings(
+  scope: PersonScope,
   bindings: readonly ReadBinding[],
   streamName: string,
   grant: ReadGrant,
   manifest: ReadManifest | null,
   opts: FanInOptions = {}
 ) {
+  requirePersonScope(scope);
   assertManifestReadAuthority(manifest, streamName, { actor: "internal" });
   ensureBindingsOrThrow(bindings, { connectorId: bindings?.[0]?.connectorId });
 
@@ -8819,6 +8830,7 @@ export async function getStreamDetailAcrossBindings(
     async (binding) => {
       const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
       const summaries = await listStreams(
+        scope,
         target,
         { streams: grant.streams.filter((s) => s.name === streamName) },
         manifest

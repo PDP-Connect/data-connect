@@ -461,9 +461,10 @@ export interface MountRsReadContext {
   handleError: (res: unknown, err: unknown) => void;
 
   // records.js substrate reads
-  listAllStreams: (storageBinding: StorageBindingLike) => Promise<unknown[]>;
+  listAllStreams: (scope: PersonScope, storageBinding: StorageBindingLike) => Promise<unknown[]>;
   listRegisteredConnectorIds: () => Promise<string[]>;
   listStreamsAcrossBindings: (
+    scope: PersonScope,
     bindings: ReadRequestBinding[],
     grant: GrantLike | null,
     manifest: ManifestLike,
@@ -1536,7 +1537,7 @@ async function listOwnerStreamsForConnector(
     streamName: firstStream ?? null,
   });
   req._pdpp_resolver_warnings = [...(req._pdpp_resolver_warnings || []), ...(resolverWarnings || [])];
-  const summaries = await ctx.listStreamsAcrossBindings(bindings, grant, ownerResolved.manifest, {
+  const summaries = await ctx.listStreamsAcrossBindings(person, bindings, grant, ownerResolved.manifest, {
     resolveBindingsForStream: async (streamGrant: GrantStreamLike) => {
       const { bindings: streamBindings } = await ctx.resolveReadRequestBindings({
         grant,
@@ -1576,7 +1577,7 @@ async function listExplicitPolyfillOwnerStreams(
     streamName: firstStream ?? null,
   });
   req._pdpp_resolver_warnings = [...(req._pdpp_resolver_warnings || []), ...(resolverWarnings || [])];
-  return await ctx.listStreamsAcrossBindings(bindings, grant, ownerResolved.manifest, {
+  return await ctx.listStreamsAcrossBindings(person, bindings, grant, ownerResolved.manifest, {
     resolveBindingsForStream: async (streamGrant: GrantStreamLike) => {
       const { bindings: streamBindings } = await ctx.resolveReadRequestBindings({
         grant,
@@ -1724,7 +1725,7 @@ async function buildStreamsListClientPlan(
         // Stash resolver warnings on the request scope so the route body can
         // thread them into `meta.warnings` (P3 fix).
         req._pdpp_resolver_warnings = resolverWarnings;
-        return await ctx.listStreamsAcrossBindings(bindings, grant ?? null, grantResolved.manifest, {
+        return await ctx.listStreamsAcrossBindings(person, bindings, grant ?? null, grantResolved.manifest, {
           resolveBindingsForStream: (streamGrant: GrantStreamLike) =>
             resolveClientStreamListBindingsOrEmpty(() =>
               ctx.resolveReadRequestBindings({

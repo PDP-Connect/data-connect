@@ -39,7 +39,7 @@ test("SQLite read adapters reject a missing current manifest before storage acce
     () => getRecordFieldWindow(scopeFor("owner_local"), target, "dormant", "record_1", "body", grant, null),
     (error) => assertClosed(error, { fieldWindow: true })
   );
-  await assert.rejects(() => listStreams(target, grant, null), assertClosed);
+  await assert.rejects(() => listStreams(scopeFor("owner_local"), target, grant, null), assertClosed);
 });
 
 test("Postgres read adapters reject a missing current manifest before any query", async () => {
@@ -49,5 +49,5 @@ test("Postgres read adapters reject a missing current manifest before any query"
     () => postgresGetRecordFieldWindow(scopeFor("owner_local"), target, "dormant", "record_1", "body", grant, null),
     (error) => assertClosed(error, { fieldWindow: true })
   );
-  await assert.rejects(() => postgresListStreams(target, grant, null), assertClosed);
+  await assert.rejects(() => postgresListStreams(scopeFor("owner_local"), target, grant, null), assertClosed);
 });

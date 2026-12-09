@@ -307,8 +307,8 @@ test("record storage canonicalizes URL-shaped first-party connector ids at the s
       },
     ]);
 
-    const canonicalStreams = (await listAllStreams(SPOTIFY_CONNECTOR_KEY)) as Array<{ name: string }>;
-    const urlAliasStreams = (await listAllStreams(SPOTIFY_REGISTRY_CONNECTOR_ID)) as Array<{ name: string }>;
+    const canonicalStreams = (await listAllStreams(scopeFor("owner_local"), SPOTIFY_CONNECTOR_KEY)) as Array<{ name: string }>;
+    const urlAliasStreams = (await listAllStreams(scopeFor("owner_local"), SPOTIFY_REGISTRY_CONNECTOR_ID)) as Array<{ name: string }>;
     assert.deepEqual(
       canonicalStreams.map((stream) => stream.name),
       ["top_artists"]

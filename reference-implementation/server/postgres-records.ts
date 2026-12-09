@@ -3657,25 +3657,28 @@ export async function postgresGetRecordFieldWindow(
   };
 }
 
-export async function postgresListAllStreams(storageTarget: StorageTarget): Promise<PgRow[]> {
+export async function postgresListAllStreams(scope: PersonScope, storageTarget: StorageTarget): Promise<PgRow[]> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
+  const filter = postgresPersonConnectionFilter(scope, 2);
   const result = await postgresQuery(
     `SELECT stream AS name, COUNT(*)::int AS record_count, MAX(emitted_at) AS last_updated
      FROM records
-     WHERE connector_instance_id = $1 AND deleted = FALSE
+     WHERE connector_instance_id = $1 AND deleted = FALSE AND ${filter.sql}
      GROUP BY stream
      ORDER BY stream`,
-    [connectorInstanceId]
+    [connectorInstanceId, filter.param]
   );
   return result.rows;
 }
 
 export async function postgresListStreams(
+  scope: PersonScope,
   storageTarget: StorageTarget,
   grant: ConnectorGrant,
   manifest: ConnectorManifest | null = null
 ): Promise<JsonObject[]> {
+  requirePersonScope(scope);
   assertGrantedManifestReadAuthority(manifest, grant, null);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
@@ -3685,7 +3688,7 @@ export async function postgresListStreams(
   }));
   // Only unrestricted entries can use the connection-wide grouped summary.
   const rows = entries.some(({ effective }) => !effective.resources && !effective.timeConstraint)
-    ? await postgresListAllStreams(storageTarget)
+    ? await postgresListAllStreams(scope, storageTarget)
     : [];
   const byName = new Map(rows.map((row) => [row.name, row]));
   const summaries: JsonObject[] = [];
@@ -3693,8 +3696,9 @@ export async function postgresListStreams(
     const manifestStream = getManifestStream(manifest, streamGrant.name);
     let stored = byName.get(streamGrant.name);
     if (effective.resources || effective.timeConstraint) {
-      const params: unknown[] = [connectorInstanceId, streamGrant.name];
-      const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
+      const filter = postgresPersonConnectionFilter(scope, 3);
+      const params: unknown[] = [connectorInstanceId, streamGrant.name, filter.param];
+      const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE", filter.sql];
       appendGrantVisibilityClauses(whereParts, params, effective);
       const result = await postgresQuery(
         `SELECT COUNT(*)::int AS record_count, MAX(emitted_at) AS last_updated
