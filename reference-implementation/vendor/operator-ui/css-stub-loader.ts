@@ -4,7 +4,7 @@
 /**
  * Node ESM loader hook that stubs `.css` side-effect imports during tests.
  *
- * Component sources may `import "./status-badge.css"` so the Next bundler ships
+ * Component sources may `import "@pdpp/brand-react/components.css"` so the Next bundler ships
  * styling alongside the component. The bare `node --test` runner has no CSS
  * handling, so importing those `.tsx` files from a test would throw
  * ERR_UNKNOWN_FILE_EXTENSION.

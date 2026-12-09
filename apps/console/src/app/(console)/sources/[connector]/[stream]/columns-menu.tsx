@@ -3,6 +3,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Button } from "../../../components/button.tsx";
+import { formatCount } from "@pdpp/display/plain-words";
+import { usePersonDate } from "../../../history/person-date-context.tsx";
 import {
   Popover,
   PopoverPopup,
@@ -63,7 +66,8 @@ export function ColumnsMenu({
     [allColumns, defaultColumns, selectedColumns, mode, apply]
   );
 
-  const count = selectedColumns.length;
+  const { language } = usePersonDate();
+  const count = formatCount(selectedColumns.length, language);
   let label = `Columns · ${count} default`;
   if (mode === "all") {
     label = `Columns · all ${count}`;
@@ -86,21 +90,21 @@ export function ColumnsMenu({
               <div className="flex items-center justify-between gap-2">
                 <span className="pdpp-eyebrow">Displayed columns</span>
                 <div className="pdpp-caption flex items-center gap-2">
-                  <button
+                  <Button tone="link"
                     className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     onClick={() => apply("reset")}
                     type="button"
                   >
                     Default
-                  </button>
+                  </Button>
                   <span className="text-muted-foreground/40">·</span>
-                  <button
+                  <Button tone="link"
                     className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     onClick={() => apply("all")}
                     type="button"
                   >
                     Show all
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>

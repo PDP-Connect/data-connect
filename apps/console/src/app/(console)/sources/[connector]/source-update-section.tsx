@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { joinList } from "@pdpp/display/plain-words";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
@@ -82,6 +84,7 @@ function SourceUpdateSection({
   onRefused,
   refused,
 }: Shared & { model: SourceUpdateModel | null }) {
+  const { language } = usePersonDate();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +101,7 @@ function SourceUpdateSection({
         {model === null ? null : awaitingCurrentOffer ? <>{waitingSentence(model, refused)}{refused?.offer === model ? null : <> <TryAgain /></>}</> : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
       </p>
       {model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
-        <p className="mt-1">It also updates {formatNames(model.otherSources)}.</p>
+        <p className="mt-1">It also updates {joinList(model.otherSources, language)}.</p>
       ) : null}
       {model ? <div className="mt-3 flex flex-col items-start gap-2">
         {notAllowed ? <p role="alert">{UPDATE_NOT_ALLOWED_COPY}</p> : <Button tone="outlined"
@@ -167,9 +170,3 @@ function offerSentence(model: SourceUpdateModel, displayName: string, mayFix: bo
 
 /** Shown beside the offer after the server refused the release this page showed. */
 const RELEASE_CHANGED_NOTICE = "The update changed after this page loaded. Nothing was updated.";
-
-function formatNames(names: readonly string[]): string {
-  if (names.length < 2) return names[0] ?? "";
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
-}

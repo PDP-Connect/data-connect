@@ -13,7 +13,7 @@
  * `toggle` so a shell "Jump" button and the shortcut open the same palette
  * without a second listener double-firing.
  *
- * The modal is built on the base-ui `Dialog` skin (`../ui/dialog`), so
+ * The modal is built on the shared `Dialog`, so
  * focus-trap, scroll-lock, ARIA, autofocus (`initialFocus`), Escape, and — the
  * bug the Jump audit flagged — first-outside-click dismissal are owned by the
  * primitive rather than a hand-rolled backdrop. The list filters live over the
@@ -34,7 +34,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { Dialog, DialogBackdrop, DialogPopup, DialogPortal } from "../ui/dialog.tsx";
+import {
+  IcDialog as Dialog,
+  IcDialogBackdrop as DialogBackdrop,
+  IcDialogPopup as DialogPopup,
+  IcDialogPortal as DialogPortal,
+} from "@pdpp/brand-react/dialog";
 import { Input } from "../ui/input.tsx";
 import { cn } from "../ui/utils.ts";
 import {
@@ -201,11 +206,7 @@ export function CommandPalette({
         <DialogBackdrop />
         <DialogPopup
           aria-label="Search or jump"
-          className={cn(
-            "top-4 left-1/2 mx-auto sm:top-24",
-            "flex max-h-[50dvh] w-[calc(100%-2rem)] max-w-lg flex-col sm:max-h-[calc(100dvh-112px)]",
-            "translate-x-[-50%] translate-y-0 gap-3 overflow-hidden p-3"
-          )}
+          className="pdpp-dialog--palette"
           // Autofocus the input deterministically via the primitive.
           initialFocus={inputRef}
         >

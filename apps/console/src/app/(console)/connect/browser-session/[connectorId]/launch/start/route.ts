@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { SOURCE_NOT_BROWSER_SETUP } from "../../../../../lib/connect-error-words.ts";
 import { NextResponse } from "next/server";
 import { loadBrowserConnectSupport } from "../../../../../lib/load-browser-connect-support.ts";
 import { requireDashboardAccess } from "../../../../../lib/dashboard-access.ts";
@@ -51,7 +52,7 @@ export async function POST(request: Request, { params }: { params: Promise<Route
 
   const browserConnect = await loadBrowserConnectSupport(connectorId);
   if (!browserConnect.browserBound) {
-    return NextResponse.json({ message: "This source does not use browser setup." }, { status: 400 });
+    return NextResponse.json({ message: SOURCE_NOT_BROWSER_SETUP }, { status: 400 });
   }
 
   let formData: FormData;

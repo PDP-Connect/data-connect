@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { OpenExternalLink } from "../components/open-external-link.tsx";
 import type { DataHome } from "../sources/add/data-home.ts";
 import { useState } from "react";
 import { type Blocks, type WayRow, type WayScope, wayList } from "./choose-way.ts";
@@ -16,9 +17,9 @@ function MissingStep({ row }: { row: WayRow }) {
       {row.missing.link ? (
         <>
           {" "}
-          <a className="underline underline-offset-4" href={row.missing.link.href} rel="noreferrer" target="_blank">
+          <OpenExternalLink className="underline underline-offset-4" href={row.missing.link.href} rel="noreferrer" target="_blank">
             {row.missing.link.label} ↗
-          </a>
+          </OpenExternalLink>
         </>
       ) : null}
     </span>
