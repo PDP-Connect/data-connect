@@ -78,13 +78,17 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
       <SourceStatusText status={need.status} />
     </span>
   ) : need.detail;
-  const note = [need.identityTitle, need.who ?? need.syncNote].filter(Boolean).join(" ");
+  const { identity } = need;
+  const sentences = identity ? [identity.title, identity.address].filter(Boolean).join(" ") : "";
   return (
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
         name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
-        second={<>{second}{note ? <span className="rr-g-need-note">{note}</span> : null}</>}
+        second={<>{second}
+          {sentences ? <span className="rr-g-need-note"><bdi>{sentences}</bdi></span> : null}
+          {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
+          {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
       {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
     </NeedListRow>

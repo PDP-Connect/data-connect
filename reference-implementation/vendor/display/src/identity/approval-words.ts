@@ -201,6 +201,8 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
+const noAppAddressSentence = `${noAppAddress}.`;
 
 export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost }: {
   name?: string | null;
@@ -212,7 +214,7 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   if (setUpOnServer) return { title: `${label} · set up on this server`, address: "", warning: "" };
   const local = returnHost === "this computer" || returnHost === "localhost" || returnHost === "localhost." ||
     returnHost === "::1" || returnHost === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(returnHost ?? "");
-  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddress;
+  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return { title: `${label} · verified at ${verifiedHost}`, address: returnHost && returnHost !== verifiedHost ? address : "", warning: "" };
