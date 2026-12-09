@@ -1,0 +1,89 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { chromium } from "playwright";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import "../../reference-implementation/vendor/operator-ui/css-stub-register.ts";
+import { findChromium } from "./shoot.ts";
+
+const [{ BoundedLoading, BoundedLoadingReloadScript }, { LoadingRegion }, { OwnerAccountGate }] = await Promise.all([
+  import("../../apps/console/src/app/(console)/components/bounded-loading.tsx"),
+  import("../../apps/console/src/app/(console)/components/route-loading.tsx"),
+  import("../../apps/console/src/app/(console)/components/shell-account.tsx"),
+]);
+
+const cssPath = new URL("../../apps/console/src/styles/grammar.css", import.meta.url);
+const routes = [
+  {
+    path: "/connect-an-app?client_id=example",
+    render: () => createElement(OwnerAccountGate, { children: "Signed-in page", onRetry: () => undefined }),
+    pending: "Checking your session…",
+    reducedMotion: "reduce",
+  },
+  {
+    path: "/apps/approvals/request",
+    render: () => createElement(LoadingRegion, { label: "approval request", children: createElement("p", null, "Loading request…") }),
+    pending: "Loading request…",
+    reducedMotion: "no-preference",
+  },
+  {
+    path: "/invite#token=example",
+    render: () => createElement(BoundedLoading, { children: createElement("p", null, "Checking your invitation…") }),
+    pending: "Checking your invitation…",
+    reducedMotion: "no-preference",
+  },
+] as const;
+
+test("a stalled console page replaces its pending line with Reload even when its script is blocked", { timeout: 14_000 }, async (t) => {
+  const browser = await chromium.launch({ executablePath: findChromium() });
+  t.after(() => browser.close());
+  const css = await readFile(cssPath, "utf8");
+  // This tooling suite runs outside the console's JSX transform.
+  Object.assign(globalThis, { React });
+  t.after(() => { Reflect.deleteProperty(globalThis, "React"); });
+
+  await Promise.all(routes.map(async ({ path, render, pending, reducedMotion }) => {
+    const url = new URL(path, "http://console.test");
+    const requestUrl = new URL(url);
+    requestUrl.hash = "";
+    const script = url.hash ? renderToStaticMarkup(createElement(BoundedLoadingReloadScript)) : "";
+    const page = await browser.newPage({ reducedMotion });
+    let blockedScripts = 0;
+    await page.route("**/*", async (route) => {
+      if (route.request().resourceType() === "script") {
+        blockedScripts++;
+        await route.abort();
+      } else if (route.request().url() === requestUrl.href) {
+        const markup = renderToStaticMarkup(render());
+        await route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><style>${css}</style>${script}<script src="/page.js" defer></script><main>${markup}</main>`,
+        });
+      } else {
+        await route.abort();
+      }
+    });
+
+    await page.goto(url.href);
+    assert.equal(blockedScripts, 1);
+    const progress = page.getByText(pending, { exact: true });
+    const reload = page.getByRole("link", { name: "Reload", exact: true });
+    assert.ok(await progress.isVisible(), `initial progress for ${path}`);
+    assert.equal(await reload.count(), 0);
+    await page.getByText("This page didn’t finish loading.", { exact: true }).waitFor({ timeout: 9_000 });
+    assert.equal(await progress.isVisible(), false);
+
+    const [request] = await Promise.all([
+      page.waitForRequest((request) => request.isNavigationRequest() && request.url() === requestUrl.href),
+      reload.click(),
+    ]);
+    assert.equal(request.method(), "GET");
+    await progress.waitFor();
+    assert.equal(page.url(), url.href);
+  }));
+});

@@ -373,6 +373,10 @@ test("with sources and no apps, the Apps section's own call is the one primary b
 /** Where a line of text sits in its section: the chain of tags and classes, and each step's index among its siblings. */
 function placeOf(html: string, text: string): string {
   const { document } = new JSDOM(html).window;
+  // Compare where the pending content sits, ignoring the timed fallback around it.
+  for (const wrapper of document.querySelectorAll(".rr-g-bounded-loading")) {
+    wrapper.replaceWith(...(wrapper.querySelector(".rr-g-bounded-loading__pending")?.childNodes ?? []));
+  }
   let node: Element | null = [...document.querySelectorAll("p")].find((p) => p.textContent === text) ?? null;
   assert.ok(node, `"${text}" is on the page`);
   const steps: string[] = [];
