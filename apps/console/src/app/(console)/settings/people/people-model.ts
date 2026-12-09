@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, countWords, joinList } from "@pdpp/display/plain-words";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { z } from "zod";
 
@@ -115,17 +116,14 @@ function countOf(counts: Readonly<Record<string, number>>, noun: string) {
  * counts them. The server's own sentence lists every root it checked, which is more than a person reads.
  */
 export function passedSummary(counts: Readonly<Record<string, number>>): string {
-  const parts = [
-    [countOf(counts, "sources"), "data source", "data sources"],
-    [countOf(counts, "apps"), "app", "apps"],
-    [countOf(counts, "tokens"), "token", "tokens"],
-  ].flatMap(([n, one, many]) => (n ? [`${n} ${n === 1 ? one : many}`] : []));
-  if (parts.length === 0) {
-    return "Everything here is yours.";
-  }
-  const last = parts.pop();
-  const list = parts.length ? `${parts.join(", ")} and ${last}` : last;
-  return `Everything here is yours. ${list}.`;
+  const parts = (
+    [
+      [countOf(counts, "sources"), { one: "data source", other: "data sources" }],
+      [countOf(counts, "apps"), { one: "app", other: "apps" }],
+      [countOf(counts, "tokens"), { one: "token", other: "tokens" }],
+    ] as const
+  ).flatMap(([n, forms]) => (n ? [countWords(n, forms, COUNT_LANGUAGE)] : []));
+  return parts.length ? `Everything here is yours. ${joinList(parts, COUNT_LANGUAGE)}.` : "Everything here is yours.";
 }
 
 /**

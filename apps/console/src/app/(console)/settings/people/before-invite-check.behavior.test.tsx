@@ -146,7 +146,7 @@ test("records with no owner are offered to the only person here, and Check, Make
     assert.equal(page.filled(), 1, "never two filled buttons");
     await page.press("Make them mine");
     assert.deepEqual(calls, ["check sam / Sam Rivera", "claim sam / Sam Rivera"]);
-    assert.match(page.container.textContent ?? "", /Everything here is yours\. 2 data sources, 1 app and 3 tokens\./);
+    assert.match(page.container.textContent ?? "", /Everything here is yours\. 2 data sources, 1 app, and 3 tokens\./);
     assert.equal(page.button("Make them mine"), undefined);
     assert.equal(page.button("Check again"), undefined);
     assert.equal(page.link("Invite someone")?.getAttribute("href"), "/settings/people?invite=1");
