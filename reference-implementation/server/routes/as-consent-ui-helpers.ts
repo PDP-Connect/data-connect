@@ -1383,6 +1383,11 @@ export function renderPurposeLines(app: string, requests: ReadonlyArray<{ declar
   return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
 
+/** The name an approval headline may use: none when the app gave no name, so the headline says "An app". */
+function headlineName(client: Pick<ConsentClientDisplay, "displayName" | "nameNotice">): string | null {
+  return client.nameNotice ? null : client.displayName;
+}
+
 export function renderSingleConsentIdentity(
   client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">,
   ui: ConsentUiRenderer,
@@ -2615,7 +2620,7 @@ function renderReviewedBatchConsentHtml(
     .join("\n");
   const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const sources = batchSummarySources(cards, sourceNames);
-  const title = approvalHeadline(clientDisplay.displayName, sources.map(source => source.service || source.name));
+  const title = approvalHeadline(headlineName(clientDisplay));
   const actions = [
     buildFinalBatchReviewForm(cards, requestUri, pending.reviewRevision, csrfToken, csrfFieldName, ui, sourceNames),
     denyForm,
@@ -2734,7 +2739,7 @@ function renderBatchConsentHtml(
     : renderConsentActionPair([allowButton, denyForm].filter(Boolean).join("\n"));
 
   const sources = batchSummarySources(cards, sourceNames);
-  const title = approvalHeadline(clientDisplay.displayName, sources.map(source => source.service || source.name));
+  const title = approvalHeadline(headlineName(clientDisplay));
   const duration = renderBatchDuration(cards, null, sources, ui, Boolean(sourceFormId));
   const copies = renderBatchCopies(clientDisplay.displayName, cards, sources, ui, Boolean(sourceFormId));
   const sourceSelection = sourceFormId
@@ -2874,7 +2879,7 @@ export function renderHostedMcpDecisionReview(
   ui: ConsentUiRenderer
 ): string {
   const { client, duration, hidden, keep, returnTo, sources } = input;
-  const title = approvalHeadline(client.displayName, sources.map(source => source.service || source.name));
+  const title = approvalHeadline(headlineName(client));
   // Allow is the final review form, so the person's tick goes with it and greys it until ticked (as on /consent).
   const allow = `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
 ${hiddenInputs(hidden, ui)}
@@ -2964,7 +2969,7 @@ function renderReviewedSingleConsentHtml(
 ): string {
   const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
-  const title = approvalHeadline(clientDisplay.displayName, [service]);
+  const title = approvalHeadline(headlineName(clientDisplay));
   const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
   const duration = approvalDuration(review.access_mode, review.expires_at);
   const actions = buildSingleConsentActions({
@@ -3075,7 +3080,7 @@ export function renderPendingGrantConsentHtml(
   const requestedStreams = pending.resolvedStreams ?? selection.streams ?? [];
   const manifestStreamNames = pending.manifestStreamNames ?? null;
   const service = pending.consentDisplay?.sourceName || (URL.canParse(sourceLabel) ? sourceLabel : humanizeStreamLabel(sourceLabel));
-  const title = approvalHeadline(clientDisplay.displayName, [service]);
+  const title = approvalHeadline(headlineName(clientDisplay));
   const streams = requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ ...stream, name })) : [stream]);
   const groups = singleSourceGroups(streams, service, pending.consentDisplay, sourceNames, sourceLabel, ui);
 
@@ -3462,8 +3467,7 @@ export async function renderHostedMcpSourceSelection(
   // The name the owner reads, used in every sentence that talks about the
   // requester, so the page never says "this app" where it knows the name.
   const clientName = clientDisplay?.displayName ?? "This app";
-  const sourceServices = [...new Map(rows.map(row => [row.connectorId, row.connectorTypeLabel])).values()];
-  const pickerTitle = approvalHeadline(clientName, sourceServices);
+  const pickerTitle = approvalHeadline(clientDisplay ? headlineName(clientDisplay) : null);
   // Stale-review-revision rejection (AS-conformance #15): bind exactly what
   // this render offered as choosable into a digest the POST must reproduce
   // fresh before minting — see `resolveHostedMcpPickerSnapshotDigest`.

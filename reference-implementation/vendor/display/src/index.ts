@@ -47,6 +47,7 @@ export {
   appNameSharedLine,
   connectedAppIdentity,
   couldNotCheckWhoIsAsking,
+  couldNotCheckWhy,
   localAppName,
   unknownAppName,
   approvalReviewNote,

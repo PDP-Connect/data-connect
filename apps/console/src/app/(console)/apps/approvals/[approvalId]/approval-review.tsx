@@ -3,7 +3,7 @@
 
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcInput, IcTimestamp } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { approvalHeadline, approvalLabels, couldNotCheckWhy, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
@@ -12,7 +12,7 @@ import { buttonClass } from "../../../components/button.tsx";
 import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import type { ConnectorManifest } from "../../../lib/rs-client.ts";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
-import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
+import { reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
@@ -304,6 +304,7 @@ export function ApprovalReview({
       return (
         <TechnicalPage title="Approval technical details" trail={navTrail("/apps", { href: reviewHref, label: "Review request" })}>
           <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
+          {identityUnreadable ? <p>{couldNotCheckWhy}</p> : null}
           {client?.registered_at && Number.isFinite(Date.parse(client.registered_at)) ? (
             <p>Registered {formatRelative(new Date(client.registered_at), now)}</p>
           ) : null}
@@ -336,8 +337,6 @@ export function ApprovalReview({
   const appName = pendingApprovalAppName(givenName, "This app");
   const identity = pendingClientIdentity(givenName ?? null, client, identityUnreadable);
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
-  const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
-  const sourceNames = sources.map((source) => nameSource(source) || "this data source");
   // A batch request keeps its hand-off to the hosted page, where each source is chosen.
   // An owner-device request is allowed by typing the code the device shows; the server accepts the approval only
   // when that code is the one of this exact request. When the page cannot tie what it shows to this request, the
@@ -369,7 +368,7 @@ export function ApprovalReview({
                 <IcInput autoComplete="off" name="typed_code" required type="text" />
               </label>
             ) : null}
-            <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
+            <PendingButton tone="filled" size="large" type="submit" pendingLabel="Working…">
               {approvalLabels.allow}
             </PendingButton>
           </form>
@@ -393,7 +392,7 @@ export function ApprovalReview({
     <TaskPage
       submit={decisionControl}
       technical={artifact ? technicalHref : undefined}
-      title={detail.kind === "consent" ? approvalHeadline(appName, sourceNames) : `${appName} wants control of this device`}
+      title={detail.kind === "consent" ? approvalHeadline(identityUnreadable ? null : givenName) : `${appName} wants control of this device`}
     >
       {error ? (
         <p role="alert">

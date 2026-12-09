@@ -212,7 +212,7 @@ const decisionPage = (options: BarOptions = {}) => {
   </style>
   <div class="wrap" style="${options.wrapStyle ?? ""}"><div class="rr-g-page">
     <div class="rr-g-page__scroll">
-      <header><h1>Scene Assistant wants to read Steam</h1>${options.alert === "page" ? `<div class="rr-g-page__state"><p role="alert">${alertText}</p></div>` : ""}</header>
+      <header><h1>Scene Assistant wants to read your data</h1>${options.alert === "page" ? `<div class="rr-g-page__state"><p role="alert">${alertText}</p></div>` : ""}</header>
       ${options.alert === "body" ? `<p role="alert" style="height:8px;overflow:hidden">${alertText}</p>` : ""}
       <section><h2>For how long</h2>${duration === null ? "" : `<p>${duration}</p>`}</section>
       ${Array.from({ length: 60 }, (_, i) => `<div style="height:60px">Source row ${i}</div>`).join("")}

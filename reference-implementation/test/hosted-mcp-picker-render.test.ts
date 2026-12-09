@@ -864,7 +864,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // and makes client_id the fallback for when it is not. ChatGPT's metadata
   // document carries `"client_name": "ChatGPT"`, so headlining
   // `https://chatgpt.com` was showing the fallback while holding the answer.
-  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 is the name plus the verb");
+  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read your data<\/h1>/, "H1 is the name plus the verb");
   assert.equal(
     /<h1[^>]*>[^<]*https:\/\//.test(html),
     false,
@@ -906,7 +906,7 @@ test("H1 falls back to the registered name for a client with no distinct origin 
   // Pre-registered/public clients have no verifiable origin distinct from
   // their registered display name — `titleName` IS the client-authored name.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
-  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 uses the single registered name");
+  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read your data<\/h1>/, "H1 uses the single registered name");
 });
 
 test("the approval surface follows the console wording and order", async () => {
@@ -920,7 +920,7 @@ test("the approval surface follows the console wording and order", async () => {
       },
     },
   });
-  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
+  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read your data</h1>");
   const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
   const sourceIndex = html.indexOf(`>${approvalLabels.read}</h2>`);
   const allowIndex = html.indexOf('name="decision" value="allow"');
@@ -1366,7 +1366,7 @@ test("batch consent renders both source names and keeps unresolved sources neutr
   } as Parameters<typeof renderPendingGrantConsentHtml>[0];
   const html = renderPendingGrantConsentHtml(pending, "request-uri", "csrf", "_csrf", "PDPP", ui, ["Spotify · Personal listening", null]);
   assert.match(html, /Spotify · Personal listening/);
-  assert.match(html, /data from 2 data sources/i);
+  assert.match(html, /<h1><bdi>Demo App<\/bdi> wants to read your data<\/h1>/, "the headline names no data source");
   assert.match(html, /github/i);
 });
 
@@ -1541,7 +1541,7 @@ test("N7 HTML isolates connector and account names",async()=>{
 });
 test("isolating an app named like a CSS class never changes attributes",async()=>{
  const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
- assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 2 data sources<\/h1>/);
+ assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read your data<\/h1>/);
 });
 
 

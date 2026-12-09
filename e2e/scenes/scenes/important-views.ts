@@ -76,7 +76,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Scene Assistant wants to read your data" }],
   }),
   defineScene({
     id: "approval-server-single-request",

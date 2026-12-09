@@ -85,7 +85,7 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
-        name={need.heading ?? (need.kind === "approval" ? `${need.name} is asking to read your data` : need.name)}
+        name={need.heading ?? need.name}
         second={<>{second}
           {identity?.summary ? <span className="rr-g-need-note"><bdi>{identity.summary}</bdi></span> : null}
           {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}

@@ -137,7 +137,7 @@ test("single consent review links authority evidence and offers Allow in one ste
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  assert.match(html, /Concert Finder wants to read Spotify/);
+  assert.match(html, /Concert Finder wants to read your data/);
   assert.match(html, APPROVAL_CONFIRMATION_RE);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
@@ -325,14 +325,25 @@ test("a single-source review whose client could not be read names no app and no 
   // The saved review still holds the name the request gave; it is not a successful read of who is asking now.
   const html = visibleMarkup(render(consent(), false, null, true));
   assert.match(html, /Could not check who is asking\./);
-  assert.doesNotMatch(html, /Says it is|Concert Finder is asking|No address given|go back to|verified at/);
+  assert.doesNotMatch(html, /Says it is|No address given|go back to|verified at/);
   // Nothing else on the page presents the request's own name as if it had been checked.
   assert.doesNotMatch(html, /Concert Finder/, "no place names the app: headline, purpose, copies, retention");
-  assert.match(html, /<h1[^>]*>This app wants to read /, "the headline names no app");
+  assert.match(html, /<h1[^>]*>An app wants to read your data<\/h1>/, "the headline names no app");
   const withApp = render(consent(), false, null, false);
-  assert.match(withApp, /aria-label="Allow Concert Finder"/, "a checked request names the app on Allow");
-  assert.match(render(consent(), false, null, true), /aria-label="Allow this app"/, "an unchecked request does not");
+  assert.match(withApp, /<h1[^>]*>Concert Finder wants to read your data<\/h1>/, "a checked request names the app in the headline");
+  // The button says Allow in every state; the app's name is never on it.
+  for (const markup of [withApp, render(consent(), false, null, true)]) {
+    assert.doesNotMatch(markup, /aria-label="Allow /, "Allow carries no label of its own");
+    assert.match(markup, />Allow</, "Allow says Allow");
+  }
   assert.doesNotMatch(html.replace(/Could not check who is asking\./g, ""), /Could not check who is asking/);
+});
+
+test("the reason who is asking was not checked goes in technical details, and only there", () => {
+  const unchecked = visibleMarkup(render(consent(), false, null, true, true));
+  assert.match(unchecked, /could not be read just now, so who is asking was not checked/);
+  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, false, true)), /who is asking was not checked/);
+  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, true)), /could not be read just now/);
 });
 
 test("the review page does not label the app website as a return destination", () => {

@@ -202,12 +202,14 @@ export function approvalAppName(clientName: string | null | undefined, fallback:
   return name;
 }
 
-export function approvalHeadline(app: string, sources: readonly string[]): string {
-  let target = sources[0] || "your data";
-  if (sources.length > 1) {
-    target = `data from ${countWords(sources.length, approvalSummaryWords.source, APPROVAL_LANGUAGE)}`;
-  }
-  return `${app} wants to read ${target}`;
+/**
+ * The headline of every approval page. The name an app gave is never stated as a fact here: the page says what
+ * the app is asking for, and who it says it is goes under the headline. Pass no name when it was not given or
+ * when who is asking could not be checked; the headline then says "An app".
+ */
+export function approvalHeadline(name?: string | null): string {
+  const given = name?.trim();
+  return `${given && given !== unknownAppName ? approvalAppName(given, "") : "An app"} wants to read your data`;
 }
 
 export function approvalAllowed(app: string, source = "your data"): string {
@@ -222,6 +224,8 @@ export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
 /** What a request says when its own app details could not be read just now. */
 export const couldNotCheckWhoIsAsking = "Could not check who is asking.";
+/** The reason behind {@link couldNotCheckWhoIsAsking}, for technical details. A failed check and an impossible one read the same. */
+export const couldNotCheckWhy = "This request's app details could not be read just now, so who is asking was not checked.";
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
 

@@ -5,7 +5,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { approvalHeadline, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
 import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
@@ -109,7 +109,7 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
-  /** The row's own heading when it must not name the app, because who is asking could not be checked. */
+  /** The row's own heading: the approval headline, which names no app when who is asking could not be checked. */
   heading?: string;
   /** How this app identified itself, as sentences, separate from its name and the Review label. */
   identity?: ReturnType<typeof pendingClientIdentity> | null;
@@ -309,7 +309,8 @@ function approvalRow(
     detail: damaged
       ? `${DAMAGED_REQUEST_LINE}${when ? ` · ${when}` : ""}`
       : `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
-    ...(unreadable ? { heading: UNCHECKED_ASKING_HEADING, reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
+    heading: approvalHeadline(unreadable ? null : name),
+    ...(unreadable ? { reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
@@ -320,8 +321,7 @@ function approvalRow(
   };
 }
 
-/** The name on the row is the last one an app gave, not a check of who is asking now, so these words name no app. */
-const UNCHECKED_ASKING_HEADING = "An app is asking to read your data";
+/** The name on the row is the last one an app gave, not a check of who is asking now, so this label names no app. */
 const UNCHECKED_REVIEW_LABEL = "Review this request";
 
 const HOME_NEEDS_LIMIT = 4;

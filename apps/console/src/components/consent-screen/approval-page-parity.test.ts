@@ -157,3 +157,14 @@ test("both approval pages keep the same sections in the same order, with the sam
   assert.ok(hostedAfter.includes(approvalCopies("Scene Assistant")));
   assert.deepEqual(hostedAfter, consoleAfter, "everything said under After you allow, including the held-data fold, matches");
 });
+
+test("both approval pages say the same headline and the same Allow button, and neither puts the app's name on Allow", async () => {
+  const pages = await bothPages(accountsOf(3));
+  const headline = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
+  assert.deepEqual(headline(pages.markup.hosted), ["Scene Assistant wants to read your data"]);
+  assert.deepEqual(headline(pages.markup.console), headline(pages.markup.hosted));
+  for (const markup of [pages.markup.hosted, pages.markup.console]) {
+    assert.doesNotMatch(markup, /aria-label="Allow /);
+    assert.match(markup, new RegExp(`>${approvalLabels.allow}<`));
+  }
+});

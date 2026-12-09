@@ -1041,7 +1041,6 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
   const allow = (
     <PendingButton
-      aria-label={review ? (review.facts.askingNote ? "Allow this app" : `Allow ${model.client.name}`) : undefined}
       disabled={busy || allowBlocked}
       onClick={review ? undefined : () => submit("accept")}
       pendingLabel="Working…"
@@ -1281,7 +1280,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
-        title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
+        title={approvalHeadline(review?.facts.askingNote || model.client.nameNotice ? null : model.client.name)}
       >
         {failure ? (
           <p role="alert" ref={failureRef}>
