@@ -163,7 +163,7 @@ async function runScenario(backend: Backend): Promise<Observed> {
   let server: TestServer | null = null;
 
   try {
-    server = (await startServer({
+    server = await startServer({
       ownerAuthSubjectId: OWNER_ID,
       asPort: 0,
       ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" as const } : {}),
