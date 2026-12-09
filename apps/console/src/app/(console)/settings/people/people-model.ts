@@ -16,6 +16,10 @@ const person = z.object({
   role: z.enum(["admin", "person"]),
   state: z.enum(["active", "paused", "being removed"]),
   storageBytes: z.number().nonnegative().nullable(),
+  /** R26: the service this person signs in through, when they joined through it by the rule, and whether its last groups still match. */
+  signInService: z.string().nullable().optional(),
+  joinedThroughService: z.string().nullable().optional(),
+  noLongerIn: z.object({ groups: z.array(z.string()), since: z.string() }).nullable().optional(),
 });
 
 const invitation = z.object({

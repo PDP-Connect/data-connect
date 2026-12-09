@@ -1,0 +1,173 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+"use client";
+
+import { previewWords, turnedAwayWords, WHO_CAN_JOIN } from "pdpp-reference-implementation/people-admission-words";
+import { Button } from "../../components/button.tsx";
+import { Disclosure } from "../../components/disclosure.tsx";
+import { Field } from "../../components/field.tsx";
+import { type Choice, typedGroups, useWhoCanJoin } from "./use-who-can-join.ts";
+
+const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+function when(at: string): string {
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? "" : shortDate.format(time);
+}
+
+/** "Who can join" (R26): shown once the service is on. Three choices, one selected. */
+export function WhoCanJoin() {
+  const join = useWhoCanJoin();
+  const { admission } = join;
+  if (join.problem) {
+    return (
+      <div className="rr-g-stack">
+        <p role="alert">{join.problem}</p>
+        <Button onClick={join.retry} tone="outlined">
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (!admission) {
+    return <p role="status">Loading who can join…</p>;
+  }
+  const service = admission.label;
+  const groupsUsable = admission.groupsSent === "sent";
+  const typed = typedGroups(join.groupsText);
+  const rule =
+    join.choice === "groups" ? ({ kind: "groups", groups: typed } as const) : ({ kind: join.choice } as const);
+  const lines = join.preview ? previewWords(rule, join.preview.preview, service) : [];
+  const option = (value: Choice, label: string, disabled = false) => (
+    <label className="rr-g-check">
+      <input
+        checked={join.choice === value}
+        disabled={disabled || join.busy}
+        name="who-can-join"
+        onChange={() => join.choose(value)}
+        type="radio"
+        value={value}
+      />
+      {label}
+    </label>
+  );
+
+  return (
+    <section aria-label={WHO_CAN_JOIN.heading} className="rr-g-stack">
+      <h2>{WHO_CAN_JOIN.heading}</h2>
+      <form
+        className="rr-g-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          join.save();
+        }}
+      >
+        <fieldset className="rr-g-stack">
+          <legend className="sr-only">{WHO_CAN_JOIN.heading}</legend>
+          {option("invite", WHO_CAN_JOIN.inviteOnly)}
+          {option("groups", WHO_CAN_JOIN.inGroup(service), !groupsUsable && join.choice !== "groups")}
+          {groupsUsable ? null : (
+            <p className="rr-g-prose">
+              {admission.groupsSent === "not_sent"
+                ? WHO_CAN_JOIN.groupsUnavailable(service)
+                : WHO_CAN_JOIN.groupsUnknown(service)}
+            </p>
+          )}
+          {join.choice === "groups" ? (
+            <Field help={WHO_CAN_JOIN.groupNamesHelp} id="who-can-join-groups" label={WHO_CAN_JOIN.groupNames}>
+              <input
+                autoCapitalize="none"
+                disabled={join.busy}
+                id="who-can-join-groups"
+                onChange={(event) => join.changeGroups(event.currentTarget.value)}
+                spellCheck={false}
+                value={join.groupsText}
+              />
+            </Field>
+          ) : null}
+          {join.choice === "groups" && admission.seenGroups.length ? (
+            <div className="rr-g-prose">
+              <span>{WHO_CAN_JOIN.seenGroups(service)}</span>{" "}
+              {admission.seenGroups.map((name) => (
+                <Button key={name} onClick={() => join.addSeen(name)} tone="outlined">
+                  {name}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          {join.choice === "groups"
+            ? join.preview?.suggestions.map(({ typed: name, seen }) => (
+                <p key={name}>
+                  <Button onClick={() => join.takeSuggestion(name, seen)} tone="outlined">
+                    {WHO_CAN_JOIN.didYouMean(seen)}
+                  </Button>
+                </p>
+              ))
+            : null}
+          {option("anyone", WHO_CAN_JOIN.anyone(service))}
+          {join.choice === "anyone" ? <p role="note">{WHO_CAN_JOIN.anyoneWarning(service)}</p> : null}
+        </fieldset>
+        {lines.length ? (
+          <div aria-live="polite" className="rr-g-prose">
+            {lines.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </div>
+        ) : null}
+        <p className="rr-g-prose">{WHO_CAN_JOIN.standing}</p>
+        <Disclosure label={WHO_CAN_JOIN.claimName}>
+          <Field help={WHO_CAN_JOIN.claimNameHelp(service)} id="who-can-join-claim" label={WHO_CAN_JOIN.claimName}>
+            <input
+              autoCapitalize="none"
+              disabled={join.busy}
+              id="who-can-join-claim"
+              maxLength={200}
+              onChange={(event) => join.changeClaim(event.currentTarget.value)}
+              spellCheck={false}
+              value={join.claim}
+            />
+          </Field>
+        </Disclosure>
+        <div className="rr-g-form__submit">
+          <Button disabled={join.busy || (join.choice === "groups" && typed.length === 0)} type="submit">
+            {join.confirmingAnyone ? WHO_CAN_JOIN.anyoneConfirm(service) : WHO_CAN_JOIN.save}
+          </Button>
+        </div>
+        {join.feedback ? <p role="alert">{join.feedback}</p> : null}
+        {!join.feedback && join.saved ? <p role="status">{WHO_CAN_JOIN.saved}</p> : null}
+      </form>
+
+      <section aria-label={WHO_CAN_JOIN.turnedAwayHeading} className="rr-g-stack">
+        <h3>{WHO_CAN_JOIN.turnedAwayHeading}</h3>
+        {admission.turnedAway.length ? (
+          <ul>
+            {admission.turnedAway.map((row) => (
+              <li key={`${row.at}-${row.name ?? ""}`}>
+                {row.name ?? WHO_CAN_JOIN.someone} · {when(row.at)} · {turnedAwayWords(row.reason, row.groups, service)}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="rr-g-prose">{WHO_CAN_JOIN.turnedAwayEmpty}</p>
+        )}
+      </section>
+
+      {admission.notLetBack.length ? (
+        <section aria-label={WHO_CAN_JOIN.notLetBackHeading} className="rr-g-stack">
+          <h3>{WHO_CAN_JOIN.notLetBackHeading}</h3>
+          <ul>
+            {admission.notLetBack.map((person) => (
+              <li key={person.id}>
+                {person.name} · {when(person.removedAt)}{" "}
+                <Button disabled={join.busy} onClick={() => join.allowAgain(person.id)} tone="outlined">
+                  {WHO_CAN_JOIN.allowAgain}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </section>
+  );
+}

@@ -79,3 +79,49 @@ test("people roster renders identity, sign-in method, space and separate invitat
   assert.ok(document.body.textContent?.includes("Bring back"));
   assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
 });
+
+test("a person who joined through the service by the rule says so, and says when their groups stopped matching", async () => {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  const base = {
+    current: false,
+    canRestore: false,
+    signInName: null,
+    signInMethod: "Hearth",
+    role: "person" as const,
+    state: "active" as const,
+    storageBytes: 0,
+  };
+  const roster: PeopleRosterModel = {
+    now: 1_000_000,
+    people: [
+      { ...base, id: "maya", name: "Maya Rivera", signInContact: "maya@example.test", signInService: "Hearth", joinedThroughService: "2026-12-08T12:00:00.000Z", noLongerIn: null },
+      {
+        ...base,
+        id: "alex",
+        name: "Alex Kim",
+        signInContact: "alex",
+        signInService: "Hearth",
+        joinedThroughService: "2026-12-01T12:00:00.000Z",
+        noLongerIn: { groups: ["family"], since: "2026-12-08T12:00:00.000Z" },
+      },
+      { ...base, id: "invited", name: "Jo Rivera", signInContact: "jo", signInService: "Hearth", joinedThroughService: null, noLongerIn: null },
+    ],
+    invites: [],
+  };
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async () => ({ ok: true })}
+        inviteAction={<button type="button">Invite someone</button>}
+        roster={roster}
+      />
+    )
+  ).window;
+  const row = (name: string) => [...document.querySelectorAll("li")].find((item) => item.textContent?.includes(name))?.textContent ?? "";
+  assert.match(row("Maya Rivera"), /Joined through Hearth on Dec 8, 2026/u);
+  assert.doesNotMatch(row("Maya Rivera"), /No longer in/u);
+  assert.match(row("Alex Kim"), /Joined through Hearth on Dec 1, 2026/u);
+  assert.match(row("Alex Kim"), /No longer in family \(as of Dec 8, 2026\)/u);
+  assert.doesNotMatch(row("Jo Rivera"), /Joined through/u, "an invited person did not join by the rule");
+});

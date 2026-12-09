@@ -8,6 +8,7 @@ import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Disclosure } from "../../components/disclosure.tsx";
 import { Field } from "../../components/field.tsx";
+import { WhoCanJoin } from "./who-can-join.tsx";
 import { dependentRefusals, type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
 
 function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) {
@@ -70,7 +71,7 @@ export function ProviderSettings({
 type Settings = ReturnType<typeof useProviderSettings>;
 type LoadedConfig = Extract<NonNullable<Settings["load"]>, { config: unknown }>["config"];
 
-/** Who gets in, turning the service off, and the setup form (folded while the service is on). */
+/** Who can join, turning the service off, and the setup form (folded while the service is on). */
 function SetupScreen({
   config,
   hasPassword,
@@ -202,9 +203,10 @@ function SetupScreen({
     <div className="rr-g-stack">
       {active ? (
         <>
-          <section aria-label="Who gets in" className="rr-g-prose">
-            <p>{active.label} is on.</p>
-            <p>Only people you invite can join. Passwords remain available.</p>
+          <p role="status">{active.label} is on.</p>
+          <WhoCanJoin />
+          <section aria-label="Turn off" className="rr-g-prose">
+            <p>Passwords remain available.</p>
             <TurnOff
               busy={settings.busy}
               label={active.label}

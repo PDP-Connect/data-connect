@@ -402,6 +402,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					...(management ? {
 						id: person.id, current: person.current, canRestore: person.canRestore,
 						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
+						// The name of the sign-in service this person signs in through, if any.
+						signInService: providerContacts.has(person.subjectId) ? activeProvider?.label ?? null : null,
 						joinedThroughService: person.join ? person.join.joinedAt : null,
 						noLongerIn: person.join?.noLongerMatchingSince
 							? { groups: person.join.ruleGroups, since: person.join.noLongerMatchingSince } : null,
