@@ -398,21 +398,23 @@ async function activateConnectorInstanceForAccount(
     sourceKind: "account",
     updatedAt: now,
   };
-  // A connection that is already active stays active, with its stored tokens, until the new tokens are saved:
-  // a reconnect that fails leaves the working connection as it was. Any other connection is written as a draft
-  // first, so the tokens have a connection to belong to.
+  const storeTokensFor = (connectorInstanceId: string) =>
+    exchanger.storeTokens({ connectorId, connectorInstanceId, now, ownerSubjectId, release, sourceBinding, tokens });
   const existing = await store.getByBinding({ connectorId, ownerSubjectId, sourceBindingKey, sourceKind: "account" });
-  const target =
-    existing?.status === "active" ? existing : await store.upsert({ ...sharedRecord, status: "draft" });
-  await exchanger.storeTokens({
-    connectorId,
-    connectorInstanceId: target.connectorInstanceId,
-    now,
-    ownerSubjectId,
-    release,
-    sourceBinding,
-    tokens,
-  });
+  if (existing?.status === "active") {
+    // Reconnect. The connection stays active throughout, and the token write is its last write: the account's
+    // name and details are refreshed first (the same account, so harmless on their own), then the new tokens
+    // replace the old ones in one write. If the app stops or the write fails before it, the connection keeps
+    // its working tokens and the sign-in reports that it failed.
+    const refreshed = await store.upsert({ ...sharedRecord, status: "active" });
+    await storeTokensFor(refreshed.connectorInstanceId);
+    return refreshed;
+  }
+  // A new connection is written as a draft first, so the tokens have a connection to belong to, then activated.
+  // Stopped between the token write and activation, it is a draft that no page lists and nothing runs; the next
+  // sign-in for this account writes the same draft again and activates it.
+  const draft = await store.upsert({ ...sharedRecord, status: "draft" });
+  await storeTokensFor(draft.connectorInstanceId);
   return store.upsert({ ...sharedRecord, status: "active" });
 }
 
@@ -823,10 +825,15 @@ function validateCallbackStateAndCode(
   return Promise.resolve({ code, connectorId, now, ownerSubjectId, pending, stateToken });
 }
 
+const RELEASE_CHANGED_MESSAGE =
+  "This connector or its app settings changed while you were signing in. Nothing was saved. Connect it again.";
+
 /**
  * The release and app settings the provider's return continues with: those the sign-in started with, read again
- * now. A sign-in that started before the connector was updated, its chosen copy changed, or its app settings
- * changed is stopped here, before any request to the provider and before any connection is written.
+ * now. The callback asks twice: when the provider returns, before any request to the provider, and again after
+ * the provider's answers, just before the first connection write, with no request to the provider in between. A
+ * sign-in whose connector was updated, whose chosen copy changed, or whose app settings changed since it started
+ * is stopped, and nothing is written.
  */
 async function resolveStartedRelease(
   ctx: MountRefProviderAuthContext,
@@ -845,12 +852,7 @@ async function resolveStartedRelease(
     outcome: "failed",
     ownerSubjectId,
   });
-  ctx.pdppError(
-    res,
-    409,
-    "provider_auth_release_changed",
-    "This connector or its app settings changed while you were signing in. Nothing was saved. Connect it again."
-  );
+  ctx.pdppError(res, 409, "provider_auth_release_changed", RELEASE_CHANGED_MESSAGE);
   return "rejected";
 }
 
@@ -993,6 +995,10 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
         return;
       }
 
+      // The provider's answers took network time: confirm the release and settings again before writing.
+      if ((await resolveStartedRelease(ctx, res, validated)) === "rejected") {
+        return;
+      }
       const activatedInstances = await activateAllAccounts(ctx, validated, release, exchanged.tokens, exchanged.accounts);
 
       await emitCallbackAudit(ctx, res, {
