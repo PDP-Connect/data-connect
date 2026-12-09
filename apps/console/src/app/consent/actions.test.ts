@@ -8,6 +8,7 @@ const asUrl = "http://as.test";
 
 mock.module(new URL("../(console)/lib/owner-token.ts", import.meta.url).href, {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getAsInternalUrl: () => asUrl,
     withOwnerSessionCookie: async (init: RequestInit) => init,
   },

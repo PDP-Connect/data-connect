@@ -48,3 +48,10 @@ test("single-colour SVG marks are masked while multi-colour marks stay full colo
   assert.match(tiledMark, /background-color:#FF9900/i);
   assert.match(tiledMark, /fill="#fff"/i);
 });
+
+test("a mark whose artwork reaches its edge is drawn whole, not cut by the mark's own box", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../../../../../reference-implementation/vendor/brand-react/src/connector-icon.css", import.meta.url), "utf8");
+  const rule = /\.pdpp-connector-icon > svg \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(rule, /overflow:\s*visible/);
+});

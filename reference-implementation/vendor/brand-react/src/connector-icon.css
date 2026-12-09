@@ -17,9 +17,11 @@
     border-radius: 25%;
   }
 
+  /* Artwork that reaches its viewBox edge is drawn whole; the tile still clips. */
   .pdpp-connector-icon > svg {
     width: 60%;
     height: 60%;
+    overflow: visible;
   }
 
   /* Unpainted generic SVGs follow the text color in either theme. Explicit

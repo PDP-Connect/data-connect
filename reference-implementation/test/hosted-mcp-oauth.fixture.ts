@@ -71,7 +71,8 @@ export async function reviewConsent(
   asUrl: string,
   requestUri: string,
   subjectId = "owner_local",
-  authorization?: string
+  authorization?: string,
+  cookie?: string
 ): Promise<string> {
   const response = await fetch(`${asUrl}/consent/review`, {
     body: JSON.stringify({ request_uri: requestUri, subject_id: subjectId }),
@@ -79,6 +80,7 @@ export async function reviewConsent(
       Accept: "application/json",
       "Content-Type": "application/json",
       ...(authorization ? { Authorization: authorization } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
     },
     method: "POST",
   });

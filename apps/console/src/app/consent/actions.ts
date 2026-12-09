@@ -20,7 +20,7 @@
  */
 
 import { computeHostedMcpDecisionDigest } from "pdpp-reference-implementation/hosted-mcp-decision-digest";
-import { getAsInternalUrl, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import type { ConsentActionResult, ConsentDecision } from "@/components/consent-screen/consent-screen-model.ts";
 
@@ -87,7 +87,7 @@ async function postChallenge(
   body: unknown
 ): Promise<ConsentActionResult> {
   await verifyDashboardSession();
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}/${action}`,
     {
       ...(await withOwnerSessionCookie({

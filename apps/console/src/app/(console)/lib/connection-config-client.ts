@@ -21,7 +21,7 @@
 
 import type { ConfigRevisionWire, ConnectionConfigWire } from "../sources/[connector]/connection-config-view-model.ts";
 import { describeErrorText } from "./describe-error.ts";
-import { getOwnerToken, getRsInternalUrl, ReferenceServerUnreachableError } from "./owner-token.ts";
+import { getOwnerToken, getRsInternalUrl, referenceFetch, ReferenceServerUnreachableError } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 
 /**
@@ -75,7 +75,7 @@ async function configFetch(path: string, init: RequestInit = {}): Promise<unknow
   const url = `${getRsInternalUrl()}${path}`;
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await referenceFetch(url, {
       cache: "no-store",
       ...init,
       headers: {
