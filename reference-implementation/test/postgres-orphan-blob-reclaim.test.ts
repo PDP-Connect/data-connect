@@ -728,11 +728,11 @@ test("sqlite per-stream connector delete reclaims orphans but retains shared blo
     ])
 
     assert.ok(
-      !getOne(referenceQueries.blobsGetRowById, [orphanBlobId]),
+      !getOne(referenceQueries.blobsGetStoredById, [orphanBlobId]),
       "the unbound blob is reclaimed rather than leaked"
     )
     assert.ok(
-      getOne(referenceQueries.blobsGetRowById, [sharedBlobId]),
+      getOne(referenceQueries.blobsGetStoredById, [sharedBlobId]),
       "a blob a sibling connection still binds must survive the delete"
     )
   } finally {
