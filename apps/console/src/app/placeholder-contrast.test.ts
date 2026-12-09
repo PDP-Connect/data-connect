@@ -124,3 +124,17 @@ test("the People row menu popup edge separates it from the page in both themes",
   }
   assert.equal(edge, "control-border");
 });
+
+test("the header account menu edge reaches 3:1 against the menu and page in both themes", () => {
+  const css = readFileSync(resolve(here, "(console)/components/shell-account.module.css"), "utf8");
+  const popup = /\.headerAccount \.menu \{[^}]*\}/.exec(css)?.[0] ?? "";
+  const edge = /border:\s*[^;]*var\(--([a-z-]+)\)/.exec(popup);
+  const fill = /background:\s*var\(--([a-z-]+)\)/.exec(popup);
+  assert.ok(edge && fill, "the header account menu has border and surface tokens");
+  for (const scope of [":root", '[data-theme="dark"]']) {
+    for (const surface of ["background", fill[1] as string]) {
+      const ratio = contrast(oklchToLinear(token(scope, edge[1] as string)), oklchToLinear(token(scope, surface)));
+      assert.ok(ratio >= 3, `${scope} header account menu edge on ${surface}: ${ratio.toFixed(2)}`);
+    }
+  }
+});
