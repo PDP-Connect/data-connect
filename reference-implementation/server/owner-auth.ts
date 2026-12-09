@@ -2134,6 +2134,10 @@ export function createOwnerAuthPlaceholder({
           const { person, isAdmin } = await readOpenPersonRole(req as unknown as AuthRequest);
           return person && isAdmin ? { sub: person.subjectId } : null;
         },
+        // The shared no-password decision runs first, so a request not proven to come from this computer gets
+        // the same refusal and words here as on every other owner route.
+        requireOpenServerRequest: (req, res, next) =>
+          requireOwnerSession(req as unknown as AuthRequest, res as unknown as AuthResponse, next),
       } : {}),
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),

@@ -76,6 +76,12 @@ interface Res {
 interface Route<R, S> {
 	(path: string, handler: (req: R, res: S) => unknown): void;
 	(path: string, middleware: (req: R, res: S, next: () => void) => unknown, handler: (req: R, res: S) => unknown): void;
+	(
+		path: string,
+		first: (req: R, res: S, next: () => void) => unknown,
+		second: (req: R, res: S, next: () => void) => unknown,
+		handler: (req: R, res: S) => unknown,
+	): void;
 }
 
 export interface PeopleRouteApp<R, S> {
@@ -105,6 +111,8 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly people: PeopleStore;
 	readonly providerName: string;
 	readonly readOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
+	/** With no password: the owner gate's own decision, which refuses a request not proven to come from this computer. */
+	readonly requireOpenServerRequest?: (req: R, res: S, next: () => void) => Promise<void>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -387,6 +395,11 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	const requirePageAdmin = deps.readOpenAdministrator
 		? adminGuard(deps.readOpenAdministrator, deps.readOpenAdministrator)
 		: requireAdmin;
+	// With no password, the owner gate's own decision runs first; otherwise the page check alone.
+	const getPage = (path: string, handler: (req: R, res: S) => unknown) => {
+		if (deps.requireOpenServerRequest) get(path, deps.requireOpenServerRequest, requirePageAdmin, handler);
+		else get(path, requirePageAdmin, handler);
+	};
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -394,7 +407,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people", requirePageAdmin, async (req, res) => {
+	getPage("/owner/people", async (req, res) => {
 		const subjectId = adminSubject(req);
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
@@ -589,7 +602,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
-	get("/owner/people/first-invite", requirePageAdmin, async (req, res: S) => {
+	getPage("/owner/people/first-invite", async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)
