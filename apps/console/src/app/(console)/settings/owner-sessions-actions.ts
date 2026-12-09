@@ -5,7 +5,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
-import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts";
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts";
 
 interface ActionResult {
@@ -15,7 +15,7 @@ interface ActionResult {
 
 async function postOwnerSessionAction(path: string): Promise<ActionResult> {
   await requireDashboardAccess("/settings");
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}${path}`,
     await withOwnerSessionCookie({
       cache: "no-store",

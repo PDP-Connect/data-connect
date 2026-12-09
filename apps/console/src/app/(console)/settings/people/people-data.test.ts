@@ -23,6 +23,7 @@ mock.module("server-only", { exports: {} });
 mock.module("../settings-host.ts", { exports: { isManagedDesktopHost: () => desktop } });
 mock.module("../../lib/owner-token.ts", {
   exports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getAsInternalUrl: () => local,
     getReferencePublicOrigin: () => reachedAt,
     withOwnerSessionCookie: (init: RequestInit) => init,
