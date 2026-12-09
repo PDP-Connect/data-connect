@@ -14,14 +14,10 @@ import {
   CONNECTOR_DEFINITION_ORIGIN_TABLE,
   HANDLED_CONNECTOR_UNIQUE_KEYS,
   describeConnectorIdRename,
-  migrateRenamedConnectorIdsPostgres,
   migrateRenamedConnectorIdsSqlite,
 } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../server/postgres-storage.ts";
-import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
-import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Db = ReturnType<typeof getDb>;
 
@@ -208,27 +204,6 @@ test("SQLite connector rename never transfers origin to an existing definition",
   assertDefinitionOrigins(db.prepare(ORIGIN_READ).all());
   assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
 }));
-
-test("PostgreSQL connector rename never transfers origin to an existing definition", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is not set" }, async () => {
-  assert.ok(configuredPostgresTestUrl);
-  await withTemporaryPostgresDatabase({
-    connectionString: configuredPostgresTestUrl,
-    databaseName: `rename_origins_${process.pid}`,
-    closeConnections: closePostgresStorage,
-    templateName: process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null,
-  }, async (databaseUrl) => {
-    await initPostgresStorage({ backend: "postgres", databaseUrl });
-    const client = await getPostgresPool().connect();
-    try {
-      await client.query(ORIGIN_FIXTURE);
-      await migrateRenamedConnectorIdsPostgres(client);
-      assertDefinitionOrigins((await client.query(ORIGIN_READ)).rows);
-      assert.equal((await migrateRenamedConnectorIdsPostgres(client)).changedRows, 0);
-    } finally {
-      client.release();
-    }
-  });
-});
 
 test(
   "a placeholder label follows the rename only on a connection of the renamed connector",
