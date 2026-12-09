@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../components/source-name.tsx";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
@@ -40,7 +41,7 @@ export function ReadDayLines({
   const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceLabel(source)} · ${countWords(source.reads, TIMES, language)}${source.records === null ? "" : ` · ${countWords(source.records, RECORDS, language)}`}` }));
   if (row.across_sources) { ranked.push({ reads: row.across_sources, href:appDayHref(row,demo), text: `Searched across your data sources · ${countWords(row.across_sources, TIMES, language)}` }); }
   const lines = ranked.sort((a,b)=>b.reads-a.reads).map(line=>line);
-  return <div className="rr-g-text-small mt-1 text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {formatCount(lines.length - 4, language)} more</p> : null}</div>;
+  return <div className="rr-g-text-small mt-1 text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}><SourceName value={line.text} /></Link> : <SourceName value={line.text} />}</p>)}{lines.length > 4 ? <p>and {formatCount(lines.length - 4, language)} more</p> : null}</div>;
 }
 function currentAccessNames(app:AppAccess,sources:HistorySource[]):string[] {
     const currentNames=new Map<string,string>();
@@ -127,7 +128,7 @@ export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
       const repeated = change.count > 1;
-      return { id: item.key, title: `${changeSentence(change,app,sources,language)}${repeated ? ` · ${countWords(change.count, TIMES, language)}` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
+      return { id: item.key, breakName: true, title: `${changeSentence(change,app,sources,language)}${repeated ? ` · ${countWords(change.count, TIMES, language)}` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
     }),
   }));
 }

@@ -249,17 +249,13 @@
 .sourceName {
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
   font-weight: var(--approval-row-weight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 .sourceAccount {
   min-width: 0;
-  overflow: hidden;
   color: var(--muted-foreground);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 .sourceCount {
   flex: 0 0 auto;
@@ -648,7 +644,7 @@
 .sourceHead { align-items: flex-start; }
 .sourceLabel { align-items: start; grid-template-rows: auto; }
 .sourceLabel > input { grid-row: 1; align-self: start; margin-top: var(--scale-4); }
-.sourceName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
+.sourceName { white-space: normal; overflow-wrap: break-word; }
 .sourceCount { margin-top: var(--scale-3); }
 
 .streamList { padding-left: 38px; margin-top: var(--gap-form); gap: var(--gap-form); padding-bottom: var(--gap-form); }

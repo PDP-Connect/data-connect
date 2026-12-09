@@ -137,7 +137,6 @@ import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
 import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
-import { sourceHeaderLines } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
@@ -146,7 +145,7 @@ import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-sectio
 import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
-import { connectionDisplayName, sourceAccountLabels } from "../../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionPresentationName, sourceAccountLabels } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 
@@ -990,15 +989,14 @@ export function ConnectorPageView({
           />
   );
 
-  // The title is the source's name; the account goes under it only when two connections of this source exist. An
-  // archived entry's account, when it had one, is always under it: it is what names the entry apart from the service.
-  const header = archived
-    ? { account: sourceAccountLabels([source]).get(source.connection_id) || null, title: serviceName }
-    : sourceHeaderLines({ displayName, serviceName, sameSourceConnections: sourceInstances.length });
+  // Device instances do not establish how many accounts this service has. Keep the saved source name.
+  // Archived entries keep their own account line exactly as before.
+  const sourceTitle = archived ? serviceName : connectionPresentationName({ ...source, connector_display_name: serviceName }).line;
+  const archiveAccount = archived ? sourceAccountLabels([source]).get(source.connection_id) || null : null;
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
-        sourceHeading={{ under: header.account }}
+        sourceHeading={archived ? { under: archiveAccount } : true}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
         state={
           <>
@@ -1008,8 +1006,8 @@ export function ConnectorPageView({
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
-        title={header.title}
-        trail={navTrail("/data-sources", { label: header.title })}
+        title={sourceTitle}
+        trail={navTrail("/data-sources", { label: sourceTitle })}
       >
       {!neverConnected ? otherAccounts : null}
 

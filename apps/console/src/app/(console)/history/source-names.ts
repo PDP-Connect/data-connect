@@ -51,8 +51,8 @@ export function historyKindName(sources: HistorySource[], id: string | null, kin
 export const readSourceName = sourceName;
 
 /** The sources Home has already read, in the shape the shared source names take. */
-export function historySourcesOf(rows: readonly ConnectionNameRow[]): HistorySource[] {
-  const names = connectionPresentationNames(rows, at => personDate(at, 0, "en-US"));
+export function historySourcesOf(rows: readonly ConnectionNameRow[], inventoryComplete = false): HistorySource[] {
+  const names = connectionPresentationNames(rows, at => personDate(at, 0, "en-US"), inventoryComplete);
   return rows.map(row => ({
     id: row.connection_id,
     connector: row.connector_id,

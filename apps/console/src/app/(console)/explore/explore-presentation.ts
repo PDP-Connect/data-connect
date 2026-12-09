@@ -183,6 +183,25 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
   return entry.hasOwnContent === false ? { muted: true, text: "No text" } : undefined;
 }
 
+/**
+ * The name Explore gives a connection on a heading, a run of rows or a row's second line: the one the Explore data builder
+ * worked out for the connection, which is the name its source page shows ("Steam" when connected once, "Steam · Game room" when connected more than once). Only a
+ * row with no such name falls back to the service's own name.
+ */
+export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>, fallback = "Data source"): string {
+  const connection = entry.connectionDisplayName?.trim();
+  return connection && connection !== "this data source" ? connection : entry.sourceName?.trim() || fallback;
+}
+
+/**
+ * What a row's second line says about whose record it is: the connection's full name, only when that name tells the
+ * connection apart from its service ("Steam - Game room"). A service connected once is told by its icon and needs no line.
+ */
+export function exploreRowAccount(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>): string | null {
+  const name = exploreSourceName(entry);
+  return entry.sourceName !== undefined && name !== entry.sourceName.trim() ? name : null;
+}
+
 /** The one row's visible text, kept free of wire names and technical identifiers. */
 export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt">, now: number, zone: ViewerTimeZone, language: string) {
   return {

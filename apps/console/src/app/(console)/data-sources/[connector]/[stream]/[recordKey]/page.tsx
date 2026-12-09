@@ -56,7 +56,7 @@ import {
   connectorInstanceIdForConnection,
   resolveConnectionForRecordsRoute,
 } from "../../../../sources/connection-route.ts";
-import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
+import { connectionPresentationName } from "../../../../lib/connection-display-name.ts";
 import {
   buildRelatedLinks,
   candidateParentStreamsForChild,
@@ -125,11 +125,7 @@ export default async function RecordDetailPage({
     const connection = await resolveRecordsConnection(routeId);
     connectionId = connection.connection_id;
     connectorId = connection.connector_id;
-    sourceLabel = connectionDisplayName(
-      connection.display_name,
-      connection.connector_display_name,
-      connection.connector_id
-    );
+    sourceLabel = connectionPresentationName(connection).line;
     const connectorInstanceId = connectorInstanceIdForConnection(connection);
     readInstanceId = connectorInstanceId;
     // Fetch the record, this stream's metadata (for parent → child relations),
@@ -482,6 +478,7 @@ export default async function RecordDetailPage({
       <RecordInspector
         fieldLabels={keepVisibleFields(fieldLabels)}
         streamLabel={sourceRecordLabel(streamName, connectorStreams as never)}
+        source={{ line: sourceLabel, serviceName }}
         fieldSchemaTypes={keepVisibleFields(deriveFieldSchemaTypes(recordMetadata))}
         hiddenBodyFields={semanticTs ? [semanticTs.field] : undefined}
         record={inspectorRecord}

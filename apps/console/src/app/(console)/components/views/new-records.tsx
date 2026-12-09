@@ -101,9 +101,10 @@ function carriedSourceName(entry: ExplorerFeedEntry): string | null {
 
 /** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. Null when no name is known; the line then says only "and N more". */
 function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string | null {
-  if (entry.sourceName) return twice ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") : entry.sourceName;
   const known = entry.connectionId !== undefined && sources.some((source) => source.id === entry.connectionId);
-  return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : carriedSourceName(entry);
+  if (known) return readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
+  if (entry.sourceName && twice) return [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ");
+  return entry.connectionDisplayName === NO_NAME_FALLBACK ? carriedSourceName(entry) : entry.connectionDisplayName ?? carriedSourceName(entry);
 }
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
@@ -131,9 +132,9 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
 }) {
   const offset = timezoneOffset === null ? null : -timezoneOffset;
   const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone);
-  // The account is named beside the source only for a source the person has twice.
+  // The name matched by exact connection id already accounts for inventory completeness.
   const twice = new Set(sources.filter((source, index) => sources.findIndex(other => other.connector === source.connector) !== index).map(source => source.connector));
-  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") || undefined : carriedSourceName(entry);
+  const accountFor = (entry: ExplorerFeedEntry) => moreFromName(sources, entry, twice.has(entry.connectorId));
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;

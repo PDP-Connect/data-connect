@@ -29,6 +29,7 @@ import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory 
 import { buildDuplicateSourceReview, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
+import { SourceName } from "../../../components/source-name.tsx";
 import "./sources-view.css";
 
 interface SourcesViewProps {
@@ -184,7 +185,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
       id: kind,
       kind,
       name: needGroupLine(kind, sources.length, sources.every((instance) => instance.lastRunFailed)),
-      names: needGroupNames(sources.map((instance) => instance.displayName)),
+      names: needGroupNames(sources.map((instance) => instance.rowTitle)),
       items,
     }];
   });
@@ -240,11 +241,11 @@ function SourceRow({
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={<SourceName value={instance.rowTitle} />} timeInDetails
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
+          : <SourceRowStatus instance={instance} />}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : countWords(instance.totalRecords, { one: "record", other: "records" }, language)} />
       {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}
@@ -357,7 +358,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
   return (
     <>
       <Menu.Root>
-        <Menu.Trigger aria-label={`More actions for ${instance.displayName}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+        <Menu.Trigger aria-label={`More actions for ${instance.rowTitle}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">

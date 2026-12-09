@@ -2,6 +2,7 @@
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../components/source-name.tsx";
 
 import {
   CopyMono,
@@ -38,6 +39,8 @@ export interface RecordInspectorProps {
   fieldLabels?: Readonly<Record<string, string>>;
   /** What the stream is called ("Your owned games"); names the kind the link opens. */
   streamLabel?: string | null;
+  /** The source the record belongs to: its one name, and its service's own, so the link opens "Chase transactions" in the right case. */
+  source?: { line: string; serviceName: string } | null;
   /** Field name → JSON-Schema `type`, so large whole-number quantities show grouping separators. */
   fieldSchemaTypes?: Readonly<Record<string, string>>;
   hiddenBodyFields?: readonly string[];
@@ -195,7 +198,7 @@ function BlobAffordanceView({
   );
 }
 
-export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSchemaTypes = {}, hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
+export function RecordInspector({ fieldLabels = {}, streamLabel = null, source = null, fieldSchemaTypes = {}, hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
   if (!record) {
     return null;
   }
@@ -241,7 +244,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
     <Sheet className="rr-inspector">
       <SheetHead>
         <SheetTitle>{humanizeFieldLabel(record.stream)}</SheetTitle>
-        <p className="rr-x-facets__note">{record.connectionDisplayName ?? "Data source"}</p>
+        <p className="rr-x-facets__note"><SourceName value={source?.line ?? record.connectionDisplayName ?? "Data source"} /></p>
         {recordHref ? <a href={recordHref}>Open full record →</a> : null}
       </SheetHead>
       <SheetBody>
@@ -260,7 +263,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
         ) : null}
       </SheetBody>
       <SheetFoot>
-        {streamRecordsHref ? <a className="rr-x-stream-all" href={streamRecordsHref}>{browseKindLinkText(streamLabel ?? humanizeFieldLabel(record.stream))}</a> : null}
+        {streamRecordsHref ? <a className="rr-x-stream-all" href={streamRecordsHref}>{browseKindLinkText(streamLabel ?? humanizeFieldLabel(record.stream), source)}</a> : null}
         <details className="rr-x-raw rr-x-inspector-details">
           <summary>Details</summary>
           <div className="rr-x-inspector-details__body">

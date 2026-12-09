@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../components/source-name.tsx";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { RecentSyncsFilterPopover } from "./history-source-filter.tsx";
@@ -89,7 +90,7 @@ export function SyncHistoryDays({rows,sources,offset,zone=offset,language,now=ne
           key={row.connection_id}
           label="sync-day"
           mark={<ConnectorMark connectorId={row.connector_id} name={name(row)} />}
-          name={name(row)}
+          name={<SourceName value={name(row)} />}
           second={source?.currentAnswer?.needsYou && row.last_outcome === "failed" ? <StateMark tone="attention">{sentence}</StateMark> : sentence}
           time={personHistoryTime(row.last_at, zone, language, now)}
         >

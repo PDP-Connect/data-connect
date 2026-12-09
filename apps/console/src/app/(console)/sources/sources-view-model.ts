@@ -35,7 +35,7 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
-import type { PersonZone } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, personDate, type PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -50,7 +50,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { archivedEntryName, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { archivedEntryName, connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -645,6 +645,7 @@ export function toSourceInstanceView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
+    presentationName?: string;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
@@ -817,7 +818,7 @@ export function toSourceInstanceView(
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
-    rowTitle: archived ? displayName : kind,
+    rowTitle: archived ? displayName : options.presentationName ?? displayName,
     rowLabel: archived ? null : accountLabel || null,
     archiveLine: archived
       ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
@@ -920,6 +921,7 @@ export function toSourcesView(
   summaries: RefConnectorSummary[],
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
+    inventoryComplete?: boolean;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
@@ -933,9 +935,15 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
-  return summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id),
-  }));
+  const connected = summaries.filter(summary => !isArchivedSource(summary) && !isRevokedConnector(summary));
+  const names = connectionPresentationNames(connected, at => personDate(at, options.zone ?? options.offset ?? 0, options.language ?? DEFAULT_LANGUAGE, now.getTime()), options.inventoryComplete === true);
+  return summaries.map(summary => {
+    const presentation = names.get(summary.connection_id);
+    return toSourceInstanceView(summary, {
+      ...viewOptions, accountLabel: labels.get(summary.connection_id),
+      ...(presentation ? { presentationName: presentation.line } : {}),
+    });
+  });
 }
 
 export function orderSourcesForList(instances: readonly SourceInstanceView[]): SourceInstanceView[] {

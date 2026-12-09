@@ -20,7 +20,7 @@ import type {
   RefConnectorSummary,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
+import { connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
 import { personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import type { PersonZone } from "@pdpp/display/date-words";
@@ -287,15 +287,16 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean, inventoryComplete = false): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
+  const names = connectionPresentationNames(sources.filter(countsAsConnectedSource), undefined, inventoryComplete);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
     href: hrefs.source(source.connection_id),
     id: source.connection_id,
-    name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
+    name: names.get(source.connection_id)?.line ?? sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
     status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id), viewerCanUpdateConnectors }),
@@ -416,7 +417,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
   const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors, input.sourcePage.kind === "ok" && !input.sourcePage.hasMore);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;

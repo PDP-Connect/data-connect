@@ -76,8 +76,8 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
       {!unexpectedSignIn && m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
     </div>}
     technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
-    title={heading.title}
-    sourceHeading={{ under: heading.under }}
+    title={heading.line}
+    sourceHeading
     intro={heading.time}
     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >

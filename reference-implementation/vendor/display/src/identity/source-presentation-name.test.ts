@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sourcePresentationName } from "./source-presentation-name.ts";
-import { archivedEntryName, connectionNameDisambiguators, connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "./connection-display-name.ts";
+import { sourceNameBreakParts, sourcePresentationName } from "./source-presentation-name.ts";
+import { archivedEntryName, connectionNameDisambiguators, connectionPresentationName, connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "./connection-display-name.ts";
 import { connectionAccountLabels } from "./approval-words.ts";
 
 const mail = { id: "one", serviceId: "mail", service: "Example Mail", connectedAt: "2026-11-07T12:00:00Z" };
@@ -47,6 +47,32 @@ test("a connection's account label takes precedence over its combined display na
   assert.equal(names.get("cin_fixture_1")?.line, "Example Mail · mailbox@example.test");
 });
 
+test("one account shortens only with a complete service inventory", () => {
+  const row = { connection_id: "normal", connector_id: "mail", connector_display_name: "Example Mail", display_name: "Example Mail - Work" };
+  const otherService = { ...row, connection_id: "other", connector_id: "photos", connector_display_name: "Photos", display_name: "Photos - Work" };
+  assert.equal(connectionPresentationNames([row, otherService], undefined, true).get("normal")?.line, "Example Mail");
+  assert.equal(connectionPresentationNames([row, row], undefined, true).get("normal")?.line, "Example Mail");
+  assert.equal(connectionPresentationNames([row], undefined, false).get("normal")?.line, "Example Mail · Work");
+  assert.equal(connectionPresentationName(row).line, "Example Mail · Work");
+});
+
+test("named accounts are distinguished and unnamed accounts use their added day", () => {
+  const first = { connection_id: "one", connector_id: "mail", connector_display_name: "Example Mail", display_name: "Example Mail", connection_added_at: "2026-11-07T12:00:00Z" };
+  const second = { ...first, connection_id: "two", connection_added_at: "2026-11-09T12:00:00Z" };
+  const names = connectionPresentationNames([first, second]);
+  assert.equal(names.get("one")?.line, "Example Mail · added Nov 7");
+  assert.equal(names.get("two")?.line, "Example Mail · added Nov 9");
+  const label = connectionPresentationName({ ...first, connector_display_name: "Archive-Mail", display_name: "Archive-Mail - Work" });
+  assert.equal(label.line, "Archive-Mail · Work");
+});
+
+test("punctuation gives long source names soft breaks without changing their text", () => {
+  const name = "Example Mail · reader-long@example.test";
+  const parts = sourceNameBreakParts(name);
+  assert.deepEqual(parts, ["Example Mail · reader-", "long@", "example.", "test"]);
+  assert.equal(parts.join(""), name);
+});
+
 // An archived entry keeps records from a data source that was removed. Its date is not when anything was added, and it
 // is no second account: it never reads "added <date>" or "Account N", and it never makes a live sibling read so.
 const live = { connection_id: "cin_live", connector_id: "steam", connector_display_name: "Steam", display_name: "Steam", connection_added_at: "2026-01-01T00:00:00Z" };
@@ -78,4 +104,17 @@ test("an archived entry standing alone reads \"<name> (removed)\"; its live sibl
 test("inside the Archived group an entry is its service, then its account after \"·\"", () => {
   assert.equal(archivedEntryName("Steam", ""), "Steam");
   assert.equal(archivedEntryName("GitHub", "scene-account"), "GitHub · scene-account");
+});
+
+test("two alike archived entries remain separate and do not prevent a proven live single name", () => {
+  const live = { connection_id: "live", connector_id: "mail", connector_display_name: "Example Mail", display_name: "Example Mail - Work" };
+  const removed = { ...live, source_visibility: "archived" };
+  const first = { ...removed, connection_id: "removed-one", archive: { record_count: 1, saved_from: null, saved_until: null, name_detail: "saved until Nov 7" } };
+  const second = { ...removed, connection_id: "removed-two", archive: { record_count: 1, saved_from: null, saved_until: null, name_detail: "saved until Nov 9" } };
+  const names = connectionPresentationNames([live, first, second], format, true);
+  assert.equal(names.size, 3);
+  assert.equal(names.get(live.connection_id)?.line, "Example Mail");
+  assert.equal(names.get(first.connection_id)?.line, "Example Mail · Work (removed) · saved until Nov 7");
+  assert.equal(names.get(second.connection_id)?.line, "Example Mail · Work (removed) · saved until Nov 9");
+  assert.equal(connectionPresentationName(first).line, names.get(first.connection_id)?.line);
 });

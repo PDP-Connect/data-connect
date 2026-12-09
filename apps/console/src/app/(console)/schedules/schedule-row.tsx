@@ -2,6 +2,7 @@
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../components/source-name.tsx";
 
 import { IcTimestamp } from "@pdpp/brand-react";
 import { Row } from "../components/row.tsx";
@@ -11,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
-import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionPresentationName } from "../lib/connection-display-name.ts";
 import type { RefConnectorSummary, RefSchedule } from "../lib/ref-client.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { sourceStatusWords } from "../lib/source-status-words.ts";
@@ -231,7 +232,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const schedule = remoteScheduleFor(summary);
   const showScheduleSetup = !localDevice && schedule === null;
   const policy = summary.refresh_policy;
-  const displayName = connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
+  const displayName = connectionPresentationName(summary).line;
   const connectorKey = formatConnectorKeyForDisplay(summary.connector_id);
   const recordsHref = recordsHrefForSummary(summary);
   const activeRunId = activeScheduleRunId(schedule);
@@ -275,7 +276,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         action={!localDevice && schedule ? <Button tone="outlined" aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume}>{enabled ? "Pause" : "Resume"}</Button> : undefined}
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
-        name={<Link href={recordsHref}>{displayName}</Link>}
+        name={<Link href={recordsHref}><SourceName value={displayName} /></Link>}
         second={<>
           {[scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
           {!localDevice ? <>{" · "}<button aria-expanded={editState === "editing"} aria-label={`Change how often ${displayName} syncs`} className="rr-g-inline" disabled={isPending} onClick={() => setEditState(editState === "editing" ? "idle" : "editing")} type="button">Change</button></> : null}

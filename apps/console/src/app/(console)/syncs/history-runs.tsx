@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../components/source-name.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
 import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { personDayWindow } from "@pdpp/display/date-words"
@@ -30,7 +31,7 @@ type FoldedSyncs = {
  * other outcome its plain label.
  */
 function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, name: string, label: string | null): string {
-  const cause = resolveSyncCause(row.evidence ?? { error: row.cause }, source?.serviceName ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? false })
+  const cause = resolveSyncCause(row.evidence ?? { error: row.cause }, source?.name ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? false })
   if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger, cause.stop))
   return row.outcome === "failed" ? cause.sentence : (label ?? "")
 }
@@ -124,7 +125,7 @@ export function HistoryRuns({
             : dayHref(day, row.connection_id)
         }
         mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
-        name={name}
+        name={<SourceName value={name} />}
         second={step ? <StateMark tone="attention">{outcome}</StateMark> : outcome}
         time={personHistoryTime(row.at, zone, language, now)}
         label="sync"
@@ -182,7 +183,7 @@ export function HistoryRuns({
                   key={`summary:${row.connection_id}`}
                   href={dayHref(day, row.connection_id)}
                   mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
-                  name={name}
+                  name={<SourceName value={name} />}
                   second={second}
                   time={personHistoryTime(row.at, zone, language, now)}
                   label="sync-summary"

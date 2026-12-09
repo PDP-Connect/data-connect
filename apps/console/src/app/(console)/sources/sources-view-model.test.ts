@@ -2027,3 +2027,27 @@ test("data source rows show the name the source supplies", () => {
   const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example", display_name: "example" }));
   assert.equal(row.displayName, "Example");
 });
+
+test("the Sources row shortens to the service only on a complete first page", () => {
+  const row = summary({
+    connector_id: "mail",
+    connector_display_name: "Example Mail",
+    connection_id: "cin_one",
+    display_name: "Example Mail - Work",
+  });
+  assert.equal(toSourcesView([row], { inventoryComplete: true })[0]?.rowTitle, "Example Mail");
+  assert.equal(toSourcesView([row], { inventoryComplete: false })[0]?.rowTitle, "Example Mail · Work");
+});
+
+test("added-day names for two live accounts use the viewer's zone, not the current offset", () => {
+  const first = summary({
+    connector_id: "mail", connector_display_name: "Example Mail", connection_id: "cin_one",
+    display_name: "Example Mail", connection_added_at: "2026-11-08T07:30:00Z",
+  });
+  const second = { ...first, connection_id: "cin_two", connection_added_at: "2026-11-10T07:30:00Z" };
+  const names = (zone: string) => toSourcesView([first, second], {
+    inventoryComplete: true, language: "en-US", now: new Date("2026-12-09T12:00:00Z"), offset: 0, zone,
+  }).map(row => row.rowTitle);
+  assert.deepEqual(names("America/Los_Angeles"), ["Example Mail · added Nov 7", "Example Mail · added Nov 9"]);
+  assert.deepEqual(names("UTC"), ["Example Mail · added Nov 8", "Example Mail · added Nov 10"]);
+});

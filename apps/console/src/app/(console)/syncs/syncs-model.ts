@@ -30,7 +30,7 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus } from "@pdpp/display/run-status";
 import { countsAsConnectedSource, formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
-import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionPresentationName } from "../lib/connection-display-name.ts";
 import { indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { runStatusWithGaps } from "../lib/run-gaps.ts";
 import { classifySourceGap, FINISHED_PARTIAL_SYNC, sourceGapClasses } from "../lib/source-status-words.ts";
@@ -501,10 +501,10 @@ export function buildRecentSyncs(input: {
       at: run.last_at,
       connectionId: matched?.connection_id ?? run.connection_id ?? null,
       connectorId,
-      connectionName: connectionDisplayName(
-        matched?.display_name,
-        matched?.connector_display_name ?? (nameConnectorId ? input.connectorDisplayNames?.get(nameConnectorId) : null),
-        nameConnectorId
+      connectionName: matched ? connectionNameForSummary(matched) : connectionDisplayName(
+        null,
+        nameConnectorId ? input.connectorDisplayNames?.get(nameConnectorId) : null,
+        nameConnectorId,
       ),
       duration: describeDuration(run.first_at, run.last_at),
       href: `/sync-history/${encodeURIComponent(run.run_id)}`,
@@ -536,7 +536,7 @@ function connectorKind(connector: RefConnectorSummary): string {
 }
 
 function connectionNameForSummary(connector: RefConnectorSummary): string {
-  return connectionDisplayName(connector.display_name, connector.connector_display_name, connector.connector_id);
+  return connectionPresentationName(connector).line;
 }
 
 function hasFallbackConnectionLabel(connector: RefConnectorSummary): boolean {

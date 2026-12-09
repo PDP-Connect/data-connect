@@ -175,6 +175,13 @@
   overflow-wrap: anywhere;
   text-overflow: clip;
 }
+/* A source name wraps at its own punctuation before breaking a word. */
+.rr-source-name {
+  overflow: visible;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  white-space: normal;
+}
 .rr-g-page__count {
   margin: 0;
   font-size: var(--text-second);
@@ -1121,9 +1128,8 @@ button.rr-g-chip:focus-visible {
 }
 .rr-g-chosen__words {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  white-space: normal;
 }
 .rr-g-chosen__clear {
   display: inline-flex;

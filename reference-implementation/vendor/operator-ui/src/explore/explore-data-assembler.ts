@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { storedTimeSortKey } from "@pdpp/display/date-words";
-import { attachmentFields, type DeclaredAttachment, isArchivedSource, ownRecordContentFields } from "@pdpp/display";
+import { attachmentFields, connectionPresentationName, connectionPresentationNames, SERVICE_ACCOUNT_SEPARATOR, type DeclaredAttachment, isArchivedSource, ownRecordContentFields } from "@pdpp/display";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
@@ -15,6 +15,7 @@ import {
   type FieldRole,
   sourceAccountLabels,
   sourceConnectionDisplayName,
+  NO_NAME_FALLBACK,
   formatConnectionDisplayName,
   humanizeFieldLabel,
   humanRecordTitle,
@@ -228,13 +229,28 @@ function connectorSummaryDisplayName(summary: TimelineSource): string {
   return sourceConnectionDisplayName(summary);
 }
 
+/** Account multiplicity comes from the current inventory, never the visible record page. */
+export function exploreSourceLines(
+  summaries: readonly RefConnectorIdentitySummary[],
+  inventoryComplete: boolean,
+): Map<string, string> {
+  const names = connectionPresentationNames(summaries, undefined, inventoryComplete);
+  return new Map(summaries.map(summary => {
+    const namedService = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id) !== NO_NAME_FALLBACK;
+    return [
+      summary.connection_id,
+      (namedService ? names.get(summary.connection_id)?.line : undefined) ?? connectorSummaryDisplayName(summary),
+    ] as const;
+  }));
+}
 /** The account a connection is for, without the source's name in front: "me@example.com", not "ChatGPT - me@example.com". */
 function connectorAccountLabel(summary: TimelineSource, sourceName: string, connectionDisplayName: string): string | undefined {
   const own = summary.connection_account_label?.trim();
   if (own) {
     return own;
   }
-  const rest = connectionDisplayName.startsWith(`${sourceName} - `) ? connectionDisplayName.slice(sourceName.length + 3).trim() : connectionDisplayName === sourceName ? "" : connectionDisplayName;
+  const prefix = [`${sourceName}${SERVICE_ACCOUNT_SEPARATOR}`, `${sourceName} - `].find(start => connectionDisplayName.startsWith(start));
+  const rest = prefix ? connectionDisplayName.slice(prefix.length).trim() : connectionDisplayName === sourceName ? "" : connectionDisplayName;
   return rest || undefined;
 }
 
@@ -3067,7 +3083,7 @@ async function nameEntriesFromFirstChild(
  * records kept, has one standalone name ("Steam (removed)", "Steam · scene-account (removed)") as its source and no
  * account, so a line that joins the two shows that name once, whole.
  */
-function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries: readonly TimelineSource[]): ExplorerFeedEntry[] {
+function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries: readonly TimelineSource[], sourceLines: ReadonlyMap<string, string>): ExplorerFeedEntry[] {
   const byId = new Map<string, TimelineSource>();
   for (const summary of summaries) {
     byId.set(summary.connection_id, summary);
@@ -3081,12 +3097,13 @@ function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries
       // was removed, and never borrow another connection's account.
       return { ...entry, accountLabel: "", connectionDisplayName: entry.sourceName ?? formatConnectionDisplayName(null, null, entry.connectorId) };
     }
-    const name = connectorSummaryDisplayName(summary);
     if (isArchivedSource({ source_visibility: summary.source_visibility ?? null })) {
+      const name = connectorSummaryDisplayName(summary);
       return { ...entry, accountLabel: "", connectionDisplayName: name, sourceName: name };
     }
     const service = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id);
-    return { ...entry, accountLabel: connectorAccountLabel(summary, service, name), sourceName: entry.sourceName ?? service };
+    const name = sourceLines.get(summary.connection_id) ?? connectionPresentationName(summary).line;
+    return { ...entry, accountLabel: connectorAccountLabel(summary, service, name), connectionDisplayName: name, sourceName: entry.sourceName ?? service };
   });
 }
 
@@ -3154,7 +3171,8 @@ export async function buildPeek(
   raw: string | undefined,
   byConnectionId: ReadonlyMap<string, RefConnectorIdentitySummary>,
   dataSource: DashboardDataSource,
-  rsBaseUrl: string
+  rsBaseUrl: string,
+  sourceLines?: ReadonlyMap<string, string>,
 ): Promise<ExplorerPeekData | null> {
   const parsed = parseExplorerPeekParam(raw);
   if (!parsed) {
@@ -3213,7 +3231,7 @@ export async function buildPeek(
     if (data === null || fieldCapabilities === null) {
       return {
         bodyJson: null,
-        connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+        connectionDisplayName: connection ? sourceLines?.get(connection.connection_id) ?? connectorSummaryDisplayName(connection) : null,
         // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
         connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
         connectorId: parsed.connectorId,
@@ -3240,7 +3258,7 @@ export async function buildPeek(
         : null;
     return {
       bodyJson: JSON.stringify(data, null, 2),
-      connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+      connectionDisplayName: connection ? sourceLines?.get(connection.connection_id) ?? connectorSummaryDisplayName(connection) : null,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
       connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
       connectorId: parsed.connectorId,
@@ -3255,7 +3273,7 @@ export async function buildPeek(
   } catch (err) {
     return {
       bodyJson: null,
-      connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+      connectionDisplayName: connection ? sourceLines?.get(connection.connection_id) ?? connectorSummaryDisplayName(connection) : null,
       // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
       connectionId: parsed.connectionId ?? connection?.connection_id ?? null,
       connectorId: parsed.connectorId,
@@ -3537,6 +3555,7 @@ interface ExploreConnectionsFacetResult {
   connectionsPageNextCursor: string | undefined;
   /** Facet page summaries merged with the exact-selection lookup — the authoritative set for filtering. */
   summaries: RefConnectorIdentitySummary[];
+  sourceLines: ReadonlyMap<string, string>;
 }
 
 /**
@@ -3596,8 +3615,14 @@ async function loadExploreConnectionsFacet(
     summariesById.set(s.connection_id, s);
   }
 
+  const inventoryComplete = !facetPageResult.error && !facetPageResult.hasMore && requestedFacetCursor === undefined;
+  // Display uses the authorized names the inventory actually carried, not a guessed label from a partial rail.
+  const rawById = new Map(exactSelectedSummaries.map(summary => [summary.connection_id, summary] as const));
+  for (const summary of facetPageSummaries) rawById.set(summary.connection_id, summary);
+  const sourceLines = exploreSourceLines([...rawById.values()], inventoryComplete);
   return {
-    connections: labelledPage.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    connections: labelledPage.map(summary => ({ ...toConnectionFacet(summary), displayName: sourceLines.get(summary.connection_id) ?? connectorSummaryDisplayName(summary) })).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    sourceLines,
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,
@@ -3637,6 +3662,7 @@ export async function assembleExplorerData(
       connectionsPageIsPaged,
       connectionsPageNextCursor,
       summaries,
+      sourceLines,
     },
     manifestMetadata,
   ] = await Promise.all([
@@ -3703,7 +3729,7 @@ export async function assembleExplorerData(
       until,
       upcomingTrail,
     }),
-    buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
+    buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl, sourceLines),
   ]);
   const { feed: feedResult, lens } = feedDispatch;
   // The rail's summaries are one page; the feed and Upcoming are not limited to it. Read the exact facts of every
@@ -3821,7 +3847,7 @@ export async function assembleExplorerData(
     excludeConnectionIds,
     excludeStreams,
     feed: await nameEntriesFromFirstChild(
-      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities),
+      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities, sourceLines),
       manifestMetadata,
       dataSource,
     ),
@@ -3852,7 +3878,7 @@ export async function assembleExplorerData(
     // Server's separate Upcoming (future-dated) projection + true count. Empty for
     // non-recent lenses. The canvas renders the collapsed "Upcoming" section from
     // this; it does NOT re-derive the past/future boundary.
-    upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities),
+    upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities, sourceLines),
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
     upcomingTotal: feedResult.upcomingTotal ?? 0,

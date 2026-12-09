@@ -123,7 +123,7 @@ export default async function RecordsIndexPage({
       "../sources/sources-demo-data.ts"
     );
     const scenario = isSourcesDemoScenario(demoParam) ? demoParam : "mixed";
-    const instances = toSourcesView(buildSourcesDemoSummaries(scenario));
+    const instances = toSourcesView(buildSourcesDemoSummaries(scenario), { inventoryComplete: true });
     const updatesReadyDemo = isUpdatesReadyDemoScenario(demoParam) ? buildUpdatesReadyDemo(demoParam) : undefined;
     return (
       <RecordroomShellWithPalette host={host}>
@@ -185,7 +185,7 @@ export default async function RecordsIndexPage({
   // Updating a data source changes it for everyone on the install: only a person who may do that is offered it, here and in each row.
   const viewerCanUpdateConnectors = await personMayChangeInstall();
   const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }));
-  const instances = toSourcesView(summaries, { connectorIcons, manifests,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors });
+  const instances = toSourcesView(summaries, { connectorIcons, manifests, inventoryComplete: !isPagedRequest(pageState) && !page.hasMore,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors });
   const updatesReady = !viewerCanUpdateConnectors ? undefined : readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match

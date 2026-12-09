@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { connectionAccountLabels, statedConnectionAccount } from "./approval-words.ts";
+import { connectionAccountLabels, connectionAddedDate, statedConnectionAccount } from "./approval-words.ts";
 import { sourcePresentationName, type SourcePresentationInput, type SourcePresentationName } from "./source-presentation-name.ts";
 import { formatConnectionDisplayName, formatConnectorKeyForDisplay } from "./connector-display.ts";
 import { REMOVED_SOURCE_NAME } from "./data-source-service-name.ts";
@@ -90,11 +90,12 @@ export function sourceConnectionDisplayName(row: ConnectionNameRow, accountLabel
 /** The visible connector inventory contains all available siblings; never add a sibling solely by its name. */
 export function connectionPresentationNames(
   rows: readonly ConnectionNameRow[],
-  formatDate?: (date: string) => string,
+  formatDate: (date: string) => string = connectionAddedDate,
+  inventoryComplete = false,
 ): Map<string, SourcePresentationName> {
   const grouped = new Map<string, SourcePresentationInput[]>();
   const archived = new Map<string, SourcePresentationName>();
-  for (const row of rows) {
+  for (const row of new Map(rows.map(row => [row.connection_id, row])).values()) {
     const serviceId = row.connector_id;
     const service = formatConnectionDisplayName(null, row.connector_display_name, serviceId);
     const input: SourcePresentationInput = {
@@ -119,7 +120,20 @@ export function connectionPresentationNames(
     grouped.set(serviceId, group);
   }
   return new Map([...[...grouped.values()].flatMap(group => group.map(row =>
-    [row.id, sourcePresentationName(row, group, formatDate)] as const)), ...archived]);
+    [row.id, sourcePresentationName(row, group, formatDate, inventoryComplete)] as const)), ...archived]);
+}
+
+/** A detail page with no full inventory keeps the service and saved account. */
+export function connectionPresentationName(
+  row: ConnectionNameRow,
+  others?: readonly ConnectionNameRow[],
+  formatDate: (date: string) => string = connectionAddedDate,
+): SourcePresentationName {
+  const parsed = connectionPresentationNames([...(others ?? []), row], formatDate, others !== undefined);
+  const name = parsed.get(row.connection_id);
+  if (name) return name;
+  const service = connectionDisplayName(null, row.connector_display_name, row.connector_id);
+  return { line: service, title: service, under: null };
 }
 
 function isArchivedRow(row: ConnectionNameRow): boolean {

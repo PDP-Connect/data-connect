@@ -34,3 +34,14 @@ test("fieldLabels from the manifest win over the fallback", () => {
 test("a schema description never becomes a field label", () => {
   assert.deepEqual(manifestFieldLabels({ schema: { properties: { duration: { description: "Time played in minutes" }, other: { type: "number" } } } }), {});
 });
+
+test("Browse all keeps the service spelling and names the saved account when available", () => {
+  assert.equal(
+    browseKindLinkText("Your Example Mail messages", { serviceName: "Example Mail", line: "Example Mail · Work" }),
+    "Browse all Example Mail messages in Example Mail · Work →",
+  );
+  assert.equal(
+    browseKindLinkText("Your Example Mail messages", { serviceName: "Example Mail", line: "Example Mail" }),
+    "Browse all Example Mail messages →",
+  );
+});

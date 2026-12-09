@@ -86,7 +86,7 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
 
   const saved = accountText(account.displayName, account.id);
   if (saved && !isFallbackConnectionLabel({ connectorId: account.service, displayName: saved, name: account.serviceName ?? null })) {
-    const prefix = saved.match(/^(.+?)\s*(?:·|-)\s*(.*)$/u);
+    const prefix = saved.match(/^(.+?)(?:\s*·\s*|\s+-\s+)(.*)$/u);
     if (prefix && isFallbackConnectionLabel({ connectorId: account.service, displayName: prefix[1] ?? null, name: account.serviceName ?? null })) {
       const accountName = accountText(prefix[2], account.id);
       if (accountName) return accountName;
@@ -98,13 +98,23 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
   return "";
 }
 
+/** The account as the person named it or signed in as it; empty when nothing states one. */
 function preferredAccountLabel(account: ConnectionAccount): string {
-  const stated = statedConnectionAccount(account);
-  if (stated) return stated;
+  return statedConnectionAccount(account);
+}
+
+/** The day a connection was added, as "Dec 9", in UTC. Empty when the time is not known. */
+export function connectionAddedDate(stored: string | null | undefined): string {
+  const text = stored?.trim();
   // The year is left off by passing the stored time itself as "now": the date is always in its own year.
-  const stored = account.addedAt?.trim();
-  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
-  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
+  const added = personDate(text, "UTC", "en-US", personInstant(text) ?? personInstant(text?.slice(0, 10)) ?? 0);
+  return added === TIME_NOT_AVAILABLE ? "" : added;
+}
+
+/** "added Dec 9", which tells two unnamed connections apart. Empty when the time is not known. */
+function addedLabel(account: ConnectionAccount): string {
+  const added = connectionAddedDate(account.addedAt);
+  return added ? `added ${added}` : "";
 }
 
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
@@ -124,7 +134,7 @@ export function connectionAccountLabels(accounts: readonly ConnectionAccount[]):
       result.set(account.id, statedConnectionAccount(account));
       continue;
     }
-    const label = preferredAccountLabel(account);
+    const label = preferredAccountLabel(account) || addedLabel(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);

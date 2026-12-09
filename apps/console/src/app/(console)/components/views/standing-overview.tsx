@@ -5,6 +5,7 @@ import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
 import type { ReactNode } from "react";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SourceName } from "../../../../components/source-name.tsx";
 
 import { buttonClass } from "../button.tsx";
 import { Text } from "@pdpp/brand-react";
@@ -88,7 +89,7 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
-        name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
+        name={need.kind === "approval" ? `${need.name} is asking to read your data` : <SourceName value={need.name} />}
         second={<>{second}
           {identity?.summary ? <span className="rr-g-need-note"><bdi>{identity.summary}</bdi></span> : null}
           {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
@@ -130,7 +131,7 @@ export function NeedsBlock({ data }: { data: HomeData }) {
 }
 
 function DataSourceRow({ source }: { source: HomeSourceRow }) {
-  return <Row href={source.href} name={source.name} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
+  return <Row href={source.href} name={<SourceName value={source.name} />} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
     second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
     time={sourceRecordCountLabel(source.source)} />;
 }

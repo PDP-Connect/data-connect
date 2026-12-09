@@ -194,12 +194,11 @@ async function renderDemo(demo: string): Promise<JSDOM> {
   return new JSDOM(renderToStaticMarkup(page));
 }
 
-test("the source route keeps its full account under the service title and breaks after punctuation", async () => {
+test("the source route keeps its full saved account in the service title and breaks after punctuation", async () => {
   const { window } = await renderDemo("heading-account-wrap");
-  const header = window.document.querySelector("header.rr-g-page__head");
-  assert.equal(header?.querySelector("h1")?.textContent, "Northwind");
-  const account = [...(header?.querySelectorAll("p") ?? [])].find((line) => line.textContent === longAccountName);
-  assert.ok(account, "the full account is visible under the service title");
+  const account = window.document.querySelector("header.rr-g-page__head h1");
+  assert.ok(account, "the full heading is visible");
+  assert.equal(account.textContent, `Northwind · ${longAccountName}`);
   assert.deepEqual(
     [...account.querySelectorAll("wbr")].map((point) => point.previousSibling?.textContent?.slice(-1)),
     [".", ".", ".", ".", "@", ".", "."],
@@ -947,14 +946,13 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/, "a row says what is held; the gap is on the main line once");
 });
 
-test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
+test("the detail heading keeps the saved service and account when device counts cannot prove account counts", async () => {
   const one = (await renderDemo("long-account-name")).window.document;
-  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
-  assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one connection: nothing under the title");
-  assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
+  assert.equal(one.querySelector("h1")?.textContent, "Northwind · a deliberately long account.");
+  assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one combined title, not a separate account line");
   const two = (await renderDemo("two-accounts")).window.document;
-  assert.equal(two.querySelector("h1")?.textContent, "Northwind");
-  assert.equal(two.querySelector(".rr-g-page__source-account")?.textContent, "Work", "two connections: the account is the line under the title");
+  assert.equal(two.querySelector("h1")?.textContent, "Northwind · Work");
+  assert.equal(two.querySelector(".rr-g-page__source-account"), null);
   const count = two.querySelector(".rr-g-page__count");
   assert.ok(count, "the count has a line of its own");
   assert.equal(two.querySelector("h1")?.contains(count), false, "the count is not squeezed beside the title");

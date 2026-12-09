@@ -23,9 +23,10 @@ test("a sync heading renders full service and account, with independent time and
   assert.equal(heading.under, "casey.reader@example.test");
   assert.match(heading.time ?? "", / at /);
   const markup = renderToStaticMarkup(createElement(ThingPage, {
-    title: heading.title, sourceHeading: { under: heading.under }, intro: heading.time,
+    title: heading.line, sourceHeading: true, intro: heading.time,
   }));
-  assert.match(markup, /<h1[^>]*>Example Mail<\/h1><p class="rr-g-page__source-account">/);
+  assert.match(markup, /<h1[^>]*><bdi[^>]*>Example Mail · casey\./);
+  assert.doesNotMatch(markup, /rr-g-page__source-account/);
   for (const word of ["casey.", "reader@", "example."]) assert.ok(markup.includes(`${word}<wbr`), word);
   assert.match(markup, /class="rr-g-page__intro"/);
   assert.doesNotMatch(markup, /truncate|ellipsis/);

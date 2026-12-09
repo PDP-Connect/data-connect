@@ -232,8 +232,8 @@ async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInp
   return { kind: "ready", entries: recent.value, failed: recent.issue !== null, hasMore: page?.has_more ?? false, hiddenKinds: today.hiddenTodayKinds };
 }
 
-function HomeRecentRecords({ read, sources, language, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; language: string; now: number; timezoneOffset: number | null; timeZone?: string }) {
-  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} language={language} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+function HomeRecentRecords({ read, sources, inventoryComplete, language, now, timezoneOffset, timeZone }: { inventoryComplete: boolean; read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; language: string; now: number; timezoneOffset: number | null; timeZone?: string }) {
+  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} language={language} now={now} sources={historySourcesOf(sources, inventoryComplete)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
 
 /** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
@@ -292,7 +292,8 @@ function RecordsPending({ rows }: { rows: number }) {
   </div></BoundedLoading>;
 }
 
-async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZone }: {
+async function HomeRecordsRegion({ records, sources, inventoryComplete, now, timezoneOffset, timeZone }: {
+  inventoryComplete: boolean;
   records: Promise<HomeRecordsRead>;
   sources: HomeInputs["sourcePage"]["sources"];
   now: number;
@@ -303,7 +304,7 @@ async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZo
   if (read.kind === "choices-unavailable") {
     return <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup>;
   }
-  return <HomeRecentRecords read={read} sources={sources} language={language} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+  return <HomeRecentRecords read={read} sources={sources} inventoryComplete={inventoryComplete} language={language} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
 
 /**
@@ -383,7 +384,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   const recordsSlot = recordsRead === null ? undefined : (
     <div className="rr-g-group rr-home-records">
       <Suspense fallback={<RecordsPending rows={data.recordPlaceholderRows} />}>
-        <HomeRecordsRegion records={recordsRead} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
+        <HomeRecordsRegion records={recordsRead} sources={inputs.sourcePage.sources} inventoryComplete={inputs.sourcePage.kind === "ok" && !inputs.sourcePage.hasMore} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
       </Suspense>
     </div>
   );
