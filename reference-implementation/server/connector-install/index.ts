@@ -1556,22 +1556,14 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
-            // Decided by what the install does, whichever route asked, under the lock against what is installed now:
-            // the page the person acted from can be out of date.
-            if (installOptions.installMissingOnly) {
-              if (!isAddInstallTarget(entry)) {
-                throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
-              }
-              if (existing && existing.digest !== entry.digest) {
-                throw Object.assign(new Error("Only an admin can change the installed version."), { code: UPDATE_NOT_ADMIN });
-              }
-            }
-            // One reading of the catalog under the lock decides both checks below. Two readings could disagree when
-            // the release changes between them, and the second check would then give the admin-only refusal for what
-            // is a changed release.
-            const current = installOptions.expectDigest !== undefined || installOptions.currentVersionOnly
-              ? await currentCatalogTarget(connectorId, signal)
-              : undefined;
+            // One reading of the catalog under the lock decides every check below. Two readings could disagree when
+            // the release changes between them. The add path already read it under this lock (`addInstallEntry`).
+            const freshlyChosen = "addDigest" in target;
+            const current = freshlyChosen
+              ? entry
+              : installOptions.expectDigest !== undefined || installOptions.currentVersionOnly || installOptions.installMissingOnly
+                ? await currentCatalogTarget(connectorId, signal)
+                : undefined;
             // The release the person was shown must still be the catalog's current one: the check before the lock
             // can be minutes old by now (the wait for the lock, or another install, comes between). Every caller
             // that names a release gets this, an admin included. It comes first, so a person who may only install
@@ -1579,6 +1571,20 @@ export function createConnectorInstallService(options: {
             // admin-only refusal for the same cause.
             if (installOptions.expectDigest !== undefined && (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest)) {
               throw new ConnectorUpdateReleaseChangedError();
+            }
+            // Decided by what the install does, whichever route asked, under the lock against the catalog and what is
+            // installed now: the page the person acted from can be out of date, and a release can be withdrawn while
+            // this install waits for the lock. The refusals match the add path's (`addInstallEntry`).
+            if (installOptions.installMissingOnly) {
+              if (current && current.digest !== entry.digest) {
+                throw new ConnectorUpdateReleaseChangedError();
+              }
+              if (!isAddInstallTarget(current)) {
+                throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
+              }
+              if (existing && existing.digest !== entry.digest) {
+                throw Object.assign(new Error("Only an admin can change the installed version."), { code: UPDATE_NOT_ADMIN });
+              }
             }
             // A pick that was current when the request arrived cannot install after it stopped being current.
             if (installOptions.currentVersionOnly && current?.digest !== entry.digest) {
