@@ -9,7 +9,7 @@ import {
 
 export function SameWifiPausedNotice({ reason }: { reason: SameWifiPauseReason | undefined }) {
   return (
-    <div className="grid gap-1" role="status">
+    <div className="rr-g-stack" role="status">
       <p className="rr-g-text-body font-medium">{SAME_WIFI_PAUSED_LABEL}</p>
       {reason === undefined ? null : (
         <p className="rr-g-text-body text-muted-foreground">

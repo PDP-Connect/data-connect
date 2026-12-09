@@ -1531,9 +1531,9 @@ export function RemoteAccessSetting({
       {firstAddress ? <Text as="p" role="status" size="small" weight="medium">This server has no address yet.</Text> : null}
       {!(recoveryBlock && actionAreaShown) ? recoveryNotice : null}
       {lanPaused ? (
-        <div className="grid gap-2 border-y border-border/70 py-3">
+        <div className="rr-g-stack">
           <SameWifiPausedNotice reason={lanPauseReason} />
-          <div className="flex flex-wrap gap-3">
+          <div className="rr-g-buttons">
             <Button tone="outlined" disabled={mutationBlocked} onClick={() => void turnOffPausedLan(false)} type="button">
               Turn off
             </Button>
