@@ -38,6 +38,7 @@ import {
   toDisplayError,
 } from "./diagnostics.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { formatLocalTime, plain } from "./plain-text.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
 import { type ActionKind, CLEANUP_UNCONFIRMED, ERROR_MESSAGES, publicError, SERVICE_DETAILS } from "./reachability-errors.ts";
@@ -334,7 +335,7 @@ export function RemoteAccessSetting({
   const [closingPage, setClosingPage] = useState(false);
   // A far-away stop whose request died with no answer from the host: the route may still be on.
   // `checked` is what a read of the host said afterwards; it never assumes the stop worked.
-  const [stopUnconfirmed, setStopUnconfirmed] = useState<{ routeId: string; checked: "none" | "still-on" | "no-answer" } | null>(null);
+  const [stopUnconfirmed, setStopUnconfirmed] = useState<{ routeId: string; checked: "none" | "still-on" | "no-answer"; checkedWhen?: string } | null>(null);
   // Track the displayed address and keep its change notice through later polls.
   const [seenAddress, setSeenAddress] = useState<{ origin: string; changed: boolean } | null>(null);
   // Set by Turn on again: turn on as soon as the next review is ready, but only if it shows the
@@ -1161,8 +1162,11 @@ export function RemoteAccessSetting({
     setCheckingStop(true);
     // The answer belongs to the notice that was on screen when Check again was pressed. A newer stop
     // clears or replaces that notice, so a late answer changes nothing.
-    const record = (checked: "still-on" | "no-answer") =>
-      setStopUnconfirmed((current) => (current === notice ? { ...notice, checked } : current));
+    const record = (checked: "still-on" | "no-answer") => {
+      const at = Date.now();
+      const checkedWhen = relativeTime(at, { now: at, ...dates });
+      setStopUnconfirmed((current) => (current === notice ? { ...notice, checked, checkedWhen } : current));
+    };
     const ticket = beginStateRead();
     try {
       const { read, applied } = await readStateFenced(ticket);
@@ -1417,7 +1421,7 @@ export function RemoteAccessSetting({
         <div className="grid gap-2 rounded-xl border p-4" role="status">
           <p className="rr-g-text-body">
             {stopUnconfirmed.checked === "still-on"
-              ? "Checked just now: remote access is still on. Turn it off again below."
+              ? `Checked ${stopUnconfirmed.checkedWhen}: remote access is still on. Turn it off again below.`
               : stopUnconfirmed.checked === "no-answer"
                 ? "We couldn't reach the host to check. Remote access may still be on."
                 : "We couldn't confirm that remote access turned off. It may still be on. If this page stops loading, that does not show it is off: check again from this computer."}
@@ -1736,7 +1740,7 @@ export function RemoteAccessSetting({
               </Fragment>
             );
           }
-          const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic" });
+          const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic", ...dates });
           const needsOwner = headline === NEEDS_YOU;
           const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
           const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });

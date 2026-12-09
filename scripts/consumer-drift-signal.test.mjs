@@ -79,7 +79,7 @@ function runComparator(fixture, eventName, currentHead = fixture.currentHead) {
 }
 
 describe("consumer pin freshness decisions", () => {
-  it("routes clean, pull-request, push, and manual outcomes by event", () => {
+  it("routes clean, pull-request, merge-group, push, and manual outcomes by event", () => {
     const fixture = makeFixture()
     try {
       const clean = runComparator(
@@ -96,6 +96,13 @@ describe("consumer pin freshness decisions", () => {
         "::notice::data-connect pin is stale"
       )
       expect(pullRequest.stdout).toContain(fixture.changedPath)
+
+      // A merge-queue group also carries the unmerged change: same notice.
+      const mergeGroup = runComparator(fixture, "merge_group")
+      expect(mergeGroup.status).toBe(0)
+      expect(mergeGroup.stdout).toContain(
+        "::notice::data-connect pin is stale"
+      )
 
       const mainPush = runComparator(fixture, "push")
       expect(mainPush.status).toBe(1)
