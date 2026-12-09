@@ -380,6 +380,7 @@ test("the same record keeps its declared Markdown title in its recent preview an
     object: "timeline_record", record_key: markdownChannel.id, stream: "channels",
   }], [], {
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
+    listConnectorSummaries: async () => ({ data: [] }),
   } as Parameters<typeof presentTimelineRecords>[2]);
   const dom = new JSDOM(await render("channels", {}, markdownChannel.id));
   try {

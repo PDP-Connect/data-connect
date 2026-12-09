@@ -2037,3 +2037,94 @@ test("folding a technical list leaves the submitted approval unchanged", async (
     assert.deepEqual(await submit(folded, selectAll), await submit(streams, selectAll));
   }
 });
+
+/**
+ * The real chooser projection for Spotify, with these removed data sources' archived entries: their held kinds, what
+ * survives of each (`facts`) and the name each saved (`names`).
+ */
+async function archivedModel(archives, { live = true, facts = {}, names = {} } = {}) {
+  const archived = (id) => ({
+    connectorId: manifest.connector_id,
+    connectorInstanceId: id,
+    ownerSubjectId: "owner",
+    sourceBinding: { kind: "historical_archive", recovery_reason: "connection_metadata_missing" },
+    status: "paused",
+  });
+  return await buildHostedMcpConsentChallengeModel(
+    "challenge",
+    "owner",
+    {
+      canonicalConnectorKey: () => "spotify",
+      encodeHostedMcpSelection: ({ connectionId }) => connectionId ?? "source",
+      encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
+      getConnectorManifest: async () => manifest,
+      hostedMcpSourceKey: ({ connectionId }) => `spotify:${connectionId}`,
+      isInternalConnectorId: () => false,
+      listActiveBindingsForGrant: async () => (live ? [{ connectorInstanceId: "account" }] : []),
+      listBindingsForLabels: async () => [...(live ? [{ connectorInstanceId: "account" }] : []), ...Object.keys(archives).map(archived)],
+      listRegisteredConnectorIds: async () => [manifest.connector_id],
+      listStreamsWithRecords: async ({ connectorInstanceId }) => archives[connectorInstanceId] ?? ["top_artists"],
+      projectBindingForWire: (binding) => ({
+        display_name: binding.connectorInstanceId === "account" ? "Spotify - owner" : names[binding.connectorInstanceId] ?? manifest.connector_id,
+        connection_id: binding.connectorInstanceId,
+      }),
+      readArchivedEntryFacts: async (ids) => new Map(ids.flatMap((id) => (facts[id] ? [[id, facts[id]]] : []))),
+    },
+    {},
+    null
+  );
+}
+
+const renderChooser = (chooserModel) => render(createElement(ConsentScreen, {
+  acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+  model: chooserModel,
+  rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+}));
+
+const SAVED = (count, days) => `Saved from a data source that was removed. ${count}${days ? `, saved ${days}` : ""}.`;
+const span = (record_count, saved_from, saved_until) => ({ record_count, saved_from, saved_until });
+
+test("removed data sources of one service are told apart by what they saved, and each is offered with its line", async () => {
+  const chooserModel = await archivedModel(
+    { "removed-a": ["top_artists"], "removed-b": ["top_artists"] },
+    { facts: { "removed-a": span(1204, "2025-03-03T10:00:00Z", "2025-06-09T08:00:00Z"), "removed-b": span(88, "2025-06-09T09:00:00Z", "2025-06-09T10:00:00Z") } },
+  );
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
+  const view = renderChooser(chooserModel);
+  for (const [name, line] of [
+    ["Spotify", SAVED("1,204 records", "Mar 3, 2025 to Jun 9, 2025")],
+    ["Spotify", SAVED("88 records", "Jun 9, 2025")],
+  ]) {
+    assert.ok(view.getByRole("checkbox", { name: `${name}, ${line}` }), `the row reads ${name} with ${line}`);
+  }
+});
+
+test("removed data sources alike in every fact both choosers show are still not offered, even when their held kinds differ", async () => {
+  // The hosted page shows how many kinds each holds; the Console does not. Neither may tell them apart by it.
+  const same = span(7, "2025-06-09T08:00:00Z", "2025-06-09T09:00:00Z");
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"], "removed-b": ["top_artists", "top_tracks"] }, { facts: { "removed-a": same, "removed-b": same } });
+  const view = renderChooser(chooserModel);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["account"]);
+  assert.doesNotMatch(view.container.textContent, /Saved from a data source that was removed\./);
+});
+
+test("a lone removed data source in the Console carries its line beside its service", async () => {
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"] }, { live: false, facts: { "removed-a": span(1, null, null) } });
+  const view = renderChooser(chooserModel);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["removed-a"]);
+  const row = view.getByRole("checkbox", { name: /Spotify/ }).closest("section");
+  assert.match(row?.textContent ?? "", /Spotify.*Saved from a data source that was removed\. 1 record\./s);
+  // A screen reader hears the removed state on the checkbox too, not just the service.
+  assert.ok(view.getByRole("checkbox", { name: `Spotify, ${SAVED("1 record")}` }));
+});
+
+test("a removed data source with an account is named by its service and that account, with its line beneath and no \"(removed)\"", async () => {
+  const chooserModel = await archivedModel(
+    { "removed-a": ["top_artists"] },
+    { facts: { "removed-a": span(3, null, null) }, names: { "removed-a": "Spotify - scene-account" } },
+  );
+  const view = renderChooser(chooserModel);
+  // Among the live account of its service it keeps its whole name.
+  const checkbox = view.getByRole("checkbox", { name: `Spotify · scene-account, ${SAVED("3 records")}` });
+  assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
+});
