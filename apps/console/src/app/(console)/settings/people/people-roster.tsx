@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Menu } from "@base-ui/react/menu";
-import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -18,6 +17,7 @@ import {
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
+import { spaceWords } from "../space-used-words.ts";
 import type { PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 
@@ -55,6 +55,23 @@ function initials(name: string) {
 /** The line under a name: how the person is known at sign-in, each value once. No line when there is none. */
 function signInLine(person: PeopleRosterModel["people"][number]) {
   return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
+}
+
+const PASSWORD = "Password";
+const PASSWORD_AND = `${PASSWORD} and `;
+
+/**
+ * How a person signs in, in words. The server names the ways it allows ("Password", the service's label, or
+ * "Password and <service>"); a person with no way left ("Unavailable") keeps that word.
+ */
+function signInWords(method: string) {
+  if (method === PASSWORD) {
+    return "Signs in with a password";
+  }
+  if (method.startsWith(PASSWORD_AND)) {
+    return `Signs in with a password or ${method.slice(PASSWORD_AND.length)}`;
+  }
+  return method === "Unavailable" ? method : `Signs in with ${method}`;
 }
 
 function expiryLabel(expiresAt: number, now: number) {
@@ -204,9 +221,9 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                 </div>
               </div>
               <div className={styles.signInDetails}>
-                <p className={styles.method}>{person.signInMethod}</p>
+                <p className={styles.method}>{signInWords(person.signInMethod)}</p>
                 {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a "measuring" word. The empty cell keeps the grid. */}
-                <p className={styles.space}>{person.storageBytes === null ? null : formatStorageBytes(person.storageBytes)}</p>
+                <p className={styles.space}>{person.storageBytes === null ? null : spaceWords(person.storageBytes)}</p>
               </div>
               <div className={styles.actions}>
                 <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />
