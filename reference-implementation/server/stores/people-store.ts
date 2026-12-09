@@ -159,7 +159,7 @@ export async function installHasSeveralPeople(): Promise<boolean> {
 
 /** An admin who can act now: neither paused nor removed. A paused or removed admin keeps the role but not the standing. */
 export function isLiveAdmin(person: PersonRecord | null | undefined): boolean {
-	return person?.isAdmin === true && person.removedAt === null && person.pausedAt === null;
+	return person?.isAdmin === true && isActivePerson(person);
 }
 
 async function first<T extends QueryResultRow>(
@@ -374,7 +374,14 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 export const PERSON_REMOVAL_RETENTION_SECONDS = 7 * 24 * 60 * 60;
-/** A person who can act now: neither removed nor paused. `table` names the alias in a join ("p" gives "p.removed_at ..."). */
+/** The person can act while neither removal nor pause is set (also see activePersonWhere). */
+export function isActivePerson(
+	person: Pick<PersonRecord, "removedAt" | "pausedAt">,
+): boolean {
+	return person.removedAt === null && person.pausedAt === null;
+}
+
+/** The SQL form of isActivePerson. `table` names the alias in a join ("p" gives "p.removed_at ..."). */
 export function activePersonWhere(table = ""): string {
 	const column = table ? `${table}.` : "";
 	return `${column}removed_at IS NULL AND ${column}paused_at IS NULL`;
@@ -413,7 +420,7 @@ type AccessChange =
  * follow-up, which is safe to run twice.
  */
 function accessAlreadyApplied(person: PersonRecord, action: PersonAccessAction): boolean {
-	if (action === "restore") return person.removedAt === null && person.pausedAt === null;
+	if (action === "restore") return isActivePerson(person);
 	if (action === "pause") return person.removedAt === null && person.pausedAt !== null;
 	return person.removedAt !== null;
 }
@@ -518,7 +525,7 @@ export async function changePersonAccess(input: {
 			const person = toPerson(targetRow);
 			if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 			const now = nowSeconds();
-			const active = person.removedAt === null && person.pausedAt === null;
+			const active = isActivePerson(person);
 			if (input.action === "restore") {
 				if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
 					return { kind: "invalid_state" };
@@ -552,7 +559,7 @@ export async function changePersonAccess(input: {
 		const person = toPerson(targetRow);
 		if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 		const now = nowSeconds();
-		const active = person.removedAt === null && person.pausedAt === null;
+		const active = isActivePerson(person);
 		if (input.action === "restore") {
 			if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
 				return { kind: "invalid_state" };

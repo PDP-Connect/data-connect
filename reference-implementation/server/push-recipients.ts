@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { createSqliteConnectorInstanceStore } from "./stores/connector-instance-store.ts";
-import { isPersonDisabled, sqlAll } from "./stores/people-store.ts";
+import { activePersonWhere, isPersonDisabled, sqlAll } from "./stores/people-store.ts";
 
 type InstanceStore =
   | Pick<ReturnType<typeof createSqliteConnectorInstanceStore>, "get">
@@ -31,7 +31,7 @@ export async function resolvePushRecipients({
   const rows = await sqlAll<{ subject_id: string }>(
     `SELECT DISTINCT p.subject_id FROM people p
      JOIN connector_instances c ON c.owner_subject_id = p.subject_id
-     WHERE p.removed_at IS NULL AND p.paused_at IS NULL
+     WHERE ${activePersonWhere("p")}
        AND c.connector_id = ? AND c.status IN ('active', 'paused')
      ORDER BY p.subject_id`,
     [connectorId]

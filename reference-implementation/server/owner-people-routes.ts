@@ -74,6 +74,7 @@ import {
 	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
+	isActivePerson,
 	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
@@ -266,7 +267,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 
 	/** Who the recovery form can let back in: someone who may sign in, with the app's own password and a stored code. */
 	function mayRecoverWithCode(person: PersonRecord): boolean {
-		return person.hasRecoveryCode && person.removedAt === null && person.pausedAt === null && deps.credentialSourceFor(person) === "app";
+		return person.hasRecoveryCode && isActivePerson(person) && deps.credentialSourceFor(person) === "app";
 	}
 
 	async function recoverForm(
