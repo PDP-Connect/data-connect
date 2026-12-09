@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import dynamic from "next/dynamic";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
 
 /**
  * Loads the Ask surface when this page opens, so the chat library and the
@@ -24,7 +25,7 @@ const AskSurface = dynamic(
 	},
 	{
 		loading: () => (
-			<p className="p-6 text-muted-foreground text-sm">Opening Chat…</p>
+			<BoundedLoading><p className="p-6 text-muted-foreground text-sm" role="status">Opening Chat…</p></BoundedLoading>
 		),
 		ssr: false,
 	},

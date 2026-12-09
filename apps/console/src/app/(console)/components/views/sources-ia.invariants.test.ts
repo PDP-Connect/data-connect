@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { NAV_ITEMS } from "@pdpp/brand-react/navigation";
+import { productPageNames } from "@pdpp/display/product-words";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
@@ -19,7 +21,6 @@ const SOURCES = `${HERE}../../sources/`;
 const DATA_SOURCES = `${HERE}../../data-sources/`;
 const RECORDS_ADD_PAGE_FILE = `${DATA_SOURCES}add/page.tsx`;
 const ROUTES_FILE = fileURLToPath(new URL("../../../../../../../reference-implementation/vendor/operator-ui/src/components/views/routes.ts", import.meta.url));
-const NAV_FILE = fileURLToPath(new URL("../../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url));
 const CONNECT_PAGE_FILE = `${HERE}../../connect/connect-page.tsx`;
 const ADD_SUPPORT_FILE = `${HERE}../../lib/source-add-support.ts`;
 const SOURCE_SETUP_PRESENTATION_FILE = `${HERE}../../lib/source-setup-presentation.ts`;
@@ -40,9 +41,6 @@ const BUILD_CONNECTOR_CATALOG_RE = /buildOwnerConnectorCatalog\(manifests, templ
 const ADD_SOURCE_TITLE_RE = /title="Add a data source"/;
 const SOURCE_PROVIDER_SPECIFIC_COPY_RE = /\b(Amazon|Gmail|GitHub|Slack|ChatGPT|Chase|Notion|Spotify)\b|app password|personal access token/i;
 const FORBIDDEN_DEV_STRINGS_RE = /pnpm --dir|packages\/[a-z]|PDPP monorepo checkout|env var per account|pdpp owner-agent connectors|connector_instance_id|source_instance_id|device_token/;
-const NAV_SOURCES_RE = /\{\s*label: "Data sources",\s*href: "\/data-sources"/;
-const NAV_APPS_RE = /\{\s*label: "Apps",\s*href: "\/apps"/;
-const NAV_CONNECT_APP_CHILD_RE = /\{ label: "Connect an app", href: "\/connect-an-app" \}/;
 const CONNECT_PAGE_TITLE_RE = /title="Connect an app"/;
 // The heading subtitle left (it used banned words); the "Need more data first?" note now points setup to Sources.
 // DIRECTION.md Home: setup remains reachable from the app-read page's Add a data source link.
@@ -55,8 +53,8 @@ async function sourceFile(name: string): Promise<string> {
 // DIRECTION.md, “Data sources /sources”: title, empty state, add action, and the named empty update slot.
 test("Sources header and empty state use the specified copy and route", async () => {
   const [page, view] = await Promise.all([readFile(`${DATA_SOURCES}page.tsx`, "utf8"), sourceFile("sources-view.tsx")]);
-  assert.match(page, /Data sources/);
-  assert.match(page, /href=\{`\$\{SOURCES_PATH\}\/add`\}>Add a data source/);
+  assert.match(page, /title=\{productPageNames\.dataSources\}/);
+  assert.match(page, /href=\{`\$\{SOURCES_PATH\}\/add`\}>\{productPageNames\.addDataSource\}/);
   assert.match(view, /No data sources yet\./);
   // DIRECTION.md, “Data sources /sources”: only a truly empty first page uses the all-data-sources empty state.
   assert.match(view, /instances\.length === 0 && !pagingInPlay/);
@@ -239,12 +237,13 @@ test("Sources and source setup do not show developer-only strings", async () => 
 });
 
 // DIRECTION.md, shared shell and Connect pages: data-source setup and app read access remain separate destinations.
-test("shared navigation distinguishes Data sources from app access", async () => {
-  const shell = await readFile(NAV_FILE, "utf8");
+test("shared navigation distinguishes Data sources from app access", () => {
   // DIRECTION.md, “The frame and the menu”: the collection surface is Data sources and app access is under Apps.
-  assert.match(shell, NAV_SOURCES_RE);
-  assert.match(shell, NAV_APPS_RE);
-  assert.match(shell, NAV_CONNECT_APP_CHILD_RE);
+  assert.equal(NAV_ITEMS.find(item => item.href === "/data-sources")?.label, productPageNames.dataSources);
+  const apps = NAV_ITEMS.find(item => item.href === "/apps");
+  assert.ok(apps);
+  assert.equal(apps.label, productPageNames.apps);
+  assert.equal(apps.children?.find(item => item.href === "/connect-an-app")?.label, productPageNames.connectAnApp);
 });
 
 test("Connect apps stays a read-access page that points setup to Sources", async () => {
