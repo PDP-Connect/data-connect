@@ -409,6 +409,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordRejectionsSumPayloadBytesForConnection: ReadOneQuery;
   readonly recordRejectionsUpdateReplay: MutationQuery;
   // Records — streaming aggregate scan over a single (connector, stream).
+  readonly recordsAggregateIteratePersonStreamRecordsForAggregation: IterateQuery;
   readonly recordsAggregateIterateStreamRecordsForAggregation: IterateQuery;
   // Records — per-connector stream aggregate for `/_ref/connectors`.
   readonly recordsAggregateStreamsByConnectorInstance: SmallEnumerationQuery;
@@ -456,6 +457,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsIngestUpsertRecord: MutationQuery;
   readonly recordsListStreamVisibleCandidates: IterateQuery;
   // Records — change-log snapshot/page reads for /changes feed.
+  readonly recordsSnapshotsGetPersonResetGeneration: ReadOneQuery;
   readonly recordsSnapshotsGetSnapshotAtVersion: ReadOneQuery;
   readonly recordsSnapshotsListChangeGroups: IterateQuery;
   readonly recordsSyncStateGetConnectorManifestGeneration: ReadOneQuery;
@@ -897,6 +899,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsGetLiveRecordByKey",
     "recordsGetFieldWindow",
     // Records — change-log snapshot/page.
+    "recordsSnapshotsGetPersonResetGeneration",
     "recordsSnapshotsGetSnapshotAtVersion",
     "recordsSnapshotsListChangeGroups",
     // Records — deletion.
@@ -931,6 +934,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDatasetGetTopConnectorsByRecordCount",
     "recordsListStreamVisibleCandidates",
     // Records — streaming aggregate.
+    "recordsAggregateIteratePersonStreamRecordsForAggregation",
     "recordsAggregateIterateStreamRecordsForAggregation",
     // Controller — schedule + active-run persistence.
     "controllerListActiveRuns",

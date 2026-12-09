@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -48,6 +49,7 @@ function getRecord(
   params: Record<string, unknown>
 ): Promise<ResponseRecord> {
   return getRecordUntyped(
+    scopeFor("owner_local"),
     storageTarget,
     stream,
     key,

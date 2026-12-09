@@ -17,6 +17,7 @@
 import type { QueryResultRow } from "pg";
 
 import { iterate, referenceQueries } from "../lib/db.ts";
+import { type PersonScope, postgresPersonConnectionFilter, requirePersonScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 
 /**
@@ -45,26 +46,28 @@ interface AggregationDatabaseRow extends QueryResultRow {
  * row array.
  */
 export interface StorageBackend {
-  listRowsForAggregation: (params: {
+  listRowsForAggregation: (scope: PersonScope, params: {
     connectorInstanceId: string;
     stream: string;
   }) => Promise<Iterable<AggregationRow>>;
 }
 
 /**
- * Postgres adapter — wraps the existing dialect-specific query verbatim.
+ * Postgres adapter for the per-person aggregation scan.
  */
 function createPostgresStorageBackend(): StorageBackend {
   return {
-    async listRowsForAggregation({ connectorInstanceId, stream }) {
+    async listRowsForAggregation(scope, { connectorInstanceId, stream }) {
+      const filter = postgresPersonConnectionFilter(scope, 3);
       const result = await postgresQuery<AggregationDatabaseRow>(
         `SELECT record_key, record_json::text AS record_json
            FROM records
           WHERE connector_instance_id = $1
             AND stream = $2
             AND deleted = FALSE
+            AND ${filter.sql}
           ORDER BY record_key ASC`,
-        [connectorInstanceId, stream]
+        [connectorInstanceId, stream, filter.param]
       );
       return result.rows.map((row) => ({
         record_json: typeof row.record_json === "string" ? row.record_json : JSON.stringify(row.record_json),
@@ -75,15 +78,17 @@ function createPostgresStorageBackend(): StorageBackend {
 }
 
 /**
- * SQLite adapter — wraps the existing iterate() call verbatim.
+ * SQLite adapter for the per-person aggregation scan.
  */
 function createSqliteStorageBackend(): StorageBackend {
   return {
-    listRowsForAggregation({ connectorInstanceId, stream }) {
+    listRowsForAggregation(scope, { connectorInstanceId, stream }) {
+      const { personId } = requirePersonScope(scope);
       return Promise.resolve(
-        iterate<AggregationRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
+        iterate<AggregationRow>(referenceQueries.recordsAggregateIteratePersonStreamRecordsForAggregation, [
           connectorInstanceId,
           stream,
+          personId,
         ])
       );
     },

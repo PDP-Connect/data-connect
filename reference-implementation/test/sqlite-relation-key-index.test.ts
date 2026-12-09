@@ -11,6 +11,7 @@
  * definition is rebuilt.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -195,10 +196,11 @@ test("SQLite: the declared index is built at start-up, used by the expansion, an
 	 * foreign-key predicate for an index to serve (the day it does, this assertion is the prompt to plan it).
 	 */
 	const planExpansion = async () => {
-		await getRecord(connectorId, parentStream, "m_target", grant, manifest, {
+		await getRecord(scopeFor("owner_local"), connectorId, parentStream, "m_target", grant, manifest, {
 			expand: "message_bodies",
 		});
 		const record = await getRecord(
+			scopeFor("owner_local"),
 			connectorId,
 			parentStream,
 			"m_target",

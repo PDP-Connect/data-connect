@@ -21,6 +21,7 @@
  * Note: this test only OBSERVES `getRecordFieldWindow`; it changes no behavior.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -37,6 +38,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 // callers do not need to fight the inferred-from-default narrowing at every
 // call site.
 type GetRecordFieldWindow = (
+  scope: ReturnType<typeof scopeFor>,
   storageTarget: string,
   stream: string,
   recordId: string,
@@ -116,7 +118,7 @@ async function runConformance(label: string): Promise<void> {
   // Sanity: a needle that IS present resolves to a match window (proves the
   // record + field are readable, so a miss below is truly a "not found in
   // field", not a not-granted / not-found-record outcome).
-  const hit = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
+  const hit = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
     after_chars: 0,
     before_chars: 0,
     q: "Hyperlane",
@@ -126,7 +128,7 @@ async function runConformance(label: string): Promise<void> {
   // The miss: a needle absent from the field text raises query_not_found (404).
   await assert.rejects(
     () =>
-      getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
+      getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
         q: "needle-that-is-absent",
       }),
     (err) => {
@@ -140,7 +142,7 @@ async function runConformance(label: string): Promise<void> {
 
   // Case-insensitive matching means a differently-cased present needle is a HIT,
   // not a miss — so a miss is genuinely "no such text", not a casing artifact.
-  const caseHit = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
+  const caseHit = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
     after_chars: 0,
     before_chars: 0,
     q: "bridge",

@@ -20,6 +20,7 @@
  *       reference-implementation-architecture/spec.md
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -76,6 +77,7 @@ function getRecord(
   params: unknown
 ): Promise<ResponseItem> {
   return _getRecord(
+    scopeFor("owner_local"),
     storageTarget as never,
     stream as never,
     key as never,

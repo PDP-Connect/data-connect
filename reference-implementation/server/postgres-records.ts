@@ -31,6 +31,13 @@ import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
 import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
 import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  requireSystemScope,
+  type SystemScope,
+} from "./person-scope.ts";
+import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
   postgresBulkStatementTimeoutMs,
@@ -3402,6 +3409,7 @@ function attachRequestWarningsToResponse(response: JsonObject, warnings: unknown
 }
 
 export async function postgresGetRecord(
+  scope: PersonScope,
   storageTarget: StorageTarget,
   stream: string,
   recordId: string,
@@ -3409,6 +3417,7 @@ export async function postgresGetRecord(
   manifest: ConnectorManifest | null = null,
   requestParams: QueryRequestParams = {}
 ): Promise<ResponseRecord> {
+  const filter = postgresPersonConnectionFilter(scope, 4);
   assertManifestReadAuthority(manifest, stream, { actor: "internal" });
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
@@ -3443,8 +3452,9 @@ export async function postgresGetRecord(
     // not a second query.
     `SELECT record_key, record_json, emitted_at, octet_length(record_json::text) AS record_json_bytes
      FROM records
-     WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3 AND deleted = FALSE`,
-    [connectorInstanceId, stream, recordId]
+     WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3 AND deleted = FALSE
+       AND ${filter.sql}`,
+    [connectorInstanceId, stream, recordId, filter.param]
   );
   const [row] = result.rows;
   if (!row) {
@@ -3493,7 +3503,7 @@ function assertPostgresFieldWindowAuthority(manifest: ConnectorManifest | null, 
   }
 }
 
-async function fetchPostgresFieldWindowRow({
+async function fetchPostgresFieldWindowRow(scope: PersonScope, {
   connectorInstanceId,
   timeConstraintField,
   fieldPath,
@@ -3509,6 +3519,7 @@ async function fetchPostgresFieldWindowRow({
   stream: string;
 }): Promise<PgRow | undefined> {
   const query = selector.mode === "query" ? selector.query : null;
+  const filter = postgresPersonConnectionFilter(scope, 10);
   const result = await postgresQuery(
     `WITH selected AS (
        SELECT record_key, jsonb_typeof(record_json -> $4::text) AS field_type,
@@ -3517,6 +3528,7 @@ async function fetchPostgresFieldWindowRow({
               CASE WHEN $6::text IS NULL THEN NULL ELSE record_json ->> $6::text END AS consent_time_value
        FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3 AND deleted = FALSE
+         AND ${filter.sql}
        LIMIT 1
      ), positioned AS (
        SELECT record_key, field_type, field_text, consent_time_type,
@@ -3544,6 +3556,7 @@ async function fetchPostgresFieldWindowRow({
       selector.mode === "query" ? (selector.before ?? 0) : 0,
       selector.mode === "query" ? 1 : selector.offset + 1,
       selector.limit,
+      filter.param,
     ]
   );
   return result.rows[0];
@@ -3565,6 +3578,7 @@ function assertPostgresFieldWindowRowVisible(row: PgRow, effective: EffectiveFil
 }
 
 export async function postgresGetRecordFieldWindow(
+  scope: PersonScope,
   storageTarget: StorageTarget,
   stream: string,
   recordId: string,
@@ -3573,6 +3587,7 @@ export async function postgresGetRecordFieldWindow(
   manifest: ConnectorManifest | null = null,
   requestParams: QueryRequestParams = {}
 ): Promise<JsonObject> {
+  requirePersonScope(scope);
   assertPostgresFieldWindowAuthority(manifest, stream);
   assertFieldPath(fieldPath);
   const selector = normalizeWindowSelector(
@@ -3595,7 +3610,7 @@ export async function postgresGetRecordFieldWindow(
   enforceConnectionNarrowing(requestParams, connectorInstanceId);
 
   const timeConstraintField = effective.timeConstraintField ?? null;
-  const row = await fetchPostgresFieldWindowRow({
+  const row = await fetchPostgresFieldWindowRow(scope, {
     connectorInstanceId,
     fieldPath,
     recordId,
@@ -3642,25 +3657,28 @@ export async function postgresGetRecordFieldWindow(
   };
 }
 
-export async function postgresListAllStreams(storageTarget: StorageTarget): Promise<PgRow[]> {
+export async function postgresListAllStreams(scope: PersonScope, storageTarget: StorageTarget): Promise<PgRow[]> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
+  const filter = postgresPersonConnectionFilter(scope, 2);
   const result = await postgresQuery(
     `SELECT stream AS name, COUNT(*)::int AS record_count, MAX(emitted_at) AS last_updated
      FROM records
-     WHERE connector_instance_id = $1 AND deleted = FALSE
+     WHERE connector_instance_id = $1 AND deleted = FALSE AND ${filter.sql}
      GROUP BY stream
      ORDER BY stream`,
-    [connectorInstanceId]
+    [connectorInstanceId, filter.param]
   );
   return result.rows;
 }
 
 export async function postgresListStreams(
+  scope: PersonScope,
   storageTarget: StorageTarget,
   grant: ConnectorGrant,
   manifest: ConnectorManifest | null = null
 ): Promise<JsonObject[]> {
+  requirePersonScope(scope);
   assertGrantedManifestReadAuthority(manifest, grant, null);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
@@ -3670,7 +3688,7 @@ export async function postgresListStreams(
   }));
   // Only unrestricted entries can use the connection-wide grouped summary.
   const rows = entries.some(({ effective }) => !effective.resources && !effective.timeConstraint)
-    ? await postgresListAllStreams(storageTarget)
+    ? await postgresListAllStreams(scope, storageTarget)
     : [];
   const byName = new Map(rows.map((row) => [row.name, row]));
   const summaries: JsonObject[] = [];
@@ -3678,8 +3696,9 @@ export async function postgresListStreams(
     const manifestStream = getManifestStream(manifest, streamGrant.name);
     let stored = byName.get(streamGrant.name);
     if (effective.resources || effective.timeConstraint) {
-      const params: unknown[] = [connectorInstanceId, streamGrant.name];
-      const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
+      const filter = postgresPersonConnectionFilter(scope, 3);
+      const params: unknown[] = [connectorInstanceId, streamGrant.name, filter.param];
+      const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE", filter.sql];
       appendGrantVisibilityClauses(whereParts, params, effective);
       const result = await postgresQuery(
         `SELECT COUNT(*)::int AS record_count, MAX(emitted_at) AS last_updated
@@ -4008,12 +4027,20 @@ async function postgresPersistContentAddressedBlobWithinFence({
   };
 }
 
-export async function postgresLoadContentAddressedBlob(blobId: string): Promise<PgRow | null> {
+export async function postgresLoadContentAddressedBlob(scope: PersonScope, blobId: string): Promise<PgRow | null> {
+  const origin = postgresPersonConnectionFilter(scope, 2, "blobs.connector_instance_id");
+  const binding = postgresPersonConnectionFilter(scope, 2, "binding.connector_instance_id");
   const result = await postgresQuery(
     `SELECT blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data
      FROM blobs
-     WHERE blob_id = $1`,
-    [blobId]
+     WHERE blob_id = $1
+       AND (
+         ${origin.sql} OR EXISTS (
+           SELECT 1 FROM blob_bindings AS binding
+           WHERE binding.blob_id = blobs.blob_id AND ${binding.sql}
+         )
+       )`,
+    [blobId, origin.param]
   );
   return result.rows[0] || null;
 }
@@ -4025,16 +4052,31 @@ export async function postgresLoadContentAddressedBlob(blobId: string): Promise<
  * a record's `blob_ref.size_bytes` without pulling the blob's bytes into
  * memory. Mirrors `blobsGetSizeById` (SQLite).
  */
-export async function postgresLoadBlobSize(blobId: string): Promise<number | null> {
-  const result = await postgresQuery("SELECT size_bytes FROM blobs WHERE blob_id = $1", [blobId]);
+export async function postgresLoadBlobSize(scope: PersonScope, blobId: string): Promise<number | null> {
+  const origin = postgresPersonConnectionFilter(scope, 2, "blobs.connector_instance_id");
+  const binding = postgresPersonConnectionFilter(scope, 2, "binding.connector_instance_id");
+  const result = await postgresQuery(
+    `SELECT size_bytes
+     FROM blobs
+     WHERE blob_id = $1
+       AND (
+         ${origin.sql} OR EXISTS (
+           SELECT 1 FROM blob_bindings AS binding
+           WHERE binding.blob_id = blobs.blob_id AND ${binding.sql}
+         )
+       )`,
+    [blobId, origin.param]
+  );
   const row = result.rows[0];
   return row && row.size_bytes !== undefined && row.size_bytes !== null ? Number(row.size_bytes) : null;
 }
 
 export async function postgresListBlobBindings(
+  scope: PersonScope,
   blobId: string,
   { limit = 1024 }: { limit?: number } = {}
 ): Promise<PgRow[]> {
+  const filter = postgresPersonConnectionFilter(scope, 2);
   const result = await postgresQuery(
     `SELECT connector_id, connector_instance_id, stream, record_key
      FROM (
@@ -4042,14 +4084,16 @@ export async function postgresListBlobBindings(
        UNION
        SELECT connector_id, connector_instance_id, stream, record_key FROM blob_bindings WHERE blob_id = $1
      ) bindings
+     WHERE ${filter.sql}
      ORDER BY connector_id, connector_instance_id, stream, record_key
-     LIMIT $2`,
-    [blobId, limit]
+     LIMIT $3`,
+    [blobId, filter.param, limit]
   );
   return result.rows;
 }
 
-export async function postgresGetDatasetRecordsAggregate() {
+export async function postgresGetDatasetRecordsAggregate(scope: PersonScope) {
+  const filter = postgresPersonConnectionFilter(scope, 1);
   const result = await postgresQuery(`
     SELECT
       COUNT(*)::int AS record_count,
@@ -4059,8 +4103,8 @@ export async function postgresGetDatasetRecordsAggregate() {
       MIN(emitted_at) AS earliest_ingested_at,
       MAX(emitted_at) AS latest_ingested_at
     FROM records
-    WHERE deleted = FALSE
-  `);
+    WHERE deleted = FALSE AND ${filter.sql}
+  `, [filter.param]);
   const [row] = result.rows;
   return {
     connector_count: Number(row?.connector_count || 0),
@@ -4072,20 +4116,31 @@ export async function postgresGetDatasetRecordsAggregate() {
   };
 }
 
-export async function postgresGetDatasetRecordChangesBytes() {
+export async function postgresGetDatasetRecordChangesBytes(scope: PersonScope) {
+  const filter = postgresPersonConnectionFilter(scope, 1);
   const result = await postgresQuery(`
     SELECT COALESCE(SUM(octet_length(record_json::text)), 0)::bigint AS record_changes_json_bytes
     FROM record_changes
-  `);
+    WHERE ${filter.sql}
+  `, [filter.param]);
   return Number(result.rows[0]?.record_changes_json_bytes || 0);
 }
 
-export async function postgresGetDatasetBlobBytes() {
-  const result = await postgresQuery("SELECT COALESCE(SUM(size_bytes), 0)::bigint AS blob_bytes FROM blobs");
+export async function postgresGetDatasetBlobBytes(scope: PersonScope) {
+  const { personId } = requirePersonScope(scope);
+  const result = await postgresQuery(
+    `SELECT COALESCE(SUM(size_bytes), 0)::bigint AS blob_bytes
+     FROM blobs
+     WHERE connector_instance_id IN (
+       SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = $1
+     )`,
+    [personId]
+  );
   return Number(result.rows[0]?.blob_bytes || 0);
 }
 
 async function postgresRecordTimeBoundsForManifestRow(
+  scope: PersonScope,
   row: PgRow,
   manifest: ConnectorManifest
 ): Promise<{ earliest: string | null; latest: string | null }> {
@@ -4098,6 +4153,7 @@ async function postgresRecordTimeBoundsForManifestRow(
     if (typeof field !== "string" || !field || typeof streamName !== "string") {
       return;
     }
+    const filter = postgresPersonConnectionFilter(scope, 4);
     const result = await postgresQuery(
       `SELECT
          MIN(record_json ->> $1) AS min_time,
@@ -4106,8 +4162,9 @@ async function postgresRecordTimeBoundsForManifestRow(
        WHERE connector_id = $2
          AND stream = $3
          AND deleted = FALSE
-         AND record_json ? $1`,
-      [field, row.connector_id, streamName]
+         AND record_json ? $1
+         AND ${filter.sql}`,
+      [field, row.connector_id, streamName, filter.param]
     );
     const minTime = typeof result.rows[0]?.min_time === "string" ? result.rows[0].min_time : null;
     const maxTime = typeof result.rows[0]?.max_time === "string" ? result.rows[0].max_time : null;
@@ -4121,7 +4178,8 @@ async function postgresRecordTimeBoundsForManifestRow(
   return { earliest, latest };
 }
 
-export async function postgresGetDatasetRecordTimeBounds() {
+export async function postgresGetDatasetRecordTimeBounds(scope: PersonScope) {
+  requirePersonScope(scope);
   const connectors = await postgresQuery(
     `SELECT connector_id, manifest
      FROM connectors
@@ -4136,7 +4194,7 @@ export async function postgresGetDatasetRecordTimeBounds() {
     if (!Array.isArray(manifest?.streams)) {
       return;
     }
-    const bounds = await postgresRecordTimeBoundsForManifestRow(row, manifest);
+    const bounds = await postgresRecordTimeBoundsForManifestRow(scope, row, manifest);
     const { earliest: nextEarliest, latest: nextLatest } = bounds;
     if (nextEarliest && (earliest === null || nextEarliest < earliest)) {
       earliest = nextEarliest;
@@ -4149,7 +4207,8 @@ export async function postgresGetDatasetRecordTimeBounds() {
   return { earliest, latest };
 }
 
-export async function postgresListDatasetTopConnectorCandidates() {
+export async function postgresListDatasetTopConnectorCandidates(scope: SystemScope) {
+  requireSystemScope(scope);
   const result = await postgresQuery(`
     SELECT connector_id, COUNT(*)::int AS record_count
     FROM records

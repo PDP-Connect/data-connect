@@ -357,10 +357,11 @@ export async function listSubjectVisibleStreamSummaries({
   const typedGrant = {
     ...effectiveGrant,
     streams: grantStreams.filter((streamGrant) => typeof streamGrant.name === "string" && streamGrant.name),
-  } as unknown as Parameters<typeof listStreamsByResolvedBindings>[0];
+  } as unknown as Parameters<typeof listStreamsByResolvedBindings>[1];
   const rows = await listStreamsByResolvedBindings(
+    person,
     typedGrant,
-    manifest as Parameters<typeof listStreamsByResolvedBindings>[1],
+    manifest as Parameters<typeof listStreamsByResolvedBindings>[2],
     (streamGrant) =>
       resolveStreamBindings({
         grant: typedGrant as unknown as Record<string, unknown>,

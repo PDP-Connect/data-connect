@@ -38,6 +38,7 @@ const TOP_LEVEL_REGEX_12 = /count_distinct references unknown field 'nope'/;
  * layer.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 // biome-ignore lint/performance/noNamespaceImport: namespace import is required to exercise module surface
@@ -118,6 +119,7 @@ type RegisterConnectorFn = (manifest: object) => Promise<unknown>;
 
 // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
 async function aggregateRecords(
+  scope: ReturnType<typeof scopeFor>,
   storageTarget: StorageTarget,
   stream: string,
   // biome-ignore lint/suspicious/noShadow: fixture terminology mirrors the protocol field name
@@ -125,7 +127,7 @@ async function aggregateRecords(
   requestParams: Record<string, unknown>,
   manifest: ReturnType<typeof manifestWith>
 ) {
-  return recordsModule.aggregateRecords(storageTarget, stream, grant, requestParams, { streams: manifest.streams });
+  return recordsModule.aggregateRecords(scope, storageTarget, stream, grant, requestParams, { streams: manifest.streams });
 }
 const ingestRecord = recordsModule.ingestRecord as IngestRecordFn;
 const registerConnector = authModule.registerConnector as RegisterConnectorFn;
@@ -207,6 +209,7 @@ const SAMPLE = [
 test("scalar group_by is unchanged (count-desc, key-asc) and carries null additive fields", async () => {
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -237,6 +240,7 @@ test("scalar group_by is unchanged (count-desc, key-asc) and carries null additi
 test("group_by_time buckets by UTC day by default, echoes UTC, and orders ascending", async () => {
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -265,6 +269,7 @@ test("group_by_time buckets by UTC day by default, echoes UTC, and orders ascend
 test("group_by_time honors an explicit IANA time_zone for bucket boundaries", async () => {
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -290,6 +295,7 @@ test("group_by_time honors an explicit IANA time_zone for bucket boundaries", as
 
 async function countByTime(granularity: string, timeZone: string) {
   return await aggregateRecords(
+    scopeFor("owner_local"),
     target(),
     STREAM,
     grant,
@@ -418,6 +424,7 @@ test("group_by_time month/week/year buckets are calendar-correct", async () => {
   ];
   await withSeeded(records, async () => {
     const month = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -434,6 +441,7 @@ test("group_by_time month/week/year buckets are calendar-correct", async () => {
       { count: 1, key: "2027-03-01" },
     ]);
     const week = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -451,6 +459,7 @@ test("group_by_time month/week/year buckets are calendar-correct", async () => {
     assert.equal(firstWeekGroup.key, "2026-01-05");
     assert.equal(firstWeekGroup.count, 2);
     const year = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -474,6 +483,7 @@ test("group_by_time rejects missing, forbidden, and invalid granularity", async 
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -488,6 +498,7 @@ test("group_by_time rejects missing, forbidden, and invalid granularity", async 
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -503,6 +514,7 @@ test("group_by_time rejects missing, forbidden, and invalid granularity", async 
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -517,6 +529,7 @@ test("group_by_time rejects missing, forbidden, and invalid granularity", async 
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -536,6 +549,7 @@ test("group_by and group_by_time together are rejected (single dimension)", asyn
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -557,6 +571,7 @@ test("group_by_time rejects an unknown time zone", async () => {
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -576,6 +591,7 @@ test("group_by_time rejects an unknown time zone", async () => {
 test("count_distinct counts distinct non-null values exactly with approximate=false", async () => {
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -600,6 +616,7 @@ test("count_distinct rejects grouping and undeclared/ungranted fields", async ()
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -615,6 +632,7 @@ test("count_distinct rejects grouping and undeclared/ungranted fields", async ()
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -630,6 +648,7 @@ test("count_distinct rejects grouping and undeclared/ungranted fields", async ()
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -651,6 +670,7 @@ test("group_by_time requires a declared time-bucketable field", async () => {
     await assert.rejects(
       () =>
         aggregateRecords(
+          scopeFor("owner_local"),
           target(),
           STREAM,
           grant,
@@ -713,6 +733,7 @@ test("group_by other_count is the sum of counts for groups beyond limit", async 
   // other_count should be the count from the 3rd group (null=1).
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -739,6 +760,7 @@ test("group_by other_count is the sum of counts for groups beyond limit", async 
 test("group_by other_count is 0 when all groups fit within limit", async () => {
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -760,6 +782,7 @@ test("group_by_time other_count covers buckets truncated by limit", async () => 
   // the first 2 ascending; other_count is the sum of the remaining buckets.
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -787,7 +810,7 @@ test("group_by_time other_count covers buckets truncated by limit", async () => 
 test("optional aggregate dimensions are absent or nonblank strings, never coerced", async () => {
   await withSeeded([], async () => {
     const aggregate = (requestParams: Record<string, unknown>) =>
-      aggregateRecords(target(), STREAM, grant, requestParams, manifestWith(FULL_AGGREGATIONS));
+      aggregateRecords(scopeFor("owner_local"), target(), STREAM, grant, requestParams, manifestWith(FULL_AGGREGATIONS));
     await assert.rejects(
       aggregate({ group_by_time: "occurred_at", granularity: ["day"], metric: "count" }),
       { code: "invalid_request", message: /granularity must be a nonblank string/ }

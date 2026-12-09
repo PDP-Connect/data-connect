@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -50,6 +51,7 @@ const queryRecords = queryRecordsUntyped as (
 ) => Promise<RecordList>;
 
 const getRecord = getRecordUntyped as (
+  scope: ReturnType<typeof scopeFor>,
   storageTarget: string,
   stream: string,
   key: string,
@@ -59,6 +61,7 @@ const getRecord = getRecordUntyped as (
 ) => Promise<RecordItem>;
 
 const aggregateRecords = aggregateRecordsUntyped as (
+  scope: ReturnType<typeof scopeFor>,
   storageTarget: string,
   stream: string,
   grant: unknown,
@@ -67,6 +70,7 @@ const aggregateRecords = aggregateRecordsUntyped as (
 ) => Promise<AggregateResult>;
 
 const getRecordFieldWindow = getRecordFieldWindowUntyped as (
+  scope: ReturnType<typeof scopeFor>,
   storageTarget: string,
   stream: string,
   key: string,
@@ -267,7 +271,7 @@ async function seedAndAssert(suffix: string): Promise<void> {
   );
   assert.equal(listChildren.data[0]?.data?.['child "quote"'], "visible expanded child");
 
-  const detail = await getRecord(connectorId, parentStream, "parent-1", grant, manifest, { expand: "children" });
+  const detail = await getRecord(scopeFor("owner_local"), connectorId, parentStream, "parent-1", grant, manifest, { expand: "children" });
   assert.equal(detail.data?.["id.with.dot"], "parent-1");
   const detailChildren = detail.expanded?.children;
   assert.ok(detailChildren);
@@ -294,6 +298,7 @@ async function seedAndAssert(suffix: string): Promise<void> {
   );
 
   const aggregate = await aggregateRecords(
+    scopeFor("owner_local"),
     connectorId,
     parentStream,
     grant,
@@ -303,7 +308,7 @@ async function seedAndAssert(suffix: string): Promise<void> {
   assert.equal(aggregate.filtered_record_count, 1);
   assert.equal(aggregate.value, 1);
 
-  const fieldWindow = await getRecordFieldWindow(connectorId, parentStream, "parent-1", "Unicode 名", grant, manifest, {
+  const fieldWindow = await getRecordFieldWindow(scopeFor("owner_local"), connectorId, parentStream, "parent-1", "Unicode 名", grant, manifest, {
     limit_chars: 100,
   });
   assert.equal(fieldWindow.window.text, "Unicode field window payload");

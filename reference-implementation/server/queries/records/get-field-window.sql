@@ -19,13 +19,14 @@
 --   4  connector_instance_id
 --   5  stream
 --   6  record_key
---   7  query string      (NULL for offset selector; instr guard)
---   8  query string      (NULL for offset selector; instr value)
---   9  query string      (NULL for offset selector; output guard)
---   10 query string      (NULL for offset selector; start expression)
---   11 before chars      (query selector context)
---   12 offset start      (1-based; offset selector only)
---   13 substr length
+--   7  checked person id
+--   8  query string      (NULL for offset selector; instr guard)
+--   9  query string      (NULL for offset selector; instr value)
+--   10  query string      (NULL for offset selector; output guard)
+--   11 query string      (NULL for offset selector; start expression)
+--   12 before chars      (query selector context)
+--   13 offset start      (1-based; offset selector only)
+--   14 substr length
 WITH selected AS (
   SELECT
     record_key,
@@ -37,6 +38,9 @@ WITH selected AS (
     AND stream = ?
     AND record_key = ?
     AND deleted = 0
+    AND connector_instance_id NOT IN (
+      SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+    )
 ),
 positioned AS (
   SELECT

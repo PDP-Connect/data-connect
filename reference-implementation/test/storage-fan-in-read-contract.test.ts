@@ -25,6 +25,7 @@
  * delegation in `records.js` / `connection-identity.ts`.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -123,8 +124,8 @@ type ListStreamsAcrossBindingsFn = (
 ) => Promise<StreamSummary[]>;
 
 // biome-ignore lint/suspicious/noShadow: localized test assertion preserves its explicit contract.
-const listStreamsAcrossBindings: ListStreamsAcrossBindingsFn = (defaultBindings, grant, manifest, opts) =>
-  listStreamsAcrossBindingsUntyped(defaultBindings, grant, manifest, opts).then((streams) =>
+const listStreamsAcrossBindings: ListStreamsAcrossBindingsFn = (scope, defaultBindings, grant, manifest, opts) =>
+  listStreamsAcrossBindingsUntyped(scope, defaultBindings, grant, manifest, opts).then((streams) =>
     streams.map((stream) => ({ ...stream }))
   );
 
@@ -164,6 +165,7 @@ type AggregateResponse = AggregateScalarResponse | AggregateGroupedResponse;
 // elsewhere in this cohort: import the real export and cast it to a
 // signature matching its actual multi-branch return contract.
 type AggregateRecordsAcrossBindingsFn = (
+  scope: ReturnType<typeof scopeFor>,
   bindings: unknown,
   stream: string,
   grant: unknown,
@@ -642,7 +644,7 @@ test("getRecordAcrossBindings emits ambiguous_connection when identifier resolve
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
     await assert.rejects(
-      () => getRecordAcrossBindings(bindings, STREAM, "shared-id", grant, baseManifest, {}),
+      () => getRecordAcrossBindings(scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID), bindings, STREAM, "shared-id", grant, baseManifest, {}),
       (err: unknown) => {
         assert.ok(err instanceof AmbiguousConnectionError, "expected AmbiguousConnectionError");
         assert.equal(err.code, "ambiguous_connection");
@@ -663,7 +665,7 @@ test("getRecordAcrossBindings auto-selects the only binding holding a unique ide
       connectorId: CONNECTOR_ID,
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
-    const record = await getRecordAcrossBindings(bindings, STREAM, "rec-a-1", grant, baseManifest, {});
+    const record = await getRecordAcrossBindings(scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID), bindings, STREAM, "rec-a-1", grant, baseManifest, {});
     assert.equal(record.connection_id, INSTANCE_A);
     assert.equal(record.display_name, "Account A");
   });
@@ -676,7 +678,7 @@ test("getRecordAcrossBindings narrows successfully with explicit connection_id o
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
       requestConnectionId: INSTANCE_B,
     });
-    const record = await getRecordAcrossBindings(bindings, STREAM, "shared-id", grant, baseManifest, {
+    const record = await getRecordAcrossBindings(scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID), bindings, STREAM, "shared-id", grant, baseManifest, {
       connection_id: INSTANCE_B,
     });
     assert.equal(record.connection_id, INSTANCE_B);
@@ -692,7 +694,7 @@ test("getRecordAcrossBindings returns not_found when identifier is absent from e
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
     await assert.rejects(
-      () => getRecordAcrossBindings(bindings, STREAM, "missing", grant, baseManifest, {}),
+      () => getRecordAcrossBindings(scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID), bindings, STREAM, "missing", grant, baseManifest, {}),
       (err: unknown) => hasCode(err) && err.code === "not_found"
     );
   });
@@ -706,7 +708,7 @@ test("aggregateRecordsAcrossBindings sums counts across granted connections", as
       connectorId: CONNECTOR_ID,
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
-    const response = await aggregateRecordsAcrossBindings(bindings, STREAM, grant, { metric: "count" }, baseManifest);
+    const response = await aggregateRecordsAcrossBindings(scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID), bindings, STREAM, grant, { metric: "count" }, baseManifest);
     assert.equal(response.object, "aggregation");
     assert.equal(response.stream, STREAM);
     assert.equal(response.metric, "count");
@@ -730,6 +732,7 @@ test("aggregateRecordsAcrossBindings merges scalar group_by buckets across grant
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
     const response = await aggregateRecordsAcrossBindings(
+      scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID),
       bindings,
       STREAM,
       grant,
@@ -759,6 +762,7 @@ test("aggregateRecordsAcrossBindings merges group_by_time buckets across granted
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
     const response = await aggregateRecordsAcrossBindings(
+      scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID),
       bindings,
       STREAM,
       grant,
@@ -786,6 +790,7 @@ test("aggregateRecordsAcrossBindings rejects exact count_distinct across multipl
     await assert.rejects(
       () =>
         aggregateRecordsAcrossBindings(
+          scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID),
           bindings,
           STREAM,
           grant,
@@ -810,7 +815,7 @@ test("listStreamsAcrossBindings emits one summary per (stream, connection_id)", 
       connectorId: CONNECTOR_ID,
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
-    const summaries = await listStreamsAcrossBindings(bindings, grant, baseManifest);
+    const summaries = await listStreamsAcrossBindings(scopeFor("owner_local"), bindings, grant, baseManifest);
     assert.equal(summaries.length, 2);
     // biome-ignore lint/suspicious/useArraySortCompare: localized test assertion preserves its explicit contract.
     const ids = summaries.map((s) => s.connection_id).sort();
@@ -841,6 +846,7 @@ test("stream summaries restrict counts and timestamps to grant-visible records",
     ];
     for (const constraints of cases) {
       const summaries = await listStreams(
+        scopeFor("owner_local"),
         target(INSTANCE_A),
         {
           streams: [{ name: STREAM, ...constraints }],
@@ -851,6 +857,7 @@ test("stream summaries restrict counts and timestamps to grant-visible records",
       assert.equal(summaries[0]?.last_updated, "2026-05-18T12:00:00.000Z");
     }
     const empty = await listStreams(
+      scopeFor("owner_local"),
       target(INSTANCE_A),
       {
         streams: [{ name: STREAM, resources: ["missing"] }],
@@ -886,14 +893,14 @@ test("stream summaries aggregate once per binding, preserving pinned grants and 
       await Promise.all(
         multiGrant.streams.map(async (streamGrant) => {
           const selected = await resolver(streamGrant);
-          return listStreamsAcrossBindings(selected, { streams: [streamGrant] }, multiManifest);
+          return listStreamsAcrossBindings(scopeFor("owner_local"), selected, { streams: [streamGrant] }, multiManifest);
         })
       )
     ).flat();
     const calls = new Map<string, number>();
     const streamStore = {
       listStreams: async (...args: Parameters<typeof listStreams>) => {
-        const storageTarget = args[0];
+        const storageTarget = args[1];
         assert.ok(storageTarget && typeof storageTarget === "object");
         const id = storageTarget.connector_instance_id;
         assert.ok(id);
@@ -901,7 +908,7 @@ test("stream summaries aggregate once per binding, preserving pinned grants and 
         return await listStreams(...args);
       },
     };
-    const actual = await listStreamsAcrossBindings(bindings, multiGrant, multiManifest, {
+    const actual = await listStreamsAcrossBindings(scopeFor("owner_local"), bindings, multiGrant, multiManifest, {
       concurrency: 2,
       resolveBindingsForStream: resolver,
       streamStore,
@@ -937,7 +944,7 @@ test("stream summary storage work obeys one global concurrency bound", async () 
   const calls: string[] = [];
   const streamStore = {
     listStreams: async (...args: Parameters<typeof listStreams>) => {
-      const storageTarget = args[0];
+      const storageTarget = args[1];
       assert.ok(storageTarget && typeof storageTarget === "object");
       const id = storageTarget.connector_instance_id;
       assert.ok(id);
@@ -946,7 +953,7 @@ test("stream summary storage work obeys one global concurrency bound", async () 
       maximum = Math.max(maximum, active);
       await new Promise<void>((resolve) => setImmediate(resolve));
       active -= 1;
-      return args[1].streams.map(({ name }) => ({
+      return args[2].streams.map(({ name }) => ({
         last_updated: "2026-05-18T12:00:00.000Z",
         name,
         object: "stream" as const,
@@ -954,7 +961,7 @@ test("stream summary storage work obeys one global concurrency bound", async () 
       }));
     },
   };
-  const summaries = await listStreamsAcrossBindings(bindings, multiGrant, multiManifest, {
+  const summaries = await listStreamsAcrossBindings(scopeFor("owner_local"), bindings, multiGrant, multiManifest, {
     concurrency: 2,
     resolveBindingsForStream: async ({ name }) => (name === "unbound" ? [] : bindings),
     streamStore,
@@ -1161,7 +1168,7 @@ test("aggregateRecordsAcrossBindings threads resolver warnings into multi-bindin
       connectorId: CONNECTOR_ID,
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
-    const response = await aggregateRecordsAcrossBindings(bindings, STREAM, grant, { metric: "count" }, baseManifest, {
+    const response = await aggregateRecordsAcrossBindings(scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID), bindings, STREAM, grant, { metric: "count" }, baseManifest, {
       extraWarnings: [
         {
           code: "deprecated_alias_used",
@@ -1242,7 +1249,7 @@ test("listStreamsAcrossBindings honors per-stream grant instance_ids when resolv
       return bindings;
     };
     const firstStreamBindings = await resolverFor({ name: STREAM });
-    const summaries = await listStreamsAcrossBindings(firstStreamBindings, pinnedGrant, taskManifest, {
+    const summaries = await listStreamsAcrossBindings(scopeFor("owner_local"), firstStreamBindings, pinnedGrant, taskManifest, {
       resolveBindingsForStream: resolverFor,
     });
     const messagesA = summaries.find((s) => s.name === STREAM && s.connection_id === INSTANCE_A);
@@ -1274,7 +1281,7 @@ test("listStreamsAcrossBindings honors per-stream grant instance_ids when resolv
       storageBinding: { connector_id: CONNECTOR_ID },
       streamName: null,
     });
-    const narrowed = await listStreamsAcrossBindings(grantWideBindings, reversePinnedGrant, taskManifest, {
+    const narrowed = await listStreamsAcrossBindings(scopeFor("owner_local"), grantWideBindings, reversePinnedGrant, taskManifest, {
       resolveBindingsForStream: (streamGrant) =>
         resolveClientStreamListBindingsOrEmpty(() =>
           resolveReadRequestBindings({

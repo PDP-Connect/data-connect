@@ -6,6 +6,7 @@
  * A typed rejection proves the manifest gate ran before any SQLite/Postgres
  * record, FTS/vector, blob, or snapshot call could be attempted.
  */
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -32,21 +33,21 @@ function assertClosed(error: unknown, { fieldWindow = false } = {}): boolean {
 
 test("SQLite read adapters reject a missing current manifest before storage access", async () => {
   await assert.rejects(() => queryRecords(target, "dormant", grant, {}, null), assertClosed);
-  await assert.rejects(() => getRecord(target, "dormant", "record_1", grant, null), assertClosed);
-  await assert.rejects(() => aggregateRecords(target, "dormant", grant, {}, null), assertClosed);
+  await assert.rejects(() => getRecord(scopeFor("owner_local"), target, "dormant", "record_1", grant, null), assertClosed);
+  await assert.rejects(() => aggregateRecords(scopeFor("owner_local"), target, "dormant", grant, {}, null), assertClosed);
   await assert.rejects(
-    () => getRecordFieldWindow(target, "dormant", "record_1", "body", grant, null),
+    () => getRecordFieldWindow(scopeFor("owner_local"), target, "dormant", "record_1", "body", grant, null),
     (error) => assertClosed(error, { fieldWindow: true })
   );
-  await assert.rejects(() => listStreams(target, grant, null), assertClosed);
+  await assert.rejects(() => listStreams(scopeFor("owner_local"), target, grant, null), assertClosed);
 });
 
 test("Postgres read adapters reject a missing current manifest before any query", async () => {
   await assert.rejects(() => postgresQueryRecords(target, "dormant", grant, {}, null), assertClosed);
-  await assert.rejects(() => postgresGetRecord(target, "dormant", "record_1", grant, null), assertClosed);
+  await assert.rejects(() => postgresGetRecord(scopeFor("owner_local"), target, "dormant", "record_1", grant, null), assertClosed);
   await assert.rejects(
-    () => postgresGetRecordFieldWindow(target, "dormant", "record_1", "body", grant, null),
+    () => postgresGetRecordFieldWindow(scopeFor("owner_local"), target, "dormant", "record_1", "body", grant, null),
     (error) => assertClosed(error, { fieldWindow: true })
   );
-  await assert.rejects(() => postgresListStreams(target, grant, null), assertClosed);
+  await assert.rejects(() => postgresListStreams(scopeFor("owner_local"), target, grant, null), assertClosed);
 });

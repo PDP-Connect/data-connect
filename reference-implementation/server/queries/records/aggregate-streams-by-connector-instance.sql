@@ -11,5 +11,8 @@ FROM records
 WHERE connector_id = ?
   AND connector_instance_id = ?
   AND deleted = 0
+  AND connector_instance_id NOT IN (
+    SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+  )
 GROUP BY stream
 ORDER BY stream ASC

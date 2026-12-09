@@ -7,3 +7,15 @@
 SELECT size_bytes
 FROM blobs
 WHERE blob_id = ?
+  AND (
+    connector_instance_id NOT IN (
+      SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+    )
+    OR EXISTS (
+      SELECT 1 FROM blob_bindings AS binding
+      WHERE binding.blob_id = blobs.blob_id
+        AND binding.connector_instance_id NOT IN (
+          SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+        )
+    )
+  )

@@ -4142,9 +4142,9 @@ export async function resolveGrantScopedStateGrant(connectorId: string, grantId:
  * become async. Only `withBlobSize: true` returns a `Promise`, matching the
  * `MaybeAsync<T>` convention `BlobStore` already uses.
  */
-interface DecorateBlobRefOptions {
-  withBlobSize?: boolean;
-}
+type DecorateBlobRefOptions =
+  | { withBlobSize?: false }
+  | { withBlobSize: true; person: PersonScope };
 
 type MaybeAsync<T> = T | Promise<T>;
 
@@ -4164,10 +4164,8 @@ function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions 
   if (!options.withBlobSize) {
     return decorated;
   }
-  // Single indexed point lookup keyed by `blob_id` (primary key on `blobs`),
-  // already known from the ref — not a table scan, not a join across all
-  // blobs. See `BlobStore.loadBlobSize`.
-  return Promise.resolve(createBlobStore().loadBlobSize(blobId)).then((sizeBytes) => {
+  // Scoped point lookup keyed by the blob reference. See `BlobStore.loadBlobSize`.
+  return Promise.resolve(createBlobStore().loadBlobSize(options.person, blobId)).then((sizeBytes) => {
     decorated.size_bytes = sizeBytes;
     return decorated;
   });

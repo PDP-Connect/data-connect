@@ -15,6 +15,7 @@
 //       Requirement: "MCP bounded field reads SHALL be served by a
 //       grant-enforced resource-server path"
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -58,6 +59,7 @@ interface FieldWindowResult {
 }
 
 type GetRecordFieldWindowFn = (
+  scope: ReturnType<typeof scopeFor>,
   storageTarget: string,
   stream: string,
   recordId: string,
@@ -199,7 +201,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
 
   // 1. Default window from offset 0 returns a bounded prefix, reports the full
   //    length, and signals more remains.
-  const w0 = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {});
+  const w0 = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {});
   assert.equal(w0.field_path, "body", `${label}: field_path echoed`);
   assert.equal(w0.field_type, "string", `${label}: body classified string`);
   assert.equal(w0.window.total_chars, LONG_BODY.length, `${label}: total_chars is full field length`);
@@ -212,7 +214,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
   assert.equal(w0.window.previous_offset_chars, null, `${label}: no previous before offset 0`);
 
   // 2. The next window continues exactly where the first ended (paging).
-  const w1 = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
+  const w1 = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
     limit_chars: 4096,
     offset_chars: w0.window.next_offset_chars,
   });
@@ -221,7 +223,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
   assert.equal(w1.window.previous_offset_chars, 0, `${label}: previous points back to 0`);
 
   // 3. A small explicit window returns exactly that slice.
-  const w2 = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
+  const w2 = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
     limit_chars: 9,
     offset_chars: 4,
   });
@@ -232,7 +234,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
   // changing grant enforcement.
   const matchNeedle = "lazy dog";
   const matchStart = LONG_BODY.indexOf(matchNeedle);
-  const wQuery = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
+  const wQuery = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
     after_chars: 7,
     before_chars: 5,
     q: matchNeedle,
@@ -246,7 +248,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
     `${label}: q context slice matches`
   );
 
-  const wCaseQuery = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e3", "body", GRANT, MANIFEST, {
+  const wCaseQuery = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e3", "body", GRANT, MANIFEST, {
     after_chars: 7,
     before_chars: 6,
     q: "hyperlane",
@@ -255,14 +257,14 @@ async function runSubstrateConformance(label: string): Promise<void> {
   assert.equal(wCaseQuery.window.match_start_chars, 6, `${label}: q match start preserves original-case field offsets`);
 
   // 5. A short field returns complete in one window.
-  const wShort = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e2", "body", GRANT, MANIFEST, {});
+  const wShort = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e2", "body", GRANT, MANIFEST, {});
   assert.equal(wShort.window.text, "short body", `${label}: short field full text`);
   assert.equal(wShort.window.complete, true, `${label}: short field complete`);
   assert.equal(wShort.window.has_more, false, `${label}: short field no more`);
   assert.equal(wShort.window.next_offset_chars, null, `${label}: short field no next cursor`);
 
   // 5. limit_chars above the ceiling is clamped and warned, not rejected.
-  const wClamp = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
+  const wClamp = await getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, {
     limit_chars: 999_999,
   });
   assert.equal(wClamp.window.limit_chars, 16_384, `${label}: limit clamped to max 16384`);
@@ -275,7 +277,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
 
   // 6. Ungranted field: withheld by the grant projection -> field_not_granted.
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "attachment", GRANT, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "attachment", GRANT, MANIFEST, {}),
     "field_not_granted",
     `${label}: ungranted field`
   );
@@ -285,13 +287,13 @@ async function runSubstrateConformance(label: string): Promise<void> {
   //    layer, which reports the field absent.
   const allFieldsGrant = { streams: [{ name: STREAM }] };
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "nonexistent_field", allFieldsGrant, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "nonexistent_field", allFieldsGrant, MANIFEST, {}),
     "field_not_found",
     `${label}: unknown field`
   );
   // The error names the stream's readable fields, so the caller can pick one.
   await assert.rejects(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "nonexistent_field", allFieldsGrant, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "nonexistent_field", allFieldsGrant, MANIFEST, {}),
     (err: unknown) => {
       assert.ok(isQueryError(err));
       assert.ok(
@@ -306,7 +308,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
 
   // 8. Non-string field: read_count is an integer -> field_not_text.
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "read_count", GRANT, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "read_count", GRANT, MANIFEST, {}),
     "field_not_text",
     `${label}: non-string field`
   );
@@ -314,7 +316,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
   // 9. Object/binary field via an all-fields grant -> field_not_text
   //    (binary/blob references are metadata-only, never windowed text).
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "attachment", allFieldsGrant, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "attachment", allFieldsGrant, MANIFEST, {}),
     "field_not_text",
     `${label}: object field`
   );
@@ -322,7 +324,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
   // 10. Stream not in grant -> grant_stream_not_allowed.
   const otherStreamGrant = { streams: [{ fields: ["body"], name: "not_emails" }] };
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", otherStreamGrant, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", otherStreamGrant, MANIFEST, {}),
     "grant_stream_not_allowed",
     `${label}: ungranted stream`
   );
@@ -339,13 +341,14 @@ async function runSubstrateConformance(label: string): Promise<void> {
     ],
   };
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", futureGrant, MUTATED_TIME_FIELD_MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", futureGrant, MUTATED_TIME_FIELD_MANIFEST, {}),
     "not_found",
     `${label}: record outside frozen grant time constraint`
   );
   // ...but e2 (June) IS inside that window and reads fine even though the
   // mutable manifest now points consent_time_field at a different field.
   const wInRange = await getRecordFieldWindow(
+    scopeFor("owner_local"),
     CONNECTOR_ID,
     STREAM,
     "e2",
@@ -372,7 +375,7 @@ async function runSubstrateConformance(label: string): Promise<void> {
   await Promise.all(
     ["numeric-time", "missing-time", "malformed-time"].map((recordId) =>
       expectError(
-        () => getRecordFieldWindow(CONNECTOR_ID, STREAM, recordId, "body", coercionGrant, MANIFEST, {}),
+        () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, recordId, "body", coercionGrant, MANIFEST, {}),
         "not_found",
         `${label}: ${recordId} fails closed under time constraint`
       )
@@ -382,33 +385,33 @@ async function runSubstrateConformance(label: string): Promise<void> {
   // 12. Out-of-grant by resource list -> not_found.
   const resourceGrant = { streams: [{ fields: ["body"], name: STREAM, resources: ["e2"] }] };
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", resourceGrant, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", resourceGrant, MANIFEST, {}),
     "not_found",
     `${label}: record outside grant resource list`
   );
 
   // 13. Missing record -> not_found.
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "no_such_record", "body", GRANT, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "no_such_record", "body", GRANT, MANIFEST, {}),
     "not_found",
     `${label}: missing record`
   );
 
   // 14. Malformed window bounds are rejected before any read.
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, { offset_chars: -1 }),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, { offset_chars: -1 }),
     "invalid_window",
     `${label}: negative offset`
   );
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, { limit_chars: 0 }),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "body", GRANT, MANIFEST, { limit_chars: 0 }),
     "invalid_window",
     `${label}: zero limit`
   );
 
   // 15. Empty/invalid field path rejected.
   await expectError(
-    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "", GRANT, MANIFEST, {}),
+    () => getRecordFieldWindow(scopeFor("owner_local"), CONNECTOR_ID, STREAM, "e1", "", GRANT, MANIFEST, {}),
     "invalid_field_path",
     `${label}: empty field path`
   );

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -775,7 +776,7 @@ test("legacy connector-keyed stores migrate to one deterministic default account
     assert.equal(migratedRecord.connector_instance_id, defaultAccountInstanceId);
     assert.equal(migratedChange.connector_instance_id, defaultAccountInstanceId);
     assert.equal(migratedCounter.max_version, 7);
-    const blobBindings = await createSqliteBlobStore().listBlobBindings("blob_sha256_acceptance");
+    const blobBindings = await createSqliteBlobStore().listBlobBindings(scopeFor("owner_local"), "blob_sha256_acceptance");
     assert.deepEqual(
       blobBindings
         .filter((row) => row.connector_instance_id)

@@ -15,6 +15,7 @@
  * Spec: openspec/changes/pilot-storage-backend-interface/
  */
 
+import { scopeFor } from "./scope-for.ts";
 import { registerConnector } from "../../server/auth.ts";
 import { closeDb, getDb, initDb } from "../../server/db.ts";
 import { ingestRecord, listRowsForAggregation } from "../../server/records.ts";
@@ -39,7 +40,7 @@ export function createSqliteAggregationRowsDriver() {
      * @returns {Promise<Array<{record_key: string, record_json: string}>>}
      */
     async listRows(connectorInstanceId: string, stream: string) {
-      return Array.from(await listRowsForAggregation(connectorInstanceId, stream));
+      return Array.from(await listRowsForAggregation(scopeFor("owner_local"), connectorInstanceId, stream));
     },
 
     /**

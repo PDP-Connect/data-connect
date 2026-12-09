@@ -15,6 +15,7 @@
  *       Tasks 3.1 + 3.6 of the change.
  */
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
@@ -176,7 +177,7 @@ test("records list changes_since branch decorates each emitted record with conne
 
 test("records detail decorates the returned record with connection_id + deprecated alias", async () => {
   await withDb(async () => {
-    const record: any = await getRecord(target(), STREAM, "rec-1", grant, manifest);
+    const record = await getRecord(scopeFor("owner_local"), target(), STREAM, "rec-1", grant, manifest);
     assert.equal(record.object, "record");
     assert.equal(record.id, "rec-1");
     assert.equal(record.connection_id, INSTANCE_ID);
@@ -186,18 +187,18 @@ test("records detail decorates the returned record with connection_id + deprecat
 
 test("records detail emits meta.warnings when the deprecated alias was sent", async () => {
   await withDb(async () => {
-    const record: any = await getRecord(target(), STREAM, "rec-1", grant, manifest, {
+    const record = await getRecord(scopeFor("owner_local"), target(), STREAM, "rec-1", grant, manifest, {
       connector_instance_id: INSTANCE_ID,
     });
     assert.ok(record.meta);
-    assert.equal(record.meta.warnings[0].code, "deprecated_alias_used");
+    assert.partialDeepStrictEqual(record.meta.warnings?.[0], { code: "deprecated_alias_used" });
   });
 });
 
 test("records detail rejects connection_id outside the grant storage binding", async () => {
   await withDb(async () => {
     await assert.rejects(
-      () => getRecord(target(), STREAM, "rec-1", grant, manifest, { connection_id: "cin_other_connection" }),
+      () => getRecord(scopeFor("owner_local"), target(), STREAM, "rec-1", grant, manifest, { connection_id: "cin_other_connection" }),
       (err: any) => {
         assert.equal(err.code, "connection_not_found");
         assert.equal(err.param, "connection_id");
@@ -212,6 +213,7 @@ test("records detail rejects connection_id outside the grant storage binding", a
 test("records aggregate emits meta.warnings when the deprecated alias was sent", async () => {
   await withDb(async () => {
     const response: any = await aggregateRecords(
+      scopeFor("owner_local"),
       target(),
       STREAM,
       grant,
@@ -227,7 +229,7 @@ test("records aggregate emits meta.warnings when the deprecated alias was sent",
 
 test("records aggregate omits meta.warnings when no alias is sent", async () => {
   await withDb(async () => {
-    const response: any = await aggregateRecords(target(), STREAM, grant, { metric: "count" }, manifest);
+    const response = await aggregateRecords(scopeFor("owner_local"), target(), STREAM, grant, { metric: "count" }, manifest);
     assert.equal(response.meta, undefined);
   });
 });
@@ -236,7 +238,7 @@ test("records aggregate rejects connection_id outside the grant storage binding"
   await withDb(async () => {
     await assert.rejects(
       () =>
-        aggregateRecords(target(), STREAM, grant, { connection_id: "cin_other_connection", metric: "count" }, manifest),
+        aggregateRecords(scopeFor("owner_local"), target(), STREAM, grant, { connection_id: "cin_other_connection", metric: "count" }, manifest),
       (err: any) => {
         assert.equal(err.code, "connection_not_found");
         assert.equal(err.param, "connection_id");
@@ -328,7 +330,7 @@ test("records list omits display_name when the store only has a connector-id pla
 test("records detail decorates display_name when the store has an owner-meaningful label", async () => {
   await withDb(async () => {
     await seedConnectorInstance({ displayName: "Work Mailbox" });
-    const record: any = await getRecord(target(), STREAM, "rec-1", grant, manifest);
+    const record = await getRecord(scopeFor("owner_local"), target(), STREAM, "rec-1", grant, manifest);
     assert.equal(record.connection_id, INSTANCE_ID);
     assert.equal(record.display_name, "Work Mailbox");
   });

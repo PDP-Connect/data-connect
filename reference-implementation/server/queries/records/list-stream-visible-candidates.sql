@@ -8,4 +8,7 @@ FROM records
 WHERE connector_instance_id = ?
   AND stream = ?
   AND deleted = 0
+  AND connector_instance_id NOT IN (
+    SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+  )
 ORDER BY record_key ASC

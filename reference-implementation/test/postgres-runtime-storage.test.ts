@@ -30,6 +30,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { shouldAutoReconcilePolyfillManifests, startServer as startServerBase } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
 import {
   postgresCountIndexableSemanticValues,
@@ -156,6 +157,7 @@ function getRecord(
   params?: unknown
 ): Promise<RecordDetail> {
   return _getRecord(
+    scopeFor("owner_local"),
     storageTarget as never,
     stream as never,
     key as never,
@@ -172,6 +174,7 @@ function aggregateRecords(
   manifest: ManifestLike
 ): Promise<AggregateResult> {
   return _aggregateRecords(
+    scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID),
     storageTarget as never,
     stream as never,
     grant as never,
@@ -1257,10 +1260,11 @@ if (POSTGRES_URL) {
         stream,
       });
       const blobStore = createBlobStore();
-      const blobRow = await blobStore.loadContentAddressedBlob(blob.blob_id);
+      const datasetScope = scopeFor(OWNER_AUTH_DEFAULT_SUBJECT_ID);
+      const blobRow = await blobStore.loadContentAddressedBlob(datasetScope, blob.blob_id);
       assert.ok(blobRow, "blob must be persisted");
       assert.equal(blobRow.sha256, blob.sha256);
-      const bindings = await blobStore.listBlobBindings(blob.blob_id);
+      const bindings = await blobStore.listBlobBindings(datasetScope, blob.blob_id);
       assert.ok(bindings.some((binding) => binding.connector_id === connectorId && binding.record_key === "a"));
       const accountBlob = await postgresPersistContentAddressedBlob({
         connectorId,
@@ -1270,7 +1274,7 @@ if (POSTGRES_URL) {
         recordKey: "shared",
         stream,
       });
-      const accountBindings = await blobStore.listBlobBindings(accountBlob.blob_id);
+      const accountBindings = await blobStore.listBlobBindings(datasetScope, accountBlob.blob_id);
       assert.ok(
         accountBindings.some(
           (binding) =>
@@ -1280,14 +1284,14 @@ if (POSTGRES_URL) {
         )
       );
 
-      const datasetAggregate = await getDatasetRecordsAggregate();
+      const datasetAggregate = await getDatasetRecordsAggregate(datasetScope);
       assert.ok(datasetAggregate.record_count >= 2);
       assert.ok(datasetAggregate.connector_count >= 1);
       assert.ok(datasetAggregate.stream_count >= 1);
       assert.ok(datasetAggregate.record_json_bytes > 0);
-      assert.ok((await getDatasetRecordChangesBytes()) > 0);
-      assert.ok((await getDatasetBlobBytes()) >= Buffer.byteLength("postgres blob bytes"));
-      const datasetBounds = await getDatasetRecordTimeBounds();
+      assert.ok((await getDatasetRecordChangesBytes(datasetScope)) > 0);
+      assert.equal(await getDatasetBlobBytes(scopeFor(ownerSubjectId)), 0, "legacy blobs have no registered connection owner");
+      const datasetBounds = await getDatasetRecordTimeBounds(datasetScope);
       assert.ok(datasetBounds.earliest, "dataset earliest bound must be present");
       assert.ok(datasetBounds.latest, "dataset latest bound must be present");
       assert.ok(
@@ -1298,7 +1302,7 @@ if (POSTGRES_URL) {
         datasetBounds.latest >= "2026-04-04T00:00:00.000Z",
         `expected dataset latest bound to include fixture records, got ${datasetBounds.latest}`
       );
-      const topConnectorCandidates = await listDatasetTopConnectorCandidates();
+      const topConnectorCandidates = await listDatasetTopConnectorCandidates(systemScope("test install-wide connector counts"));
       assert.ok(
         topConnectorCandidates.some(
           (candidate) => candidate.connector_id === connectorId && candidate.record_count >= 2

@@ -11,3 +11,6 @@ SELECT
   COUNT(DISTINCT connector_instance_id || char(10) || stream) AS stream_count
 FROM records
 WHERE deleted = 0
+  AND connector_instance_id NOT IN (
+    SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id <> ?
+  )
