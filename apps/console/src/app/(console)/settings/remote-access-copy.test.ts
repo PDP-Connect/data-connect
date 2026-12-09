@@ -519,7 +519,7 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
     assert.match(text, /For Temporary address:/);
     assert.match(text, /People who open the address must sign in with your password\. Apps also need your permission\./);
     assert.match(text, /The service that provides the temporary address can see what passes through\./);
-    assert.match(text, /Free\. The address changes each time and turns off by itself\./);
+    assert.match(text, /Free\. This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
     assert.doesNotMatch(text, /\b\d+\s*(seconds?|minutes?|hours?)\b|1 hour|15 minutes/);
     assert.match(text, /Turn on remote access/);
     // The redesign dropped the framed "Step 2 of 2 / Turn on" heading; the ways list stands alone.

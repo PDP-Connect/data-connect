@@ -102,6 +102,16 @@ test("without Tailscale the temporary address is recommended", () => {
   assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "localhost-run");
 });
 
+const LABEL = "This address is temporary. In our tests it stopped within about ten minutes. Your assistant will need a new address each time. Good for a quick look, not for connecting an assistant you want to keep.";
+
+test("the label comes from the way's own data: a way declared to keep its address has none, one declared to change has it", () => {
+  const line = (id: string, over: Record<string, unknown>) => wayRow(way(id, over) as never, caps).line;
+  assert.doesNotMatch(line("localhost-run", stable), /temporary/);
+  assert.match(line("own-address", { addressStability: known("ephemeral") }), new RegExp(LABEL.replaceAll(".", "\\.")));
+  assert.match(line("tunnl-gg", { addressStability: known("ephemeral") }), new RegExp(`^Free\\. Needs a tunnl\\.gg account\\. ${LABEL.replaceAll(".", "\\.")}$`));
+  assert.doesNotMatch(line("tunnl-gg", stable), /temporary/);
+});
+
 test("the stable hosted address names its account requirement", () => {
   const row = allRows(inv(noTailscale)).find((item) => item.providerId === "tunnl-gg");
   assert.equal(row?.line, "Free. Needs a tunnl.gg account.");
@@ -167,8 +177,7 @@ test("three ways up front in a fixed order, the rest under More ways, no develop
 test("the first three ways read as the design says", () => {
   const [temporary, kept, own] = wayList(inv(tailscaleReady), caps, { assistant: "ChatGPT" }).featured;
   assert.equal(temporary!.title, "Temporary address");
-  assert.equal(temporary!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
-  assert.doesNotMatch(temporary!.line, /restarts/);
+  assert.equal(temporary!.line, `Free. No account. ${LABEL}`);
   assert.equal(kept!.line, "Free account. Keeps the same address.");
   assert.equal(own!.title, "Your own address");
 });
@@ -618,15 +627,15 @@ test("for an internet assistant the temporary address sits last under Other ways
   assert.ok(!featured.some((row) => row.providerId === "localhost-run"), "never up front");
   assert.equal(featured.length, 3);
   assert.equal(more.at(-1)!.providerId, "localhost-run");
-  assert.equal(more.at(-1)!.line, "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Claude.");
+  assert.equal(more.at(-1)!.line, `Free. No account. ${LABEL}`);
   const unnamed = wayList(inv(tailscaleReady), caps, forAssistant).more.at(-1)!;
-  assert.match(unnamed.line, /add a new one to your assistant\.$/);
+  assert.equal(unnamed.line, more.at(-1)!.line, "the label says your assistant whoever it is");
 });
 
 test("in Settings the temporary address stays in the list with the short line", () => {
   const { featured } = wayList(inv(tailscaleReady), caps, { assistant: "Claude" });
   assert.equal(featured[0]!.providerId, "localhost-run");
-  assert.equal(featured[0]!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
+  assert.equal(featured[0]!.line, `Free. No account. ${LABEL}`);
 });
 
 // R23 and R22a: facts a way states about itself. Absent means not known, and nothing is shown or reordered for it.

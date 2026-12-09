@@ -802,7 +802,7 @@ test("for an assistant on the internet the page selects a ready way that keeps i
     assert.ok(other, "an Other ways fold");
     const rows = [...other.querySelectorAll("label")].map((node) => node.textContent ?? "");
     assert.match(rows.at(-1) ?? "", /Temporary address/);
-    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes, and you then have to add a new one to ChatGPT\./);
+    assert.match(rows.at(-1) ?? "", /This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
 
@@ -815,6 +815,22 @@ test("for an assistant on the internet with no ready way that keeps its address,
     assert.doesNotMatch(container.textContent ?? "", /free account\./);
     assert.equal(checkedWay(container), null);
     assert.ok(!calls.some((call) => call.url === "/drafts"), "nothing is prepared until the person chooses");
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+test("with no lasting way able to run, the page says what a lasting address needs before it offers the temporary one, with its label", async () => {
+  const needsAccount = { needsAccount: { known: true, value: true }, accountFree: { known: true, value: true } };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("tailscale-funnel", { ...stable, ...needsAccount, prerequisites: [prerequisite("local-setup", "missing")] })] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    const sentence = [...container.querySelectorAll("p[role=status]")].find((node) => /needs an address that stays the same/.test(node.textContent ?? ""));
+    assert.equal(sentence?.textContent, "ChatGPT needs an address that stays the same. One way to get one: Tailscale, with a free account.");
+    const list = container.querySelector("fieldset[aria-label='Choose a way']")!;
+    assert.ok(sentence!.compareDocumentPosition(list) & 4, "the sentence comes before the ways");
+    const temporary = [...list.querySelectorAll("label")].find((node) => /Temporary address/.test(node.textContent ?? ""));
+    assert.ok(temporary, "the temporary address is still offered");
+    assert.match(temporary.textContent ?? "", /This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
+    assert.equal(checkedWay(container), null, "it is offered, never recommended");
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
 
@@ -870,7 +886,7 @@ test("an inventory without new facts renders the integration way list", async ()
       ["Your own address", "Needs a web address you already use.", true, false],
       ["Cloudflare", "Needs a domain you own.", false, false],
       ["ngrok", "Free. Needs an ngrok account.", false, false],
-      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Example Assistant.", false, false],
+      ["Temporary address", "Free. No account. This address is temporary. In our tests it stopped within about ten minutes. Your assistant will need a new address each time. Good for a quick look, not for connecting an assistant you want to keep.", false, false],
     ]);
     assert.equal(choices.querySelector("summary")?.textContent, "Other ways");
     assert.equal(choices.querySelector("details label input")?.getAttribute("aria-label"), "Temporary address");
@@ -891,7 +907,7 @@ test("in Settings, with no assistant, the temporary address keeps its place and 
   await withScreen(host(() => noTailscale), async ({ container, settle }) => {
     await settle();
     assert.match(checkedWay(container) ?? "", /Temporary address/);
-    assert.match(container.textContent ?? "", /Free\. No account\. For a quick test only: the address can stop working within minutes\./);
-    assert.doesNotMatch(container.textContent ?? "", /DataConnect restarts|needs an address that stays the same/);
+    assert.match(container.textContent ?? "", /Free\. No account\. This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
+    assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same|turns off by itself/i);
   });
 });

@@ -402,15 +402,15 @@ test("one line per kind: the sign-in line, the payload reading, the deal fragmen
     { kind: "traffic", text: "These can read your traffic: localhost relay." },
     { kind: "traffic", text: "Workshop can see what passes through." },
     { kind: "deal", text: "Free." },
-    { kind: "deal", text: "The address changes each time." },
-    { kind: "deal", text: "Turns off by itself." },
+    { kind: "deal", text: "The address stays the same." },
+    { kind: "deal", text: "Stays on while DataConnect runs." },
   ];
   const short = shortFactLines(lines);
   assert.ok(short, "every kind has a line");
   assert.deepEqual(short.shown.map((line) => [line.kind, line.text]), [
     ["access", "People who open the address must sign in with your password. Apps also need your permission."],
     ["traffic", "Workshop can see what passes through."],
-    ["deal", "Free. The address changes each time and turns off by itself."],
+    ["deal", "Free. The address stays the same and stays on while DataConnect runs."],
   ]);
   assert.deepEqual(short.rest.map((line) => line.text), [
     "People can reach the sign-in page over the internet.",
@@ -421,7 +421,7 @@ test("one line per kind: the sign-in line, the payload reading, the deal fragmen
     assert.equal(shortFactLines(lines.filter((line) => line.kind !== kind)), null, `no ${kind} line`);
   }
   const withLimit = shortFactLines([...lines, { kind: "deal", text: "Has a time limit." }]);
-  assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address changes each time, turns off by itself, and has a time limit.");
+  assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address stays the same, stays on while DataConnect runs, and has a time limit.");
   // Two deal fragments stay two sentences; a lone fragment keeps its own sentence.
   const two = shortFactLines([...lines.slice(0, 4), { kind: "deal", text: "We can't tell what this costs." }]);
   assert.ok(two, "a shorter deal kind still reduces");
@@ -1211,7 +1211,7 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     icon(1, "eye");
     assert.match(factLines[1] ?? "", /The service that provides the temporary address can see what passes through\./);
     icon(2, "timer");
-    assert.match(factLines[2] ?? "", /Free\. The address changes each time and turns off by itself\./);
+    assert.match(factLines[2] ?? "", /Free\. This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
     // The trial's own review heading and paragraph moved into the closed Details below the button.
     const details = card.querySelector("[data-disclosure]");
     assert.ok(details, "the card has one Details");

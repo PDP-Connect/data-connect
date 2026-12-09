@@ -19,7 +19,7 @@ import { REMOTE_ACCESS_SIGN_IN_NOTICE } from "./remote-access-words.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
 import { withoutVendorName } from "./plain-text.ts";
-import { readerName } from "./way-text.ts";
+import { TEMPORARY_ADDRESS_LABEL, readerName } from "./way-text.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -447,7 +447,7 @@ export function formatDisclosures(candidate: Candidate, language = DEFAULT_LANGU
   section("address", (address) => {
     wordEnum(address, "stability", {
       stable: "The address stays the same.",
-      ephemeral: "The address changes each time.",
+      ephemeral: TEMPORARY_ADDRESS_LABEL,
       unknown: "We can't tell whether the address stays the same.",
     }, "deal");
     // Describes how the address is allocated; reach, stability and the actual address are shown separately.
@@ -455,14 +455,16 @@ export function formatDisclosures(candidate: Candidate, language = DEFAULT_LANGU
   });
 
   const usage = consent?.scope?.query.usage?.kind;
-  lines.push({
-    kind: "deal",
-    text:
-      usage === "session" ? "Turns off by itself."
-      : usage === "durable" ? "Stays on until you turn it off."
-      : usage === "attached" ? "Stays on while DataConnect runs."
-      : "We can't tell how long this lasts.",
-  });
+  // A temporary session has no timer, so it says nothing about turning itself off: the address line says what changes.
+  if (usage !== "session") {
+    lines.push({
+      kind: "deal",
+      text:
+        usage === "durable" ? "Stays on until you turn it off."
+        : usage === "attached" ? "Stays on while DataConnect runs."
+        : "We can't tell how long this lasts.",
+    });
+  }
   // Supported modes are catalog metadata; the usage above is the one being approved.
   take(rest, "lifetimes", listOf(oneOf("session", "attached", "durable")));
   // Lifecycle implementation and ownership are not reach, privacy, or the approved usage.

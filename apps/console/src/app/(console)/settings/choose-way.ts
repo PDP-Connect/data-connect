@@ -7,7 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { type AddressStability, addressPortNote, serviceName, wayAddressStability, WAY_TEXT } from "./way-text.ts";
+import { type AddressStability, addressPortNote, serviceName, TEMPORARY_ADDRESS_LABEL, wayAddressStability, WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -202,12 +202,14 @@ export function wayRow(
 ): WayRow {
   const text = WAY_TEXT[provider.providerId];
   const missing = missingFor(provider, capabilities, blocks, home);
+  const stability = wayAddressStability(provider);
+  const own = ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant);
   return {
     providerId: provider.providerId,
     reach: provider.reach,
-    stability: wayAddressStability(provider),
+    stability,
     title: text?.title ?? "",
-    line: ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant),
+    line: stability === "ephemeral" && own ? `${own} ${TEMPORARY_ADDRESS_LABEL}` : own,
     usable: missing === null,
     missing,
     portNote: portNoteOf(provider),
