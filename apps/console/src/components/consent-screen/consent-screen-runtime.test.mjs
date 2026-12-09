@@ -461,11 +461,14 @@ test("older consent models without connector provenance keep the genuine fallbac
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.container.querySelector(".pdpp-connector-icon .pdpp-monogram"));
+  assert.ok(
+    view.container.querySelector(".pdpp-connector-icon[data-approval-source-stand-in] svg"),
+    "an unknown source shows the shared stand-in mark"
+  );
   assert.equal(
-    view.container.querySelector(".pdpp-connector-icon svg"),
+    view.container.querySelector(".pdpp-connector-icon .pdpp-monogram"),
     null,
-    "do not infer a brand from a source ID or account name"
+    "do not infer a brand or a letter from a source ID or account name"
   );
 });
 
@@ -776,7 +779,8 @@ test("the screen signs as DataConnect and shows the end date as plain text with 
     })
   );
   assert.ok(view.getByText("DataConnect"));
-  assert.ok(view.container.querySelector('img[src="/icon"]'));
+  assert.ok(view.container.querySelector("header svg.rr-side__mark"), "the header signs with the shared monochrome mark");
+  assert.equal(view.container.querySelector('img[src="/icon"]'), null, "blue is for the installed app icon only");
   assert.equal(view.container.querySelector('a[href="https://pdpp.dev"]'), null);
   assert.ok(view.getByText(approvalLabels.duration));
   assert.ok(view.getByRole("button", { name: "Until I remove it" }));
