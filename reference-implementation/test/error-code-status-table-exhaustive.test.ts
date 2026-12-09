@@ -116,6 +116,7 @@ const EXPECTED_CODE_TO_STATUS = {
   not_found: 404,
   owner_subject_required: 400,
   person_cannot_approve: 403,
+  provider_auth_release_changed: 409,
   provider_auth_release_required: 409,
   provider_pressure_cooldown: 425,
   query_not_found: 404,

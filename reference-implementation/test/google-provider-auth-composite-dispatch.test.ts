@@ -152,6 +152,8 @@ test("generic dispatcher is always mounted; an unconfigured Google-family connec
   ]) {
     delete process.env[key];
   }
+  const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
+  const uninstall = await installReleasesForServer([calendarManifest] as Record<string, unknown>[]);
 
   const server = (await startServer({
     asPort: 0,
@@ -165,7 +167,6 @@ test("generic dispatcher is always mounted; an unconfigured Google-family connec
   })) as TestServer;
   const asUrl = `http://localhost:${server.asPort}`;
   try {
-    const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
     await fetch(`${asUrl}/connectors`, {
       body: JSON.stringify(calendarManifest),
       headers: { "Content-Type": "application/json" },
@@ -185,6 +186,7 @@ test("generic dispatcher is always mounted; an unconfigured Google-family connec
     assert.equal(body.error?.code, "provider_app_deployment_config_missing");
   } finally {
     await closeServer(server);
+    uninstall();
     process.env = originalEnv;
   }
 });
