@@ -288,6 +288,10 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     ...otherManagementPages.map((load) => async () => (await load()).default({ searchParams })),
   ];
   const { default: NotFound } = await import("../not-found.tsx");
+  const { default: ForDevelopers } = await import("./for-developers/page.tsx");
+  const { default: Technical } = await import("./technical/page.tsx");
+  const managementLinks = /href="\/(?:settings\/(?:people|data-source-updates|how-people-sign-in|remote-access)|server-checks(?:\/(?:technical|sign-in-apps-for-data-sources|access-for-scripts-and-tools\/technical))?)(?:[?#][^"]*)?"/;
+  const setupLink = /href="\/owner\/login">Turn on sign-in to manage this server\.<\/a>/;
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   const shellMarkup = (page: React.ReactElement) => renderToStaticMarkup(
     React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never },
@@ -315,10 +319,17 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
           fetches.restore();
         }
       }
-      const markup = shellMarkup(await Settings({}));
-      assert.match(markup, /href="\/owner\/login">Turn on sign-in to manage this server\.<\/a>/);
-      assert.doesNotMatch(markup, /href="\/settings\/(people|data-source-updates|how-people-sign-in|remote-access)"/);
-      assert.match(shellMarkup(await Password({})), /Sign-in is off/);
+      const settings = shellMarkup(await Settings({}));
+      const password = shellMarkup(await Password({}));
+      assert.match(settings, setupLink);
+      assert.match(password, setupLink);
+      const developers = pageMarkup(await ForDevelopers());
+      assert.match(developers, /href="\/server-checks\/access-for-scripts-and-tools"/);
+      const technical = pageMarkup(await Technical());
+      assert.match(technical, /Technical details for Settings/);
+      for (const markup of [settings, password, developers, technical]) {
+        assert.doesNotMatch(markup, managementLinks);
+      }
       for (const path of ["/owner/people", "/owner/people/first-invite"]) {
         const response = await fetch(`${reference.asUrl}${path}`, { headers: { Accept: "application/json" } });
         assert.equal(response.status, 401, `server refuses ${path}`);

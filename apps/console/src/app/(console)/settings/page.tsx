@@ -3,7 +3,6 @@
 
 import { technicalPasswordState } from "./technical/technical-words.ts";
 import type { Metadata } from "next"
-import Link from "next/link"
 import { LegacyDeveloperModeLink } from "./legacy-developer-mode-link.tsx"
 import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
@@ -24,6 +23,7 @@ import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-d
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
+import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -74,9 +74,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
           </RowGroup>
         ) : null}
-        {!ownerSessions.enabled && !canManageServer ? (
-          <p><Link href="/owner/login">Turn on sign-in to manage this server.</Link></p>
-        ) : null}
+        {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
         <RowGroup label="More">
           <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />
           {canManageServer ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
