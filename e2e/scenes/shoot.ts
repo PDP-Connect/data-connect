@@ -23,7 +23,7 @@ import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
-import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
+import { type PublicOriginForwarding, publicOriginHeaders, simulatePublicPostOrigin, withSceneBrowserContext } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
 import type { Scene, ScenePage } from "./scene-types.ts"
@@ -410,23 +410,28 @@ async function capture(
     if (!account.ok()) throw new SceneError("scene", `The account check before the loading capture returned ${account.status()}`, "Check the scene's owner sign-in")
   }
   const storageState = await owner.storageState()
-  for (const sizeName of options.sizes) {
-    for (const theme of options.themes) {
-      const viewport = SIZES[sizeName]
-      const openContext = async (signedIn: boolean) => {
-        const opened = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "desktop" ? 1 : 2, hasTouch: sizeName !== "desktop", ...(signedIn ? { storageState } : {}), timezoneId: scene.timezoneId, viewport })
-        await simulatePublicPostOrigin(opened, stack.baseUrl, scene.publicOrigin)
-        await opened.addInitScript(NAME_SHIM)
-        await opened.clock.setFixedTime(new Date(seeded.sceneNow()))
-        return opened
-      }
-      const context = await openContext(true)
-      // A browser nobody is signed in on, for the pages a person meets before they have an account; made on first use.
-      let signedOutContext: BrowserContext | null = null
+  const captureViewport = async (sizeName: SizeName, theme: Theme) => {
+    const viewport = SIZES[sizeName]
+    const openContext = (signedIn: boolean) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "desktop" ? 1 : 2, hasTouch: sizeName !== "desktop", ...(signedIn ? { storageState } : {}), timezoneId: scene.timezoneId, viewport })
+    const context = await openContext(true)
+    // A browser nobody is signed in on, for the pages a person meets before they have an account; made on first use
+    // and forwarded to the public origin like the signed-in one.
+    let signedOutContext: BrowserContext | null = null
+    const signedOutForwarding: PublicOriginForwarding = { closing: false, failed: false }
+    const openSignedOut = async () => {
+      const opened = await openContext(false)
+      await simulatePublicPostOrigin(opened, stack.baseUrl, scene.publicOrigin, signedOutForwarding)
+      await opened.addInitScript(NAME_SHIM)
+      await opened.clock.setFixedTime(new Date(seeded.sceneNow()))
+      return opened
+    }
+    const forwardingFailure = await withSceneBrowserContext(context, stack.baseUrl, scene.publicOrigin, async () => {
+      await context.addInitScript(NAME_SHIM)
+      await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
         let path = fillPath(scenePage.path, seeded)
         // The browser this page is met in: signed out for a page declared so, in every comparison below too.
-        const browserFor = scenePage.signedOut ? (signedOutContext ??= await openContext(false)) : context
+        const browserFor = scenePage.signedOut ? (signedOutContext ??= await openSignedOut()) : context
         if (scenePage.pickerForm) {
           const authorize = new URL(path, stack.baseUrl)
           authorize.pathname = "/oauth/authorize"
@@ -762,9 +767,15 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
+      signedOutForwarding.closing = true
       await signedOutContext?.close()
-      await context.close()
+    })
+    if (forwardingFailure || signedOutForwarding.failed) {
+      failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure ?? "A public-origin scene request could not be forwarded to its practice server.", scene: scene.id })
     }
+  }
+  for (const sizeName of options.sizes) {
+    for (const theme of options.themes) await captureViewport(sizeName, theme)
   }
   return { records, failures }
 }

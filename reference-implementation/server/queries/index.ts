@@ -33,6 +33,8 @@
  *   - terminator='exec_one' artifacts: SQL begins with a mutation keyword
  *     AND contains a `RETURNING` clause; executed via `execReturningOne`,
  *     which returns the single returned row.
+ *   - terminator='exec' with @returning: bounded_many: DELETE with RETURNING
+ *     and a LIMIT ? on the target rows. The handle requires execReturningMany.
  *   - Every artifact prepares cleanly against the live database.
  *   - Filenames map deterministically to keys (kebab-case → camelCase).
  *
@@ -110,6 +112,11 @@ export interface MutationReturningOneQuery extends QueryArtifactMetadata, Brande
   readonly terminator: "exec_one";
 }
 
+/** A DELETE that returns a bounded batch of affected rows. */
+export interface MutationReturningManyQuery extends QueryArtifactMetadata, Branded<"mutation_returning_many"> {
+  readonly terminator: "exec_many";
+}
+
 /** Whole-table scan of a table whose row count is bounded by domain. */
 export interface SmallEnumerationQuery extends QueryArtifactMetadata, Branded<"small_enum"> {
   readonly boundedBy: "small_enumeration_table";
@@ -124,6 +131,7 @@ export type RegisteredQuery =
   | IterateQuery
   | MutationQuery
   | MutationReturningOneQuery
+  | MutationReturningManyQuery
   | SmallEnumerationQuery;
 
 /**
@@ -427,10 +435,11 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsDeleteCountRecordsByInstance: ReadOneQuery;
   readonly recordsDeleteCountRecordsByStream: ReadOneQuery;
   readonly recordsDeleteDeleteAttentionRecordsByInstance: MutationQuery;
-  readonly recordsDeleteDeleteBlobBindingsByInstance: MutationQuery;
-  readonly recordsDeleteDeleteBlobBindingsByStream: MutationQuery;
+  readonly recordsDeleteDeleteBlobBindingsByInstance: MutationReturningManyQuery;
+  readonly recordsDeleteDeleteBlobBindingsByStream: MutationReturningManyQuery;
   readonly recordsDeleteDeleteBlobsByInstance: MutationQuery;
   readonly recordsDeleteDeleteBlobsByStream: MutationQuery;
+  readonly recordsDeleteDeleteUnboundBlobCandidates: MutationQuery;
   readonly recordsDeleteDeleteRecordChangesByInstance: MutationQuery;
   readonly recordsDeleteDeleteRecordChangesByStream: MutationQuery;
   readonly recordsDeleteDeleteRecordsByInstance: MutationQuery;
@@ -588,7 +597,7 @@ interface ParsedFrontmatter {
   readonly cursorField: string | null;
   readonly maxRows: number | null;
   readonly table: string | null;
-  readonly terminator: "one" | "many" | "iterate" | "exec" | "exec_one";
+  readonly terminator: "one" | "many" | "iterate" | "exec" | "exec_one" | "exec_many";
 }
 
 function toCamelCase(value: string): string {
@@ -656,9 +665,11 @@ function splitFrontmatterAndBody(raw: string): {
 
 const VALID_TERMINATORS = new Set(["one", "many", "iterate", "exec", "exec_one"] as const);
 
-function validateTerminator(value: string | undefined, file: string): ParsedFrontmatter["terminator"] {
+type DeclaredTerminator = Exclude<ParsedFrontmatter["terminator"], "exec_many">;
+
+function validateTerminator(value: string | undefined, file: string): DeclaredTerminator {
   if (value !== undefined && (VALID_TERMINATORS as Set<string>).has(value)) {
-    return value as ParsedFrontmatter["terminator"];
+    return value as DeclaredTerminator;
   }
   throw new Error(
     `[queries] ${file}: missing or invalid @terminator (got "${value ?? ""}"). Allowed: one | many | iterate | exec | exec_one.`
@@ -690,7 +701,12 @@ function validateMaxRows(value: string | undefined, file: string): number | null
  */
 function parseFrontmatter(raw: string, file: string): { frontmatter: ParsedFrontmatter; body: string } {
   const { fm, body } = splitFrontmatterAndBody(raw);
-  const terminator = validateTerminator(fm.terminator, file);
+  const declared = validateTerminator(fm.terminator, file);
+  const returning = fm.returning;
+  if (returning !== undefined && (declared !== "exec" || returning !== "bounded_many")) {
+    throw new Error(`[queries] ${file}: @returning: bounded_many requires @terminator: exec.`);
+  }
+  const terminator = returning === "bounded_many" ? "exec_many" : declared;
   const cursorField = typeof fm.cursor_field === "string" && fm.cursor_field.length > 0 ? fm.cursor_field : null;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   const boundedBy = validateBoundedBy(fm.bounded_by ?? null, file);
@@ -741,6 +757,13 @@ function buildHandle(meta: QueryArtifactMetadata, fm: ParsedFrontmatter): Regist
       );
     }
     return Object.freeze({ ...meta, terminator: "exec_one" }) as MutationReturningOneQuery;
+  }
+
+  if (fm.terminator === "exec_many") {
+    if (!/^DELETE\b/iu.test(meta.sql) || !RETURNING_CLAUSE_RE.test(meta.sql) || !LIMIT_PLACEHOLDER_RE.test(meta.sql)) {
+      throw new Error(`[queries] ${meta.file}: terminator='exec_many' requires a DELETE with a LIMIT ? batch and RETURNING.`);
+    }
+    return Object.freeze({ ...meta, terminator: "exec_many" }) as MutationReturningManyQuery;
   }
 
   // terminator === 'many'
@@ -919,6 +942,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDeleteDeleteBlobsByStream",
     "recordsDeleteAddSharedBlobBytesToHeirsByInstance",
     "recordsDeleteHandOnSharedBlobsByInstance",
+    "recordsDeleteDeleteUnboundBlobCandidates",
     "recordsDeleteDeleteAttentionRecordsByInstance",
     "recordsDeleteListInstanceStreamsByConnector",
     "recordsDeleteListStreamsByInstance",

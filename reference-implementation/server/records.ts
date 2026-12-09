@@ -178,6 +178,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
 import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
@@ -6501,15 +6502,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
-          exec(referenceQueries.recordsDeleteDeleteBlobBindingsByStream, [connectorInstanceId, stream]);
-          // Reclaim blobs the binding delete above just orphaned. Refcount-gated
-          // (see delete-blobs-by-stream.sql) because content-addressed blob rows
-          // are shared across connections and the FK cascades. Postgres parity:
-          // the same pair runs in `postgresDeleteAllRecordsForConnector` -- but
-          // only the Postgres arm keys candidates on the just-unbound ids; this
-          // arm still keys on the first uploader. See the KNOWN GAP note in
-          // `deleteConnectionRecordRowsSqlite`.
-          exec(referenceQueries.recordsDeleteDeleteBlobsByStream, [connectorInstanceId, stream]);
+          deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
         }
         crashPoint("connector-teardown:before-commit");
       });
@@ -6834,19 +6827,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   const count = countRow?.count || 0;
   exec(referenceQueries.recordsDeleteDeleteRecordChangesByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteVersionCounterByInstance, [connectorInstanceId]);
-  exec(referenceQueries.recordsDeleteDeleteBlobBindingsByInstance, [connectorInstanceId]);
-  // Blob rows are content-addressed and can have a binding from a sibling
-  // connection. The registered delete query removes only unreferenced rows,
-  // after this connection's bindings are gone, so the sibling binding remains
-  // valid under SQLite's blob_bindings foreign key.
-  //
-  // KNOWN GAP (Postgres arm repaired, SQLite arm not): candidates are keyed on
-  // `blobs.connector_instance_id`, which names the FIRST uploader of globally
-  // content-addressed bytes. A row this connection was the LAST to reference
-  // but did not upload is left with zero bindings and no way to ever be seen
-  // again. Repairing this needs a returning-many read primitive the bounded
-  // `lib/db.ts` layer does not expose yet.
-  exec(referenceQueries.recordsDeleteDeleteBlobsByInstance, [connectorInstanceId]);
+  deleteSqliteBlobBindingsAndOrphans(connectorInstanceId);
   // A blob this connection stored that another still binds stays stored: hand it on, bytes first, so it is still
   // counted once (see hand-on-shared-blobs-by-instance.sql).
   exec(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance, [connectorInstanceId, connectorInstanceId]);
