@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount } from "@pdpp/display/plain-words";
+import { Button } from "../../app/(console)/components/button.tsx";
 import { useState } from "react";
 import type { ToolStep } from "../../lib/ask/harness/exchange.ts";
 import {
@@ -63,6 +65,7 @@ export function recordsFromSteps(steps: readonly ToolStep[]): RecordRef[] {
 }
 
 export function AnswerRecords({ records }: { records: readonly RecordRef[] }) {
+	const { language } = usePersonDate();
 	const [showAll, setShowAll] = useState(false);
 	if (records.length === 0) {
 		return null;
@@ -74,13 +77,13 @@ export function AnswerRecords({ records }: { records: readonly RecordRef[] }) {
 				<AskRecordRow key={record.href} record={record} />
 			))}
 			{records.length > ROWS_SHOWN && !showAll ? (
-				<button
+				<Button tone="link"
 					className="min-h-11 px-1 text-primary text-xs"
 					onClick={() => setShowAll(true)}
 					type="button"
 				>
-					Show all {records.length}
-				</button>
+					Show all {formatCount(records.length, language)}
+				</Button>
 			) : null}
 		</div>
 	);

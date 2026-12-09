@@ -497,7 +497,7 @@ test("the main state, with library and server values full of codes, shows none",
     const text = visibleText(container);
     assertClean("main state", text);
     assert.match(text, /Remote access/);
-    assert.match(text, /Needs your action/);
+    assert.match(text, /Needs you/);
     assert.match(text, /We lost track of the address\. It may still be on\./);
     assert.match(text, /has a path that is too long/);
     assert.match(text, /Works from the internet · checked (just now|\d+ (min|hr|days?) ago)/);

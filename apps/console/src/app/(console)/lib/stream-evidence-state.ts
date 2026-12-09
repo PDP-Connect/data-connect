@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { recordCountLabel } from "./record-count-label.ts";
+
 /**
  * Formats a stream's orthogonal `declaration_state`/`count_state` pair
  * (`reconcile-active-summary-evidence` design.md "Explicit stream evidence")
@@ -28,7 +30,7 @@ export interface StreamCountLabel {
 }
 
 function formatRecordCount(count: number): string {
-  return `${count.toLocaleString()} record${count === 1 ? "" : "s"}`;
+  return recordCountLabel(count);
 }
 
 const COUNT_STATE_LABELS: Record<

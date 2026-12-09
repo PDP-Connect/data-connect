@@ -1,3 +1,4 @@
+import { formatCount } from "@pdpp/display/plain-words";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -18,12 +19,17 @@ type SourceFilterPage<T> =
 // 3-second refresh while a sync is live, so it stays small: at most 9 extra reads.
 export const SOURCE_FILTER_MAX_PAGES = 10;
 
-export const SOURCE_FILTER_CAP_NOTE = `Only the first ${(SOURCE_FILTER_MAX_PAGES * CONNECTOR_SUMMARY_PAGE_SIZE).toLocaleString("en-US")} data sources are listed here.`;
+function sourceFilterCapNote(language: string) {
+  return `Only the first ${formatCount(SOURCE_FILTER_MAX_PAGES * CONNECTOR_SUMMARY_PAGE_SIZE, language)} data sources are listed here.`;
+}
+
+export const SOURCE_FILTER_CAP_NOTE = sourceFilterCapNote("en-US");
 
 export async function loadSourceFilterOptions<T extends SourceFilterItem>(
   firstPage: SourceFilterPage<T>,
   loadPage: (cursor: string) => Promise<SourceFilterPage<T>>,
-  activeConnectorId: string | undefined
+  activeConnectorId: string | undefined,
+  language = "en-US"
 ): Promise<{ note: string | null; options: { label: string; value: string }[] }> {
   const connectors: T[] = [];
   let page = firstPage;
@@ -37,7 +43,7 @@ export async function loadSourceFilterOptions<T extends SourceFilterItem>(
       break;
     }
     if (!page.nextCursor || pagesLoaded >= SOURCE_FILTER_MAX_PAGES) {
-      note = SOURCE_FILTER_CAP_NOTE;
+      note = sourceFilterCapNote(language);
       break;
     }
 

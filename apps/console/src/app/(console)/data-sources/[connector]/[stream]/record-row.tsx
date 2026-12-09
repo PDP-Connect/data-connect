@@ -5,7 +5,7 @@ import type { RecordPreview } from "@pdpp/display";
 import { Row } from "../../../components/row.tsx";
 import { exploreRecordRow, exploreRecordSecond, type RecordLead } from "../../../explore/explore-presentation.ts";
 import { declaredRecordDateTime } from "../../../explore/record-calendar-day.ts";
-import type { PersonZone } from "../../../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, type PersonZone } from "../../../history/day-cut.ts";
 
 /**
  * One record row of a single stream's page. The page already says whose records
@@ -19,7 +19,7 @@ export function StreamRecordRow({
   connectionDisplayName,
   displayAt,
   href,
-  language = "en-GB",
+  language = DEFAULT_LANGUAGE,
   lead,
   now,
   preview,

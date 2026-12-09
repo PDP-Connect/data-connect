@@ -3,6 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
+import { recordsKept } from "@pdpp/display/standing-words";
+import { readPersonLanguage } from "../../history/server-day.ts";
+import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isSetupFailedSource } from "@pdpp/display";
@@ -226,10 +230,11 @@ export async function pauseConnectionAction(formData: FormData) {
 
   let message: string | undefined;
   let error: string | undefined;
+  const language = await readPersonLanguage();
   try {
     const result = await pauseConnection(connectionId);
     if (result.status === "paused") {
-      message = "Syncing is paused. Your records, schedule, and sign-in are kept. Resume whenever you’re ready.";
+      message = `Syncing is paused. ${recordsKept(language, ["records", "schedule", "sign-in"])} Resume whenever you’re ready.`;
     } else if (result.status === "not_active") {
       message = "This data source isn’t syncing.";
     } else {
@@ -322,7 +327,7 @@ export async function removeConnectionInPlaceAction(formData: FormData): Promise
   if (asString(formData.get("remove_choice")) === "erase") return deleteConfirmedConnection(formData, true);
   const failure = await revokeConfirmedConnection(formData, true);
   return failure === "summary_unavailable"
-    ? "Access could not be removed. Try again."
+    ? APP_ACCESS_REMOVAL_FAILED
     : "That access was already removed.";
 }
 
@@ -371,7 +376,7 @@ async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): 
     : "This data source";
   try {
     const result = await revokeConnection(connectionId);
-    message = `${name} is disconnected. Its records are kept, and apps that could read them still can.`;
+    message = `${name} is disconnected. ${recordsKept("en-US")} Apps that could read them still can.`;
     purgeFailed = result.profilePurge?.status === "failed";
     message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
   } catch (err) {
@@ -542,7 +547,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   // the server resolves for this connection, never one the browser supplies.
   const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true, signal: AbortSignal.timeout(5_000) }).catch(() => null);
   if (!summaries) {
-    const message = "Access could not be removed. Try again.";
+    const message = APP_ACCESS_REMOVAL_FAILED;
     if (inPlace) return message;
     redirect(dangerZoneHref(routeId, undefined, message));
   }
@@ -567,6 +572,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   let blockingRunId: string | undefined;
   let deleted = false;
   let purgeFailed = false;
+  const language = await readPersonLanguage();
   try {
     const result = await deleteConnectionWithRunCancel(connectionId, cancelRunId, { cancelRun, deleteConnection });
     if (result.status === "deleted") {
@@ -574,7 +580,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
       const count = result.deletedRecordCount;
       message =
         typeof count === "number"
-          ? `${name ?? "This data source"} is removed. Its ${count.toLocaleString()} ${count === 1 ? "record was" : "records were"} erased.`
+          ? `${name ?? "This data source"} is removed. Its ${countWords(count, { one: "record was", other: "records were" }, language)} erased.`
           : `${name ?? "This data source"} is removed. Its records were erased.`;
       purgeFailed = result.profilePurge?.status === "failed";
       message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));

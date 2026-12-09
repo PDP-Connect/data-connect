@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount } from "@pdpp/display/plain-words";
 import type { CanonicalReadWarning } from "../lib/read-envelope.ts";
 
 function warningKey(warning: CanonicalReadWarning): string {
@@ -21,6 +22,7 @@ export function WarningsBanner({ warnings }: { warnings: CanonicalReadWarning[] 
   if (warnings.length === 0) {
     return null;
   }
+  const hasMultipleWarnings = warnings.length > 1;
   return (
     <div
       aria-live="polite"
@@ -28,7 +30,7 @@ export function WarningsBanner({ warnings }: { warnings: CanonicalReadWarning[] 
       role="status"
     >
       <p className="pdpp-eyebrow mb-1 text-warning">
-        {warnings.length === 1 ? "Read warning" : `${warnings.length} read warnings`}
+        {hasMultipleWarnings ? `${formatCount(warnings.length, "en-US")} read warnings` : "Read warning"}
       </p>
       <ul className="pdpp-caption space-y-0.5">
         {warnings.map((w) => (

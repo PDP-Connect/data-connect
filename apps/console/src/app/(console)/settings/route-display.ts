@@ -3,6 +3,7 @@
 // Pure display mapping for one live route card. It reads only fields the server
 // already reports; it never creates publication, proof or cleanup claims.
 
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
 import { type AddressStability, addressPortNote, capitalized, wayAddressStability } from "./way-words.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
@@ -37,7 +38,7 @@ export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verificatio
 /** Why a route needs the owner, when the server's state alone would show On or Off. */
 export type Attention = "lost" | "expired" | "recheck-failed" | "cleanup-unconfirmed";
 
-// The four words the owner sees: Off, Turning on, On, Needs your action
+// The four words the owner sees: Off, Turning on, On, Needs you
 // (plus Turning off while a stop is under way).
 const phaseStatus: Record<string, string> = {
   verified: "On",
@@ -79,15 +80,15 @@ export function routeHeadline(
   proofRefreshUnsupported: boolean,
   attention: Attention | null = null
 ): string {
-  if (proofRefreshUnsupported || attention) return "Needs your action";
+  if (proofRefreshUnsupported || attention) return NEEDS_YOU;
   if (route.state === "released" && route.cleanup.state === "confirmed") return "Off";
-  if (lifecyclePhase !== "stopping" && endedWithUnconfirmedCleanup(route, lifecyclePhase)) return "Needs your action";
+  if (lifecyclePhase !== "stopping" && endedWithUnconfirmedCleanup(route, lifecyclePhase)) return NEEDS_YOU;
   if (firstCheckRunning(route, lifecyclePhase)) return "Turning on";
   const shown = route.presentation
-    ? route.presentation.label === "Verified" ? "On" : "Needs your action"
-    : phaseStatus[lifecyclePhase ?? route.routeState] ?? "Needs your action";
+    ? route.presentation.label === "Verified" ? "On" : NEEDS_YOU
+    : phaseStatus[lifecyclePhase ?? route.routeState] ?? NEEDS_YOU;
   // An address the host has closed and confirmed closed leaves the person nothing to do.
-  return shown === "Needs your action" && route.cleanup.state === "confirmed" ? "Off" : shown;
+  return shown === NEEDS_YOU && route.cleanup.state === "confirmed" ? "Off" : shown;
 }
 
 // One sentence under the status, only where the status alone would not say it.
@@ -207,7 +208,7 @@ export const REAPPROVE_LINE =
 /** The tick box and the button of that approval. They claim no change: the details may be the same. */
 export const REAPPROVE_CHECKBOX = "I approve this connection again.";
 export const REAPPROVE_BUTTON = "Approve again";
-/** Under "Needs your action" on a route that waits for that approval. */
+/** Under "Needs you" on a route that waits for that approval. */
 export const REAPPROVE_SENTENCE = "Review this connection and approve it again to keep using it.";
 export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.";
 export const TEMPORARY_STOPPED_SENTENCE =
@@ -224,14 +225,14 @@ export function stoppedSentence(route: RouteDisplayInput): string {
 }
 
 /**
- * The sentence under "Needs your action" when nothing else on the card says what to do: the
+ * The sentence under "Needs you" when nothing else on the card says what to do: the
  * address is live but did not pass its check. The main button, Turn on again, does what it says.
  */
 export function needsActionSentence(
   route: RouteDisplayInput,
   context: { headline: string; attention: Attention | null; proofRefreshUnsupported: boolean; lifecyclePhase?: string | null }
 ): string | null {
-  if (context.headline !== "Needs your action" || context.attention || context.proofRefreshUnsupported) return null;
+  if (context.headline !== NEEDS_YOU || context.attention || context.proofRefreshUnsupported) return null;
   if (route.cleanup.state === "unconfirmed") return null;
   // The host waits for the owner to approve again: nothing stopped, so the stopped-address sentence would be false.
   if (context.lifecyclePhase === "review") return REAPPROVE_SENTENCE;
@@ -304,7 +305,7 @@ export function routeAttention(
     return null;
   }
   // The server stops calling the proof verified at the end time, so a browser
-  // clock that runs ahead cannot flip a working address to Needs your action.
+  // clock that runs ahead cannot flip a working address to Needs you.
   const end = expiryTime(route);
   if (end !== null && end <= context.now && route.verification.status !== "verified") return "expired";
   if (context.recheckFailed) return "recheck-failed";

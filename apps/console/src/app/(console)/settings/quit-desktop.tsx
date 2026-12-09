@@ -4,7 +4,7 @@
 import { useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
 import { Row } from "../components/row.tsx";
-import { Dialog, DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogTitle } from "../../../components/ui/dialog.tsx";
+import { IcDialog, IcDialogBackdrop, IcDialogDescription, IcDialogPopup, IcDialogPortal, IcDialogTitle } from "@pdpp/brand-react";
 import { joinHuman } from "../lib/join-human.ts";
 import { uploadsInProgress } from "../lib/uploads-in-progress.ts";
 
@@ -49,19 +49,19 @@ export function QuitDesktop({ quit = quitDataConnect, readRunning, readUploads =
         action={<Button ref={quitButton} tone="outlined" disabled={checking} onClick={requestQuit} type="button">Quit DataConnect</Button>}
         name="DataConnect keeps running when you close this window, so syncs and your assistant keep working."
       />
-      <Dialog onOpenChange={open => { if (!open) setQuestion(undefined); }} open={question !== undefined}>
-        <DialogPortal>
-          <DialogBackdrop />
-          <DialogPopup finalFocus={quitButton} initialFocus={keepRunning}>
-            <DialogTitle>{question?.syncs?.length === 0 ? "Quit while a file is uploading?" : "Quit while a sync is running?"}</DialogTitle>
-            {sentences.map(text => <DialogDescription key={text}>{text}</DialogDescription>)}
+      <IcDialog onOpenChange={open => { if (!open) setQuestion(undefined); }} open={question !== undefined}>
+        <IcDialogPortal>
+          <IcDialogBackdrop />
+          <IcDialogPopup finalFocus={quitButton} initialFocus={keepRunning}>
+            <IcDialogTitle>{question?.syncs?.length === 0 ? "Quit while a file is uploading?" : "Quit while a sync is running?"}</IcDialogTitle>
+            {sentences.map(text => <IcDialogDescription key={text}>{text}</IcDialogDescription>)}
             <div className="rr-g-stack">
               <Button onClick={quit} tone="danger" type="button">Quit</Button>
               <Button ref={keepRunning} tone="outlined" onClick={() => setQuestion(undefined)} type="button">Keep running</Button>
             </div>
-          </DialogPopup>
-        </DialogPortal>
-      </Dialog>
+          </IcDialogPopup>
+        </IcDialogPortal>
+      </IcDialog>
     </>
   );
 }
