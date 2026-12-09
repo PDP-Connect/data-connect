@@ -649,10 +649,12 @@ async function foldsFound(body: string): Promise<string[]> {
   }
 }
 
-test("only the shell's account menu is an allowed fold; a fold around it, or one with a Sign out form, is not", async () => {
-  // The exemption is tied to the component: the shell's account menu marks itself.
+test("the shell's account menu marks itself as the one allowed fold", () => {
   const shell = readFileSync(new URL("../../apps/console/src/app/(console)/components/shell-account.tsx", import.meta.url), "utf8")
   assert.match(shell, /<details [^>]*data-account-menu=""/)
+})
+
+test("only the account menu is an allowed fold; a fold around it, or one with a Sign out form, is not", async () => {
   const signOut = `<form action="/owner/logout" method="post"><button>Sign out</button></form>`
   const menu = `<details data-account-menu=""><summary>Maya Rivera</summary><div>${signOut}</div></details>`
   assert.deepEqual(await foldsFound(menu), [])
