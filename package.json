@@ -90,6 +90,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@babel/parser": "8.1.3",
     "@eslint/js": "^10.0.1",
     "@opendatalabs/data-connectors-tools": "github:PDP-Connect/data-connectors#708a6cc17d6821fad222a652084f2bc270c40052",
     "@pdpp/connector-protocol": "*",
