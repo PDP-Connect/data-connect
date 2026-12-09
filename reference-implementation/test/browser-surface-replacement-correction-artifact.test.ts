@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,6 +19,7 @@ import {
   parseArtifact,
   validateArgs,
 } from "../scripts/repair/apply-browser-surface-replacement-correction.ts";
+import { provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresBrowserSurfaceReplacementReceiptStore } from "../server/stores/browser-surface-replacement-ledger-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -68,7 +70,7 @@ test("CLI rejects same-named views before artifact validation", {
   skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   assert.ok(POSTGRES_URL);
-  const db = `pdpp_test_views_${process.pid}_${Date.now()}`.replaceAll("-", "_");
+  const db = `pdpp_test_views_${randomBytes(4).toString("hex")}_1`;
   const admin = new Pool({ connectionString: POSTGRES_URL });
   const dir = mkdtempSync(join(tmpdir(), "pdpp-views-"));
   const artifact = join(dir, "artifact.json");
@@ -76,6 +78,8 @@ test("CLI rejects same-named views before artifact validation", {
     await admin.query(`CREATE DATABASE ${db}`);
     const url = new URL(POSTGRES_URL);
     url.pathname = `/${db}`;
+    // The script opens its database under the test guard, which admits only a stamped test database.
+    await provisionTestDatabase(url.toString());
     const views = new Pool({ connectionString: url.toString() });
     try {
       await Promise.all(

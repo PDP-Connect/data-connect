@@ -5,7 +5,7 @@ import type { Metadata } from "next"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../../lib/owner-credential-client.ts"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "../owner-password-data.ts"
 import { passwordHasControl } from "../owner-password-control.ts"
 import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
@@ -29,21 +29,21 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   const practice = settingsPracticeFor(query?.demo)
   const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory("/settings/password-and-sign-in")
   // Admin help is offered only with sign-in on, to a person whose password is their own here; a sign-in service handles its own way back in.
-  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet, signInHelp] = practice
-    ? [practice.revealProof, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true, signInName: null }, practice.passwordSet, null] as const
+  const [hasDesktopWindowProof, ownerPasswordState, ownerPasswordSet, signInHelp] = practice
+    ? [practice.inDesktopApp, { source: practice.passwordSource, isAdmin: true, severalPeople: false, signInName: null }, practice.passwordSet, null] as const
     : ownerSessions.enabled
-      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet(), loadSignInHelp()])
+      ? await Promise.all([hasValidDesktopWindowProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet(), loadSignInHelp()])
       : [false, null, false, null] as const
   const passwordOutcome = typeof query?.password === "string" ? query.password : undefined
   // Each person names themself here: the signed-in person, or with sign-in off the install's only person. The account
   // view decides who that is and has no answer when nobody can be chosen; the practice pages have no person to name.
   const yourName = practice ? undefined : await loadYourName()
   const ownerPasswordSource = ownerPasswordState?.source
-  const canReveal = Boolean(ownerPasswordState?.isAdmin) && ownerPasswordSource === "desktop" && hasLocalRevealProof
+  const inDesktopApp = Boolean(ownerPasswordState?.isAdmin) && ownerPasswordSource === "desktop" && hasDesktopWindowProof
   // With nothing to press, the password is one sentence of the page, not a group headed "Password".
   const passwordLabel = ownerPasswordState && ownerPasswordSource && passwordHasControl({
-    canReveal,
-    credentialRevealPeopleAllowed: ownerPasswordState.credentialRevealPeopleAllowed,
+    inDesktopApp,
+    severalPeople: ownerPasswordState.severalPeople,
     source: ownerPasswordSource,
   }) ? "Password" : undefined
   return (
@@ -62,8 +62,8 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
               <>
                 {passwordOutcome === "added" ? <p role="status">Password added. You can now sign in with it.</p> : null}
                 <OwnerPasswordSetting
-                  canReveal={canReveal}
-                  credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
+                  inDesktopApp={inDesktopApp}
+                  severalPeople={ownerPasswordState.severalPeople}
                   passwordSet={ownerPasswordSet}
                   practice={!!practice}
                   source={ownerPasswordState.source}

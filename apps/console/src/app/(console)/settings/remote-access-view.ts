@@ -18,7 +18,7 @@ import { enumLabel } from "../lib/enum-labels.ts";
 import type { LocalTimeOptions } from "./plain-text.ts";
 import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
 import { CLEANUP_UNCONFIRMED_SENTENCE } from "./route-display.ts";
-import { NEW_ADDRESS_LEAD, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
+import { CHECKING_WHAT_WAS_LEFT_ON, NEW_ADDRESS_LEAD, stayOnForDisplay, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
 import { newAddressNote, stableAddressNeeded } from "./way-words.ts";
 
 export type NeedReach = "internet" | "tailnet" | "lan";
@@ -44,7 +44,7 @@ export const HEADLINE_ON = "On";
 export const HEADLINE_TURNING_ON = "Turning on";
 export const HEADLINE_TURNING_OFF = "Turning off";
 export const HEADLINE_DOWN = "Down";
-/** Off, but the server cannot rule out a reachable address (or has not checked yet). */
+/** The server cannot rule out a reachable address and is not reporting a startup check in progress. */
 export const POSSIBLY_LIVE = "Unknown, possibly live";
 export const CHOOSE_A_WAY = "Choose a way";
 export const WORKS_FROM_INTERNET = "Works from the internet";
@@ -58,8 +58,8 @@ export const PASTE_HINT = "Paste it here";
 export const VALUE_PLACEHOLDER = "Type it here";
 
 /** Where an address can be reached from, in the names every page uses; a public check vantage is the internet. */
-const place = (value: string | undefined): string | null =>
-  value === undefined ? null : enumLabel(value === "public" ? "internet" : value);
+const place = (value: string | null | undefined): string | null =>
+  value == null ? null : enumLabel(value === "public" ? "internet" : value);
 
 // --- Polling ---------------------------------------------------------------------------------------
 
@@ -114,7 +114,7 @@ export type StepView = {
 
 export type RemoteAccessView =
   | { screen: "unknown" }
-  | { screen: "off"; passwordMissing: boolean; possiblyLive: boolean; notice: string | null; guidance: string | null; ways: WayRow[]; turnOnLabel: string }
+  | { screen: "off"; headline: string; passwordMissing: boolean; possiblyLive: boolean; notice: string | null; guidance: string | null; ways: WayRow[]; turnOnLabel: string }
   | { screen: "starting"; headline: string; words: string | null }
   | { screen: "needs-you"; headline: string; step: StepView | null }
   | {
@@ -291,11 +291,14 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
     default: {
       const rows = wayRows(input.ways, input.assistant);
       const assistant = input.assistant;
+      const checking = stayOnForDisplay(state)?.state === "checking";
+      // Keep Turn off whenever the server cannot yet rule out a reachable address.
+      const possiblyLive = (state.exposure ?? route?.exposure ?? "none") !== "none";
       return {
         screen: "off",
+        headline: checking ? CHECKING_WHAT_WAS_LEFT_ON : possiblyLive ? POSSIBLY_LIVE : "Off",
         passwordMissing: state.passwordSet === false,
-        // The server cannot rule out a reachable address (or has not checked yet): the page says so rather than "Off".
-        possiblyLive: (state.exposure ?? route?.exposure ?? "none") !== "none",
+        possiblyLive,
         notice: route?.error ? startError(route.error) : null,
         guidance:
           assistant?.reach === "internet" && assistant.name && input.ways !== null && rows.length > 0 && rows.every((row) => row.note !== null)

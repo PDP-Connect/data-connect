@@ -478,7 +478,7 @@ test("a start the server refuses shows its words and the page stays Off", async 
     const turnOn = [...document.querySelectorAll("button")].find((node) => node.textContent === "Turn on")!;
     await act(async () => turnOn.click());
     await act(async () => {});
-    assert.match(text(), /Set a password first so only you can sign in\./u);
+    assert.match(text(), /Choose a password first so only you can sign in\./u);
     assert.match(text(), /Choose a way/u);
   });
 });

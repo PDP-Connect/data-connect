@@ -58,8 +58,10 @@ test("the desktop app can set the missing password before remote access is avail
   const screen = await mount(false)
   try {
     const text = screen.container.textContent ?? ""
-    assert.match(text, /Choose your own password for remote access/)
-    assert.match(text, /To turn on remote access, choose your own password first/)
+    assert.ok(text.includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."))
+    assert.ok(text.includes("Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access."), "it says what choosing a password does, before the button")
+    assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
+    assert.doesNotMatch(text, /DataConnect made a password|Choose your own password/)
     assert.doesNotMatch(text, /Turn on remote access/)
     assert.doesNotMatch(text, /Password saved/)
   } finally {
@@ -71,9 +73,9 @@ test("a browser gets directions to the desktop app instead of a dead-end passwor
   passwordWindowAvailable = false
   const screen = await mount(false)
   try {
-    assert.match(screen.container.textContent ?? "", /Set a password from the DataConnect app on the computer that runs it\./)
+    assert.match(screen.container.textContent ?? "", /Choose a password in the DataConnect app on the computer that runs it\./)
     assert.equal([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"), false)
-    assert.doesNotMatch(screen.container.textContent ?? "", /Choose your own password for remote access/)
+    assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password/)
   } finally {
     await screen.stop()
   }
@@ -83,7 +85,7 @@ test("with a password set there is no step 1 and step 2 is open", async () => {
   for (const passwordSet of [true, undefined]) {
     const screen = await mount(passwordSet)
     try {
-      assert.doesNotMatch(screen.container.textContent ?? "", /Set a password|Password saved/)
+      assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password|Password saved/)
       assert.match(screen.container.textContent ?? "", /Choose a way/)
       assert.match(screen.container.textContent ?? "", /Temporary address/)
     } finally {
@@ -128,7 +130,7 @@ test("the first render does not read the fragment, so the server and browser mar
   }
 })
 
-test("Set password records the return fragment before the native window opens", async () => {
+test("Choose a password records the return fragment before the native window opens", async () => {
   passwordWindowAvailable = true
   windowCalls.length = 0
   const screen = await mount(false)

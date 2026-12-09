@@ -22,7 +22,7 @@ import type {
   createGozar,
 } from "@tnunamak/gozar";
 import { ReachabilityError } from "./approvals.ts";
-import { type AddressMemory, provenOn, type StayOnStatus, stayOnStatus } from "./stay-on.ts";
+import { type AddressMemory, offOnlyWhenKnown, provenOn, type StayOnStatus, stayOnStatus } from "./stay-on.ts";
 
 /** How long a shutdown waits for the library to hand the route back, inside the supervisor's 5 s grace. */
 export const REMOTE_ACCESS_RELEASE_DEADLINE_MS = 3000;
@@ -124,8 +124,9 @@ export class RemoteAccessRoute {
   private bootFailed = false;
   /** The app is shutting down: nothing new starts. */
   private released = false;
-  /** A restart is waiting for the listener; a Turn off meanwhile ends the wait. */
-  private waitingForTarget = false;
+  /** A startup check, or a repeat of it, is running: a Turn off meanwhile ends it before it opens a route. */
+  private recovering = false;
+  /** The owner turned it off during a check: no step of that check, and no action queued behind it, opens a route. */
   private offAsked = false;
   private booting: Promise<unknown> | null = null;
   /** A restart could not bring the route back: it is off since then, and the owner's way is kept. */
@@ -149,6 +150,7 @@ export class RemoteAccessRoute {
    */
   async boot(): Promise<RouteSnapshot | null> {
     const booting = (async () => {
+      this.recovering = true;
       try {
         const result = await this.settleAndResume();
         this.bootFailed = false;
@@ -157,6 +159,7 @@ export class RemoteAccessRoute {
         this.bootFailed = true;
         throw error;
       } finally {
+        this.recovering = false;
         this.booted = true;
       }
     })();
@@ -167,6 +170,7 @@ export class RemoteAccessRoute {
   private async settleAndResume(): Promise<RouteSnapshot | null> {
     this.settled = await this.library.settle({ app: REMOTE_ACCESS_APP, owner: this.options.owner });
     this.exposureAtBoot = this.settled.exposure;
+    if (this.released || this.offAsked) return this.snapshot();
     const saved = await this.readChosen();
     this.memory.lastOn = saved?.address ?? null;
     // A route an earlier start held off comes back as one the owner left on.
@@ -179,6 +183,7 @@ export class RemoteAccessRoute {
     const chosen: ChosenWay = { address: saved.address ?? null, need: saved.need, way: saved.way };
     try {
       await this.options.gate.prepare();
+      if (this.released || this.offAsked) return this.snapshot();
       await this.waitForTarget();
       if (this.released || this.offAsked) return this.snapshot();
       await this.open(chosen);
@@ -198,20 +203,16 @@ export class RemoteAccessRoute {
   /** The listener can start after this server: ask again, bounded, unless a gate refuses or the wait is ended. */
   private async waitForTarget(): Promise<void> {
     const { attempts, pauseMs } = this.options.targetWait ?? { attempts: 30, pauseMs: 2000 };
-    this.waitingForTarget = true;
-    try {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          await this.options.gate.currentTarget();
-          return;
-        } catch (error) {
-          const code = codeOf(error);
-          if (attempt >= attempts || (code !== null && REFUSALS.has(code)) || this.released || this.offAsked) throw error;
-        }
-        await pause(pauseMs);
+    for (let attempt = 1; ; attempt++) {
+      if (this.released || this.offAsked) return;
+      try {
+        await this.options.gate.currentTarget();
+        return;
+      } catch (error) {
+        const code = codeOf(error);
+        if (attempt >= attempts || (code !== null && REFUSALS.has(code)) || this.released || this.offAsked) throw error;
       }
-    } finally {
-      this.waitingForTarget = false;
+      await pause(pauseMs);
     }
   }
 
@@ -234,6 +235,8 @@ export class RemoteAccessRoute {
     if (!this.booted) return Promise.reject(new ReachabilityError("busy"));
     const next = this.queue.then(async () => {
       if (settleFirst && this.bootFailed) await this.boot();
+      // Turn off may have ended the repeated check; earlier queued actions must not open the route.
+      if (settleFirst && this.offAsked) throw new ReachabilityError("busy");
       return run();
     });
     this.queue = next.catch(() => undefined);
@@ -243,9 +246,10 @@ export class RemoteAccessRoute {
   /** The one status Home, Settings and Connect show for an address that stays on. */
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
-    if (!snapshot && !this.booted && this.leftOn) return { routeId: null, since: null, state: "returning" };
-    if (this.held && !this.route) return { ...this.held, routeId: null, state: "off-since" };
-    return stayOnStatus(snapshot, this.memory);
+    // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
+    if (this.leftOn && !this.released && (this.recovering || !this.booted)) return { routeId: null, state: "checking" };
+    const status: StayOnStatus = this.held && !this.route ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
+    return offOnlyWhenKnown(status, this.exposure());
   }
 
   /**
@@ -349,6 +353,7 @@ export class RemoteAccessRoute {
 
   private async open(chosen: ChosenWay): Promise<RouteSnapshot> {
     const port = portOf(await this.options.gate.currentTarget());
+    this.refuseOpening();
     await this.saveChosen(chosen);
     this.chosen = chosen;
     this.acknowledged.clear();
@@ -358,6 +363,7 @@ export class RemoteAccessRoute {
     const saved = httpsOrigin(chosen.address);
     this.suppliedOrigin = saved?.origin ?? null;
     if (saved) this.acknowledged.add(saved.host);
+    this.refuseOpening();
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
       port,
@@ -372,6 +378,12 @@ export class RemoteAccessRoute {
     this.held = null;
     this.follow(route);
     return route.snapshot();
+  }
+
+  /** Nothing opens once the app is shutting down, or while a Turn off ends a check. */
+  private refuseOpening(): void {
+    if (this.released) throw new ReachabilityError("host_runtime_unavailable");
+    if (this.offAsked) throw new ReachabilityError("busy");
   }
 
   /** The owner's answer to the step shown now. The gates are checked again first. */
@@ -405,13 +417,18 @@ export class RemoteAccessRoute {
   /**
    * The owner turned remote access off: the route is removed and the chosen way forgotten. It never waits for a
    * startup check that failed: the library turns off what an earlier run left without it. A restart still
-   * waiting for its listener stops waiting, and the route stays off.
+   * check in any phase (settling, reading the saved way, waiting for its listener, opening) opens nothing more,
+   * and the route stays off.
    */
   async stop(): Promise<RouteSnapshot> {
-    if (!this.booted && this.waitingForTarget && !this.released) {
+    if (this.recovering && !this.released) {
       this.offAsked = true;
-      await this.booting?.catch(() => undefined);
-      this.offAsked = false;
+      try {
+        await this.booting?.catch(() => undefined);
+        return await this.exclusive(() => this.stopRoute(), false);
+      } finally {
+        this.offAsked = false;
+      }
     }
     return this.exclusive(() => this.stopRoute(), false);
   }
@@ -529,8 +546,15 @@ export class RemoteAccessRoute {
   }
 
   private async readChosen(): Promise<ChosenWay | null> {
+    let raw: string;
     try {
-      const parsed = JSON.parse(await readFile(this.options.wayFile, "utf8")) as Partial<ChosenWay>;
+      raw = await readFile(this.options.wayFile, "utf8");
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return null;
+      throw new ReachabilityError("saved_choice_unreadable");
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<ChosenWay>;
       if (typeof parsed.way !== "string" || !parsed.way || !isReach(parsed.need)) return null;
       return {
         address: typeof parsed.address === "string" ? parsed.address : null,

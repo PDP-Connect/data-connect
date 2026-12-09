@@ -7,6 +7,7 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {ActivityDays,ActivityView,activityDayGroups,appFilterOptions,changeSentence, accessChangeHref, readSourcesPhrase} from "./activity-view.tsx";
 import {activityPageDays} from "./activity-page-days.ts";
+import { activityClientIds, UNNAMED_ACTIVITY_APP } from "./app-filter.ts";
 import { readSourceName } from "../history/source-names.ts";
 Object.assign(globalThis,{React});
 test("an event-only identity never links to a missing app page",()=>{
@@ -201,4 +202,21 @@ test("Activity explains an incomplete removal list in both the first and appende
   assert.match(render(true), notice);
   assert.doesNotMatch(render(false), notice);
  }
+});
+
+test("the Activity filter groups three unnamed registered apps and selects every member", () => {
+  const [base] = buildAppPractice("one").apps;
+  assert.ok(base);
+  const apps = [
+    { ...base, hrefId: "anon-1", clientIds: ["anon-1", "anon-1-alt"], nameGiven: false, name: "fallback.example" },
+    { ...base, hrefId: "anon-2", clientIds: ["anon-2"], nameGiven: false, name: "An app that gave no name" },
+    { ...base, hrefId: "anon-3", clientIds: ["anon-3"], nameGiven: false, name: "another.example", state: "stopped" as const, neverRead: false },
+    { ...base, hrefId: "named", clientIds: ["named"], nameGiven: true, name: "Named fixture" },
+  ];
+  const options = appFilterOptions(apps);
+  assert.equal(options.length, 3, "All apps plus exactly two filter entries");
+  assert.equal(options.find(option => option.value === UNNAMED_ACTIVITY_APP)?.label, "Apps that gave no name");
+  assert.deepEqual([...activityClientIds(apps, UNNAMED_ACTIVITY_APP)].sort(), ["anon-1", "anon-1-alt", "anon-2", "anon-3"]);
+  assert.deepEqual([...activityClientIds(apps, "named")], ["named"]);
+  assert.equal(activityClientIds(apps, "not-in-this-inventory").size, 0);
 });

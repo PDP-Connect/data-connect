@@ -7,7 +7,7 @@ import type { RouteSnapshot } from "@tnunamak/gozar";
 import type { LocalTimeOptions } from "./plain-text.ts";
 import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
 import { HEADLINE_DOWN, POSSIBLY_LIVE, remoteAccessView, type StateAnswer } from "./remote-access-view.ts";
-import { type StayOnState, stayOnRowWords, stayOnWords } from "./stay-on-status.ts";
+import { type StayOnState, stayOnForDisplay, stayOnRowWords, stayOnWords } from "./stay-on-status.ts";
 
 const UTC_ENGLISH: LocalTimeOptions = { language: "en", zone: 0 };
 
@@ -16,7 +16,7 @@ export type RemoteAccessSummaryState = { route?: RouteSnapshot | null; stayOn?: 
 
 export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.now(), dates: LocalTimeOptions = UTC_ENGLISH): string {
   // An address that stays on speaks through its own status, the same words the page shows.
-  const stayed = stayOnRowWords(state.stayOn, dates);
+  const stayed = stayOnRowWords(stayOnForDisplay(state), dates);
   if (stayed) return stayed;
   const view = remoteAccessView({
     state: { passwordSet: null, route: state.route ?? null, stayOn: state.stayOn ?? null, ...(state.exposure ? { exposure: state.exposure } : {}) },
@@ -28,7 +28,7 @@ export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.no
     case "unknown":
       return "Off";
     case "off":
-      return view.possiblyLive ? POSSIBLY_LIVE : "Off";
+      return view.headline;
     case "on":
       return `${view.headline} · ${view.where}`;
     default:
@@ -48,7 +48,7 @@ export function remoteAccessRowWords(result: { ok: true; data: unknown } | { ok:
 /** The row carries the warning mark when the page says the owner must act, or names a failure. */
 export function remoteAccessRowNeedsAttention(result: { ok: true; data: unknown } | { ok: false; code: string; message: string }): boolean {
   if (result.ok) {
-    const stayed = stayOnWords((result.data as RemoteAccessSummaryState).stayOn, UTC_ENGLISH)?.headline;
+    const stayed = stayOnWords(stayOnForDisplay(result.data), UTC_ENGLISH)?.headline;
     if (stayed === "Off" || stayed === NEEDS_YOU) return true;
     const words = remoteAccessWords(result.data as RemoteAccessSummaryState);
     return words === NEEDS_YOU || words === HEADLINE_DOWN || words === POSSIBLY_LIVE;

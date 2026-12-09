@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
+import { dateFallbackRunLabel, exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow, oneChosenSourceShown } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
@@ -103,9 +103,9 @@ test("a thread with no subject is named from its first message through the decla
 test("without the declared relationship a thread stays unnamed, and a failed lookup never fails the list", async () => {
   const unnamed = [record("gmail", "threads", "t1", { id: "t1", subject: null }, "2026-12-05T10:00:00Z")];
   const shipped = await presentTimelineRecords(unnamed, [], { listConnectorManifests: async () => [manifestOf("gmail")], queryRecords: async () => { throw new Error("must not be asked"); } } as never);
-  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
+  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec\u00a05");
   const failing = await presentTimelineRecords(unnamed, [gmailSource], { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async () => { throw new Error("offline"); } } as never);
-  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
+  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec\u00a05");
 });
 
 test("a title is borrowed only from the record's own connection, never from another account of the same source", async () => {
@@ -115,7 +115,7 @@ test("a title is borrowed only from the record's own connection, never from anot
   // The record names a connection the page does not know; the first summary of the same source is another account.
   const unmatched = record("gmail", "threads", "t1", { id: "t1", subject: null });
   const [entry] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-gone" }], [other], dataSource);
-  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
+  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec\u00a05");
   assert.deepEqual(asked, []);
   // Matched exactly, with two accounts present, the right one is asked.
   const [known] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-2" }], [gmailSource, other], dataSource);
@@ -144,7 +144,7 @@ test("an indexed forward relationship trusts the server child line and never add
   ], [gmailSource], dataSource);
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title), [
     "Indexed first message",
-    "Your conversation from Dec 5",
+    "Your conversation from Dec\u00a05",
   ]);
   assert.deepEqual(asked, []);
 });
@@ -225,6 +225,80 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   assert.match(canvas, /open=\{selectedPeekParam !== null && run\.some\(\(member\) => explorerPeekParam\(member\) === selectedPeekParam\) \? true : undefined\}/);
   assert.equal((canvas.match(/<FeedRunRow /g) ?? []).length, 2);
   assert.equal((canvas.match(/selectedPeekParam=\{selectedPeekParam\}>/g) ?? []).length >= 2, true, "both run rows are given the selection");
+});
+
+test("source-list rows show a declared thread title and event date; a failed child read leaves the date title", async () => {
+  const ds = {
+    listConnectorManifests: async () => [gmailWithThreadRelation()],
+    queryRecords: async () => { throw new Error("offline"); },
+  } as never;
+  const last = "2026-12-03T23:30:00Z";
+  const entries = await presentTimelineRecords([
+    record("gmail", "threads", "named", { subject: "Weekend plans", last_message_date: last, message_count: 3 }),
+    record("gmail", "threads", "unnamed", { subject: null, last_message_date: last, message_count: 3 }),
+    record("gmail", "threads", "one", { subject: null, last_message_date: last, message_count: 1 }),
+  ], [gmailSource], ds);
+  const [named, unnamed, one] = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US"));
+  assert.equal(named?.title, "Weekend plans");
+  assert.equal(named?.subtitle, undefined, "the record is placed on the day it declares, so the second line does not repeat it");
+  assert.equal(unnamed?.title, "Your conversation from Dec\u00a03", "an unassociated number is not a child count");
+  assert.equal(one?.title, "Your conversation from Dec\u00a03");
+});
+
+test("source-list byline prefers a declared person name, then a declared email, never an id", async () => {
+  const manifest = {
+    connector_id: "example", streams: [{ name: "notes", schema: { properties: {
+      nickname: { x_pdpp_role: "actor", x_pdpp_actor_kind: "person-name" },
+      mailbox: { x_pdpp_role: "actor", format: "email" },
+      opaque: { x_pdpp_role: "actor", x_pdpp_actor_kind: "person-id" },
+      heading: { x_pdpp_role: "primary-title" },
+      when: { x_pdpp_role: "event-time", format: "date-time" },
+    } } }],
+  };
+  const named = { heading: "Test note", when: "2026-12-03T23:30:00Z", nickname: "Ada Lovelace", mailbox: "ada@example.com" };
+  const entries = await presentTimelineRecords([
+    record("example", "notes", "named", named),
+    record("example", "notes", "email", { ...named, nickname: "" }),
+    record("example", "notes", "id", { ...named, nickname: "opaque_actor_123", mailbox: "", opaque: "person_abc123" }),
+  ], [], { listConnectorManifests: async () => [manifest] } as never);
+  const subtitles = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").subtitle);
+  assert.deepEqual(subtitles, ["From Ada Lovelace · Dated Dec\u00a03", "From ada@example.com · Dated Dec\u00a03", "Dated Dec\u00a03"]);
+  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · Dated 4\u00a0Dec");
+});
+
+test("Home, Explore and the source page's Newest records name from a child through the one lookup", () => {
+  const assembler = readFileSync(new URL("../../../../../../reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts", import.meta.url), "utf8");
+  const calls = assembler.match(/nameEntriesFromFirstChild\(/g) ?? [];
+  assert.equal(calls.length, 3, "one definition and the two entry points, presentTimelineRecords and assembleExplorerData");
+  assert.match(assembler, /export async function presentTimelineRecords[\s\S]*?return nameEntriesFromFirstChild\(/);
+  assert.match(assembler, /feed: await nameEntriesFromFirstChild\(/);
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.match(read("../page.tsx"), /presentTimelineRecords\(/, "Home");
+  assert.match(read("./page.tsx"), /assembleExplorerData\(/, "Explore");
+  assert.match(read("../sources/[connector]/source-page.tsx"), /assembleExplorerData\(/, "the source page");
+  assert.doesNotMatch(assembler + read("../sources/[connector]/source-page.tsx"), /readChildTitle/, "no entry point opts out of the lookup");
+});
+
+test("a record from a single filtered source omits that source; the otherwise identical unfiltered row keeps it", async () => {
+  const React = await import("react");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  const entry = {
+    connectionId: "fixture-connection", connectorId: "fixture-connector", connectionDisplayName: "Northwind Workspace",
+    displayAt: "2026-12-01T20:00:00Z", emittedAt: "2026-12-01T20:00:00Z", recordId: "entry-1", stream: "messages",
+    preview: { kind: "titled", title: "Plan for Friday" },
+  } as ExplorerFeedEntry;
+  const renderRow = (hideSource: boolean) => renderToStaticMarkup(React.createElement(RecordRow, {
+    account: "Northwind Workspace", entry, hideSource, language: "en-US", now: NOW_ROW, zone: 0,
+  }));
+  assert.match(renderRow(false), /Northwind Workspace/u);
+  assert.doesNotMatch(renderRow(true), /Northwind Workspace/u);
+  assert.match(renderRow(true), /Plan for Friday/u);
+  const run = groupDateFallbackRuns([{ ...entry, preview: undefined }, { ...entry, recordId: "entry-2", preview: undefined }])[0];
+  assert.ok(run && "run" in run);
+  assert.equal(run.label, "2 messages from Northwind Workspace");
+  assert.equal(dateFallbackRunLabel(run.run, "en-US", null), "2 messages");
 });
 
 test("records saved from a removed data source name it once, whole, next to a live account of the same service", async () => {
@@ -354,3 +428,73 @@ test("a row on a paged view is named from its own connection, never a sibling of
     assert.deepEqual(named(home), expected, `Home, ${at_}`);
   }
 });
+
+test("one chosen connection hides the source only where every row's connection is known: an older search hit without one keeps it", async () => {
+  const steam = (id: string) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"] });
+  const sources = [steam("steam-a"), steam("steam-b")];
+  const at = "2026-12-05T10:00:00Z";
+  const hit = (key: string, connection?: string) => ({ ...(connection ? { connection_id: connection } : {}), connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: key, stream: "owned_games" });
+  const world = (hits: readonly object[]) => new Proxy({
+    getRecord: async (_connector: string, _stream: string, recordId: string) => ({ data: { appid: recordId, name: "A game" }, emitted_at: at, id: recordId, object: "record", stream: "owned_games" }),
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
+    listConnectorSummaries: async () => ({ data: sources, has_more: false, object: "list" }),
+    searchRecordsLexical: async () => ({ data: hits, has_more: false, object: "list" }),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never;
+  const chosen = { connection: "steam-a", q: "game" };
+
+  const exact = await assembleExplorerData(chosen, world([hit("game-1", "steam-a")]), "https://rs.test");
+  assert.deepEqual(exact.feed.map(entry => entry.connectionId), ["steam-a"]);
+  assert.equal(oneChosenSourceShown(exact.selectedConnectionIds, [...exact.feed, ...exact.upcoming]), true, "every hit names its connection: one source");
+
+  const older = await assembleExplorerData(chosen, world([hit("game-1", "steam-a"), hit("game-2")]), "https://rs.test");
+  assert.deepEqual(older.feed.map(entry => entry.connectionId), ["steam-a", "steam-a"], "the unnamed hit is matched to the chosen connection by its service alone");
+  assert.deepEqual(older.feed.map(entry => entry.connectionInferred === true), [false, true]);
+  assert.equal(oneChosenSourceShown(older.selectedConnectionIds, [...older.feed, ...older.upcoming]), false, "it may be the other account's: rows keep their source");
+  assert.equal(oneChosenSourceShown([], []), false, "no chosen connection is not one source");
+});
+
+test("the Newest search of one chosen connection keeps the same connection rule: another account's hit is dropped, an unnamed one is inferred and says so", async () => {
+  const steam = (id: string) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"] });
+  const sources = [steam("steam-a"), steam("steam-b")];
+  const at = "2026-12-05T10:00:00Z";
+  const hit = (key: string, connection?: string) => ({ ...(connection ? { connection_id: connection } : {}), connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: key, stream: "owned_games" });
+  const world = new Proxy({
+    getRecord: async (_connector: string, _stream: string, recordId: string) => ({ data: { appid: recordId, name: "A game" }, emitted_at: at, id: recordId, object: "record", stream: "owned_games" }),
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
+    listConnectorSummaries: async () => ({ data: sources, has_more: false, object: "list" }),
+    searchRecordsLexical: async () => ({ data: [hit("game-a", "steam-a"), hit("game-b", "steam-b"), hit("game-none")], has_more: false, object: "list" }),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never;
+  const result = await assembleExplorerData({ connection: "steam-a", q: "game", search_sort: "recent" }, world, "https://rs.test");
+  assert.deepEqual(result.feed.map(entry => [entry.recordId, entry.connectionId, entry.connectionInferred === true]), [["game-a", "steam-a", false], ["game-none", "steam-a", true]]);
+  assert.equal(oneChosenSourceShown(result.selectedConnectionIds, [...result.feed, ...result.upcoming]), false, "an unnamed hit may be the other account's: rows keep their source");
+});
+
+test("a source-list row keeps the record's own time; a declared date is said, labelled, only when it is another day", async () => {
+  const React = await import("react");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  // A thread placed by its first message (Dec 1) whose last message, the declared event time, is Dec 3.
+  const entry = {
+    connectionId: "fixture-connection", connectorId: "fixture-connector", connectionDisplayName: "Northwind Workspace",
+    displayAt: "2026-12-01T20:00:00Z", emittedAt: "2026-12-01T20:00:00Z", recordId: "entry-1", stream: "threads",
+    declaredListTitle: "Weekend plans", declaredListEventAt: "2026-12-03T20:00:00Z", declaredListSender: "Ada Lovelace",
+  } as ExplorerFeedEntry;
+  const row = exploreRecordRow(entry, NOW_ROW, 0, "en-US");
+  assert.equal(row.subtitle, "From Ada Lovelace · Dated Dec\u00a03");
+  assert.equal(exploreRecordRow({ ...entry, declaredListSender: undefined }, NOW_ROW, 0, "en-US").subtitle, "Dated Dec\u00a03");
+  const html = renderToStaticMarkup(React.createElement(RecordRow, { entry, language: "en-US", now: NOW_ROW, sourceList: true, zone: 0 }));
+  assert.match(html, /rr-g-row__time"><span>4 days ago</u, "the time cell still shows the placement time");
+  assert.match(html, /Dated Dec\u00a03/u);
+  // The same day: the time cell already says it, so the second line does not repeat it.
+  const sameDay = { ...entry, declaredListEventAt: "2026-12-01T22:00:00Z" };
+  assert.equal(exploreRecordRow(sameDay, NOW_ROW, 0, "en-US").subtitle, "From Ada Lovelace");
+  assert.equal(exploreRecordRow({ ...sameDay, declaredListSender: undefined }, NOW_ROW, 0, "en-US").subtitle, undefined);
+});
+

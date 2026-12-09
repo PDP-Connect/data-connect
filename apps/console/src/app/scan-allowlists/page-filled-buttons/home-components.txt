@@ -2,4 +2,4 @@
 apps/console/src/app/(console)/notifications/page.tsx 2
 apps/console/src/app/(console)/page.tsx 2
 apps/console/src/app/(console)/stream-playground/page.tsx 3
-apps/console/src/app/design-system/page.tsx 13
+apps/console/src/app/design-system/page.tsx 12

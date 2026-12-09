@@ -125,9 +125,15 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
   const preparation = useRef<{ connectorKey: string; request: typeof request; result: Promise<ProgramCommandResult> } | null>(null);
   const issuedAt = view.kind === "waiting" || view.kind === "checked-in" ? view.issuedAt : null;
 
+  // A new connector or request starts over from preparing, in the render that sees it.
+  const [preparedFor, setPreparedFor] = useState({ connectorKey, request });
+  if (preparedFor.connectorKey !== connectorKey || preparedFor.request !== request) {
+    setPreparedFor({ connectorKey, request });
+    setView({ kind: "preparing" });
+  }
+
   useEffect(() => {
     let cancelled = false;
-    setView({ kind: "preparing" });
     if (preparation.current?.connectorKey !== connectorKey || preparation.current.request !== request) {
       preparation.current = { connectorKey, request, result: createProgramCommandAction(connectorKey, request.allowLocal) };
     }

@@ -30,6 +30,24 @@ import { type Dials, readDials } from "./dials.ts"
 import { connectorKind, type ConnectorKind, needsSharedSignInApp } from "./kinds.ts"
 import { type Manifest, publishedVersions, readRegistry, readShippedManifests, registryKey } from "./registry.ts"
 
+type CatalogVersion = { readonly digest: string; readonly version?: string | null }
+type ConnectorSummary = { readonly connector_instance_id?: string; readonly connection_id?: string; readonly connector_implementation?: { readonly state?: string } }
+type ProviderGroup = { readonly identity_group: string; readonly logical_keys?: readonly { readonly configured: unknown; readonly logical_key: string }[] }
+type PendingApproval = { readonly approval_id?: string; readonly id?: string; readonly client_name?: string | null; readonly client_id?: string | null }
+type GrantStream = string | { readonly name?: string }
+type GrantDetail = { readonly source?: { readonly id?: string }; readonly streams?: readonly GrantStream[] }
+type StoredGrant = GrantDetail & { readonly authorization_details?: readonly GrantDetail[]; readonly details?: readonly GrantDetail[] }
+type RunRow = {
+  readonly completed_at: string | null
+  readonly connector_error_json: string | null
+  readonly failure_reason: string | null
+  readonly records_emitted: number | null
+  readonly started_at: string | null
+  readonly status: string
+  readonly terminal_reason: string | null
+  readonly trigger_kind: string | null
+}
+
 export interface WorldHandle {
   readonly asUrl: string
   readonly dbPath: string
@@ -171,7 +189,7 @@ function pinnedConnectors(codeRoot: string): Set<string> {
   return new Set(readdirSync(dir).filter(name => name.endsWith(".pin.json")).map(name => name.replace(/\.pin\.json$/, "")))
 }
 
-const parse = (text: unknown): any => {
+const parse = (text: unknown): unknown => {
   try {
     return typeof text === "string" ? JSON.parse(text) : null
   } catch {
@@ -180,13 +198,13 @@ const parse = (text: unknown): any => {
 }
 
 /** An owner GET the console makes with the session cookie. Throws on a failed answer. */
-async function ownerGet(request: APIRequestContext, url: string): Promise<Record<string, any>> {
+async function ownerGet<Body = unknown>(request: APIRequestContext, url: string): Promise<Body> {
   const response = await request.get(url, { headers: { Accept: "application/json" } })
   const text = await response.text()
   if (!response.ok()) throw new Error(`GET ${new URL(url).pathname} answered ${response.status()}: ${text.slice(0, 300)}`)
   const body = parse(text)
   if (body === null) throw new Error(`GET ${new URL(url).pathname} did not answer JSON`)
-  return body
+  return body as Body
 }
 
 const asyncKnown = async <T>(read: () => Promise<T>): Promise<Known<T>> => read().catch(unknown)
@@ -201,10 +219,10 @@ function expiryMs(value: unknown): number | null {
 }
 
 /** JSON that must parse: a malformed stored record is an unknown fact, never an empty one. */
-function strict(text: unknown, what: string): any {
+function strict<Value = unknown>(text: unknown, what: string): Value {
   if (typeof text !== "string") throw new Error(`${what} is not stored text`)
   try {
-    return JSON.parse(text)
+    return JSON.parse(text) as Value
   } catch {
     throw new Error(`${what} is not valid JSON`)
   }
@@ -249,8 +267,8 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
     const snapshotFile = join(world.dataDir, "connector-catalog-snapshot.json")
     const snapshot = known(() => {
       if (!existsSync(snapshotFile)) return null
-      const body = JSON.parse(readFileSync(snapshotFile, "utf8"))
-      return { entries: body.entries as any[], fetchedAt: String(body.fetched_at), generatedAt: (body.generated_at as string | undefined) ?? null }
+      const body = JSON.parse(readFileSync(snapshotFile, "utf8")) as { entries: readonly (CatalogVersion & { connector_id: string; latest: boolean })[]; fetched_at: string; generated_at?: string }
+      return { entries: body.entries, fetchedAt: String(body.fetched_at), generatedAt: body.generated_at ?? null }
     })
     const installs = known(
       () =>
@@ -275,7 +293,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
         : [...new Set<string>([...installs.keys(), ...instances.map(row => row.connector_id)])].sort().map(key => {
             const shipped = byKey.get(key)
             const versions = shipped ? publishedVersions(registry, shipped[0], shipped[1]) : []
-            const versionOf = (entry: any) => (entry ? { digest: String(entry.digest), version: (entry.version as string | undefined) ?? null } : null)
+            const versionOf = (entry: CatalogVersion | null | undefined) => (entry ? { digest: String(entry.digest), version: entry.version ?? null } : null)
             const record = installs.get(key)
             return {
               activeRuns: fail(activeRuns) ? activeRuns : activeRuns.filter(row => row.connector_id === key).length,
@@ -298,16 +316,16 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
       : instances.map(row => {
           const manifest = byKey.get(row.connector_id)?.[1]
           const runs = known(() =>
-            rows<any>(
+            rows<RunRow>(
               "SELECT status, terminal_reason, failure_reason, connector_error_json, started_at, completed_at, records_emitted, trigger_kind FROM run_history WHERE connector_instance_id = ? ORDER BY id DESC",
               row.connector_instance_id
             )
           )
-          const lastOf = (last: any) =>
+          const lastOf = (last: RunRow | undefined) =>
             last
               ? {
                   endedAt: (last.completed_at as string | null) ?? null,
-                  message: last.connector_error_json == null ? null : known(() => (strict(last.connector_error_json, "the run's error").message as string | undefined) ?? null),
+                  message: last.connector_error_json == null ? null : known(() => strict<{ message?: string }>(last.connector_error_json, "the run's error").message ?? null),
                   reason: (last.terminal_reason as string | null) ?? (last.failure_reason as string | null) ?? null,
                   records: (last.records_emitted as number | null) ?? null,
                   startedAt: (last.started_at as string | null) ?? null,
@@ -315,7 +333,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
                   trigger: (last.trigger_kind as string | null) ?? null,
                 }
               : null
-          const runShape = (run: any) => ({
+          const runShape = (run: RunRow) => ({
             endedAt: (run.completed_at as string | null) ?? null,
             reason: (run.terminal_reason as string | null) ?? (run.failure_reason as string | null) ?? null,
             records: (run.records_emitted as number | null) ?? null,
@@ -341,7 +359,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
             records: known(() => (rows<{ n: number }>("SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = ?", row.connector_instance_id)[0]?.n ?? 0)),
             runs: fail(runs) ? runs : runs.length,
             schedule: known(() => {
-              const schedule = rows<any>("SELECT enabled, interval_seconds FROM connector_schedules WHERE connector_instance_id = ?", row.connector_instance_id)[0]
+              const schedule = rows<{ enabled: number; interval_seconds: number }>("SELECT enabled, interval_seconds FROM connector_schedules WHERE connector_instance_id = ?", row.connector_instance_id)[0]
               return schedule ? { enabled: schedule.enabled === 1, intervalSeconds: schedule.interval_seconds } : null
             }),
             status: row.status,
@@ -349,22 +367,22 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
         })
 
     const apps = known(() => {
-      const clients = new Map(rows<any>("SELECT client_id, metadata_json FROM oauth_clients").map(row => [row.client_id, known(() => strict(row.metadata_json, "client metadata").client_name ?? null)]))
+      const clients = new Map(rows<{ client_id: string; metadata_json: string }>("SELECT client_id, metadata_json FROM oauth_clients").map(row => [row.client_id, known(() => strict<{ client_name?: string | null }>(row.metadata_json, "client metadata").client_name ?? null)]))
       const byClient = new Map<string, { id: string; status: string; sources: Known<string[]>; streams: Known<string[]> }[]>()
-      for (const row of rows<any>("SELECT grant_id, client_id, status, grant_json FROM grants ORDER BY issued_at")) {
+      for (const row of rows<{ grant_id: string; client_id: string; status: string; grant_json: string }>("SELECT grant_id, client_id, status, grant_json FROM grants ORDER BY issued_at")) {
         const details = known(() => {
-          const grant = strict(row.grant_json, `grant ${row.grant_id}`)
+          const grant = strict<StoredGrant>(row.grant_json, `grant ${row.grant_id}`)
           // A grant is one source and its streams (`source`, `streams`); older or batch shapes list details.
           const list = grant.source ? [{ source: grant.source, streams: grant.streams }] : (grant.authorization_details ?? grant.details)
           if (!Array.isArray(list)) throw new Error(`grant ${row.grant_id} names no source`)
-          return list as any[]
+          return list as readonly GrantDetail[]
         })
         const list = byClient.get(row.client_id) ?? []
         list.push({
           id: row.grant_id,
           sources: fail(details) ? details : details.map(detail => String(detail?.source?.id ?? "")).filter(Boolean),
           status: row.status,
-          streams: fail(details) ? details : details.flatMap(detail => (detail?.streams ?? []).map((stream: any) => String(stream?.name ?? stream))),
+          streams: fail(details) ? details : details.flatMap(detail => (detail?.streams ?? []).map(stream => String((stream as { readonly name?: string } | null)?.name ?? stream))),
         })
         byClient.set(row.client_id, list)
       }
@@ -389,15 +407,15 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
     })
 
     const password = await asyncKnown(() => ownerGet(request, `${world.asUrl}/owner/password`))
-    const providerApps = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/provider-app-config`))
-    const deployment = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/deployment`))
-    const approvals = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/approvals`))
+    const providerApps = await asyncKnown(() => ownerGet<{ groups?: readonly ProviderGroup[] }>(request, `${world.asUrl}/_ref/provider-app-config`))
+    const deployment = await asyncKnown(() => ownerGet<{ semantic?: unknown; warnings?: readonly (string | { code?: unknown } | null)[] }>(request, `${world.asUrl}/_ref/deployment`))
+    const approvals = await asyncKnown(() => ownerGet<{ data?: readonly PendingApproval[] }>(request, `${world.asUrl}/_ref/approvals`))
     // The server's own word on whether each connection's connector can run (the console reads the same list).
-    const connectorList = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/connectors?limit=100`))
+    const connectorList = await asyncKnown(() => ownerGet<{ data?: readonly ConnectorSummary[] }>(request, `${world.asUrl}/_ref/connectors?limit=100`))
     const implementationOf = (connectionId: string): Known<string | null> => {
       if (fail(connectorList)) return connectorList
       if (!Array.isArray(connectorList.data)) return unknown(new Error("the answer has no `data` list"))
-      const item = connectorList.data.find((entry: any) => entry.connector_instance_id === connectionId || entry.connection_id === connectionId)
+      const item = (connectorList.data as readonly ConnectorSummary[]).find(entry => entry.connector_instance_id === connectionId || entry.connection_id === connectionId)
       return item ? ((item.connector_implementation?.state as string | undefined) ?? null) : unknown(new Error(`connection ${connectionId} is not in the list`))
     }
     const sourcesNow: Known<readonly SourceFacts[]> = fail(sources) ? sources : sources.map(source => ({ ...source, serverImplementationState: implementationOf(source.id.replace(/^[\w-]+:/, "")) }))
@@ -410,9 +428,9 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
       connectors,
       dependencyCalls: callSummary,
       devices: {
-        collectors: known(() => rows<any>("SELECT display_name, status FROM device_exporters").map(row => ({ name: row.display_name, status: row.status }))),
+        collectors: known(() => rows<{ display_name: string | null; status: string }>("SELECT display_name, status FROM device_exporters").map(row => ({ name: row.display_name, status: row.status }))),
         ownerSessions: known(() =>
-          rows<any>("SELECT label, user_agent, revoked_at, expires_at FROM owner_sessions ORDER BY created_at").map(row => ({
+          rows<{ label: string | null; user_agent: string | null; revoked_at: string | null; expires_at: string }>("SELECT label, user_agent, revoked_at, expires_at FROM owner_sessions ORDER BY created_at").map(row => ({
             expiredAtSceneTime: known(() => past(row.expires_at)),
             label: row.label,
             revoked: Boolean(row.revoked_at),
@@ -433,9 +451,9 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
         serverGroups: fail(providerApps)
           ? providerApps
           : Array.isArray(providerApps.groups)
-            ? providerApps.groups.map((group: any) => ({
+            ? (providerApps.groups as readonly ProviderGroup[]).map(group => ({
                 fields: Array.isArray(group.logical_keys)
-                  ? group.logical_keys.map((field: any) => ({ configured: field.configured, key: String(field.logical_key) }))
+                  ? (group.logical_keys as NonNullable<ProviderGroup["logical_keys"]>).map(field => ({ configured: field.configured, key: String(field.logical_key) }))
                   : unknown(new Error(`group ${group.identity_group} has no logical_keys list`)),
                 group: String(group.identity_group),
               }))
@@ -445,7 +463,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
       serverPendingApprovals: fail(approvals)
         ? approvals
         : Array.isArray(approvals.data)
-          ? approvals.data.map((item: any) => ({ client: item.client_name ?? item.client_id ?? null, id: String(item.approval_id ?? item.id) }))
+          ? (approvals.data as readonly PendingApproval[]).map(item => ({ client: item.client_name ?? item.client_id ?? null, id: String(item.approval_id ?? item.id) }))
           : unknown(new Error("the answer has no `data` list")),
       sources: sourcesNow,
       storage: {
@@ -454,7 +472,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
         serverWarnings: fail(deployment)
           ? deployment
           : Array.isArray(deployment.warnings)
-            ? deployment.warnings.map((warning: any) => String(warning?.code ?? warning))
+            ? (deployment.warnings as NonNullable<typeof deployment.warnings>).map(warning => String((warning as { code?: unknown } | null)?.code ?? warning))
             : unknown(new Error("the answer has no `warnings` list")),
       },
       tokens,

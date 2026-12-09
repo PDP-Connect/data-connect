@@ -8,7 +8,7 @@ import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
 
 type Row = { code: string; status: "off" | "needs-action"; message: RegExp; buttons: string[] };
 const rows: Row[] = [
-  { code: "owner_password_required", status: "off", message: /Set a password first/, buttons: [] },
+  { code: "owner_password_required", status: "off", message: /Choose a password first/, buttons: [] },
   // RAISE rule 4: failed-state copy uses plain words and ends with a next step.
   { code: "provider_unavailable", status: "off", message: /Couldn't reach the service\. It may be busy or down\. Try again\./, buttons: ["Try again", "Try another way"] },
   { code: "verification_failed", status: "needs-action", message: /address isn't working from the internet yet/, buttons: ["Try again"] },

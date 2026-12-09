@@ -435,7 +435,9 @@ test("selected-stream v2 proof cannot cover omitted manifest streams", async () 
 });
 
 async function rewriteSeededFacts(
-  mutate: (facts: Record<string, unknown> & { collection_facts: Record<string, any> }) => void
+  mutate: (facts: Record<string, unknown> & {
+    collection_facts: Record<string, unknown> & { streams: { stream: string; scoped: boolean }[] };
+  }) => void
 ) {
   const row = getDb().prepare("SELECT facts_json FROM run_history WHERE run_id = ?").get("run_terminal_coverage") as {
     facts_json: string;

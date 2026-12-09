@@ -26,7 +26,7 @@
  * not used as a fallback classifier.
  */
 
-import { formatCount } from "@pdpp/display/plain-words";
+import { compareNames, formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus } from "@pdpp/display/run-status";
 import { countsAsConnectedSource, formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
@@ -774,7 +774,7 @@ function compareProjection(a: SyncProjection, b: SyncProjection): number {
   return (
     groupPriority(a) - groupPriority(b) ||
     b.lastAtMs - a.lastAtMs ||
-    a.group.name.localeCompare(b.group.name) ||
+    compareNames(a.group.name, b.group.name) ||
     a.group.connectionId.localeCompare(b.group.connectionId)
   );
 }

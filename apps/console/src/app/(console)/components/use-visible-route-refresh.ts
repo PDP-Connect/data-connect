@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 
 const REFRESH_TIMEOUT_MS = 8_000;
 const MAX_BACKOFF_MS = 30_000;
@@ -15,11 +15,20 @@ interface RefreshAttempt {
   rejected: boolean;
 }
 
+function readVisible(): boolean {
+  return document.visibilityState === "visible";
+}
+
+function subscribeVisibility(onChange: () => void): () => void {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+
 export function useVisibleRouteRefresh(intervalMs: number | null, readAt: number): boolean {
   const router = useRouter();
   const enabled = intervalMs !== null;
   const [pending, startTransition] = useTransition();
-  const [visible, setVisible] = useState(false);
+  const visible = useSyncExternalStore(subscribeVisibility, readVisible, () => false);
   const [unavailableAt, setUnavailableAt] = useState<number | null>(null);
   const attempt = useRef<RefreshAttempt | null>(null);
   const backoff = useRef(0);
@@ -28,11 +37,8 @@ export function useVisibleRouteRefresh(intervalMs: number | null, readAt: number
   useEffect(() => {
     if (!enabled) return;
     const observe = () => {
-      const next = document.visibilityState === "visible";
-      refreshOnReturn.current = next && attempt.current === null;
-      setVisible(next);
+      refreshOnReturn.current = readVisible() && attempt.current === null;
     };
-    setVisible(document.visibilityState === "visible");
     document.addEventListener("visibilitychange", observe);
     return () => document.removeEventListener("visibilitychange", observe);
   }, [enabled]);

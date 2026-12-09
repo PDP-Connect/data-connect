@@ -11,12 +11,15 @@ import { CLEANUP_UNCONFIRMED_SENTENCE, TEMPORARY_STOPPED_SENTENCE } from "./rout
 /** What /v1/owner/reachability/state reports as `stayOn`. Null where the host keeps nothing on across restarts. */
 export type StayOnState =
   | { state: "off"; routeId: string | null }
+  /** The server is checking an address left on (a check in progress, never a failed one). */
+  | { state: "checking"; routeId: string | null }
   | { state: "returning"; since: string | null; routeId: string | null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: string | null }
   | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: string | null }
   | { state: "off-since"; since: string; cause: string; oldAddress: string | null; routeId: string | null }
   | { state: "cleanup-unconfirmed"; routeId: string | null };
 
+export const CHECKING_WHAT_WAS_LEFT_ON = "Checking what was left on…";
 export const TURNING_ON_AGAIN = "Turning on again…";
 export const TURN_ON_AGAIN = "Turn on again";
 export const REVIEW_AND_TURN_ON = "Review and turn on";
@@ -43,7 +46,7 @@ const OFF_REASONS: Record<string, string> = {
 const OFF_FALLBACK = "DataConnect could not turn it on again.";
 
 export type StayOnWords = {
-  headline: "On" | typeof TURNING_ON_AGAIN | "Off" | typeof NEEDS_YOU;
+  headline: "On" | typeof CHECKING_WHAT_WAS_LEFT_ON | typeof TURNING_ON_AGAIN | "Off" | typeof NEEDS_YOU;
   /** The sentence under the headline, or null when the headline says it all. */
   sentence: string | null;
   /** The one button, or null. Both lead to the normal Turn on, where the owner sees what they approve. */
@@ -60,6 +63,8 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
   switch (status.state) {
     case "off":
       return null;
+    case "checking":
+      return { headline: CHECKING_WHAT_WAS_LEFT_ON, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "returning":
       return { headline: TURNING_ON_AGAIN, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "on":
@@ -107,4 +112,14 @@ export function stayOnRowWords(status: StayOnState | null | undefined, options: 
 export function stayOnOf(data: unknown): StayOnState | null {
   const value = (data as { stayOn?: unknown } | null)?.stayOn;
   return value && typeof value === "object" && typeof (value as { state?: unknown }).state === "string" ? (value as StayOnState) : null;
+}
+
+/**
+ * The status every place shows, from one /state answer. The server says when it is checking an address left on;
+ * this adds no guess of its own. While what may be reachable is unknown, it never says Off since.
+ */
+export function stayOnForDisplay(data: unknown): StayOnState | null {
+  const status = stayOnOf(data);
+  if ((data as { exposure?: unknown } | null)?.exposure === "unknown" && status?.state === "off-since") return { routeId: null, state: "cleanup-unconfirmed" };
+  return status;
 }

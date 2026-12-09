@@ -47,7 +47,7 @@ test("a role-authored body’s first line wins when there is no declared title",
 
 test("an empty first line does not promote a later body line", () => {
   const preview = buildRecordPreview("message", { line: "\nLater line" }, undefined, { line: "secondary" });
-  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), ...row("blank"), preview: preview ?? undefined }), "Message from Dec 4");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), ...row("blank"), preview: preview ?? undefined }), "Message from Dec\u00a04");
 });
 
 test("a human subject wins over the declared actor on a generic card", () => {

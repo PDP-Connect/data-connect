@@ -45,16 +45,17 @@ mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
   namedExports: {
     loadOwnerPasswordSet: async () => true,
-    loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: !several, isAdmin: admin, source: "app" }),
+    loadOwnerPasswordState: async () => ({ severalPeople: several, isAdmin: admin, source: "app" }),
     loadOwnerPasswordSource: async () => "app",
   },
 })
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, {
   namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) },
 })
 mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, {
   namedExports: {
-    hasValidLocalOwnerCredentialRevealProofCookie: async () => {
+    hasValidDesktopWindowProofCookie: async () => {
       proofReads += 1
       return false
     },
@@ -174,7 +175,7 @@ test("the recovery code speaks of everyone's sign-ins and data with two or more 
   assert.match(alone, /It does not hold your data:/)
 })
 
-test("Settings starts the reveal-proof cookie check while the session read is still on its way", async () => {
+test("Settings starts the desktop-window proof cookie check while the session read is still on its way", async () => {
   proofStartedDuringSessionRead = null
   await settings(true)
   assert.equal(proofStartedDuringSessionRead, true)

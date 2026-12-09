@@ -527,8 +527,22 @@ test("ChatGPT large-history guardrails are wired into Docker runtime config", as
   }
 });
 
+type OwnerPresentManifest = {
+  connector_id: string;
+  runtime_requirements: { bindings: { browser: { required: boolean } } };
+  capabilities: {
+    human_interaction: string[];
+    refresh_policy: {
+      recommended_mode: string;
+      background_safe: boolean;
+      interaction_posture?: string;
+      assisted_after_owner_auth?: boolean;
+    };
+  };
+};
+
 test("USAA remains an owner-present managed n.eko connector in the committed runtime config, not background-safe", async () => {
-  const usaaManifest = readShippedManifests().find((entry) => entry.file === "usaa.json")?.manifest as Record<string, any>;
+  const usaaManifest = readShippedManifests().find((entry) => entry.file === "usaa.json")?.manifest as OwnerPresentManifest;
   const envExample = await readFile(ENV_EXAMPLE_FILE, "utf8");
 
   assert.equal(usaaManifest.connector_id, USAA_CONNECTOR_ID);
@@ -540,7 +554,7 @@ test("USAA remains an owner-present managed n.eko connector in the committed run
 });
 
 test("Amazon stays owner-present managed on n.eko while declaring a persistent session", async () => {
-  const amazonManifest = readShippedManifests().find((entry) => entry.file === "amazon.json")?.manifest as Record<string, any>;
+  const amazonManifest = readShippedManifests().find((entry) => entry.file === "amazon.json")?.manifest as OwnerPresentManifest;
   const envExample = await readFile(ENV_EXAMPLE_FILE, "utf8");
 
   assert.equal(amazonManifest.connector_id, AMAZON_CONNECTOR_ID);
@@ -561,7 +575,7 @@ test("Amazon stays owner-present managed on n.eko while declaring a persistent s
 });
 
 test("Reddit stays owner-present managed on n.eko while declaring a persistent session", async () => {
-  const redditManifest = readShippedManifests().find((entry) => entry.file === "reddit.json")?.manifest as Record<string, any>;
+  const redditManifest = readShippedManifests().find((entry) => entry.file === "reddit.json")?.manifest as OwnerPresentManifest;
   const envExample = await readFile(ENV_EXAMPLE_FILE, "utf8");
 
   assert.equal(redditManifest.connector_id, REDDIT_CONNECTOR_ID);

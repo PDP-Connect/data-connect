@@ -77,10 +77,13 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 		() => harness.exchanges.some((e) => e.status === "access-ended"),
 		() => false,
 	);
+	// Latched during render: resetting clears the exchange that said so, and the notice must outlast it.
+	if (ended && !accessEnded) {
+		setAccessEnded(true);
+	}
 	useEffect(() => {
 		if (ended) {
 			harness.reset();
-			setAccessEnded(true);
 		}
 	}, [ended, harness]);
 

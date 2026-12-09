@@ -3,7 +3,7 @@
 
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcInput, IcTimestamp } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, couldNotCheckWhy, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { approvalHeadline, approvalLabels, couldNotCheckWhy, formatRelative, humanizeFieldLabel, unreadableReturnPlace } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
@@ -312,6 +312,7 @@ export function ApprovalReview({
           {client?.registered_at && Number.isFinite(Date.parse(client.registered_at)) ? (
             <p>Registered {formatRelative(client.registered_at, now, person)}</p>
           ) : null}
+          {unreadableReturnPlace(client?.return_host) ? <p>Return host as sent: <bdi>{unreadableReturnPlace(client?.return_host)}</bdi></p> : null}
           <ExactArtifactJson artifact={detail.approval_review} />
         </TechnicalPage>
       );

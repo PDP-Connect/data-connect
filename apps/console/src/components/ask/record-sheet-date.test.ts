@@ -30,8 +30,8 @@ test("a record just after midnight UTC reads as the viewer's own day, once, in t
 			stream: "posts",
 		}, view.displayAt, { language: "en-US", now: Date.UTC(2027, 0, 5) });
 	// 01:52 UTC on 1 October is 21:52 on 30 September in New York.
-	assert.match(line, /Sep 30, 2026/);
-	assert.doesNotMatch(line, /Oct 1, 2026/);
+	assert.match(line, /Sep\u00a030,\u00a02026/);
+	assert.doesNotMatch(line, /Oct\u00a01,\u00a02026/);
 	// The same instant is not listed again among the fields, in another zone.
 	assert.equal(view.data.source_created_at, undefined);
 });

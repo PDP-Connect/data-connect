@@ -31,8 +31,26 @@ import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-// biome-ignore lint/suspicious/noExplicitAny: HTTP response bodies are asserted field by field.
-type Json = Record<string, any>;
+type Json = Record<string, unknown>;
+/** One record as the list route returns it; each test asserts the fields it cares about. */
+interface Row extends Json {
+  data?: Json & { v?: unknown };
+  deleted?: boolean;
+  id?: unknown;
+}
+/** The list route's page, or its error envelope. */
+interface Page extends Json {
+  data?: Row[];
+  error?: { code: string; type: string };
+  grant?: { streams: { instance_ids: unknown }[] };
+  has_more?: boolean;
+  meta?: { warnings?: { code: string; message?: string }[] };
+  /** Present on a terminal page of a changes_since read. */
+  next_changes_since: string;
+  /** Present on a page that is not the last. */
+  next_cursor: string;
+  token?: unknown;
+}
 type BackendName = "postgres" | "sqlite";
 
 interface Ctx {
@@ -42,7 +60,7 @@ interface Ctx {
 }
 
 interface HttpResult {
-  body: Json;
+  body: Page;
   headers: Headers;
   status: number;
 }
@@ -104,7 +122,7 @@ function fulfillment(): Json {
 async function http(url: string, init: RequestInit = {}): Promise<HttpResult> {
   const response = await fetch(url, init);
   const text = await response.text();
-  return { body: text ? (JSON.parse(text) as Json) : {}, headers: response.headers, status: response.status };
+  return { body: text ? (JSON.parse(text) as Page) : ({} as Page), headers: response.headers, status: response.status };
 }
 
 // Row H of the acceptance table: every response carries Request-Id and the
@@ -188,7 +206,7 @@ async function grantToken(ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0
     method: "POST",
   });
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  assert.deepEqual(approved.body.grant.streams[0].instance_ids, instanceIds);
+  assert.deepEqual(approved.body.grant?.streams[0]?.instance_ids, instanceIds);
   return String(approved.body.token);
 }
 
@@ -200,8 +218,8 @@ function read(ctx: Ctx, token: string, query: Record<string, string | number>): 
 
 interface Traversal {
   ids: string[][];
-  last: Json;
-  pages: Json[];
+  last: Page;
+  pages: Page[];
 }
 
 // Follow next_cursor with the same order and limit; never decode tokens.
@@ -211,7 +229,7 @@ async function traverse(
   query: Record<string, string | number>,
   { afterPage }: { afterPage?: (index: number) => Promise<void> } = {}
 ): Promise<Traversal> {
-  const pages: Json[] = [];
+  const pages: Page[] = [];
   const continuation = { ...query };
   delete continuation.changes_since;
   let next: Record<string, string | number> = query;
@@ -221,11 +239,11 @@ async function traverse(
     assert.equal(result.status, 200, JSON.stringify(result.body));
     assert.equal(result.body.object, "list");
     pages.push(result.body);
-    for (const record of result.body.data as Json[]) {
+    for (const record of (result.body.data ?? [])) {
       assert.ok(!(record.data && "secret" in record.data), "no ungranted field may appear");
     }
     if (!result.body.has_more) {
-      return { ids: pages.map((p) => (p.data as Json[]).map((r) => String(r.id))), last: result.body, pages };
+      return { ids: pages.map((p) => (p.data ?? []).map((r) => String(r.id))), last: result.body, pages };
     }
     assert.equal(typeof result.body.next_cursor, "string", "a non-terminal page supplies next_cursor");
     await afterPage?.(i);
@@ -373,7 +391,7 @@ acceptance("L0/L1/L25/L100/L101 the combined page honours default, small, and cl
   const clamped = await traverse(ctx, token, { limit: 101, order: "asc" });
   await check(clamped, [100, 100, 3], true, "L101");
   for (const page of clamped.pages) {
-    const warning = (page.meta?.warnings ?? []).find((w: Json) => w.code === "limit_clamped");
+    const warning = (page.meta?.warnings ?? []).find((w) => w.code === "limit_clamped");
     assert.ok(warning, "L101: every page carries limit_clamped");
     assert.equal(typeof warning.message, "string");
   }
@@ -412,7 +430,7 @@ acceptance("C1/C2 an unrecognised or order-mismatched cursor is invalid_cursor",
   );
   const restart = await read(ctx, token, { limit: 2, order: "desc" });
   assert.deepEqual(
-    (restart.body.data as Json[]).map((r) => r.id),
+    (restart.body.data ?? []).map((r) => r.id),
     ["e", "d"],
     "C2: restarting without a cursor is valid"
   );
@@ -496,9 +514,9 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
     }
   );
   assert.deepEqual(changedIds(asc), [["a", "b"], ["c"]], "D1 asc; D2: d is past the session horizon");
-  for (const record of asc.pages.flatMap((p) => p.data as Json[])) {
-    assert.equal(record.data.v, "v2", "D1: full current authorized record");
-    assert.deepEqual(Object.keys(record.data).sort(), ["c", "id", "v"]);
+  for (const record of asc.pages.flatMap((p) => p.data ?? [])) {
+    assert.equal(record.data?.v, "v2", "D1: full current authorized record");
+    assert.deepEqual(Object.keys(record.data ?? {}).sort(), ["c", "id", "v"]);
   }
   for (const page of asc.pages.slice(0, -1)) {
     assert.equal(page.next_changes_since, undefined);
@@ -551,7 +569,7 @@ acceptance("D3/D4 tombstones and missing-cursor changes page by primary key", as
   await put(b3, { id: "z" }, { op: "delete" });
   const d3 = await traverse(ctx, token3, { changes_since: t0, limit: 1 });
   assert.deepEqual(changedIds(d3), [["z"]], "D3");
-  const [tombstone = {}] = (d3.pages[0]?.data ?? []) as Json[];
+  const [tombstone = {}] = (d3.pages[0]?.data ?? []) as Row[];
   assert.equal(tombstone.object, "record");
   assert.equal(tombstone.stream, STREAM);
   assert.equal(tombstone.deleted, true);
@@ -573,7 +591,7 @@ acceptance("D3/D4 tombstones and missing-cursor changes page by primary key", as
   await put(b4, { id: "z" }, { op: "delete" });
   const d4 = await traverse(ctx, token4, { changes_since: t4, limit: 2, order: "asc" });
   assert.deepEqual(changedIds(d4), [["a", "b"], ["z"]], "D4");
-  assert.equal(((d4.pages[1]?.data ?? []) as Json[])[0]?.deleted, true);
+  assert.equal(((d4.pages[1]?.data ?? []) as Row[])[0]?.deleted, true);
 });
 
 acceptance("D6 an expired sync token on one instance is 410 cursor_expired", async (ctx) => {

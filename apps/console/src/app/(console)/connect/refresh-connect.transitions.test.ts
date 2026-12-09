@@ -89,7 +89,7 @@ test("an approval completed outside the page between polls updates the waiting p
   try {
     await act(async () => { root.render(React.createElement(LiveProvider, { mintAction: async () => ({ eventsPath: "/events" }), children: React.createElement(RefreshConnect, { initial, appId: "other" }) })); await Promise.resolve(); });
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
-    assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
+    assert.ok(dom.window.document.body.textContent?.includes("This app can read 1 data source."));
     assert.equal(dom.window.document.querySelector('a[href="/apps"]')?.textContent, "See it in Apps");
     assert.match([...dom.window.document.querySelectorAll('a[href="/apps"]')].find((link) => link.textContent === "See it in Apps")?.className ?? "", /pdpp-btn/, "See it in Apps looks pressable");
     assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
@@ -120,6 +120,9 @@ for (const order of ["questions first", "read first"]) test(`Try asking survives
   const answers = [pending, connected];
   const { LiveProvider } = await provider;
   let channel: EventTarget | undefined;
+  const setTestChannel = (source?: EventTarget) => {
+    channel = source;
+  };
   const firstRead = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.parse("2026-11-28T00:00:00Z") };
   let latest: LatestAppRead = order === "read first" ? firstRead : null;
   const questions = { questions: ["What’s new in my saved tracks?"] };
@@ -128,10 +131,10 @@ for (const order of ["questions first", "read first"]) test(`Try asking survives
   class TestEventSource extends EventTarget {
     constructor() {
       super();
-      channel = this;
+      setTestChannel(this);
     }
     close() {
-      channel = undefined;
+      setTestChannel();
     }
   }
   Object.assign(globalThis, { EventSource: TestEventSource });

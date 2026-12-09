@@ -9,14 +9,14 @@ import type { OwnerPasswordSource } from "./owner-password-data.ts"
  * here: the page says where to change it, as a sentence, not as a "Password" group.
  */
 export function passwordHasControl({
-  canReveal,
-  credentialRevealPeopleAllowed,
+  inDesktopApp,
+  severalPeople,
   source,
 }: {
-  canReveal: boolean
-  credentialRevealPeopleAllowed: boolean
+  inDesktopApp: boolean
+  severalPeople: boolean
   source: OwnerPasswordSource
 }): boolean {
   if (source === "env") return false
-  return !(source === "desktop" && !canReveal && credentialRevealPeopleAllowed)
+  return !(source === "desktop" && !inDesktopApp && !severalPeople)
 }

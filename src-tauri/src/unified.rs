@@ -1393,7 +1393,7 @@ fn ri_environment(
 /// console. One source keeps the two processes in agreement about who
 /// manages the owner password and where the request files the desktop
 /// watchers read are. In v0.7.59 only the RI got the flags: the console fell
-/// back to the RI's "env" answer, hid "Reveal password", and refused every
+/// back to the RI's "env" answer, hid the password controls, and refused every
 /// desktop-mediated action.
 fn managed_desktop_environment(
     data_dir: &Path,
@@ -2183,9 +2183,11 @@ fn origin_proof_key() -> &'static str {
     })
 }
 
-/// A random proof generated once per app process for owner-password reveal.
-/// Unlike `origin_proof_key`, this is authorization material: the RI accepts
-/// it before returning the generated owner password. If the OS RNG fails,
+/// A random proof generated once per app process, held by the desktop's own
+/// window. Unlike `origin_proof_key`, this is authorization material: the
+/// console and the RI accept it as proof that a request comes from that
+/// window. The "reveal" in its names is from before the app stopped showing
+/// its sign-in secret. If the OS RNG fails,
 /// startup must fail closed rather than fall back to a predictable value.
 fn owner_credential_reveal_proof_key() -> Result<&'static str, String> {
     static KEY: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
@@ -4061,7 +4063,7 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
         ));
     }
     // The owner may not know the password this install holds, and the RI
-    // has just revoked their sessions: queue "Set your password" before the
+    // has just revoked their sessions: queue "Choose a password" before the
     // recovered console opens.
     if should_open_recovery_password_window(&install_owner_identity) {
         if let Err(error) = crate::owner_credential::request_owner_password_window_for_recovery(&app) {
@@ -9408,14 +9410,14 @@ setInterval(() => {}, 1000);
         )
         .expect("the window saves the password");
         // First-time setup restarts now, so the server reads the new password
-        // at once, and revokes nothing: no remote device can be signed in.
+        // at once, and signs out everything signed in before it, as a change does.
         let restart: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(data_dir.join("owner-password-stack-restart-request.json"))
                 .expect("restart request"),
         )
         .expect("restart request is JSON");
         assert_eq!(restart["notBeforeUnixMs"], serde_json::Value::Null, "{restart}");
-        assert_eq!(restart["revokeSessions"], serde_json::Value::Null, "{restart}");
+        assert_eq!(restart["revokeSessions"], true, "{restart}");
 
         // The next start reads the saved password, as `load_bootstrap_secrets`
         // does (under cargo test the keychain is refused, so the app-data file).

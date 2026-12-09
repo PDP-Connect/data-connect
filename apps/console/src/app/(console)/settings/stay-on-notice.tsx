@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CopyAddress } from "../connect/copy-address.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { NEW_ADDRESS_LEAD, OLD_ADDRESS_LEAD, type StayOnState, stayOnOf, stayOnWords } from "./stay-on-status.ts";
+import { NEW_ADDRESS_LEAD, OLD_ADDRESS_LEAD, stayOnForDisplay, type StayOnState, stayOnWords } from "./stay-on-status.ts";
 
 /** How often the notice reads the status again; the same pace as the server's own check. */
 export const STAY_ON_NOTICE_POLL_MS = 5_000;
@@ -59,7 +59,7 @@ export function StayOnNotice() {
       const payload = response ? ((await response.json().catch(() => null)) as { ok?: boolean; data?: unknown } | null) : null;
       if (!active) return;
       if (response && (response.status === 401 || response.status === 403)) return;
-      if (response?.ok && payload?.ok) setStatus(stayOnOf(payload.data));
+      if (response?.ok && payload?.ok) setStatus(stayOnForDisplay(payload.data));
       timer = setTimeout(() => void read(), STAY_ON_NOTICE_POLL_MS);
     };
     void read();
