@@ -2698,6 +2698,7 @@ export async function sweepExpiredPeople({
   purgeBrowserProfile?: BrowserProfilePurger;
 } = {}): Promise<void> {
   await purgeExpiredPeople({
+    system: systemScope("periodic people purge sweep"),
     importBaseDir,
     now,
     async deleteConnection({ connectorId, connectorInstanceId, ownerSubjectId }) {
@@ -9992,6 +9993,7 @@ async function startServerOwned(
   // closes the listener and fails the start (startPairwiseAfterListen), as it did before this change. One account or
   // instance that cannot be recorded is not such a failure: it is isolated, reported and retried below.
   await bootPairwiseIdentity(pairwiseShutdown, () => startPairwiseAfterListen({
+      system: systemScope("boot pairwise identity context from storage"),
       backfill: async () => {
         const outcome = await pairwiseShutdown.track(pairwiseBindingProducer.backfill(pairwiseShutdown.signal));
         if (outcome.undeclared.length > 0) {

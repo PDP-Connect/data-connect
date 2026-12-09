@@ -16,7 +16,7 @@ import {
 	type ValidatedPairwiseInstanceBindings,
 	validatePairwiseInstanceBindings,
 } from "./pairwise-identity.ts";
-import { systemScope } from "./person-scope.ts";
+import { systemScope, type SystemScope, requireSystemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 
 export interface PairwiseAsResolvedInstance {
@@ -100,12 +100,13 @@ export function describePairwiseIssuerMismatch(mismatch: { configured: string; r
 export async function startPairwiseAfterListen(steps: {
 	backfill: () => Promise<void>;
 	closeListener?: () => Promise<void>;
-	context: { initializeFromStorage(issuer: string): Promise<void> };
+	system: SystemScope;
+	context: { initializeFromStorage(system: SystemScope, issuer: string): Promise<void> };
 	resolveIssuer: () => Promise<string>;
 }): Promise<string> {
 	try {
 		const issuer = await steps.resolveIssuer();
-		await steps.context.initializeFromStorage(issuer);
+		await steps.context.initializeFromStorage(steps.system, issuer);
 		await steps.backfill();
 		return issuer;
 	} catch (error) {
@@ -149,7 +150,8 @@ export class PairwiseAsIdentityContextSlot
 		);
 	}
 
-	async initializeFromStorage(issuer: string): Promise<void> {
+	async initializeFromStorage(system: SystemScope, issuer: string): Promise<void> {
+		requireSystemScope(system);
 		const clientIds = new Set<string>(["@owner"]);
 		if (isPostgresStorageBackend()) {
 			const clients = await postgresQuery<{ client_id: string }>(

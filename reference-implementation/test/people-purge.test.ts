@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createBrowserProfilePurger } from "../server/browser-profile-purge.ts";
 import { purgeExpiredPeople } from "../server/people-purge.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { startServer, sweepExpiredPeople } from "../server/index.ts";
 import { createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, sqlAll } from "../server/stores/people-store.ts";
@@ -32,6 +33,7 @@ test("a person restored after selection keeps their connections", async () => {
   const deleted: string[] = [];
   try {
     await purgeExpiredPeople({
+      system: systemScope("people-purge test sweep"),
       now,
       importBaseDir: join(tmpdir(), "unused-people-purge-uploads"),
       async deleteConnection(connection) {

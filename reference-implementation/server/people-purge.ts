@@ -3,6 +3,13 @@
 
 import { lockPersonAccessExclusive } from "./access-keys.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import {
+  type PersonScope,
+  requirePersonScope,
+  type SystemScope,
+  requireSystemScope,
+  personScopeForConnectionOwner,
+} from "./person-scope.ts";
 import { realpath, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
@@ -20,14 +27,17 @@ interface OwnedConnection {
 
 /** Called by the existing maintenance sweep. A failed purge is retried on its next tick. */
 export async function purgeExpiredPeople({
+  system,
   deleteConnection,
   importBaseDir,
   now,
 }: {
+  readonly system: SystemScope;
   readonly deleteConnection: (connection: OwnedConnection) => Promise<void>;
   readonly importBaseDir: string;
   readonly now: number;
 }): Promise<void> {
+  requireSystemScope(system);
   const cutoff = now - PERSON_REMOVAL_RETENTION_SECONDS;
   const expired = await sqlAll<{ subject_id: string }>(
     `SELECT subject_id FROM people WHERE removed_at <= ? AND purged_at IS NULL
@@ -36,6 +46,7 @@ export async function purgeExpiredPeople({
   );
   const failures: unknown[] = [];
   for (const { subject_id: subject } of expired) {
+    const personScope = personScopeForConnectionOwner(system, subject);
     try {
       const checkReady = "SELECT 1 FROM people WHERE subject_id = ? AND removed_at <= ? AND purged_at IS NULL";
       const ready = isPostgresStorageBackend()
@@ -60,8 +71,8 @@ export async function purgeExpiredPeople({
           ownerSubjectId: subject,
         });
       }
-      await purgePersonUploads(subject, importBaseDir);
-      await finishPurge(subject, cutoff, now);
+      await purgePersonUploads(personScope, importBaseDir);
+      await finishPurge(personScope, cutoff, now);
     } catch (error) {
       failures.push(error);
     }
@@ -90,7 +101,8 @@ async function unlinkUpload(importBaseDir: string, file: string): Promise<void> 
   }
 }
 
-async function purgePersonUploads(subject: string, importBaseDir: string): Promise<void> {
+async function purgePersonUploads(scope: PersonScope, importBaseDir: string): Promise<void> {
+  const { personId: subject } = requirePersonScope(scope);
   const artifacts = await sqlAll<{ final_path: string | null; staging_path: string }>(
     "SELECT staging_path, final_path FROM manual_upload_artifacts WHERE owner_subject_id = ?",
     [subject]
@@ -103,7 +115,8 @@ async function purgePersonUploads(subject: string, importBaseDir: string): Promi
   }
 }
 
-function purgeOperations(subject: string, now: number): Array<[string, readonly unknown[]]> {
+function purgeOperations(scope: PersonScope, now: number): Array<[string, readonly unknown[]]> {
+  const { personId: subject } = requirePersonScope(scope);
   const operations: Array<[string, readonly unknown[]]> = [];
   const record = (sql: string, params: readonly unknown[]) => { operations.push([sql, params]); };
     const subscriptions = "SELECT subscription_id FROM client_event_subscriptions WHERE subject_id = ?";
@@ -153,17 +166,18 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
 const PURGE_READY = `SELECT 1 FROM people WHERE subject_id = ? AND removed_at <= ? AND purged_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM connector_instances WHERE owner_subject_id = people.subject_id)`;
 
-async function finishPurge(subject: string, cutoff: number, now: number): Promise<void> {
+async function finishPurge(scope: PersonScope, cutoff: number, now: number): Promise<void> {
+  const { personId: subject } = requirePersonScope(scope);
   if (!isPostgresStorageBackend()) {
     await withSqlitePeopleFence((tx) => {
       if (!tx.query(PURGE_READY, [subject, cutoff])[0]) return;
-      for (const [sql, params] of purgeOperations(subject, now)) tx.exec(sql, params);
+      for (const [sql, params] of purgeOperations(scope, now)) tx.exec(sql, params);
     });
     return;
   }
   await createPeopleStore().withPeopleWriteFence(["people_oidc_config", "people", "people_oidc_identities"], async (tx) => {
     if (!(await tx.query(PURGE_READY, [subject, cutoff]))[0]) return;
     await lockPersonAccessExclusive((sql, params) => tx.query(sql, params), subject);
-    for (const [sql, params] of purgeOperations(subject, now)) await tx.exec(sql, params);
+    for (const [sql, params] of purgeOperations(scope, now)) await tx.exec(sql, params);
   });
 }

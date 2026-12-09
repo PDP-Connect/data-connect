@@ -31,6 +31,7 @@ import {
 	resetAdminPassword,
 } from "../server/people-admin-reset.ts";
 import { runFirstInviteCheck } from "../server/people-upgrade.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
 	isPostgresStorageBackend,
 	postgresQuery,
@@ -49,7 +50,7 @@ import { eachBackend } from "./helpers/people/both-backends.ts";
 async function adminOf(people: ReturnType<typeof createPeopleStore>) {
 	const admin = await people.findBySubject("owner_local");
 	assert.ok(admin, "the install owner is a person");
-	return admin;
+	return personScopeFromCheckedSubject(admin.subjectId, "owner_session");
 }
 
 async function exec(sql: string, params: unknown[] = []): Promise<void> {
@@ -218,7 +219,8 @@ eachBackend(
 	"the first-invite check stops between steps and rolls everything back; running it again finishes",
 	async () => {
 		const people = createPeopleStore();
-		const admin = await people.adoptInstallOwner("owner_local");
+		const adminRecord = await people.adoptInstallOwner("owner_local");
+		const admin = personScopeFromCheckedSubject(adminRecord.subjectId, "owner_session");
 		for (const step of ["name_saved", "checked"] as const) {
 			await assert.rejects(
 				runFirstInviteCheck(people, admin, "ada", {
@@ -260,7 +262,8 @@ eachBackend(
 	"the first-invite check refuses a sign-in name another person has, and a changed name after it passed",
 	async () => {
 		const people = createPeopleStore();
-		const admin = await people.adoptInstallOwner("owner_local");
+		const adminRecord = await people.adoptInstallOwner("owner_local");
+		const admin = personScopeFromCheckedSubject(adminRecord.subjectId, "owner_session");
 		await people.createPerson({
 			isAdmin: false,
 			name: "Other",
