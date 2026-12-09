@@ -96,6 +96,7 @@ export default async function ApprovalReviewPage({
         confirm={!query.approval_error && query.confirm === "1"}
         connectorDetailsUnavailable={connectorDetailsUnavailable}
         connectorIcons={connectorIcons}
+        connectorManifests={connectorManifests}
         denyAction={denyPendingApprovalAction}
         detail={detail}
         error={query.approval_error}

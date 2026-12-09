@@ -61,7 +61,7 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
         (item) => canonicalConnectorKey(item.connector_id) === canonicalConnectorKey(connector)
       );
       row.declaredSourceId = manifest?.source?.id;
-      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind,canonicalConnectorKey(connector))).map((name) => sourceRecordLabel(name, manifest?.streams));
+      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind, manifest?.streams)).map((name) => sourceRecordLabel(name, manifest?.streams));
     }
   }
   for (const app of apps) {

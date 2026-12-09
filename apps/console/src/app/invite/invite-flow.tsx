@@ -3,6 +3,7 @@
 
 "use client";
 
+import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonClass } from "../(console)/components/button.tsx";
@@ -11,8 +12,8 @@ import { Field } from "../(console)/components/field.tsx";
 import { HouseholdPrivacy } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
 import { useViewerTimeZone } from "../(console)/explore/use-viewer-time-zone.ts";
-import { usePersonDate } from "../(console)/history/person-date-context.tsx";
 import { personDateWithYear, personDay } from "../(console)/history/day-cut.ts";
+import { usePersonDate } from "../(console)/history/person-date-context.tsx";
 
 interface Invite {
   expiresAt: number | null;
@@ -317,9 +318,9 @@ export function InviteFlow() {
                 <form action="/owner/provider/invite" method="post">
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
                   <input name="token" type="hidden" value={token} />
-                  <button className={buttonClass({ tone: "filled" })} type="submit">
+                  <Button tone="filled" type="submit">
                     Continue with {provider.label}
-                  </button>
+                  </Button>
                 </form>
                 <Button onClick={() => makePassword(screen.invite)} tone="outlined">
                   Set a password
@@ -348,10 +349,10 @@ export function InviteFlow() {
         <TaskPage title="Your name and password">
           <form className="rr-g-form" onSubmit={accept}>
             <Field id="invite-name" label="Name">
-              <input autoComplete="name" defaultValue={screen.invite.name} id="invite-name" name="name" required />
+              <IcInput autoComplete="name" defaultValue={screen.invite.name} id="invite-name" name="name" required />
             </Field>
             <Field help="You’ll type this to sign in." id="invite-sign-in-name" label="Sign-in name">
-              <input
+              <IcInput
                 autoCapitalize="none"
                 autoComplete="username"
                 id="invite-sign-in-name"
@@ -361,7 +362,7 @@ export function InviteFlow() {
               />
             </Field>
             <Field id="invite-password" label="Password">
-              <input autoComplete="new-password" id="invite-password" name="password" required type="password" />
+              <IcInput autoComplete="new-password" id="invite-password" name="password" required type="password" />
             </Field>
             {problem ? <p role="alert">{problem}</p> : null}
             <Button disabled={busy} type="submit">

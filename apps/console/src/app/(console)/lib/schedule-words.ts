@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative } from "@pdpp/display";
+import { countWords } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import type { RefConnectorSummary, RefSchedule } from "./ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "./schedule-evidence.ts";
@@ -36,7 +38,8 @@ export function formatSourceRowSchedule(schedule: ScheduleFacts | null): string 
   const unit = units.find((candidate) => seconds % candidate.seconds === 0);
   if (!unit) return "—";
   const count = seconds / unit.seconds;
-  return `Every${count === 1 ? "" : ` ${count}`} ${unit.label}${count === 1 ? "" : "s"}`;
+  if (count === 1) return `Every ${unit.label}`;
+  return `Every ${countWords(count, { one: unit.label, other: `${unit.label}s` }, DEFAULT_LANGUAGE)}`;
 }
 
 export type ScheduleState =

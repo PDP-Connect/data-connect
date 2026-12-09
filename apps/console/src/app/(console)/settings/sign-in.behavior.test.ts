@@ -125,7 +125,7 @@ test("a sign-in step says Sign in to the service, with one button that calls the
   try {
     await render(root, transport(() => view("authorization-required", browserAction), calls))
     const text = container.textContent ?? ""
-    assert.match(text, /Needs your action/)
+    assert.match(text, /Needs you/)
     assert.match(text, /Sign in to Tailscale to finish\./)
     assert.ok(button("Sign in to Tailscale"))
     assert.deepEqual(bannedIn(text), [])

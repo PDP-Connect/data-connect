@@ -12,14 +12,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-mock.module(new URL("../../../history/server-day.ts", import.meta.url).href, {
+mock.module("next/headers", {
   namedExports: {
-    readPersonClock: async () => ({ offset: 0 }),
-    readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }),
-    readPersonLanguage: async () => "en-US",
-    readPersonOffset: async () => 0,
-    readPersonZone: async () => 0,
-    readReportedPersonClock: async () => null,
+    headers: async () => new Headers({ "accept-language": "en-US" }),
+    cookies: async () => ({ get: () => undefined }),
   },
 });
 mock.module(new URL("../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {

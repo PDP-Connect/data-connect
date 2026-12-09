@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords } from "@pdpp/display/plain-words";
 import { declaredRecordDateTime } from "../explore/record-calendar-day.ts";
 import type { PersonZone } from "../history/day-cut.ts";
 import { type ReadingItem, readingAuthorLabel } from "../sources/lib/reading-view.ts";
@@ -41,7 +42,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kind
           const date = item.kind === "message" ? declaredRecordDateTime(item.eventAt, zone, language) : null;
           return item.kind === "steps" ? (
             <li key={item.id} className="rr-g-reading__steps">
-              <TechnicalDisclosure label={item.steps.length === 1 ? "1 step not shown" : `${item.steps.length} steps not shown`} open={item.steps.some((step) => step.id === focusId)}>
+              <TechnicalDisclosure label={`${countWords(item.steps.length, { one: "step", other: "steps" }, "en-US")} not shown`} open={item.steps.some((step) => step.id === focusId)}>
                 {item.steps.map((step) => (
                   <p key={step.id} id={`record-${step.id}`} className="rr-g-record-text rr-g-reading__step" data-focus={marked(step.id)}>{step.text}</p>
                 ))}

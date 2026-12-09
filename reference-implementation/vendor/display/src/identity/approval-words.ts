@@ -1,9 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "../text/plain-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+
+const APPROVAL_LANGUAGE = "en-US";
 
 export const approvalLabels = {
   identity: "Who is asking",
@@ -184,7 +187,10 @@ export function approvalAppName(clientName: string | null | undefined, fallback:
 }
 
 export function approvalHeadline(app: string, sources: readonly string[]): string {
-  const target = sources.length > 1 ? `data from ${sources.length} data sources` : sources[0] || "your data";
+  let target = sources[0] || "your data";
+  if (sources.length > 1) {
+    target = `data from ${countWords(sources.length, approvalSummaryWords.source, APPROVAL_LANGUAGE)}`;
+  }
   return `${app} wants to read ${target}`;
 }
 
@@ -225,7 +231,7 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
 }
 
 export function appConnectionsLine(count: number): string {
-  return `${count.toLocaleString("en-US")} connection${count === 1 ? "" : "s"}`;
+  return countWords(count, { one: "connection", other: "connections" }, "en-US");
 }
 
 export function localAppName(name: string): string {
@@ -381,7 +387,7 @@ export function approvalBarPinned(regionHeight: number, viewportHeight: number):
  * `duration` is an approvalDuration or approvalEndSentence sentence ("Until Feb 27, 2027.").
  */
 export function approvalSummaryLine(count: number, duration: string): string {
-  const sources = `${count} ${count === 1 ? approvalSummaryWords.source.one : approvalSummaryWords.source.other}`;
+  const sources = countWords(count, approvalSummaryWords.source, APPROVAL_LANGUAGE);
   // An end that is not known yet is said under "For how long", not squeezed into this line.
   if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
     return sources;
@@ -419,7 +425,7 @@ export function approvalTypeLabel(name: string, label?: string | null, descripti
 }
 
 export function approvalBreadth(count: number): string {
-  return `All ${count} types of data this source offers today. Types it adds later are not included.`;
+  return `All ${formatCount(count, APPROVAL_LANGUAGE)} types of data this source offers today. Types it adds later are not included.`;
 }
 
 export function approvalSelectionLimits(selection: {
@@ -432,7 +438,7 @@ export function approvalSelectionLimits(selection: {
     limits.push(`Fields: ${selection.fields.map(humanizeFieldLabel).join(", ")}.`);
   }
   if (selection.resources?.length) {
-    limits.push(`Only ${selection.resources.length} specific ${selection.resources.length === 1 ? "record" : "records"}.`);
+    limits.push(`Only ${countWords(selection.resources.length, { one: "specific record", other: "specific records" }, APPROVAL_LANGUAGE)}.`);
   }
   const time = selection.time_constraint;
   if (time?.since && time.until) {

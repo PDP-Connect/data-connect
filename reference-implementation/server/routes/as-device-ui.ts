@@ -22,6 +22,7 @@
 //   operations/as-device-decision/index.ts → approve/deny semantics,
 //     approval_id→user_code resolution, error mapping
 
+import { countWords } from "@pdpp/display/plain-words";
 import {
   type AsDeviceDecisionDependencies,
   executeAsDeviceCodeLookup,
@@ -37,6 +38,7 @@ import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 
 interface RouteRequest {
   readonly readAuthority?: ReadAuthority;
+  readonly acceptsLanguages?: () => string[];
   readonly body?: Record<string, unknown> | null;
   readonly headers?: { readonly accept?: string };
   readonly query?: Readonly<Record<string, unknown>>;
@@ -59,16 +61,28 @@ interface AppLike {
 
 type DeviceAction = "approve" | "deny" | "lookup";
 
+function deviceLanguage(req: RouteRequest): string {
+  for (const tag of req.acceptsLanguages?.() ?? []) {
+    try {
+      const [language] = Intl.NumberFormat.supportedLocalesOf(tag);
+      if (language) return language;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return "en-US";
+}
+
 /** A wait in words a person can plan around: "about 7 minutes", never a bare count of seconds. */
-function formatWait(seconds: number): string {
+function formatWait(seconds: number, language: string): string {
   if (seconds < 60) {
     return "less than a minute";
   }
   const minutes = Math.ceil(seconds / 60);
-  return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  return `about ${countWords(minutes, { one: "minute", other: "minutes" }, language)}`;
 }
 
-function deviceErrorSentence(action: DeviceAction, code: string, retryAfterSeconds?: number): string {
+function deviceErrorSentence(action: DeviceAction, code: string, language: string, retryAfterSeconds?: number): string {
   if (code === "owner_session_required") {
     return "Sign in again to continue.";
   }
@@ -76,7 +90,7 @@ function deviceErrorSentence(action: DeviceAction, code: string, retryAfterSecon
     const wait =
       retryAfterSeconds === undefined
         ? "Wait a few minutes, then try again."
-        : `You can try again in ${formatWait(retryAfterSeconds)}.`;
+        : `You can try again in ${formatWait(retryAfterSeconds, language)}.`;
     // The request itself can still be decided by id from the console's list of waiting requests.
     return `Too many wrong codes. ${wait} You can also allow or deny the request from the list of waiting requests in the DataConnect console.`;
   }
@@ -136,7 +150,7 @@ function replyDeviceError(
     return;
   }
 
-  const safeMessage = ctx.ui.escapeHtml(deviceErrorSentence(action, code, retryAfterSeconds));
+  const safeMessage = ctx.ui.escapeHtml(deviceErrorSentence(action, code, deviceLanguage(req), retryAfterSeconds));
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.status(status).send(
     ctx.ui.renderHostedDocument({
@@ -153,7 +167,7 @@ function replyDeviceError(
   );
 }
 
-function formatDeviceExpiry(value: unknown): string {
+function formatDeviceExpiry(value: unknown, language: string): string {
   let expiresAt: number;
   if (typeof value === "number") {
     expiresAt = value < 10_000_000_000 ? value * 1000 : value;
@@ -173,14 +187,14 @@ function formatDeviceExpiry(value: unknown): string {
   }
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 60) {
-    return `in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+    return `in ${countWords(minutes, { one: "minute", other: "minutes" }, language)}`;
   }
   const hours = Math.ceil(minutes / 60);
   if (hours < 24) {
-    return `in ${hours} ${hours === 1 ? "hour" : "hours"}`;
+    return `in ${countWords(hours, { one: "hour", other: "hours" }, language)}`;
   }
   const days = Math.ceil(hours / 24);
-  return `in ${days} ${days === 1 ? "day" : "days"}`;
+  return `in ${countWords(days, { one: "day", other: "days" }, language)}`;
 }
 
 // ─── Hosted-UI rendering surface (injected to avoid importing .js directly) ──
@@ -348,7 +362,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     const facts = ui.renderKeyValueList([
       { label: "App", value: appName },
       { html: `<span class="hosted-ui-code">${ui.escapeHtml(pending.user_code)}</span>`, label: "Code" },
-      { label: "Expires", value: formatDeviceExpiry(pending.expires_at) },
+      { label: "Expires", value: formatDeviceExpiry(pending.expires_at, deviceLanguage(req)) },
     ]);
     // RAISE-RULES 1: the raw app ID and the signed-in account ID stay reachable in one folded "Details".
     const detailRows = [{ html: `<code>${ui.escapeHtml(pending.client_id)}</code>`, label: "App ID" }];
