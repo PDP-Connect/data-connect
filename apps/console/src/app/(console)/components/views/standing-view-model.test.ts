@@ -1227,9 +1227,11 @@ test("Home does not claim the totals could not be checked when they came from a 
   assert.equal(complete.recordCount, "0");
   assert.equal(complete.warning, false);
   assert.equal(complete.summaryError, true);
+  assert.equal(complete.summaryShown, true, "a complete source read leaves a summary on screen");
   const paged = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } })), language: "en-US" });
   assert.equal(paged.recordCount, null);
   assert.equal(paged.warning, true);
+  assert.equal(paged.summaryShown, false, "with no total there is no summary to call stale");
 });
 
 // Round 11 (F1): an empty Data sources list never contradicts the count or the Needs you rows.
