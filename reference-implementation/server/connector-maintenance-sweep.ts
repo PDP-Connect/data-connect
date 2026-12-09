@@ -153,6 +153,8 @@ interface ResumableEvidenceSweepResult {
 }
 
 // The repair queue spans every connection on the install: a sweep resumes whatever a manifest publication left.
+/** The device silence census reads every owner's collectors; only this maintenance sweep asks. */
+const DEVICE_SILENCE_CENSUS_SCOPE = systemScope("find collectors that have stopped checking in, across the install");
 const RECORD_DERIVED_REPAIR_SCOPE = systemScope("resume queued record-column repairs");
 
 const DEFAULT_CURSOR_LEASE_DURATION_MS = 30_000;
@@ -509,7 +511,7 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
         onPhaseError?.("consent_challenges", err);
       }),
     (options.deviceSilenceStage ?? getDefaultDeviceSilenceStage())
-      .run({ nowIso: nowIso() })
+      .run({ nowIso: nowIso(), scope: DEVICE_SILENCE_CENSUS_SCOPE })
       .then(async (result) => {
         // Only a non-empty transition list is worth reporting. Calling the
         // callback on every tick with an empty list would push the "did
