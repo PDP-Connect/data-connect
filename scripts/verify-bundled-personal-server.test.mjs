@@ -33,6 +33,7 @@ import {
   collectRelevantWindowsInstallerEntries,
   detachDmg,
   listDebEntries,
+  listUnpackedWindowsEntries,
   parseArgs,
   readMacBundleExecutable,
   selectMacAppExecutables,
@@ -578,6 +579,50 @@ describe("bundled personal-server verifier", () => {
     expect(parseArgs([...linux, "--skip-deb"]).skipDeb).toBe(true)
     expect(() => parseArgs([...linux, "--skip-dmg"])).toThrow("--skip-dmg")
     expect(() => parseArgs([...mac, "--skip-deb"])).toThrow("--skip-deb")
+  })
+
+  it("accepts --skip-installer only for Windows", () => {
+    const windows = ["--platform", "windows", "--bundle-root", "bundle"]
+    expect(parseArgs(windows).skipInstaller).toBe(false)
+    expect(parseArgs([...windows, "--skip-installer"]).skipInstaller).toBe(true)
+    const linux = ["--platform", "linux", "--bundle-root", "bundle"]
+    expect(() => parseArgs([...linux, "--skip-installer"])).toThrow(
+      "--skip-installer"
+    )
+  })
+
+  it("checks an unpacked Windows app in its resource folders only", () => {
+    const releaseDir = mkdtempSync(join(tmpdir(), "unpacked-windows-"))
+    try {
+      const write = path => {
+        mkdirSync(dirname(join(releaseDir, path)), { recursive: true })
+        writeFileSync(join(releaseDir, path), "")
+      }
+      for (const entry of windowsRuntimeEntries) write(entry)
+      write("dataconnect.exe")
+      write("pdpp-node.exe")
+      write("playwright-runner/dist/browsers/chromium-1200/chrome-win/chrome.exe")
+      write("deps/noise.rlib")
+      write("build/crate/out/personal-server/dist/personal-server.exe")
+      const roots = [
+        "connectors",
+        "personal-server",
+        "playwright-runner",
+        "pdpp-runtime",
+        "licenses",
+      ]
+      const entries = listUnpackedWindowsEntries(releaseDir, roots)
+      expect(entries.filter(entry => /^(deps|build)\//.test(entry))).toEqual([])
+      assertPackagedRuntime(entries, "DataConnect.exe")
+      assertPackagedNode(entries, "DataConnect.exe", "windows")
+      assertPackagedBrowser(entries, "DataConnect.exe", "windows")
+      const withoutNode = entries.filter(entry => entry !== "pdpp-node.exe")
+      expect(() =>
+        assertPackagedNode(withoutNode, "DataConnect.exe", "windows")
+      ).toThrow("Node.js sidecar")
+    } finally {
+      rmSync(releaseDir, { recursive: true, force: true })
+    }
   })
 
   it("streams a large Windows installer listing and retains only required entries", async () => {

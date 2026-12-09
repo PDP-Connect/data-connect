@@ -624,7 +624,7 @@ describe("release workflow", () => {
       "${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}"
     )
     expect(build).toContain(
-      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && format(' --config {0}/src-tauri/tauri.pr-installer.conf.json', github.workspace) || '' }}"
+      "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}"
     )
     // Pull requests compile the app's own crate with less optimization; the
     // flag names that package only, so the dependency cache still matches.
@@ -632,10 +632,6 @@ describe("release workflow", () => {
       "${{ github.event_name == 'pull_request' && ' -- --config profile.release.package.dataconnect.opt-level=1' || '' }}"
     )
     expect(build.trimEnd().endsWith("opt-level=1' || '' }}")).toBe(true)
-    const prConfig = JSON.parse(
-      readFileSync(resolve(process.cwd(), "src-tauri/tauri.pr-installer.conf.json"), "utf8")
-    )
-    expect(prConfig).toEqual({ bundle: { windows: { nsis: { compression: "zlib" } } } })
     const releaseConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
     )
@@ -658,6 +654,9 @@ describe("release workflow", () => {
     )
     expect(finalize).toMatch(
       /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-deb\)\n\s+fi/
+    )
+    expect(finalize).toMatch(
+      /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-installer\)\n\s+fi/
     )
     // Both verifier shortcuts run the verifier on the produced bundle.
     expect(finalize).toContain(
@@ -716,7 +715,7 @@ describe("release workflow", () => {
       "verification_args=(--platform linux --bundle-root"
     )
     expect(workflow).toContain(
-      "verify-bundled-personal-server.mjs --platform windows"
+      "verification_args=(--platform windows --bundle-root"
     )
     expect(workflow).toContain(
       "verification_args=(--platform macos --expected-arch"

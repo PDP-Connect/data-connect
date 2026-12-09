@@ -17,6 +17,7 @@ import {
   sep,
 } from "node:path"
 import { createInterface } from "node:readline"
+import { fileURLToPath } from "node:url"
 import { assertStagedConsoleConnectors } from "./check-staged-console-connectors.mjs"
 import { isMainModule } from "./is-main-module.js"
 import { MACOS_NODE_HELPER } from "./package-macos-node-helper.mjs"
@@ -985,6 +986,62 @@ async function verifyWindowsArtifacts(bundleRoot, verifyReferenceStacks) {
   }
 }
 
+// Pull requests build the Windows app without its installer: packing the NSIS
+// installer takes 5 to 7 minutes and nothing on a pull request consumes it.
+// tauri-build copies every bundle resource and sidecar next to the app's .exe
+// in the target directory, at the path the installer would install it to, so
+// that directory is checked instead. Only the installer's own packing (its
+// script, compression and size limit) goes unchecked until the merge build.
+export function listUnpackedWindowsEntries(releaseDir, resourceRoots) {
+  const entries = readdirSync(releaseDir, { withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => entry.name)
+  function visit(relativeDir) {
+    for (const entry of readdirSync(join(releaseDir, relativeDir), {
+      withFileTypes: true,
+    })) {
+      const path = `${relativeDir}/${entry.name}`
+      if (entry.isDirectory()) visit(path)
+      else entries.push(path)
+    }
+  }
+  for (const root of resourceRoots) {
+    if (existsSync(join(releaseDir, root))) visit(root)
+  }
+  return entries
+}
+
+function tauriResourceRoots() {
+  const config = JSON.parse(
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../src-tauri/tauri.conf.json"
+      ),
+      "utf8"
+    )
+  )
+  return [
+    ...new Set(
+      Object.values(config.bundle.resources).map(
+        destination => destination.split("/")[0]
+      )
+    ),
+  ]
+}
+
+function verifyUnpackedWindowsApp(bundleRoot, verifyReferenceStacks) {
+  const releaseDir = dirname(bundleRoot)
+  const label = "DataConnect.exe"
+  const entries = listUnpackedWindowsEntries(releaseDir, tauriResourceRoots())
+  if (!entries.some(entry => entry.toLowerCase() === "dataconnect.exe"))
+    fail(`No app executable in ${releaseDir}`)
+  assertPackagedRuntime(entries, label)
+  assertPackagedNode(entries, label, "windows")
+  assertPackagedBrowser(entries, label, "windows")
+  if (verifyReferenceStacks) assertPackagedReferenceStacks(releaseDir, label)
+}
+
 export function parseArgs(argv) {
   const args = {
     bundleRoot: "",
@@ -994,6 +1051,7 @@ export function parseArgs(argv) {
     verifyReferenceStacks: false,
     skipDmg: false,
     skipDeb: false,
+    skipInstaller: false,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
@@ -1007,15 +1065,18 @@ export function parseArgs(argv) {
       args.verifyReferenceStacks = true
     else if (token === "--skip-dmg") args.skipDmg = true
     else if (token === "--skip-deb") args.skipDeb = true
+    else if (token === "--skip-installer") args.skipInstaller = true
     else fail(`Unknown argument: ${token}`)
   }
   if (args.skipDmg && args.platform !== "macos")
     fail("--skip-dmg applies to --platform macos only")
   if (args.skipDeb && args.platform !== "linux")
     fail("--skip-deb applies to --platform linux only")
+  if (args.skipInstaller && args.platform !== "windows")
+    fail("--skip-installer applies to --platform windows only")
   if (!args.bundleRoot || !args.platform) {
     fail(
-      "Usage: --bundle-root <path> --platform <macos|linux|windows> [--expected-arch <arm64|x86_64>] [--verify-code-signature] [--verify-reference-stacks] [--skip-dmg|--skip-deb]"
+      "Usage: --bundle-root <path> --platform <macos|linux|windows> [--expected-arch <arm64|x86_64>] [--verify-code-signature] [--verify-reference-stacks] [--skip-dmg|--skip-deb|--skip-installer]"
     )
   }
   if (
@@ -1036,6 +1097,7 @@ async function main() {
     verifyReferenceStacks,
     skipDmg,
     skipDeb,
+    skipInstaller,
   } = parseArgs(process.argv.slice(2))
   if (platform === "macos") {
     verifyMacArtifacts(
@@ -1047,6 +1109,8 @@ async function main() {
     )
   } else if (platform === "linux")
     verifyLinuxArtifacts(resolve(bundleRoot), verifyReferenceStacks, skipDeb)
+  else if (platform === "windows" && skipInstaller)
+    verifyUnpackedWindowsApp(resolve(bundleRoot), verifyReferenceStacks)
   else if (platform === "windows")
     await verifyWindowsArtifacts(resolve(bundleRoot), verifyReferenceStacks)
   else fail(`Unsupported platform: ${platform}`)
