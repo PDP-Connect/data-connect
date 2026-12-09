@@ -25,6 +25,7 @@ import {
   requirePostgresCollectionRevisionInTransaction,
   requireSqliteCollectionRevisionInTransaction,
 } from "./collection-revision-store.ts";
+import { EnrollmentCodeRefusedError } from "./device-enrollment-redemption-store.ts";
 
 /** A raw database row (column-keyed) crossing the untyped storage boundary. */
 // biome-ignore lint/suspicious/noExplicitAny: raw db.js/postgres rows are untyped at this boundary.
@@ -57,6 +58,124 @@ function advisoryEnrollmentBindingKey(
     .update(`${ownerSubjectId}\n${connectorId}\n${sourceKind}\n${localBindingId}`)
     .digest();
   return bytes.readBigInt64BE(0).toString();
+}
+
+/** The enrollment code a first enroll prepares a device for, as the enroll route found it by hash. */
+export interface EnrollmentDeviceCode {
+  readonly enrollmentCodeId: string;
+  readonly codeHash: string;
+  /** The connector id as stored on the code (it may be a legacy alias of the canonical connector id). */
+  readonly storedConnectorId: string;
+}
+
+export type EnrollmentDeviceResolution =
+  | {
+      readonly kind: "identity";
+      readonly adopted: boolean;
+      readonly deviceId: string;
+      readonly sourceInstanceId: string;
+    }
+  /** The code was redeemed before this attempt took the code row: the caller takes the retry path. */
+  | { readonly kind: "redeemed"; readonly deviceId: string };
+
+interface EnrollmentCodeLockRow {
+  readonly status: string;
+  readonly device_id: string | null;
+  readonly expires_at: string;
+}
+
+/** The checked code row: whose device this is, and the device it was redeemed for, if any. */
+interface LockedEnrollmentCode {
+  readonly owner: string;
+  readonly redeemedDeviceId: string | null;
+}
+
+function refuseUnusableEnrollmentCode(): never {
+  throw new EnrollmentCodeRefusedError("code_not_usable", "Enrollment code is invalid or already used.");
+}
+
+// A pending code, or one consumed for a device, that has not expired by the
+// clock now (after the locks, not the request's start).
+function checkLockedEnrollmentCode(row: EnrollmentCodeLockRow | undefined, owner: string): LockedEnrollmentCode {
+  if (!row || (row.status !== "pending" && !(row.status === "consumed" && row.device_id))) {
+    refuseUnusableEnrollmentCode();
+  }
+  if (!(Date.parse(row.expires_at) > Date.now())) {
+    throw new EnrollmentCodeRefusedError("code_expired", "Enrollment code has expired.");
+  }
+  return { owner, redeemedDeviceId: row.status === "consumed" ? row.device_id : null };
+}
+
+function refuseInactiveEnrollmentOwner(): never {
+  throw new EnrollmentCodeRefusedError("owner_inactive", "Access for this enrollment code's owner has ended.");
+}
+
+// The code's own binding decides the person: the owner is read from the row
+// the presented hash, stored connector and local binding name, never passed in.
+// Then the person must be active, then the code row is read again with that
+// owner (locked for update on PostgreSQL; SQLite runs inside the caller's
+// immediate write transaction).
+function lockSqliteEnrollmentCode(code: EnrollmentDeviceCode, localBindingId: string): LockedEnrollmentCode {
+  const db = getDb();
+  const binds = [code.enrollmentCodeId, code.codeHash, code.storedConnectorId, localBindingId];
+  const found = db
+    .prepare(
+      `SELECT owner_subject_id FROM device_enrollment_codes
+        WHERE enrollment_code_id = ? AND code_hash = ? AND connector_id = ? AND local_binding_id = ?`
+    )
+    .get(...binds) as { owner_subject_id: string } | undefined;
+  if (!found) {
+    refuseUnusableEnrollmentCode();
+  }
+  const owner = found.owner_subject_id;
+  if (
+    !db
+      .prepare("SELECT subject_id FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL")
+      .get(owner)
+  ) {
+    refuseInactiveEnrollmentOwner();
+  }
+  const row = db
+    .prepare(
+      `SELECT status, device_id, expires_at FROM device_enrollment_codes
+        WHERE enrollment_code_id = ? AND code_hash = ? AND connector_id = ? AND local_binding_id = ? AND owner_subject_id = ?`
+    )
+    .get(...binds, owner) as EnrollmentCodeLockRow | undefined;
+  return checkLockedEnrollmentCode(row, owner);
+}
+
+async function lockPostgresEnrollmentCode(
+  client: PostgresTransactionClient,
+  code: EnrollmentDeviceCode,
+  localBindingId: string
+): Promise<LockedEnrollmentCode> {
+  const binds = [code.enrollmentCodeId, code.codeHash, code.storedConnectorId, localBindingId];
+  const found = await client.query(
+    `SELECT owner_subject_id FROM device_enrollment_codes
+      WHERE enrollment_code_id = $1 AND code_hash = $2 AND connector_id = $3 AND local_binding_id = $4`,
+    binds
+  );
+  const owner = found.rows[0]?.owner_subject_id as string | undefined;
+  if (!owner) {
+    refuseUnusableEnrollmentCode();
+  }
+  // People row first (shared), then the code row: the order every
+  // enrollment-code write takes, so a pause or removal waits for this
+  // preparation, or this preparation sees the person inactive.
+  const active = await client.query(
+    "SELECT subject_id FROM people WHERE subject_id = $1 AND removed_at IS NULL AND paused_at IS NULL FOR SHARE",
+    [owner]
+  );
+  if (active.rows.length === 0) {
+    refuseInactiveEnrollmentOwner();
+  }
+  const row = await client.query(
+    `SELECT status, device_id, expires_at FROM device_enrollment_codes
+      WHERE enrollment_code_id = $1 AND code_hash = $2 AND connector_id = $3 AND local_binding_id = $4 AND owner_subject_id = $5
+      FOR UPDATE`,
+    [...binds, owner]
+  );
+  return checkLockedEnrollmentCode(row.rows[0] as EnrollmentCodeLockRow | undefined, owner);
 }
 
 // A used credential fences an in-flight request before it can persist any data.
@@ -875,9 +994,10 @@ export function createSqliteDeviceExporterStore() {
     // below cannot be interleaved by a concurrent request — Node's
     // single-threaded event loop cannot run another callback
     // mid-synchronous-execution, which is the actual property a lock would
-    // otherwise need to provide.
+    // otherwise need to provide. The immediate write transaction keeps the
+    // code check and the find-or-create together.
     resolveOrCreateEnrollmentDevice(params: {
-      ownerSubjectId: string;
+      enrollmentCode: EnrollmentDeviceCode;
       connectorId: string;
       sourceKind: string;
       localBindingId: string;
@@ -886,54 +1006,70 @@ export function createSqliteDeviceExporterStore() {
       displayName: string;
       collectorProtocolVersion: string | null;
       now: string;
-    }) {
-      const orphans = allowUnboundedReadAcknowledged<{ device_id: string; source_instance_id: string }>(
-        referenceQueries.deviceExportersFindOrphanedDeviceForBinding,
-        [params.ownerSubjectId, params.connectorId, params.sourceKind, params.localBindingId]
-      );
-      if (orphans.length > 1) {
-        throw new Error(
-          `resolveOrCreateEnrollmentDevice: ambiguous orphan set (${orphans.length} candidates) for owner=${params.ownerSubjectId} connector=${params.connectorId} sourceKind=${params.sourceKind} binding=${params.localBindingId}; refusing to guess`
+    }): EnrollmentDeviceResolution {
+      return writeTransaction((): EnrollmentDeviceResolution => {
+        const code = lockSqliteEnrollmentCode(params.enrollmentCode, params.localBindingId);
+        if (code.redeemedDeviceId) {
+          return { deviceId: code.redeemedDeviceId, kind: "redeemed" };
+        }
+        const orphans = allowUnboundedReadAcknowledged<{ device_id: string; source_instance_id: string }>(
+          referenceQueries.deviceExportersFindOrphanedDeviceForBinding,
+          [code.owner, params.connectorId, params.sourceKind, params.localBindingId]
         );
-      }
-      // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
-      const orphan = orphans[0];
-      if (orphan) {
-        return { adopted: true, deviceId: orphan.device_id, sourceInstanceId: orphan.source_instance_id };
-      }
-      exec(referenceQueries.deviceExportersInsertDevice, [
-        params.candidateDeviceId,
-        params.ownerSubjectId,
-        params.displayName,
-        "active",
-        null,
-        params.collectorProtocolVersion,
-        null,
-        null,
-        params.now,
-        params.now,
-        null,
-      ]);
-      // Placeholder source-instance row (connector_instance_id NULL) in the
-      // SAME synchronous call sequence as the device — see the Postgres
-      // implementation's doc comment for why this matters even here (a
-      // future refactor that made this async could otherwise reintroduce
-      // the race this placeholder exists to prevent).
-      exec(referenceQueries.deviceExportersUpsertSourceInstance, [
-        params.candidateSourceInstanceId,
-        params.candidateDeviceId,
-        params.connectorId,
-        null,
-        params.localBindingId,
-        params.sourceKind,
-        params.displayName,
-        "active",
-        null,
-        params.now,
-        params.now,
-        null,
-      ]);
-      return { adopted: false, deviceId: params.candidateDeviceId, sourceInstanceId: params.candidateSourceInstanceId };
+        if (orphans.length > 1) {
+          throw new Error(
+            `resolveOrCreateEnrollmentDevice: ambiguous orphan set (${orphans.length} candidates) for owner=${code.owner} connector=${params.connectorId} sourceKind=${params.sourceKind} binding=${params.localBindingId}; refusing to guess`
+          );
+        }
+        // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
+        const orphan = orphans[0];
+        if (orphan) {
+          return {
+            adopted: true,
+            deviceId: orphan.device_id,
+            kind: "identity",
+            sourceInstanceId: orphan.source_instance_id,
+          };
+        }
+        exec(referenceQueries.deviceExportersInsertDevice, [
+          params.candidateDeviceId,
+          code.owner,
+          params.displayName,
+          "active",
+          null,
+          params.collectorProtocolVersion,
+          null,
+          null,
+          params.now,
+          params.now,
+          null,
+        ]);
+        // Placeholder source-instance row (connector_instance_id NULL) in the
+        // SAME synchronous call sequence as the device — see the Postgres
+        // implementation's doc comment for why this matters even here (a
+        // future refactor that made this async could otherwise reintroduce
+        // the race this placeholder exists to prevent).
+        exec(referenceQueries.deviceExportersUpsertSourceInstance, [
+          params.candidateSourceInstanceId,
+          params.candidateDeviceId,
+          params.connectorId,
+          null,
+          params.localBindingId,
+          params.sourceKind,
+          params.displayName,
+          "active",
+          null,
+          params.now,
+          params.now,
+          null,
+        ]);
+        return {
+          adopted: false,
+          deviceId: params.candidateDeviceId,
+          kind: "identity",
+          sourceInstanceId: params.candidateSourceInstanceId,
+        };
+      });
     },
 
     revokeDevice(deviceId: string, revokedAt: string, onlyUnused = false) {
@@ -1544,8 +1680,18 @@ export function createPostgresDeviceExporterStore() {
     // query is defensive), this FAILS CLOSED by throwing rather than
     // silently picking one — an ambiguous orphan set must never be resolved
     // by guessing.
+    //
+    // Authority: the enrollment code, by its exact binding. The owner is read
+    // from the code row, never passed in. Before the binding lock, the same
+    // short transaction holds the person's people row (shared; the person
+    // must be active) and the code row (for update; pending, or consumed for
+    // a device, and not expired by the clock now). A code consumed by the
+    // time this attempt holds it returns `redeemed` with that device and
+    // writes nothing, so a late presenter takes the retry path before any
+    // connection or source write. Every lock is released at commit, before
+    // the caller's later writes and its test interruption points.
     async resolveOrCreateEnrollmentDevice(params: {
-      ownerSubjectId: string;
+      enrollmentCode: EnrollmentDeviceCode;
       connectorId: string;
       sourceKind: string;
       localBindingId: string;
@@ -1554,10 +1700,14 @@ export function createPostgresDeviceExporterStore() {
       displayName: string;
       collectorProtocolVersion: string | null;
       now: string;
-    }) {
-      return await withPostgresTransaction(async (client: PostgresTransactionClient) => {
+    }): Promise<EnrollmentDeviceResolution> {
+      return await withPostgresTransaction<EnrollmentDeviceResolution>(async (client: PostgresTransactionClient) => {
+        const code = await lockPostgresEnrollmentCode(client, params.enrollmentCode, params.localBindingId);
+        if (code.redeemedDeviceId) {
+          return { deviceId: code.redeemedDeviceId, kind: "redeemed" };
+        }
         const lockKey = advisoryEnrollmentBindingKey(
-          params.ownerSubjectId,
+          code.owner,
           params.connectorId,
           params.sourceKind,
           params.localBindingId
@@ -1579,17 +1729,22 @@ export function createPostgresDeviceExporterStore() {
                 WHERE dec.device_id = dsi.device_id AND dec.status = 'consumed'
               )
             ORDER BY dsi.created_at DESC`,
-          [params.ownerSubjectId, params.connectorId, params.sourceKind, params.localBindingId]
+          [code.owner, params.connectorId, params.sourceKind, params.localBindingId]
         );
         if (orphans.rows.length > 1) {
           throw new Error(
-            `resolveOrCreateEnrollmentDevice: ambiguous orphan set (${orphans.rows.length} candidates) for owner=${params.ownerSubjectId} connector=${params.connectorId} sourceKind=${params.sourceKind} binding=${params.localBindingId}; refusing to guess`
+            `resolveOrCreateEnrollmentDevice: ambiguous orphan set (${orphans.rows.length} candidates) for owner=${code.owner} connector=${params.connectorId} sourceKind=${params.sourceKind} binding=${params.localBindingId}; refusing to guess`
           );
         }
         // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
         const orphan = orphans.rows[0];
         if (orphan) {
-          return { adopted: true, deviceId: orphan.device_id, sourceInstanceId: orphan.source_instance_id };
+          return {
+            adopted: true,
+            deviceId: orphan.device_id,
+            kind: "identity",
+            sourceInstanceId: orphan.source_instance_id,
+          };
         }
 
         await client.query(
@@ -1598,7 +1753,7 @@ export function createPostgresDeviceExporterStore() {
            ON CONFLICT(device_id) DO NOTHING`,
           [
             params.candidateDeviceId,
-            params.ownerSubjectId,
+            code.owner,
             params.displayName,
             params.collectorProtocolVersion,
             params.now,
@@ -1633,6 +1788,7 @@ export function createPostgresDeviceExporterStore() {
         return {
           adopted: false,
           deviceId: params.candidateDeviceId,
+          kind: "identity",
           sourceInstanceId: params.candidateSourceInstanceId,
         };
       });

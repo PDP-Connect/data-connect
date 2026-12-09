@@ -1252,9 +1252,41 @@ test("D7 (Postgres): local_device and browser_collector enrollments sharing owne
         const localBindingId = "shared-binding-name";
         const now = new Date().toISOString();
 
+        // Device preparation is bound to an enrollment code: its active person
+        // and one pending code for this owner, connector and binding. The code
+        // stays pending, as each attempt below fails before redemption.
+        await postgresQuery(
+          "INSERT INTO people(person_id, subject_id, name, created_at) VALUES($1, $2, $2, 1) ON CONFLICT DO NOTHING",
+          [`person-${ownerSubjectId}`, ownerSubjectId]
+        );
+        const enrollmentCode = { codeHash: "hash_d7_cross_kind", enrollmentCodeId: "dec_d7_cross_kind", storedConnectorId: connectorId };
+        await postgresQuery(
+          `INSERT INTO device_enrollment_codes(enrollment_code_id, code_hash, owner_subject_id, connector_id, local_binding_id, status, created_at, expires_at)
+           VALUES($1, $2, $3, $4, $5, 'pending', $6, $7)`,
+          [
+            enrollmentCode.enrollmentCodeId,
+            enrollmentCode.codeHash,
+            ownerSubjectId,
+            connectorId,
+            localBindingId,
+            now,
+            new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          ]
+        );
+        const resolveForCode = async (
+          params: Omit<Parameters<typeof store.resolveOrCreateEnrollmentDevice>[0], "enrollmentCode">
+        ) => {
+          const resolved = await store.resolveOrCreateEnrollmentDevice({ ...params, enrollmentCode });
+          assert.equal(resolved.kind, "identity", "a pending code prepares a device identity");
+          if (resolved.kind !== "identity") {
+            throw new Error("unreachable");
+          }
+          return resolved;
+        };
+
         // Both kinds start with NO orphan and NO live device: each resolves
         // to its OWN fresh device despite sharing owner+connector+binding.
-        const localResolved = await store.resolveOrCreateEnrollmentDevice({
+        const localResolved = await resolveForCode({
           candidateDeviceId: "dexp_d7_local_1",
           candidateSourceInstanceId: "dsrc_d7_local_1",
           collectorProtocolVersion: null,
@@ -1262,10 +1294,9 @@ test("D7 (Postgres): local_device and browser_collector enrollments sharing owne
           displayName: "local device",
           localBindingId,
           now,
-          ownerSubjectId,
           sourceKind: "local_device",
         });
-        const browserResolved = await store.resolveOrCreateEnrollmentDevice({
+        const browserResolved = await resolveForCode({
           candidateDeviceId: "dexp_d7_browser_1",
           candidateSourceInstanceId: "dsrc_d7_browser_1",
           collectorProtocolVersion: null,
@@ -1273,7 +1304,6 @@ test("D7 (Postgres): local_device and browser_collector enrollments sharing owne
           displayName: "browser collector",
           localBindingId,
           now,
-          ownerSubjectId,
           sourceKind: "browser_collector",
         });
         assert.equal(localResolved.adopted, false);
@@ -1313,7 +1343,7 @@ test("D7 (Postgres): local_device and browser_collector enrollments sharing owne
         // expired) must adopt the LOCAL orphan only — never the browser
         // orphan, even though both share owner+connector+binding and both
         // are equally eligible by every predicate except sourceKind.
-        const localRetry = await store.resolveOrCreateEnrollmentDevice({
+        const localRetry = await resolveForCode({
           candidateDeviceId: "dexp_d7_local_2",
           candidateSourceInstanceId: "dsrc_d7_local_2",
           collectorProtocolVersion: null,
@@ -1321,7 +1351,6 @@ test("D7 (Postgres): local_device and browser_collector enrollments sharing owne
           displayName: "local device retry",
           localBindingId,
           now,
-          ownerSubjectId,
           sourceKind: "local_device",
         });
         assert.equal(localRetry.adopted, true, "a second local_device attempt must adopt the local_device orphan");
@@ -1333,7 +1362,7 @@ test("D7 (Postgres): local_device and browser_collector enrollments sharing owne
         assert.notEqual(localRetry.deviceId, browserResolved.deviceId, "must never adopt the browser_collector orphan");
 
         // Symmetric check for browser_collector.
-        const browserRetry = await store.resolveOrCreateEnrollmentDevice({
+        const browserRetry = await resolveForCode({
           candidateDeviceId: "dexp_d7_browser_2",
           candidateSourceInstanceId: "dsrc_d7_browser_2",
           collectorProtocolVersion: null,
@@ -1341,7 +1370,6 @@ test("D7 (Postgres): local_device and browser_collector enrollments sharing owne
           displayName: "browser collector retry",
           localBindingId,
           now,
-          ownerSubjectId,
           sourceKind: "browser_collector",
         });
         assert.equal(

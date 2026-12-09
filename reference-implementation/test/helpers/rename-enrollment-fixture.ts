@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mountRefDeviceExporterEnroll } from "../../server/routes/ref-device-exporters.ts";
+import { deviceEnrollmentRedemptionStore } from "../../server/stores/device-enrollment-redemption-store.ts";
 import { createSqliteDeviceExporterStore, createPostgresDeviceExporterStore } from "../../server/stores/device-exporter-store.ts";
 import { createSqliteConnectorInstanceStore, createPostgresConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
 import { createSqliteConnectorStateStore, createPostgresConnectorStateStore } from "../../server/stores/connector-state-store.ts";
@@ -15,6 +16,9 @@ export async function consumePendingCode(query: Query, shape: { connector: strin
   const deleted = shape.connector === "claude_code" && shape.codeBinding.startsWith("deleted");
   const fresh = shape.codeBinding === "suffix" || (shape.connector === "claude-code" && shape.codeBinding === "distinct-old") || (shape.connector === "claude_code" && shape.codeBinding === "distinct-current");
   const code = (await query("SELECT * FROM device_enrollment_codes WHERE enrollment_code_id = 'pending-code'"))[0]!;
+  // A real install adopts its owner as an active person at startup; an enrollment code is refused for anyone else.
+  const owner = String(code.owner_subject_id).replaceAll("'", "''");
+  await query(`INSERT INTO people(person_id, subject_id, name, created_at) SELECT 'person-${owner}', '${owner}', '${owner}', 1 WHERE NOT EXISTS (SELECT 1 FROM people WHERE subject_id = '${owner}')`);
   const bindingKey = key(String(code.local_binding_id));
   if (deleted) {
     assert.equal((await query("SELECT source_binding_key FROM connector_instance_tombstones WHERE connector_instance_id = 'inst_old'"))[0]?.source_binding_key, bindingKey, "code follows deleted binding");
@@ -36,6 +40,7 @@ export async function consumePendingCode(query: Query, shape: { connector: strin
   const stateStore = postgres ? createPostgresConnectorStateStore() : createSqliteConnectorStateStore();
   mountRefDeviceExporterEnroll(app as never, {
     canonicalConnectorKey: (id: string) => id,
+    deviceEnrollmentStore: deviceEnrollmentRedemptionStore,
     deviceExporterStore: postgres ? createPostgresDeviceExporterStore() : createSqliteDeviceExporterStore(),
     createRequestConnectorInstanceStore: () => store,
     putSyncState: async (target: { connector_id: string; connector_instance_id: string }, state: Record<string, unknown>) => {

@@ -129,6 +129,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/detail-gap-recovered-race.test.ts",
   "test/device-batch-summary-evidence-convergence.test.ts",
   "test/device-enroll-postgres-admission-decoupling.test.ts",
+  "test/device-enrollment-code-route.test.ts",
+  "test/device-enrollment-redemption-store.test.ts",
   "test/device-exporter-postgres-proof.test.ts",
   "test/device-exporter-store-by-connector-scoped-ingest-outcome-summary.test.ts",
   "test/device-exporter-store.test.ts",

@@ -269,6 +269,7 @@ test("D2: a successful re-enroll emits a credential-rotation audit receipt", asy
     readReferenceLocalConnectorCatalogManifestResult: () => ({ kind: "not_local" }),
     deviceExporterStore: {
       findEnrollmentByCodeHash: async () => ({
+        codeHash: "h:plain-code",
         connectorId: "codex",
         consumedAt: "2026-01-01T00:00:00.000Z",
         deviceId: "dexp_bound",
@@ -279,18 +280,15 @@ test("D2: a successful re-enroll emits a credential-rotation audit receipt", asy
         ownerSubjectId: "owner_local",
         status: "consumed",
       }),
-      getDevice: async () => ({ deviceId: "dexp_bound", revokedAt: null, status: "active" }),
-      listSourceInstances: async () => [
-        {
-          connectorId: "codex",
-          connectorInstanceId: "cin_bound",
-          deviceId: "dexp_bound",
-          localBindingId: "codex-home",
-          sourceInstanceId: "dsrc_bound",
-          status: "active",
-        },
-      ],
-      rotateDeviceCredential: (rec: Record<string, unknown>) => {
+    },
+    // The retry's exact target and its rotation, both bound to the presented code.
+    deviceEnrollmentStore: {
+      findRedeemedEnrollmentTarget: async () => ({
+        connectorInstanceId: "cin_bound",
+        deviceId: "dexp_bound",
+        sourceInstanceId: "dsrc_bound",
+      }),
+      rotateRedeemedEnrollmentCredential: async (_scope: unknown, rec: Record<string, unknown>) => {
         rotated = rec;
       },
     },
@@ -393,6 +391,7 @@ test("D3: transient connector_instance_busy on the enroll path becomes a typed 5
     // A pending, unexpired code so we pass validation and reach the write path.
     deviceExporterStore: {
       findEnrollmentByCodeHash: async () => ({
+        codeHash: "h:plain-code",
         connectorId: "codex",
         consumedAt: null,
         deviceId: null,
