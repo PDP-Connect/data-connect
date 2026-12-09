@@ -34,6 +34,7 @@ function loadPage(): Promise<Page> {
           [exportName]: () => createElement("div", { "data-widget": marker }),
         },
       })
+    mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } })
     mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) } })
     mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: async () => ({ kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp" }) } })
     stub("./remote-access-setting.tsx", "RemoteAccessSetting", "remote-access")
