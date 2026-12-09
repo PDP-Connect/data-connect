@@ -329,6 +329,9 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
     (container) => {
       assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy4);
       assert.equal(container.querySelector("form"), null);
+      const signIn = container.querySelector('a[href="/owner/login"]');
+      assert.equal(signIn?.textContent, "Sign in");
+      assert.match(signIn?.className ?? "", /pdpp-btn/, "Sign in looks pressable");
     },
     `#token=${token}`,
     () => assert.fail("A rejected invite must not read provider metadata")

@@ -79,7 +79,7 @@ function pickerCapabilities() {
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
   };
 }
@@ -484,7 +484,7 @@ function buildModelFor(connectorManifest) {
       isInternalConnectorId: () => false,
       listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
       listRegisteredConnectorIds: async () => [manifest.connector_id],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
     },
     {},
@@ -543,7 +543,7 @@ test("two accounts with the same kind keep unique accessibility targets within e
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => ["alice", "bob"].map(connectorInstanceId => ({ connectorInstanceId })),
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: binding => ({ display_name: binding.connectorInstanceId, connection_id: binding.connectorInstanceId }),
   }, {}, null);
   sample.sources = sample.sources.map(source => ({ ...source, streams: source.streams.slice(0, 1) }));
@@ -1344,7 +1344,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
  assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
- assert.ok(v.getByText("2 of 2 types · some limited"));
+ assert.ok(v.getByText("2 of 2 types of data · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
   action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }
@@ -1431,7 +1431,9 @@ test("an unnamed app shows its missing-name notice beside its client ID", () => 
   const m = buildConsentDemoModel("one");
   m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "This app did not provide a name." };
   const v = pickerRegressionView(m);
-  assert.ok(v.getByRole("heading", { name: approvalHeadline("unnamed-client", ["Spotify"]) }));
+  // The client ID is not a name the app gave, so the headline says "An app" and does not repeat it.
+  assert.ok(v.getByRole("heading", { name: "An app wants to read Spotify" }));
+  assert.equal(v.queryByRole("heading", { name: /unnamed-client/ }), null);
   assert.equal(v.getByText(/^An app that gave no name/).closest("details"), null);
 });
 
@@ -2063,6 +2065,7 @@ async function archivedModel(archives, { live = true, facts = {}, names = {} } =
       listActiveBindingsForGrant: async () => (live ? [{ connectorInstanceId: "account" }] : []),
       listBindingsForLabels: async () => [...(live ? [{ connectorInstanceId: "account" }] : []), ...Object.keys(archives).map(archived)],
       listRegisteredConnectorIds: async () => [manifest.connector_id],
+      listKnownEmptyStreams: async () => [],
       listStreamsWithRecords: async ({ connectorInstanceId }) => archives[connectorInstanceId] ?? ["top_artists"],
       projectBindingForWire: (binding) => ({
         display_name: binding.connectorInstanceId === "account" ? "Spotify - owner" : names[binding.connectorInstanceId] ?? manifest.connector_id,

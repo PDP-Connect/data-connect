@@ -512,3 +512,16 @@ test("a replacement session forgets the previous picture", async () => {
 		clock.reset();
 	}
 });
+
+// A status mark never stands without words: the dot is drawn only beside its visible word.
+test("a live stream shows no unlabelled dot; a state with a word keeps its dot", async () => {
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const draw = (display: string) =>
+		renderToStaticMarkup(React.createElement(viewer.StatusDot, { pictureSeen: true, pictureStalled: false, pictureUnsupported: false, status: { display } as Parameters<typeof viewer.StatusDot>[0]["status"] }));
+	const live = draw("live");
+	assert.doesNotMatch(live, /inline-block h-2 w-2/);
+	assert.match(live, /role="status"/, "the state is still announced");
+	const trouble = draw("trouble");
+	assert.match(trouble, /inline-block h-2 w-2/);
+	assert.match(trouble, /Not connected/);
+});

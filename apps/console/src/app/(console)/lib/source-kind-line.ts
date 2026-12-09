@@ -30,3 +30,11 @@ export function kindPlacement(kind: { count: number | null; missing: boolean }):
   if (kind.missing || (kind.count !== null && kind.count > 0)) return "row";
   return kind.count === 0 ? "empty" : "unknown";
 }
+
+/**
+ * True only when every kind holds a measured zero. A kind with records, a gap or a count that is not known yet
+ * means the page cannot say it has no records, and a source with no kinds makes no claim either way.
+ */
+export function sourceHasNoRecords(source: Parameters<typeof sourceKindLine>[0], kinds: readonly string[]): boolean {
+  return kinds.length > 0 && kinds.every((kind) => kindPlacement(sourceKindLine(source, kind)) === "empty");
+}
