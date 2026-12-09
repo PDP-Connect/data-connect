@@ -771,6 +771,18 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const endZone = clock?.timeZone ?? "";
   const endBounds = grantExpiryDateBounds(clock?.now, endZone || "UTC");
   const invalidExpiry = durationChoice === "custom" && (!expiry || expiry < endBounds.min || expiry > endBounds.max);
+  // The zone the person chose the length and the day in. The words ("Until the end of Mar 3, 2027.") read the same in
+  // every zone, so a later zone change, heard by a refresh or not, is not something the person has seen: Allow sends
+  // a picked day only with this zone, and otherwise asks again (see submit).
+  const choiceZone = useRef<string | null>(null);
+  const chooseLength = (value: string) => {
+    choiceZone.current = endZone;
+    setDurationChoice(value);
+  };
+  const chooseDay = (value: string) => {
+    choiceZone.current = endZone;
+    setExpiry(value);
+  };
 
   // The bar's height is the same pinned or not, so the answer holds until the window or the bar's words change.
   useEffect(() => {
@@ -965,11 +977,13 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   async function submit(action: "accept" | "reject") {
     if (action === "accept" && (invalidRange || invalidExpiry)) return;
-    // The zone can change with no event this page hears. Read it again at the press: if it moved, the page shows the
-    // end in the new zone and asks for the press again, instead of sending the day the person saw in the earlier zone.
+    // The zone can change with or without an event this page hears. Read it again at the press: if it is not the
+    // zone the day was chosen in, the page shows the end in the new zone and asks for the press again, instead of
+    // sending a day whose end moved since the person chose it.
     if (action === "accept" && durationChoice === "custom") {
       const zoneNow = approvalBrowserZone();
-      if (zoneNow !== endZone) {
+      if (zoneNow !== endZone || zoneNow !== choiceZone.current) {
+        choiceZone.current = zoneNow;
         // Keep the time the page already read (the minute refresh moves it); only the zone changes here.
         setClock((previous) => previous && { ...previous, timeZone: zoneNow });
         setSubmitState("failed");
@@ -1099,7 +1113,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const duration = (
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
-      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} now={clock?.now} />}
+      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} now={clock?.now} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       <p>{durationSentence}</p>
     </section>
