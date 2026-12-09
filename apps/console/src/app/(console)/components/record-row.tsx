@@ -58,7 +58,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}
-          {timeLabel === undefined && subtitle ? null : date.dateTime && date.label ? <time dateTime={date.dateTime}>{date.label}</time> : date.label}
+          {date.dateTime && date.label ? <time dateTime={date.dateTime}>{date.label}</time> : date.label}
         </span>
       }
     />
