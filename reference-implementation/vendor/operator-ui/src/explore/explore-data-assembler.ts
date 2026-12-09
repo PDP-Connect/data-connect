@@ -3136,7 +3136,8 @@ export async function presentTimelineRecords(
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
   const identities = await withShownConnectionFacts(sources, entries, dataSource);
-  return nameEntriesFromFirstChild(withConnectionIdentity(entries, identities), meta, dataSource);
+  // A timeline page never proves the whole source list, so each row keeps its saved name (no bare-service lines).
+  return nameEntriesFromFirstChild(withConnectionIdentity(entries, identities, new Map()), meta, dataSource);
 }
 
 function resolvePeekConnection(
