@@ -138,6 +138,14 @@ function maybeSetManyFault(rowsWrittenSoFar: number): void {
   setManyFaultHook?.(rowsWrittenSoFar);
 }
 
+// Test-only: runs after each read of saved values, so a test can land a save between two reads. No-op when unset.
+type ReadHook = (read: { identityGroup: string; logicalKey: string | null }) => Promise<void> | void;
+let readHook: ReadHook | null = null;
+
+export function __setProviderAppConfigReadHookForTest(hook: unknown): void {
+  readHook = typeof hook === "function" ? (hook as ReadHook) : null;
+}
+
 function buildStore({
   run,
   read,
@@ -178,6 +186,7 @@ function buildStore({
     async get({ identityGroup, logicalKey }: { identityGroup: string; logicalKey: string }) {
       assertKeyArgs({ identityGroup, logicalKey });
       const row = await read.getRaw({ identityGroup, logicalKey });
+      await readHook?.({ identityGroup, logicalKey });
       if (!row) {
         return null;
       }

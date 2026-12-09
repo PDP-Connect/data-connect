@@ -10,6 +10,9 @@
  *
  * A sign-in that finds several accounts connects each on its own and says how many were connected when one fails.
  *
+ * A new connection takes the default schedule of the connector release its sign-in started with, even when the
+ * connector is updated while the connection is being saved.
+ *
  * Oracle: the real server, connection store and credential store, on SQLite and on PostgreSQL, with the provider
  * replaced by a test double. The first sign-in saves its tokens in the real credential store; the second stops
  * between its two writes: after the connection's account details are written, before its tokens are. The
@@ -28,7 +31,7 @@ import {
 import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
-import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { installReleasesForServer, reinstallReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test reconnect credential encryption key";
@@ -267,6 +270,94 @@ async function runTwoAccounts(name: string, databaseUrl?: string): Promise<void>
     }
   }
 }
+
+/** A provider double whose token save installs an update of the connector that asks for a different schedule. */
+function updatingDouble(update: Record<string, unknown>): { exchanger: ProviderAuthExchanger; states: string[] } {
+  const states: string[] = [];
+  const exchanger: ProviderAuthExchanger = {
+    exchangeCode: ({ code }) => ({ accessToken: `token-${code}`, tokenKind: "bearer" }),
+    initiateAuthorization: ({ state }) => {
+      states.push(state);
+      return { authorizationUrl: `https://provider.example/authorize?state=${state}` };
+    },
+    runInventoryOrTest: () => [{ accountId: "account-1", displayLabel: "owner" }],
+    storeTokens: async () => {
+      await reinstallReleasesForServer([update]);
+    },
+  };
+  return { exchanger, states };
+}
+
+async function runScheduleFromRelease(name: string, databaseUrl?: string): Promise<void> {
+  const connectorKey = `schedule-${name}-${Date.now()}`;
+  const manifest = providerManifest(connectorKey);
+  const update = structuredClone(manifest);
+  update.version = "2.0.0";
+  ((update.capabilities as Record<string, unknown>).refresh_policy as Record<string, unknown>).recommended_interval_seconds = 7200;
+  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
+  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
+  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
+  const uninstall = await installReleasesForServer([manifest]);
+  const { exchanger, states } = updatingDouble(update);
+  const server = await startServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" as const } : {}),
+    dbPath: ":memory:",
+    ownerAuthPassword: "",
+    ownerAuthSubjectId: OWNER,
+    providerAuthExchanger: exchanger,
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+    assert.equal(await signIn(asUrl, connectorKey, states), 201, "the sign-in connects");
+    const schedules = (await (await fetch(`${asUrl}/_ref/schedules`)).json()) as {
+      data: { connector_id?: string; interval_seconds?: number }[];
+    };
+    assert.deepEqual(
+      schedules.data.filter((schedule) => schedule.connector_id === connectorKey).map((schedule) => schedule.interval_seconds),
+      [900],
+      "the schedule of the release the sign-in started with, not the update's"
+    );
+  } finally {
+    await closeTestServer(server);
+    await closePostgresStorage();
+    closeDb();
+    uninstall();
+    for (const [key, value] of [
+      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
+      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
+    ] as const) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+}
+
+test("a new connection takes the schedule of the release its sign-in started with, on SQLite", async () => {
+  await runScheduleFromRelease("sqlite");
+});
+
+test(
+  "a new connection takes the schedule of the release its sign-in started with, on PostgreSQL",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is required" },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await runScheduleFromRelease("postgres", configuredPostgresTestUrl);
+  }
+);
 
 test("a sign-in that connects one of two accounts says so, on SQLite", async () => {
   await runTwoAccounts("sqlite");
