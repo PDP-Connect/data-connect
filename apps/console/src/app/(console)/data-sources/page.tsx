@@ -255,7 +255,7 @@ function SourcesPage({
           </form>
         ) : null}
         {message && !error ? (
-          <p role="status">
+          <p className="rr-s-sync-started" role="status">
             <SyncStartedNotice message={message} />
           </p>
         ) : null}
