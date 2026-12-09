@@ -282,10 +282,9 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
-/** Where the person goes after approving, when this request's app details could not be read. */
 /** Beside the address an approved app sends the person back to, in technical details. */
 export const approvalReturnsTo = "Returns to";
-
+/** Where the person goes after approving, when this request's app details could not be read. */
 export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
 /** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
 export const couldNotCheckWhy = "This request's app details could not be read, so who is asking was not checked.";

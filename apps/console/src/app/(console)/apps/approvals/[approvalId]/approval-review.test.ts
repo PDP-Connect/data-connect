@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
-import { approvalCopies, approvalHeldDataDisclosure, approvalHeldDataLabel, approvalLabels, approvalReviewNote, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalHeldDataDisclosure, approvalHeldDataLabel, approvalLabels, approvalReviewNote, unverifiedAppWarning } from "@pdpp/display";
 import * as hostedUi from "../../../../../../../../reference-implementation/server/hosted-ui.ts";
 import { renderPendingGrantConsentHtml, type PendingGrant } from "../../../../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts";
 import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
@@ -130,7 +130,8 @@ test("the two approval renderers show one saved review in the same order", () =>
     "1 data source",
     "Top artists",
     approvalLabels.technical,
-    "1 data source · until you remove it",
+    // Until the person ticks, both pages say why Allow waits; the line that sums up what Allow does comes after the tick.
+    approvalConfirmFirst,
     `>${approvalLabels.allow}</button>`,
     `>${approvalLabels.deny}</button>`,
   ];
