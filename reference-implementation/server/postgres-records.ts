@@ -2634,50 +2634,53 @@ async function queryPostgresRecordPage({
   }
   const dir = order === "asc" ? "ASC" : "DESC";
   const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
-  async function readPlacement(client: PgClient, position: OrderPosition | null, rowLimit: number) {
+  // Placement order reads the dated rows, then the undated ones, each by its own index. `readOrdered` below is the one
+  // statement for both groups and for a page with no placement; `group` picks the dated or the undated rows.
+  async function readPlacement(client: PgClient, position: OrderPosition | null, rowLimit: number): Promise<{ rows: PgRow[] }> {
     const rows: PgRow[] = [];
-    const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
     for (const dated of [true, false]) {
       if (dated && position && position.cursor_value === null) continue;
       if (!dated && placementMode === "emitted") continue;
-      const params: unknown[] = [...(browseParams ?? countParams)];
-      let seek = "";
-      if (dated && position?.cursor_value != null) {
-        params.push(position.cursor_value, position.primary_key_text);
-        seek = `AND (${cursorSql}, record_key) ${cmp} ($${params.length - 1}, $${params.length})`;
-      } else if (!dated && position?.cursor_value === null) {
-        seek = `AND record_key ${cmp} $${params.push(position.primary_key_text)}`;
-      }
-      const result = await client.query(
-        `SELECT record_key, record_json, emitted_at,
-                ${clientFilter ? "record_json::text AS record_json_text," : ""}
-                ${cursorSql} AS cursor_value, record_key AS primary_key_text,
-                semantic_time <> '' AS has_event_time
-         FROM records
-         ${where} AND ${cursorSql} IS ${dated ? "NOT " : ""}NULL ${seek}
-         ORDER BY ${dated ? `${cursorSql} ${dir}, ` : ""}record_key ${dir}
-         LIMIT $${params.push(rowLimit - rows.length)}`,
-        params
-      );
-      rows.push(...result.rows);
+      rows.push(...(await readOrdered(client, position, rowLimit - rows.length, dated ? "dated" : "undated")).rows);
       if (rows.length === rowLimit) break;
     }
     return { rows };
   }
 
-  function readOrdered(client: PgClient, position: OrderPosition | null, rowLimit: number) {
-    if (placementMode) return readPlacement(client, position, rowLimit);
+  function readOrdered(
+    client: PgClient,
+    position: OrderPosition | null,
+    rowLimit: number,
+    group?: "dated" | "undated"
+  ): Promise<{ rows: PgRow[] }> {
+    if (placementMode && group === undefined) return readPlacement(client, position, rowLimit);
     const params: unknown[] = [...(browseParams ?? countParams)];
-    const where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "") + (position ? seekAfter(position, params) : "");
+    let where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
+    let keySql = primarySql;
+    let orderBy = `${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}`;
+    if (group === undefined) {
+      if (position) where += seekAfter(position, params);
+    } else {
+      const dated = group === "dated";
+      keySql = "record_key";
+      where += ` AND ${cursorSql} IS ${dated ? "NOT " : ""}NULL`;
+      if (dated && position?.cursor_value != null) {
+        params.push(position.cursor_value, position.primary_key_text);
+        where += ` AND (${cursorSql}, record_key) ${cmp} ($${params.length - 1}, $${params.length})`;
+      } else if (!dated && position?.cursor_value === null) {
+        where += ` AND record_key ${cmp} $${params.push(position.primary_key_text)}`;
+      }
+      orderBy = `${dated ? `${cursorSql} ${dir}, ` : ""}record_key ${dir}`;
+    }
     params.push(rowLimit);
     return client.query(
       `SELECT record_key, record_json, emitted_at,
               ${clientFilter ? "record_json::text AS record_json_text," : ""}
               ${cursorSql} AS cursor_value,
-              ${primarySql} AS primary_key_text
+              ${keySql} AS primary_key_text${group === undefined ? "" : ", semantic_time <> '' AS has_event_time"}
        FROM records
        ${where}
-       ORDER BY ${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}
+       ORDER BY ${orderBy}
        LIMIT $${params.length}`,
       params
     );
