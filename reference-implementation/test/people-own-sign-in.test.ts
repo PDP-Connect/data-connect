@@ -242,21 +242,14 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 	const { a, b } = await twoPeople();
 	const otherMemberSession = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 	const accountPath = "/owner/sessions?view=account";
-	async function readAccount(cookie: string, name: string) {
+	async function readAccount(cookie: string, name: string | null) {
 		const response = await fetch(`${world.asUrl}${accountPath}`, {
 			headers: { Accept: "application/json", Cookie: cookie },
 		});
 		assert.equal(response.status, 200);
 		assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/u);
-		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown; serverOwner?: unknown; sessionRef?: unknown };
-		// A member also learns the admin's name (who runs this server); the admin's own account has no such line.
-		assert.deepEqual(
-			Object.keys(account).sort(),
-			name === "Admin"
-				? ["csrfToken", "name", "object", "preferencesScope", "sessionRef"]
-				: ["csrfToken", "name", "object", "preferencesScope", "serverOwner", "sessionRef"],
-		);
-		if (name !== "Admin") assert.equal(account.serverOwner, "Admin");
+		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown; sessionRef?: unknown };
+		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope", "sessionRef"]);
 		assert.equal(account.object, "owner_account");
 		assert.equal(account.name, name);
 		assert.ok(typeof account.csrfToken === "string" && account.csrfToken.length > 0);
@@ -268,7 +261,8 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 		return { csrfCookie, token: account.csrfToken, preferencesScope: account.preferencesScope, sessionRef: account.sessionRef };
 	}
 
-	const admin = await readAccount(a, "Admin");
+	// The admin still carries the placeholder name, so the account names no one.
+	const admin = await readAccount(a, null);
 	const { csrfCookie, token, preferencesScope, sessionRef } = await readAccount(b, "B");
 	assert.notEqual(preferencesScope, admin.preferencesScope, "each person has a separate browser preferences scope");
 	const signOut = await fetch(`${world.asUrl}/owner/logout`, {
@@ -283,7 +277,7 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 	assert.ok(signOut.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_csrf=;")));
 	assert.equal((await get("", accountPath)).status, 401);
 	assert.equal((await get(b, accountPath)).status, 401);
-	assert.equal((await readAccount(a, "Admin")).preferencesScope, admin.preferencesScope);
+	assert.equal((await readAccount(a, null)).preferencesScope, admin.preferencesScope);
 	assert.equal((await readAccount(otherMemberSession, "B")).preferencesScope, preferencesScope, "B’s other session keeps the same preferences scope");
 });
 

@@ -16,9 +16,10 @@ const isKitScope = (value: unknown): value is KitScope =>
   value === "none" || value === "unreadable" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
 
 interface Invite {
-  /** Seconds since the epoch, as the server sends it. */
-  expiresAt: number;
-  invitedBy: string;
+  /** Seconds since the epoch, as the server sends it; null when it sent none the page can show. */
+  expiresAt: number | null;
+  /** Null when the person who invited them has not set a name yet. */
+  invitedBy: string | null;
   /** What the server's recovery kit could unlock: nothing, the saved sign-ins, or those and the stored data. */
   kit: KitScope;
   name: string;
@@ -188,10 +189,13 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   }
   const { name, invitedBy, expiresAt, recoveryKit } = await response.json();
   // A scope the page does not know is a failed preview: the page never guesses what the backup key can open.
-  if (typeof name !== "string" || typeof invitedBy !== "string" || typeof expiresAt !== "number" || !isKitScope(recoveryKit)) {
+  if (typeof name !== "string" || !(typeof invitedBy === "string" || invitedBy === null) || !isKitScope(recoveryKit)) {
     return { kind: "preview-failed" };
   }
-  return { kind: "intro", invite: { name, invitedBy, expiresAt, kit: recoveryKit } };
+  const expiry = typeof expiresAt === "number" && Number.isFinite(new Date(expiresAt * 1000).getTime())
+    ? expiresAt
+    : null;
+  return { kind: "intro", invite: { name, invitedBy, expiresAt: expiry, kit: recoveryKit } };
 }
 
 /**
@@ -432,12 +436,18 @@ export function InviteFlow() {
           submit={<Button disabled={busy} onClick={() => void chooseSignIn(screen.invite)}>
               {busy ? "Checking…" : "Continue"}
             </Button>}
-          title={<>{screen.invite.invitedBy} invited you to DataConnect</>}
+          title={
+            screen.invite.invitedBy === null ? (
+              "You are invited to DataConnect."
+            ) : (
+              <>{screen.invite.invitedBy} invited you to DataConnect.</>
+            )
+          }
         >
-          <p>{expiryLine(screen.invite.expiresAt)}</p>
-          <HouseholdPrivacy admin={screen.invite.invitedBy}>
+          {screen.invite.expiresAt === null ? null : <p>{expiryLine(screen.invite.expiresAt)}</p>}
+          <HouseholdPrivacy admin={screen.invite.invitedBy ?? undefined}>
             <Disclosure label="What that means">
-              <HouseholdDetail admin={screen.invite.invitedBy} kit={screen.invite.kit} />
+              <HouseholdDetail admin={screen.invite.invitedBy ?? undefined} kit={screen.invite.kit} />
             </Disclosure>
           </HouseholdPrivacy>
         </TaskPage>

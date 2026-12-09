@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import type { OidcIdentity } from "../people-oidc.ts";
+import { requireStorageScope, type StorageScope } from "../person-scope.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
 import { ACTIVE_ADMIN, type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
@@ -178,13 +179,15 @@ export async function recordOidcTest(input: {
  * The people with a link at the active service, each with the contact the service gave for them and whether the link
  * is proven. A link made before links carried a client has none: it is proven only by its person signing in.
  */
-export async function listActiveOidcSubjects(revision: string): Promise<Map<string, { contact: string | null; proven: boolean }>> {
+export async function listActiveOidcSubjects(revision: string, scope: StorageScope): Promise<Map<string, { contact: string | null; proven: boolean }>> {
+	const rosterScope = requireStorageScope(scope);
+	const personOnly = rosterScope.kind === "person";
 	const rows = await sqlAll<{ subject_id: string; contact: string | null; proven: number | boolean }>(
-		`SELECT p.subject_id, i.contact, (i.client_id IS NOT NULL) AS proven FROM people_oidc_config c
+		`SELECT DISTINCT p.subject_id, i.contact, (i.client_id IS NOT NULL) AS proven FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND (i.client_id = c.client_id OR i.client_id IS NULL)
 		JOIN people p ON p.person_id = i.person_id
-		WHERE c.slot = 'active' AND c.revision = ?`,
-		[revision],
+		WHERE c.slot = 'active' AND c.revision = ?${personOnly ? " AND p.subject_id = ?" : ""}`,
+		personOnly ? [revision, rosterScope.personId] : [revision],
 	);
 	return new Map(rows.map(({ subject_id, contact, proven }) => [subject_id, { contact, proven: Boolean(proven) }]));
 }

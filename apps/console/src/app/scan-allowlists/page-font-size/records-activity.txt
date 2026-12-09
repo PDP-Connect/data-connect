@@ -1,0 +1,6 @@
+# Files in records-activity that still break "page-font-size", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/activity/[traceId]/page.tsx 8
+apps/console/src/app/(console)/activity/technical-page.tsx 3
+apps/console/src/app/(console)/data-sources/[connector]/[stream]/health/page.tsx 2
+apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx 9
+apps/console/src/app/(console)/search/page.tsx 11

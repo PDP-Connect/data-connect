@@ -389,6 +389,23 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
   );
 });
 
+test("names the person who invited them, and reads plainly when that person has no name yet", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect.");
+    }
+  );
+  await withInvite(
+    () => Response.json({ ...preview, invitedBy: null }),
+    async (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "You are invited to DataConnect.");
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+    }
+  );
+});
+
 test("allows preview retry after a temporary server failure", async () => {
   let attempts = 0;
   await withInvite(

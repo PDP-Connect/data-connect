@@ -4,10 +4,8 @@
 export const ADD_SOURCE_INTRO =
 	"DataConnect keeps a copy of your own data on a computer you choose.";
 
-/** Someone who joined another person's server has a server already: say whose it is. */
-export function addSourceIntro(serverOwner?: string | null): string {
-  return serverOwner ? `DataConnect keeps a copy of your own data on ${serverOwner}’s server.` : ADD_SOURCE_INTRO;
-}
+/** The same step for someone invited to a server another person runs: they did not choose the computer. */
+export const INVITED_ADD_SOURCE_INTRO = "DataConnect keeps a copy of your own data on this server.";
 
 export const HOME_REVIEW = "Review";
 

@@ -29,6 +29,7 @@ import { forgetProviderKeys, startOidc } from "../server/people-oidc.ts";
 import { parseResetArguments } from "../cli/commands/reset-owner-password.ts";
 import { main as pdppCli } from "../cli/main.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { AdminResetRefusedError, resetAdminPassword } from "../server/people-admin-reset.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
@@ -1441,7 +1442,7 @@ peopleTest("every-place-that-asks-whether-a-link-counts-gives-the-same-answer", 
 	// last, because proving an unproven link is what it does.
 	const readers = async (out: boolean) => {
 		const settings = out ? null : await (await world.get("/owner/provider", await signInAs(world.origin, "maya", password))).json() as { linked?: boolean; waiting?: boolean };
-		const listed = (await listActiveOidcSubjects(active.revision)).get(maya.subjectId);
+		const listed = (await listActiveOidcSubjects(active.revision, systemScope("test: the People roster"))).get(maya.subjectId);
 		const answers: Record<string, boolean> = {
 			"settings says linked": settings?.linked === true,
 			"settings says waiting for the next sign-in": settings?.waiting === true,
