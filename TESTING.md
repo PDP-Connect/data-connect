@@ -41,6 +41,53 @@ profile) and `pnpm --dir reference-implementation` run test:postgres (a private
 PostgreSQL 18 cluster per run). It is large; `test:fast` does not run it and prints a
 pointer instead.
 
+## Worktrees and repeated gates
+
+Two helpers keep many worktrees on one machine from repeating the same heavy work.
+Both live in `scripts/dev/`, have tests beside them, and need Linux with bash, git and flock
+(neither works on macOS: no `flock`, no GNU `cp -al`).
+
+**Dependencies: `scripts/dev/link-dependencies.sh`.** A new worktree has no
+`node_modules`. Run it there instead of installing by hand, using the Node version `.nvmrc`
+names. The root project is a pnpm project: pnpm keeps one content store per machine and
+links each package from it, so a second worktree costs links, not a second copy, and the
+script just runs `pnpm install --frozen-lockfile`. Folders that still have a
+`package-lock.json` (`release-tooling`) go through a pool, described below (Node and
+platform are part of the pool key, because native add-ons are built for one):
+
+```bash
+scripts/dev/link-dependencies.sh            # root install: node_modules and the workspaces' own
+scripts/dev/link-dependencies.sh --with e2e,release-tooling   # also folders with their own lockfile
+scripts/dev/link-dependencies.sh --build    # then build the workspace packages, as CI does
+scripts/dev/link-dependencies.sh --verify   # check the pool files are still as installed
+```
+
+For a folder with a `package-lock.json`, the first worktree with a given lockfile runs `npm ci` once and keeps the result in
+`.pool/` of the main clone (`DC_DEP_POOL` moves it; it must be on the same filesystem).
+Every later worktree with the same lockfile hard-links the pooled files: about 35 MB and
+a few seconds instead of 2.25 GB and a full install. Pooled files are read-only, so a
+program that writes one in place fails with "permission denied" instead of changing every
+worktree. Deleting `node_modules`, `npm ci` and `npm install` in a worktree are safe: they
+remove or replace files and leave the pool alone. A pool entry whose files all have a link
+count of 1 (`find .pool/<entry>/tree -type f -links +1 -print -quit` prints nothing) is used
+by no worktree and can be deleted.
+
+**One gate run per commit: `scripts/dev/gate-once.sh`.** Put it in front of any gate:
+
+```bash
+scripts/dev/gate-once.sh -- pnpm test
+scripts/dev/gate-once.sh -- pnpm run typecheck
+```
+
+The first caller on a tree runs the command; callers on the same tree that arrive while it
+runs wait and get its log and exit code. Later callers get a stored pass. A failure is
+shared only with the callers that waited for it, so a fixed or flaky failure does not stick.
+The key is the tree of `HEAD`, the committed lockfiles, the command and its folder, and the
+Node version; with uncommitted changes it just runs the command. Results live in
+`~/.cache/dc-gate/` (`DC_GATE_CACHE`, `--rerun` to force a run). A lane's own
+gate script (for example a `local-ci.sh`) should end with
+`exec scripts/dev/gate-once.sh -- <its gate>`.
+
 ## Isolation contract
 
 | Scope | What | Why |
@@ -69,6 +116,19 @@ as subprocesses. The console and package `node --test` suites have no in-process
   `source:`.
 - Measure a test-infrastructure change before and after with interleaved runs under a
   fixed budget, and report wall time, CPU-seconds, peak memory and test counts.
+
+### Before adding or changing a test
+
+- Name the observable behavior and the realistic regression the test would catch.
+- Check existing coverage first. If a test already catches the regression, don't add another;
+  extend the closest existing test if an assertion is missing.
+- Exercise the production path that owns the behavior. Don't use a test-only export, hook or
+  mock that supplies or bypasses the behavior you're checking. Hooks that only pause or inject
+  a fault while the production path runs (the reference implementation's crash points and
+  phase hooks) are fine.
+- For a negative case, use otherwise valid input so the test reaches the guard it names.
+- Slow or static is not by itself a reason to delete a test that catches a regression no
+  other test catches.
 
 ## Gap to excellence
 

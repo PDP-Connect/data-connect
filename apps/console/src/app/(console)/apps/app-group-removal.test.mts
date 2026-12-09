@@ -1,0 +1,444 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { after, afterEach, mock, test } from "node:test";
+import { JSDOM } from "jsdom";
+import { readFileSync } from "node:fs";
+import { projectAppAccess } from "pdpp-reference-implementation/app-access";
+import { projectAppConnections } from "./app-presentation.ts";
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/apps/x", pretendToBeVisual: true });
+for (const name of [
+  "window", "self", "document", "navigator", "HTMLElement", "Element", "Node", "Text", "Event", "KeyboardEvent",
+  "MouseEvent", "CustomEvent", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame",
+]) {
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    writable: true,
+    value: name === "window" || name === "self" ? dom.window : dom.window[name as keyof typeof dom.window],
+  });
+}
+const React = await import("react");
+Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
+// biome-ignore lint/correctness/noUndeclaredDependencies: The workspace root supplies the same React test tools used by the existing consent runtime tests.
+const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@testing-library/react");
+mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
+let calls: { client_ids: string[] }[] = [];
+let failRemoval = false;
+let removalGate: Promise<void> | undefined;
+mock.module("./remove-app-action.ts", {
+  namedExports: {
+    removeAppAction: (input: { client_ids: string[] }) => {
+      calls.push(input);
+      const result = failRemoval ? { ok: false, message: "No." } : { ok: true, message: null };
+      return removalGate ? removalGate.then(() => result) : Promise.resolve(result);
+    },
+  },
+});
+const { AppPage } = await import("./[grantId]/app-page.tsx");
+const { AppAccessList } = await import("./app-access-list.tsx");
+const { groupGrantAccessByApp } = await import("./app-access.ts");
+afterEach(() => {
+  cleanup();
+  calls = [];
+  failRemoval = false;
+  removalGate = undefined;
+});
+after(() => dom.window.close());
+
+const grant = (id: string) => ({
+  source: { kind: "connector" as const, id: "gmail", connector_id: "gmail", connection_id: "mail" },
+  kinds: ["messages"], in_force: true, first_issued_at: "2026-11-01T00:00:00Z", expires_at: null, stopped_at: null,
+  stopped_reason: null, last_read_at: null, grant_ids: [id], active_grant_ids: [id], package_ids: [],
+});
+const registration = (clientId: string, returnHost: string) => ({
+  client_id: clientId, client_name: "Claude", return_host: returnHost, return_host_from: "web_redirect" as const, returns_to_this_computer: false,
+  domain_control_verified: false, reads_last_7_days: 0, sources: [grant(`${clientId}-grant`)],
+});
+const fourteen = Array.from({ length: 14 }, (_, index) => registration(`cli_${index}`, "claude.ai"));
+const verifiedClaude = { ...registration("https://claude.ai/oauth/mcp-oauth-client-metadata", "claude.ai"), domain_control_verified: true };
+const apps = groupGrantAccessByApp([...fourteen, registration("cli_elsewhere", "lookalike.example")]);
+const group = apps.find((app) => app.clientIds.length === 14);
+assert.ok(group);
+const nextToVerified = groupGrantAccessByApp([...fourteen, verifiedClaude]).find((app) => app.clientIds.length === 14);
+assert.ok(nextToVerified);
+
+test("Remove all ends every connection of the joined row and no other app", async () => {
+  render(React.createElement(AppPage, { app: group }));
+  assert.ok(screen.getByText("14 connections"));
+  fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+  const question = await screen.findByRole("alertdialog");
+  fireEvent.click(within(question).getByRole("button", { name: "Remove all" }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  assert.deepEqual(calls[0]?.client_ids, fourteen.map((registration) => registration.client_id));
+  assert.ok(!calls[0]?.client_ids.includes("cli_elsewhere"));
+});
+
+test("a connection is removed on its own, and the others stay", async () => {
+  render(React.createElement(AppPage, { app: group }));
+  fireEvent.click(await screen.findByRole("button", { name: "Show all 14" }));
+  fireEvent.click(screen.getAllByRole("button", { name: /More actions for Connected/ })[3]!);
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Connected/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove connection" }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  assert.deepEqual(calls[0]?.client_ids, ["cli_3"]);
+});
+
+test("the connections fold after three, and show all on request", async () => {
+  render(React.createElement(AppPage, { app: group }));
+  const shown = () => screen.queryAllByRole("button", { name: /More actions for Connected/ }).length;
+  assert.equal(shown(), 3);
+  fireEvent.click(screen.getByRole("button", { name: "Show all 14" }));
+  assert.equal(shown(), 14);
+  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+  assert.equal(shown(), 3);
+});
+
+test("a group that returns to a verified address says so quietly, and Remove all is not the first control", async () => {
+  render(React.createElement(AppPage, { app: nextToVerified }));
+  const text = document.body.textContent ?? "";
+  assert.match(text, /Its access goes to claude\.ai\./);
+  assert.doesNotMatch(text, /couldn’t confirm who runs this app|If you don’t recognize it/);
+  assert.doesNotMatch(text, /Another app also calls itself/);
+  const removeAll = screen.getByRole("button", { name: "Remove all" });
+  const firstConnection = screen.getAllByRole("button", { name: /More actions for Connected/ })[0]!;
+  assert.ok(firstConnection.compareDocumentPosition(removeAll) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verified Codex; Remove affects one sign-in", async () => {
+  const manifest = JSON.parse(readFileSync(new URL(
+    "../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/codex/manifest.json",
+    import.meta.url,
+  ), "utf8")) as { connector_id: string; connector_key: string; source: { id: string }; streams: { name: string }[] };
+  assert.equal(manifest.connector_key, "codex");
+  assert.ok(manifest.streams.some((stream) => stream.name === "sessions"), "the shipped Codex manifest must declare sessions");
+  const now = "2026-11-15T00:00:00Z";
+  const verifiedId = "https://chatgpt.com/oauth/codex/vVziC_3bncGJ/client.json";
+  const callback = "/callback/vVziC_3bncGJ";
+  const localIds = Array.from({ length: 8 }, (_, i) => `cli_codex_${i}`);
+  const grantRow = (clientId: string, redirectUri: string, name = "Codex") => ({
+    grant_id: `grant-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: "2026-11-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: manifest.source.id }, streams: [{ name: "sessions" }] },
+    storage_binding_json: { connector_id: manifest.connector_id },
+    trust_signal_json: clientId === verifiedId ? { status: "domain_control_verified", subject: verifiedId } : null,
+    metadata_json: { client_name: name, redirect_uris: [redirectUri] },
+  });
+  const grants = [
+    ...localIds.map((id, i) => grantRow(id, `http://127.0.0.1:${43800 + i}${callback}?fixture=not-projected#discarded`)),
+    grantRow(verifiedId, `http://127.0.0.1:44900${callback}`),
+    grantRow("cli_other_path", "http://127.0.0.1:44901/callback/different"),
+    grantRow("cli_other_name", `http://127.0.0.1:44902${callback}`, "Another app"),
+    grantRow("cli_public", `https://other.example${callback}`),
+  ];
+  const projected = projectAppAccess(grants, [{
+    grant_id: grants[0]!.grant_id,
+    connector_instance_id: null,
+    last_read_at: "2026-11-14T00:00:00Z",
+    revoked_at: null,
+    reads_last_7_days: 1,
+  }], [], [], now);
+  assert.equal(projected.find((one) => one.client_id === localIds[0])?.loopback_return_path, callback);
+  const grouped = groupGrantAccessByApp(projected, Date.parse(now));
+  const local = grouped.find((one) => one.clientIds.includes(localIds[0]!));
+  assert.ok(local);
+  assert.deepEqual(new Set(local.clientIds), new Set(localIds));
+  assert.equal(local.verified, false);
+  assert.equal(local.returnsToVerifiedOrigin, false);
+  assert.equal(local.sharesName, false);
+  assert.equal(local.presentationIdentity, undefined);
+  assert.deepEqual(grouped.find((one) => one.verified)?.clientIds, [verifiedId]);
+  for (const id of ["cli_other_path", "cli_other_name", "cli_public"]) {
+    assert.deepEqual(grouped.find((one) => one.clientIds.includes(id))?.clientIds, [id]);
+  }
+  assert.equal(grouped.find((one) => one.clientIds.includes("cli_public"))?.sharesName, true);
+  const { appRowData } = await import("./app-rows.tsx");
+  const row = appRowData(local, { now: Date.parse(now), zone: 0 });
+  assert.equal(row.title, "Codex on this computer");
+  assert.equal(row.second, "8 connections");
+  render(React.createElement(AppPage, { app: local }));
+  assert.ok(screen.getByText("8 connections"));
+  assert.match(document.body.textContent ?? "", /Last used/);
+  assert.doesNotMatch(document.body.textContent ?? "", /Another app also calls itself/);
+  assert.equal(screen.queryByRole("button", { name: "Remove all" }), null);
+  fireEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+  assert.equal(screen.getAllByRole("button", { name: /More actions for Connected/ }).length, 8);
+  fireEvent.click(screen.getAllByRole("button", { name: /More actions for Connected/ })[0]!);
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Connected/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove connection" }));
+  await waitFor(() => assert.equal(calls.length, 1));
+  assert.deepEqual(calls[0]?.client_ids, [local.connections?.[0]?.clientId]);
+  assert.equal(screen.getAllByRole("button", { name: /More actions for Connected/ }).length, 7);
+});
+
+test("a Codex registration that mixes a loopback and a public callback keeps the lookalike warning, in either order, and never joins the local group", () => {
+  const now = "2026-11-15T00:00:00Z";
+  const verifiedId = "https://chatgpt.com/oauth/codex/vVziC_3bncGJ/client.json";
+  const callback = "/callback/vVziC_3bncGJ";
+  const grant = (clientId: string, redirectUris: string[]) => ({
+    grant_id: `grant-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: "2026-11-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "codex" }, streams: [{ name: "sessions" }] },
+    storage_binding_json: { connector_id: "codex" },
+    trust_signal_json: clientId === verifiedId ? { status: "domain_control_verified", subject: verifiedId } : null,
+    metadata_json: { client_name: "Codex", redirect_uris: redirectUris },
+  });
+  const loopback = `http://127.0.0.1:44800${callback}`;
+  const web = `https://other.example${callback}`;
+  const projected = projectAppAccess([
+    grant("cli_local_a", [`http://127.0.0.1:43800${callback}`]),
+    grant("cli_local_b", [`http://127.0.0.1:43801${callback}`]),
+    grant("cli_mixed_loopback_first", [loopback, web]),
+    grant("cli_mixed_web_first", [web, loopback]),
+    grant(verifiedId, [`http://127.0.0.1:44900${callback}`]),
+  ], [], [], [], now);
+  for (const id of ["cli_mixed_loopback_first", "cli_mixed_web_first"]) {
+    const registration = projected.find((one) => one.client_id === id);
+    assert.equal(registration?.returns_to_this_computer, false, `${id}: not a local sign-in`);
+    assert.equal(registration?.loopback_return_path, null, id);
+  }
+  const grouped = groupGrantAccessByApp(projected, Date.parse(now));
+  const localGroup = grouped.find((one) => one.clientIds.includes("cli_local_a"));
+  assert.deepEqual(new Set(localGroup?.clientIds), new Set(["cli_local_a", "cli_local_b"]));
+  assert.equal(localGroup?.sharesName, false);
+  for (const id of ["cli_mixed_loopback_first", "cli_mixed_web_first"]) {
+    const app = grouped.find((one) => one.clientIds.includes(id));
+    assert.ok(app, id);
+    assert.equal(app.clientIds.length, 1, `${id}: alone`);
+    assert.equal(app.verified, false, `${id}: nothing grants verification`);
+    assert.equal(app.returnsToVerifiedOrigin, false, id);
+    assert.equal(app.sharesName, true, `${id}: warned about beside the verified Codex`);
+  }
+  assert.deepEqual(grouped.find((one) => one.verified)?.clientIds, [verifiedId]);
+  const list = render(React.createElement(AppAccessList, { apps: grouped, now: Date.parse(now), language: "en-US" }));
+  assert.equal(list.getAllByText("Another app also calls itself Codex.").length, 2);
+  assert.equal(list.getAllByText(/No address given/).length, 2);
+  assert.doesNotMatch(list.container.textContent ?? "", /other\.example|not confirmed/);
+});
+
+test("mixed or ambiguous registrations are each their own row: no first-host collisions, no joining pure-public or local groups, no group Remove all", () => {
+  const now = "2026-11-15T00:00:00Z";
+  const grant = (clientId: string, redirectUris: string[]) => ({
+    grant_id: `grant-${clientId}`,
+    client_id: clientId,
+    status: "active",
+    issued_at: "2026-11-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "codex" }, streams: [{ name: "sessions" }] },
+    storage_binding_json: { connector_id: "codex" },
+    trust_signal_json: null,
+    metadata_json: { client_name: "Codex", redirect_uris: redirectUris },
+  });
+  const local = (port: number, path: string) => `http://127.0.0.1:${port}${path}`;
+  const projected = projectAppAccess([
+    // Local-first mixed pair: same first host (127.0.0.1), distinct local paths and public hosts.
+    grant("cli_lf_a", [local(40001, "/cb/a"), "https://a.example/cb/a"]),
+    grant("cli_lf_b", [local(40002, "/cb/b"), "https://b.example/cb/b"]),
+    // Public-first mixed pair, one of them at the same public host as a pure-public registration.
+    grant("cli_pf_a", ["https://a.example/cb/a", local(40003, "/cb/a")]),
+    grant("cli_pf_b", ["https://b.example/cb/b", local(40004, "/cb/b")]),
+    grant("cli_pure_public_a1", ["https://a.example/cb/a"]),
+    grant("cli_pure_public_a2", ["https://a.example/cb/other"]),
+    // A pure qualified local group.
+    grant("cli_local_1", [local(40005, "/cb/a")]),
+    grant("cli_local_2", [local(40006, "/cb/a")]),
+  ], [], [], [], now);
+  const grouped = groupGrantAccessByApp(projected, Date.parse(now));
+  const groupOf = (id: string) => grouped.find((one) => one.clientIds.includes(id));
+  for (const id of ["cli_lf_a", "cli_lf_b", "cli_pf_a", "cli_pf_b"]) {
+    assert.deepEqual(groupOf(id)?.clientIds, [id], `${id}: its own row, so no group Remove all and no collision`);
+    assert.equal(groupOf(id)?.localSignIns, false, id);
+    assert.equal(groupOf(id)?.place, "no address given", id);
+  }
+  assert.deepEqual(new Set(groupOf("cli_pure_public_a1")?.clientIds), new Set(["cli_pure_public_a1", "cli_pure_public_a2"]));
+  assert.deepEqual(new Set(groupOf("cli_local_1")?.clientIds), new Set(["cli_local_1", "cli_local_2"]));
+  assert.equal(groupOf("cli_local_1")?.localSignIns, true);
+});
+
+const firstClient = "https://reader.example/first";
+const earlierClient = "https://reader.example/earlier";
+const stoppedClient = "https://reader.example/stopped";
+const firstGrant = "grt_primary";
+const urlGrant = "grt_earlier_b";
+const otherGrant = "grt_earlier_c";
+const newGrant = "grt_earlier_a";
+const peerGrant = "grt_peer";
+const stoppedGrant = "grt_stopped";
+const transitionNow = "2026-12-08T12:00:00Z";
+const originalRead = "2026-12-05T10:00:00Z";
+const latestRead = "2026-12-07T10:00:00Z";
+
+const storedGrant = (clientId: string, id: string, day: string, status = "active", name = "Test Reader") => ({
+  grant_id: id,
+  client_id: clientId,
+  status,
+  issued_at: `2026-11-${day}T00:00:00Z`,
+  expires_at: null,
+  grant_json: {
+    client: { client_display: { name } },
+    access_mode: "continuous",
+    source: { kind: "connector", id: "test-mail" },
+    streams: [{ name: "messages" }],
+  },
+  storage_binding_json: { connector_id: "test-mail" },
+  trust_signal_json: { status: "domain_control_verified", subject: clientId },
+  metadata_json: { redirect_uris: ["https://reader.example/callback"] },
+});
+const currentGrant = storedGrant(firstClient, firstGrant, "20");
+const firstEarlierGrant = storedGrant(earlierClient, urlGrant, "12");
+const secondEarlierGrant = storedGrant(earlierClient, otherGrant, "12");
+const inactiveGrant = storedGrant(stoppedClient, stoppedGrant, "10", "revoked");
+const originalGrants = [firstEarlierGrant, secondEarlierGrant];
+const peer = storedGrant("https://reader.example/peer", peerGrant, "11");
+
+const readEvent = (id: string, at: string) => ({
+  grant_id: id, connector_instance_id: null, last_read_at: at, revoked_at: null, reads_last_7_days: 1,
+});
+function detail(grants = originalGrants, earlierRead = originalRead, otherReads: readonly ReturnType<typeof readEvent>[] = []) {
+  const events = [readEvent(firstGrant, "2026-12-06T10:00:00Z"), ...otherReads];
+  if (grants[0]) events.push(readEvent(grants[0].grant_id, earlierRead));
+  const data = projectAppAccess([currentGrant, inactiveGrant, ...grants], events, [], [], transitionNow);
+  const now = Date.parse(transitionNow);
+  const apps = groupGrantAccessByApp(data, now);
+  const app = apps.find((candidate) => candidate.grantIds.includes(firstGrant));
+  assert.ok(app);
+  return React.createElement(AppPage, { app, connectionRows: projectAppConnections(app, apps, { zone: 0, language: "en-US", now }) });
+}
+
+const questionName = "Remove this earlier connection?";
+const removeName = "Remove connection";
+const connectionName = /Nov 12.*last used/;
+function openConfirmation() {
+  const row = screen.getByRole("link", { name: connectionName }).parentElement;
+  assert.ok(row);
+  fireEvent.click(within(row).getByRole("button", { name: removeName }));
+  return screen.getByRole("alertdialog", { name: questionName });
+}
+
+type RemovalStatus = "pending" | "removing" | "failed" | "succeeded";
+const defaultStatuses = ["pending", "failed", "succeeded"] as const;
+const transitions: readonly {
+  name: string;
+  grants: ReturnType<typeof storedGrant>[];
+  before?: ReturnType<typeof storedGrant>[];
+  lastRead?: string;
+  otherReads?: ReturnType<typeof readEvent>[];
+  href: string | null;
+  active: boolean;
+  actionAfterSuccess: boolean;
+  statuses?: readonly RemovalStatus[];
+}[] = [
+  { name: "a new grant becomes the link", grants: [...originalGrants, storedGrant(earlierClient, newGrant, "12")], href: newGrant, active: true, actionAfterSuccess: true, statuses: [...defaultStatuses, "removing"] },
+  { name: "the earlier registration becomes primary", grants: originalGrants, lastRead: latestRead, href: urlGrant, active: true, actionAfterSuccess: false },
+  { name: "all of the earlier registration’s grants are removed", grants: [], href: null, active: false, actionAfterSuccess: false },
+  { name: "the grant used in the link is removed", grants: [secondEarlierGrant], href: otherGrant, active: true, actionAfterSuccess: false },
+  {
+    name: "the earlier registration is renamed by a new grant",
+    grants: [...originalGrants, storedGrant(earlierClient, newGrant, "25", "active", "Renamed Reader")],
+    href: newGrant,
+    active: true,
+    actionAfterSuccess: false,
+    statuses: ["pending", "failed"],
+  },
+  {
+    name: "the revoked registration stays in the projection and another becomes primary",
+    before: [...originalGrants, peer],
+    grants: [...originalGrants.map((grant) => ({ ...grant, status: "revoked" })), peer],
+    otherReads: [readEvent(peerGrant, latestRead)],
+    href: urlGrant,
+    active: false,
+    actionAfterSuccess: false,
+  },
+];
+
+for (const transition of transitions) {
+  for (const status of transition.statuses ?? defaultStatuses) {
+    test(`earlier removal ${status} when ${transition.name}`, async () => {
+      const held = status === "removing" ? Promise.withResolvers<void>() : undefined;
+      const expectsFailure = status === "failed" || status === "removing";
+      failRemoval = expectsFailure;
+      removalGate = held?.promise;
+      const view = render(detail(transition.before));
+      assert.equal(screen.getByRole("link", { name: connectionName }).getAttribute("href"), `/apps/${urlGrant}`);
+      assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
+      if (transition.before) {
+        assert.equal(screen.getByRole("link", { name: /Nov 11.*never used/ }).getAttribute("href"), `/apps/${peerGrant}`);
+      }
+      const confirmation = openConfirmation();
+      if (status !== "pending") {
+        fireEvent.click(within(confirmation).getByRole("button", { name: removeName }));
+        if (status === "failed") await screen.findByText("Access could not be removed.");
+        if (status === "succeeded") await waitFor(() => {
+          assert.ok(!screen.queryByRole("alertdialog", { name: questionName }));
+          assert.equal(screen.queryAllByRole("button", { name: removeName }).length, Number(Boolean(transition.before)));
+        });
+        assert.deepEqual(calls, [{ client_ids: [earlierClient] }]);
+        assert.ok(screen.getByRole("link", { name: connectionName }));
+        assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
+      }
+
+      view.rerender(detail([...transition.grants], transition.lastRead, transition.otherReads));
+      if (transition.before) assert.ok(!screen.queryByRole("link", { name: /Nov 11/ }));
+      if (status !== "succeeded") {
+        const updated = screen.getByRole("alertdialog", { name: questionName });
+        assert.equal(
+          (within(updated).getByRole("button", { name: removeName }) as HTMLButtonElement).disabled,
+          status === "removing" || !transition.active,
+        );
+        assert.ok(within(updated).getByRole("button", { name: "Cancel" }));
+        assert.equal(Boolean(within(updated).queryByText("No longer has access.")), !transition.active);
+      } else {
+        assert.equal(screen.queryByRole("alertdialog", { name: questionName }), null);
+        assert.equal(screen.queryAllByRole("button", { name: removeName }).length, Number(transition.actionAfterSuccess));
+      }
+
+      const link = screen.queryByRole("link", { name: connectionName });
+      if (transition.href) assert.equal(link?.getAttribute("href"), `/apps/${transition.href}`);
+      else {
+        assert.equal(link, null);
+        assert.equal(Boolean(screen.queryByText(connectionName)), status !== "succeeded");
+      }
+
+      if (held) {
+        assert.equal(screen.queryByText("Access could not be removed."), null);
+        held.resolve();
+        await screen.findByText("Access could not be removed.");
+        assert.ok(screen.getByRole("alertdialog", { name: questionName }));
+      }
+      if (expectsFailure) {
+        assert.ok(screen.getByText("Access could not be removed."));
+        if (transition.active) {
+          assert.equal(screen.getByRole("link", { name: "What went wrong" }).getAttribute("href"), `/apps/${transition.href}/technical`);
+          const retry = screen.getByRole("button", { name: "Try again" });
+          failRemoval = false;
+          fireEvent.click(retry);
+          await waitFor(() => assert.ok(!screen.queryByText("Access could not be removed.")));
+          assert.deepEqual(calls, [{ client_ids: [earlierClient] }, { client_ids: [earlierClient] }]);
+          assert.equal(screen.queryByRole("button", { name: removeName }), null);
+        } else {
+          assert.equal(screen.queryByRole("button", { name: "Try again" }), null);
+          assert.equal(screen.queryByRole("link", { name: "What went wrong" }), null);
+        }
+      } else {
+        assert.equal(screen.queryByText("Access could not be removed."), null);
+      }
+    });
+  }
+}
+
+test("a new grant on the same details link brings back Remove connection", async () => {
+  const view = render(detail());
+  const confirmation = openConfirmation();
+  fireEvent.click(within(confirmation).getByRole("button", { name: removeName }));
+  await waitFor(() => assert.equal(screen.queryByRole("button", { name: removeName }), null));
+
+  view.rerender(detail([...originalGrants, storedGrant(earlierClient, "grt_earlier_d", "12")]));
+  assert.equal(screen.getByRole("link", { name: connectionName }).getAttribute("href"), `/apps/${urlGrant}`);
+  assert.ok(screen.getByRole("button", { name: removeName }));
+});

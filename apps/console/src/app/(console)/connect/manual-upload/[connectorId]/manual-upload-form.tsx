@@ -3,10 +3,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react";
+import { Select } from "@/components/ui/select.tsx";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 import { manualUploadSingleFileMessage } from "../../../../../../../../reference-implementation/server/manual-upload-limits.ts";
 import { FilePicker } from "../../../components/file-picker.tsx";
-import { accountCopy, acceptedFilesLine, fileCopy, fileFormatCopy, fileRejectionCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
+import { accountCopy, acceptedFilesLine, fileCopy, fileRejectionCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
 import { Button, buttonClass } from "../../../components/button.tsx";
 import { Field } from "../../../components/field.tsx";
@@ -34,7 +36,6 @@ interface ExistingManualUploadSource {
 }
 
 interface ManualUploadPreview {
-  detectedFormat: string | null;
   duplicateConnectionId: string | null;
   estimatedRecords: number | null;
   nextStep: "confirm_import" | "show_status";
@@ -84,7 +85,7 @@ interface ManualUploadArtifactWire {
   status: "duplicate" | "failed" | "staged" | "uploaded" | "validating";
 }
 
-function PreviewCard({ name, preview }: { name: string; preview: ManualUploadPreview }) {
+function PreviewCard({ fileLabel, preview }: { fileLabel: string; preview: ManualUploadPreview }) {
   const duplicate = preview.nextStep === "show_status";
   return (
     <div className="rounded-md border border-border/80 bg-background px-4 py-3" data-testid="manual-upload-preview">
@@ -98,7 +99,7 @@ function PreviewCard({ name, preview }: { name: string; preview: ManualUploadPre
         </span>
       </div>
       <p className="pdpp-caption mt-3 text-muted-foreground">
-        {fileFormatCopy(preview.detectedFormat, name)}
+        {fileLabel}
         {preview.estimatedRecords === null ? null : ` · About ${recordCountLabel(preview.estimatedRecords)}`}
       </p>
       {duplicate && preview.duplicateConnectionId ? (
@@ -154,7 +155,6 @@ function validationToPreview(preview: ManualUploadValidationPreviewWire): Upload
   return {
     ok: true,
     preview: {
-      detectedFormat: validation?.detected_format ?? null,
       duplicateConnectionId: preview.duplicate?.connection_id ?? null,
       estimatedRecords: validation?.estimated_records ??
         (typeof points === "number" && typeof segments === "number" ? points + segments : null),
@@ -511,12 +511,14 @@ async function importManualUpload(
 
 export function ManualUploadForm({
   existingSources,
+  fileLabel,
   name,
   setup,
   targetConnectionId,
   note,
 }: {
   existingSources: ExistingManualUploadSource[];
+  fileLabel?: string;
   /** A sentence that sits just above the buttons (design "File services": the "new here" note). */
   note?: ReactNode;
   name: string;
@@ -589,7 +591,7 @@ export function ManualUploadForm({
             <span>{fileCopy.addTo(existingSources.length === 1 ? firstExisting.display_name : name)}</span>
           </label>
           {addToExisting && existingSources.length > 1 ? (
-            <select
+            <Select
               aria-label={fileCopy.addTo(name)}
               className="rr-g-select"
               name="existing_connection_id"
@@ -599,7 +601,7 @@ export function ManualUploadForm({
                   {source.display_name}
                 </option>
               ))}
-            </select>
+            </Select>
           ) : null}
           {addToExisting && existingSources.length === 1 ? (
             <input name="existing_connection_id" type="hidden" value={firstExisting.connection_id} />
@@ -618,7 +620,7 @@ export function ManualUploadForm({
       ) : null}
       {choosesTarget && !addToExisting ? (
         <Field id="manual-upload-display-name" label={accountCopy.nameLabel}>
-          <input
+          <IcInput
             id="manual-upload-display-name"
             maxLength={200}
             name="display_name"
@@ -651,7 +653,7 @@ export function ManualUploadForm({
         />
       </Field>
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
-      {state.preview ? <PreviewCard name={name} preview={state.preview} /> : null}
+      {state.preview ? <PreviewCard fileLabel={fileLabel ?? `${name} export`} preview={state.preview} /> : null}
       {note}
       {rejected ? null : (
         <div className="rr-g-form__submit">

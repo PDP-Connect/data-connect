@@ -4,10 +4,13 @@
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
-import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Callout, MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Textarea } from "@pdpp/operator-ui/components/ui/textarea";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { DeveloperModeGate } from "../developer-mode-gate.tsx";
+import { readDashboardOwnerAccountScope } from "../../lib/owner-account-scope.ts";
+import { verifyDashboardSession } from "../../lib/verify-session.ts";
 import {
   buildGrantRequestExamples,
   type ConnectionPinOption,
@@ -29,7 +32,6 @@ import { buttonClass } from "../../components/button.tsx";
 export const dynamic = "force-dynamic";
 
 interface Params {
-  error?: string;
   workspace?: string;
 }
 
@@ -70,13 +72,13 @@ function HeaderMeta({ workspace }: { workspace: Workspace | null }) {
 
 function WorkspaceError({ message }: { message: string }) {
   return (
-    <div className="pdpp-caption mb-6 rounded-md border border-destructive/30 border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-2.5">
+    <Callout className="pdpp-caption mb-6" tone="danger">
       <p className="font-medium text-destructive">The request could not be completed.</p>
       <details className="mt-2">
         <summary className="min-h-11 cursor-pointer text-muted-foreground">Details</summary>
         <p className="break-words text-muted-foreground">{message}</p>
       </details>
-    </div>
+    </Callout>
   );
 }
 
@@ -88,8 +90,6 @@ const ACCESS_MODE_OPTIONS = [
 function DraftFormFields({ connectionOptions, draft }: { connectionOptions: ConnectionPinOption[]; draft: Draft }) {
   return (
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-      <FormField defaultValue={draft.initialAccessToken} label="Initial access token" name="initial_access_token" />
-      <FormField defaultValue={draft.subjectId} label="Subject id" name="subject_id" />
       <FormField defaultValue={draft.clientName} label="Client name" name="client_name" />
       <FormField defaultValue={draft.clientId} label="Client id" name="client_id" />
       <FormField
@@ -140,8 +140,7 @@ function DraftFormFields({ connectionOptions, draft }: { connectionOptions: Conn
       <FormField defaultValue={draft.view} label="View" name="view" />
       <label className="flex flex-col gap-1 md:col-span-2 xl:col-span-3" htmlFor="grant-request-purpose-description">
         <span className="pdpp-caption font-medium text-muted-foreground">Purpose description</span>
-        <textarea
-          className="pdpp-input"
+        <Textarea
           defaultValue={draft.purposeDescription}
           id="grant-request-purpose-description"
           name="purpose_description"
@@ -181,7 +180,7 @@ function ConnectionPinField({ connectionOptions, draft }: { connectionOptions: C
           data-testid="connection-pin-server-resolution-only"
           id="grant-request-connection_id"
         >
-          {connectionOptions.length === 1 ? "One eligible connection — the server resolves it." : "No listed connection — the server must have an explicit configured default."}
+          {connectionOptions.length > 0 ? "One eligible connection — the server resolves it." : "No listed connection — the server must have an explicit configured default."}
         </span>
       </label>
     );
@@ -311,6 +310,7 @@ function WorkspaceStateSection({ workspace }: { workspace: Workspace | null }) {
 }
 
 function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: string; workspace: Workspace }) {
+  const expectedRequestUri = String(workspace.stagedRequest?.request_uri ?? "");
   return (
     <Section description="Choose how to answer the staged request." title="3. Decide the request">
       <div className="grid gap-3">
@@ -320,6 +320,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
+            <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
             <PendingButton tone="filled" formAction={approveGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Allow</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /consent/approve</span>
             </PendingButton>
@@ -331,6 +332,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
+            <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
             <PendingButton tone="outlined" formAction={denyGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Don't allow</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
             </PendingButton>
@@ -374,12 +376,17 @@ function EquivalentsSection({ examples }: { examples: Examples }) {
 
 export default async function GrantRequestPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
-  const workspace = params.workspace ? getGrantRequestWorkspace(params.workspace) : null;
+  await verifyDashboardSession("/apps/request");
+  const account = await readDashboardOwnerAccountScope();
+  if (!account?.preferencesScope.trim()) {
+    throw new Error("The current person could not be verified for this workspace.");
+  }
+  const workspace = params.workspace ? getGrantRequestWorkspace(account.preferencesScope, params.workspace) : null;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const draft = workspace?.draft ?? createDefaultGrantRequestDraft();
   const examples = workspace ? await buildGrantRequestExamples(workspace) : null;
   const connectionPinOptions = await loadConnectionPinOptions(draft);
-  const error = params.error ?? workspace?.lastError ?? null;
+  const error = workspace?.lastError ?? null;
   const ownerLoginUrl = getOwnerLoginPath();
 
   return (

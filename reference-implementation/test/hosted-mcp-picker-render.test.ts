@@ -391,7 +391,7 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   });
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
-  assert.deepEqual(names, ["added 3 Mar", "practice@example.test"]);
+  assert.deepEqual(names, ["added Mar 3", "practice@example.test"]);
 });
 
 test("a filtered review keeps the account label it had in the picker", async () => {
@@ -413,7 +413,7 @@ test("a filtered review keeps the account label it had in the picker", async () 
       source_binding: { id: SPOTIFY_ID, kind: "connector" },
     },
   };
-  const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps, "owner_local"));
+  const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps), "owner_local");
   const reviewed = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, names);
   assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Work · Account 2/);
   assert.doesNotMatch(reviewed.replace(/<[^>]+>/gu, " "), /cond5678/);
@@ -653,9 +653,12 @@ test("picker copy carries no instructions for its own checkbox, and no revoke pr
 
 test("no owner-facing sentence appears twice on the page", async () => {
   const html = await renderPicker(makeCaps(), { client: CIMD_CLIENT_SELF_DESCRIBED });
+  // Each connected account can offer the same data types. A list of names
+  // belongs on each of those rows and is not a duplicated sentence.
+  const withoutPreviews = html.replace(/<span class="hosted-ui-option-preview">[\s\S]*?<\/span>/gu, "");
   // Rendered text only — the connector id legitimately repeats inside opaque
   // machine carriers (`data-source-key`, base64url form values).
-  const sentences = [...html.matchAll(/>([^<]+)</g)]
+  const sentences = [...withoutPreviews.matchAll(/>([^<]+)</g)]
     .map((m) => mustExist(m[1], "capture group must exist").trim())
     // Long enough to be prose rather than a label, number, or stream name.
     .filter((text) => text.length > 40);
@@ -700,7 +703,7 @@ test("picker never shows its own default purpose, as a server sentence or as the
     HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     "says this is for",
     "Purpose description",
-    "They claim — not verified by your server",
+    "The app says",
   ]) {
     assert.equal(seen.includes(text), false, `the default purpose reaches the owner as "${text}"`);
   }
@@ -797,7 +800,7 @@ test("an app without a verified domain says so, with a monogram and no logo", as
   assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
   const identity = html.match(/<section class="[^"]*hosted-ui-consent-identity[^"]*">[\s\S]*?<\/section>/)?.[0];
   assert.ok(identity, "the app identity section is present");
-  assert.match(identity, /Sends you back to client\.example/, "the return host stays with the app identity");
+  assert.match(identity, /After you approve, you go back to client\.example/, "the return host stays with the app identity");
   assert.equal(identity.split(unverifiedAppWarning).length - 1, 1, "the app identity shows one verification warning");
   assert.equal(html.includes("Verified domain"), false, "nothing was verified, so nothing is claimed");
   // spec-core.md:676 — never a remote logo for a client with no positive
@@ -864,7 +867,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
-    /<p class="hosted-ui-client-trust"><bdi>Sends you back to client\.example · chatgpt\.com · Verified domain<\/bdi><\/p>/,
+    /<p><bdi>ChatGPT · verified at chatgpt\.com<\/bdi><\/p>/,
     "the trust line is concise and visually marked"
   );
   // The claim never widens past domain control. "Verified app" would be the
@@ -909,7 +912,7 @@ test("the approval surface follows the console wording and order", async () => {
     },
   });
   const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
-  const trustIndex = html.indexOf('chatgpt.com · Verified domain');
+  const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
   const sourceIndex = html.indexOf(">Choose data sources</h2>");
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');
@@ -1018,7 +1021,7 @@ test("picker asks how long as one list, with the same four words as the console"
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
   const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
   assert.ok(durationIndex >= 0 && durationIndex < controlIndex, "the heading names the list");
-  // The sentence under the lengths ("Until 3 Mar 2027.") is the person's own date, so the page's script writes
+  // The sentence under the lengths ("Until Mar 3, 2027.") is the person's own date, so the page's script writes
   // it; the markup holds an empty, hidden place for it, never a date of the server's.
   assert.match(html, /<p data-hosted-approval-duration hidden><\/p>/);
   assert.ok(controlIndex < sourceSelectionIndex, "the duration control precedes the source choices");
@@ -1307,7 +1310,7 @@ test("consent source names resolve from their single connection id and fall back
   const names = await resolvePendingSourceNames(pending, async (source) => {
     seen.push(source);
     return source.connectorId === SPOTIFY_ID && source.connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : "GitHub";
-  });
+  }, "owner_local");
   assert.deepEqual(seen, [
     { consentSourceName: SPOTIFY_ID, connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: null },
     { consentSourceName: GITHUB_ID, connectorId: GITHUB_ID, connectionId: null, matchSourceDeclaration: true, sourceKind: null },
@@ -1327,12 +1330,13 @@ test("consent source names resolve from their single connection id and fall back
   } as Parameters<typeof resolvePendingSourceNames>[0];
   assert.deepEqual(
     await resolvePendingSourceNames(reviewedPending, async ({ connectorId, connectionId }) =>
-      connectorId === SPOTIFY_ID && connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : null
-    ),
+      connectorId === SPOTIFY_ID && connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : null,
+    "owner_local"),
     ["Spotify · Personal listening"]
   );
 
-  const lookup = createConsentSourceNameLookup(makeCaps(), "owner_local");
+  const rawLookup = createConsentSourceNameLookup(makeCaps());
+  const lookup = (source: Parameters<typeof rawLookup>[0]) => rawLookup(source, "owner_local");
   assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), { name: "Spotify · Personal listening", accountLabel: "Personal listening" });
   assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" }), "Spotify");
   assert.equal(await lookup({ connectorId: "unknown-connector", connectionId: null }), null);

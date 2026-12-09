@@ -121,9 +121,16 @@ export const importantViewScenes = [
   }),
   defineScene({
     id: "explore-still-loading",
-    title: "Explore is still waiting for the server after eight seconds",
+    title: "Explore offers to reload after the initial read stalls",
     steps: [],
-    pages: [{ path: "/explore", captureFault: "loading-after-eight-seconds", expect: "Loading records." }],
+    pages: [{
+      path: "/explore",
+      beforeRecovery: "Loading records.",
+      captureFault: "loading-after-deadline",
+      delayRead: "^/_ref/connector-manifests(?:[?]|$)",
+      expect: "This page didn’t finish loading.",
+      also: ["Reload"],
+    }],
   }),
   defineScene({
     id: "explore-reads-failed",
@@ -140,7 +147,12 @@ export const importantViewScenes = [
     id: "home-server-unavailable",
     title: "Home cannot reach the server",
     steps: [],
-    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Home couldn’t load because DataConnect couldn’t reach your server." }],
+    pages: [{
+      path: "/",
+      unavailableRead: "^/_ref/(?:approvals|connectors|dataset/summary)(?:\\?|$)",
+      captureFault: "server-unavailable",
+      expect: "Home couldn’t load because DataConnect couldn’t reach your server.",
+    }],
   }),
   defineScene({
     id: "source-remove-confirm",
@@ -187,5 +199,35 @@ export const importantViewScenes = [
       },
     ],
     pages: [{ path: "/activity", expect: longAccountNames[1] }],
+  }),
+  defineScene({
+    id: "people-invite-unavailable",
+    title: "An invitation opened without a token",
+    steps: [],
+    pages: [{
+      path: "/invite",
+      heading: "This invite can’t be used any more.",
+      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+    }],
+  }),
+  defineScene({
+    id: "people-sign-in-settings",
+    title: "Choose how invited people sign in",
+    steps: [],
+    pages: [{
+      path: "/settings/how-people-sign-in",
+      heading: "How people sign in",
+      expect: "Use a sign-in service your home already uses.",
+    }],
+  }),
+  defineScene({
+    id: "people-roster",
+    title: "See who can sign in to this server",
+    steps: [],
+    pages: [{
+      path: "/settings/people",
+      heading: "People",
+      expect: "Just you so far.",
+    }],
   }),
 ] as const

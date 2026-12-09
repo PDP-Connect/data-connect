@@ -165,6 +165,10 @@ export interface ScenePage {
   readonly absent?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
+  /** Delay only matching GET requests while photographing this page. */
+  readonly delayRead?: string
+  /** Drop only matching GET requests without a response while photographing this page. */
+  readonly unavailableRead?: string
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
   /** Check Home sections while only the owner summary read is deliberately pending. */
@@ -172,7 +176,9 @@ export interface ScenePage {
   /** Fail this reference-server read only once the page is ready to submit. */
   readonly failReadBeforePress?: string
   /** Expected fault states are photographed and still checked for their expected text. */
-  readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
+  readonly captureFault?: "error" | "loading-after-deadline" | "server-unavailable"
+  /** Visible progress to see before the same region offers Reload in a prolonged-loading capture. */
+  readonly beforeRecovery?: string
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
   /** Press this button before the shot. Each size and theme starts with a fresh world. */

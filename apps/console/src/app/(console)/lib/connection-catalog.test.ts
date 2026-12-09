@@ -1104,7 +1104,7 @@ test("a supported owner action has an invariant actionable provider projection",
     label: "Authorize account",
   });
   assert.deepEqual(entry.externalDocs, [{ label: "Provider docs", url: "https://example.test/docs" }]);
-  assert.equal(entry.displayName, "test-provider");
+  assert.equal(entry.displayName, "Provider display from manifest");
 });
 
 test("claude-code enrollment key is its manifest key", async () => {
@@ -1709,7 +1709,7 @@ test("the catalog retains a template whose settings could not be checked", () =>
   assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
 });
 
-test("catalog entries exposed to setup pages hide package suffixes", () => {
-  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example (Browser Sign-In)" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
+test("catalog entries exposed to setup pages take the name the source's manifest supplies", () => {
+  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
   assert.equal(entries[0]?.displayName, "Example");
 });

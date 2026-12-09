@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test, { mock } from "node:test";
-import { buildOwnerConnectorCatalog, type ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
+import { buildOwnerConnectorCatalog, type CatalogManifestLike, type ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { parseConnectorInstallCatalogResponse, type ConnectorInstallCatalogEntry } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
-import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList } from "./add-source-list-model.ts";
+import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList, setupGroup } from "./add-source-list-model.ts";
 import { ALL_ENTRIES, amazon, appleHealth, chase, claudeCode, installed, notInstalled, whoop, ynab } from "./add-flow-fixtures.ts";
 
 const lifecycles: Record<string, ConnectorInstallLifecycle> = {
@@ -38,6 +39,15 @@ test("the list shows only services that can be connected: sign-in, key, file, th
   );
   assert.equal(model.rows.some((row) => row.connectorKey === whoop.connectorKey), false);
   assert.deepEqual(model.blocked.map((row) => row.displayName), ["WHOOP"]);
+});
+
+// A member is not offered sources set up on the computer that runs DataConnect (page.tsx drops them before the
+// list is built), so a search for one gives the ordinary no-match line.
+test("a catalog without the computer sources lists none and finds none by name", () => {
+  const model = build({}, ALL_ENTRIES.filter((entry) => setupGroup(entry) !== "computer"));
+  assert.equal(model.rows.some((row) => row.group === "computer"), false);
+  const result = searchAddSourceList(model, "Claude Code");
+  assert.equal(result.kind, "no-match");
 });
 
 test("the picker offers a key only when the registered source declares one pasted key or token", () => {
@@ -296,7 +306,7 @@ test("file keywords match prefixes of at least two letters, not arbitrary substr
   const model = build();
   const file = model.rows.find((row) => row.group === "file");
   assert.ok(file);
-  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr" }], blocked: [] };
+  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr", way: undefined }], blocked: [] };
   for (const query of ["file", "fil", "import", "imp", "csv"]) {
     assert.equal(searchAddSourceList(isolated, query).kind, "rows", query);
   }
@@ -493,8 +503,69 @@ test("saved development sources remain visible when they match search", () => {
   if (saved.kind === "rows") assert.deepEqual(saved.rows.map(row => row.displayName), ["WHOOP"]);
 });
 
-test("catalog package suffixes are hidden on Add", () => {
-  const entries = ["Browser Sign-In", "browser session", "Live Session"].map((suffix, index) => ({ ...amazon, connectorKey: `example-${index}`, displayName: `Example ${index} (${suffix})` }));
+test("Add rows show the name the catalog supplies", () => {
+  const entries = [0, 1, 2].map((index) => ({ ...amazon, connectorKey: `example-${index}`, displayName: `Example ${index}` }));
   const names = build({}, entries).rows.map(row => row.displayName);
   assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
+});
+
+test("search uses the service and way labels shown in the grouped list", () => {
+  const original = build();
+  const [first] = original.rows;
+  assert.ok(first);
+  const row = { ...first, displayName: "Browser setup", serviceName: "Acme", way: { title: "Full export", summary: "Copy an archive" } };
+  const model = { ...original, rows: [row], blocked: [] };
+  for (const query of ["Acme", "full export", "Browser setup"]) {
+    const result = searchAddSourceList(model, query);
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") assert.deepEqual(result.rows, [row]);
+  }
+  const development = { ...model, rows: [{ ...row, accountCount: 0, publicTier: "development" as const }] };
+  assert.equal(searchAddSourceList(development, "Acme").kind, "no-match");
+  assert.equal(searchAddSourceList(development, "Acme", true).kind, "rows");
+});
+
+const published = new URL("../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/", import.meta.url);
+function shippedCatalog() {
+  const manifests: CatalogManifestLike[] = readdirSync(published, { withFileTypes: true }).filter(entry => entry.isDirectory())
+    .map(entry => new URL(`${entry.name}/manifest.json`, published)).filter(path => existsSync(path))
+    .map(path => JSON.parse(readFileSync(path, "utf8")) as CatalogManifestLike);
+  assert.ok(manifests.length > 0, "the test must exercise the shipped catalog");
+  // Retain the package facts, but cover the flat-catalog fallback when service IDs are not supplied.
+  return buildOwnerConnectorCatalog(manifests, []).map(entry => ({ ...entry, serviceId: undefined, serviceName: undefined }));
+}
+
+test("published Add rows with the same service name have distinguishable ways", () => {
+  const model = build({}, shippedCatalog());
+  const seen = new Set<string>();
+  for (const row of [...model.rows, ...model.blocked].filter(row => row.publicTier !== "development")) {
+    const key = JSON.stringify([row.displayName, row.collisionWay?.title ?? row.method]);
+    assert.ok(!seen.has(key), `indistinguishable catalog rows: ${key}`);
+    seen.add(key);
+  }
+});
+
+test("two shipped ways retain the service name, browser-first order, search, and a distinct accessible name", () => {
+  const pair = shippedCatalog().filter(entry => ["oura-browser", "oura"].includes(entry.connectorKey));
+  assert.equal(pair.length, 2);
+  // Test both ways visible, independently of the API way's shipped development visibility.
+  const model = build({}, pair.map(entry => ({ ...entry, publicTier: "supported" })));
+  const all = [...model.rows, ...model.blocked];
+  const byWay = all.filter(row => row.displayName === "Oura");
+  assert.equal(byWay.length, 2);
+  assert.equal(byWay.find(row => row.connectorKey === "oura-browser")?.collisionWay?.title, "From your signed-in browser");
+  assert.equal(byWay.find(row => row.connectorKey === "oura")?.collisionWay?.title, "With an access token");
+  assert.equal(byWay.find(row => row.connectorKey === "oura-browser")?.collisionWay?.accessibleName, "Oura, from your signed-in browser");
+  assert.deepEqual(byWay.map(row => row.connectorKey), ["oura-browser", "oura"], "browser way comes first in the returned rows");
+  const found = searchAddSourceList(model, "oura");
+  assert.equal(found.kind, "rows");
+  if (found.kind === "rows") assert.deepEqual([...found.rows, ...found.blocked].map(row => row.connectorKey).sort(), ["oura", "oura-browser"]);
+});
+
+test("the visible browser way stays labeled when the other way is hidden or already connected", () => {
+  const pair = shippedCatalog().filter(entry => ["oura-browser", "oura"].includes(entry.connectorKey));
+  const install = build({ oura: ["existing-fixture-account"] }, pair);
+  const browser = [...install.rows, ...install.blocked].find(row => row.connectorKey === "oura-browser");
+  assert.equal(browser?.collisionWay?.title, "From your signed-in browser");
+  assert.equal(browser?.accountCount, 0);
 });

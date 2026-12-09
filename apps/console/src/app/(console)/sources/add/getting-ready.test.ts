@@ -7,6 +7,9 @@ import * as navigation from "next/navigation";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { createRoot } from "react-dom/client";
+import { JSDOM } from "jsdom";
+import { amazon, notInstalled } from "./add-flow-fixtures.ts";
 import { bannedCopyProblems, visibleText } from "./banned-copy.ts";
 import { type GettingReadyDeps, getServiceReady, type ReadinessCheck } from "./getting-ready.ts";
 
@@ -16,7 +19,227 @@ mock.module("next/navigation", {
   namedExports: { ...navigation, useRouter: () => ({ refresh() {}, replace() {}, push() {} }) },
 });
 
+const installCalls: [string, string][] = [];
+const readinessCalls: string[] = [];
+let installOk = true;
+let nextReadiness: ReadinessCheck = { href: "/connect/browser-session/amazon", state: "ready" };
+mock.module("./connector-install-actions.ts", {
+  namedExports: { installConnectorAction: async (id: string, digest: string) => {
+    installCalls.push([id, digest]);
+    return { ok: installOk };
+  } },
+});
+mock.module("./service-ready-actions.ts", {
+  namedExports: { serviceReadinessAction: async (key: string) => {
+    readinessCalls.push(key);
+    return nextReadiness;
+  } },
+});
+
 const bodyModule = import("./getting-ready.tsx");
+
+async function mount(
+  element: React.ReactNode,
+  check: (
+    container: HTMLElement,
+    rerender: (next: React.ReactNode) => Promise<void>,
+    renderInsideAct: (next: React.ReactNode) => void,
+  ) => Promise<void>,
+) {
+  const dom = new JSDOM('<div id="root"></div>');
+  const globals = { self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    await React.act(async () => root.render(createElement(React.StrictMode, null, element)));
+    const render = (next: React.ReactNode) => root.render(createElement(React.StrictMode, null, next));
+    await check(container, (next) => React.act(async () => render(next)), render);
+  } finally {
+    await React.act(async () => root.unmount());
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+}
+
+test("the setup page explains an uninstalled service between its heading and Add; the installed path is unchanged", async () => {
+  const { ConnectTask } = await import("./connect-parts.tsx");
+  const { GettingReady } = await bodyModule;
+  const name = "Example source";
+  const sentence = "DataConnect needs to add Example source before you can connect it. This takes a moment.";
+  const page = (install: { connectorId: string; digest: string } | null) => renderToStaticMarkup(createElement(
+    ConnectTask,
+    { connectorKey: "example", icon: null, name },
+    createElement(GettingReady, { connectorKey: "example", install, name }),
+  ));
+  const uninstalledHtml = page({ connectorId: "example", digest: "sha256:aaaa" });
+  const heading = uninstalledHtml.match(/<h1[^>]*>Connect Example source<\/h1>/)?.[0];
+  const addButton = uninstalledHtml.match(/<button[^>]*>Add Example source<\/button>/)?.[0];
+  assert.ok(heading);
+  assert.ok(addButton);
+  assert.ok(uninstalledHtml.indexOf(heading) < uninstalledHtml.indexOf(sentence));
+  assert.ok(uninstalledHtml.indexOf(sentence) < uninstalledHtml.indexOf(addButton));
+  const installedHtml = page(null);
+  assert.doesNotMatch(installedHtml, /DataConnect needs to add|>Add Example source<\/button>/);
+  assert.match(installedHtml, /Checking that Example source is ready…/);
+});
+
+test("an uninstalled service does not install on mount, then installs once on Add", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  installOk = false;
+  try {
+    await mount(createElement(GettingReady, {
+      connectorKey: "amazon", install: { connectorId: "amazon", digest: "sha256:aaaa" }, name: "Amazon",
+    }), async (container) => {
+      assert.deepEqual(installCalls, [], "opening the page is not permission to install");
+      assert.deepEqual(readinessCalls, []);
+      const buttons = Array.from(container.querySelectorAll("button"));
+      assert.deepEqual(buttons.map((button) => button.textContent), ["Add Amazon"]);
+      await React.act(async () => buttons[0]?.click());
+      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]]);
+      assert.match(container.textContent ?? "", /Couldn't install support for Amazon\./);
+      assert.equal(container.querySelector("button")?.textContent, "Try again");
+      installOk = true;
+      await React.act(async () => container.querySelector("button")?.click());
+      assert.equal(installCalls.length, 1, "retry finds the service ready without another install");
+      assert.deepEqual(readinessCalls, ["amazon"]);
+    });
+  } finally {
+    installOk = true;
+  }
+});
+
+test("a check-only retry never installs, even when a refresh now offers an install", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  const view = (install: { connectorId: string; digest: string } | null) =>
+    createElement(GettingReady, { connectorKey: "amazon", install, name: "Amazon" });
+  try {
+    nextReadiness = { state: "retry" };
+    await mount(view(null), async (container, rerender) => {
+      assert.equal(container.querySelector("button")?.textContent, "Check again");
+      // The person presses Check again; the check now says support must be installed, and the page refreshes.
+      nextReadiness = { state: "install", target: { connectorId: "amazon", digest: "sha256:bbbb" } };
+      await React.act(async () => container.querySelector("button")?.click());
+      await rerender(view({ connectorId: "amazon", digest: "sha256:bbbb" }));
+      assert.deepEqual(installCalls, [], "only the Add press permits an install");
+      assert.equal(container.querySelector("button")?.textContent, "Add Amazon");
+      // Two presses before React commits still install once.
+      nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+      await React.act(async () => {
+        const add = container.querySelector("button");
+        add?.click();
+        add?.click();
+      });
+      assert.deepEqual(installCalls, [["amazon", "sha256:bbbb"]]);
+    });
+    installCalls.length = 0;
+    readinessCalls.length = 0;
+    nextReadiness = { state: "install", target: { connectorId: "amazon", digest: "sha256:cccc" } };
+    await mount(view(null), async (container) => {
+      assert.deepEqual(installCalls, [], "an installed service whose check now needs an install never installs");
+      assert.deepEqual(readinessCalls, ["amazon"]);
+      assert.equal(container.querySelector("button")?.textContent, "Check again", "until the refresh offers Add");
+    });
+  } finally {
+    nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+  }
+});
+
+test("Check again after an Add never installs again, and offers Add when an install is needed", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  const view = (digest: string) =>
+    createElement(GettingReady, { connectorKey: "amazon", install: { connectorId: "amazon", digest }, name: "Amazon" });
+  try {
+    nextReadiness = { state: "retry" };
+    await mount(view("sha256:aaaa"), async (container, rerender, renderInsideAct) => {
+      await React.act(async () => container.querySelector("button")?.click());
+      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]]);
+      assert.equal(container.querySelector("button")?.textContent, "Check again");
+      nextReadiness = { state: "install", target: { connectorId: "amazon", digest: "sha256:cccc" } };
+      // The press and the refresh that follows land in one commit, so the check cannot finish first.
+      await React.act(async () => {
+        container.querySelector("button")?.click();
+        renderInsideAct(view("sha256:cccc"));
+      });
+      await rerender(view("sha256:cccc"));
+      assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]], "Check again only checks");
+      assert.equal(container.querySelector("button")?.textContent, "Add Amazon");
+    });
+  } finally {
+    nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+  }
+});
+
+test("a check that needs an install, when the refresh offers none, leaves Check again rather than a stuck page", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  try {
+    nextReadiness = { state: "install", target: { connectorId: "amazon", digest: "sha256:dddd" } };
+    await mount(createElement(GettingReady, { connectorKey: "amazon", install: null, name: "Amazon" }), async (container) => {
+      assert.deepEqual(installCalls, []);
+      assert.equal(container.querySelector("button")?.textContent, "Check again");
+      nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+      await React.act(async () => container.querySelector("button")?.click());
+      assert.deepEqual(readinessCalls, ["amazon", "amazon"]);
+      assert.deepEqual(installCalls, []);
+    });
+  } finally {
+    nextReadiness = { href: "/connect/browser-session/amazon", state: "ready" };
+  }
+});
+
+test("an already installed service checks readiness on mount without installing", async () => {
+  const { GettingReady } = await bodyModule;
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  await mount(createElement(GettingReady, { connectorKey: "amazon", install: null, name: "Amazon" }), async (container) => {
+    assert.deepEqual(installCalls, []);
+    assert.deepEqual(readinessCalls, ["amazon"]);
+    assert.doesNotMatch(container.textContent ?? "", /Add Amazon/);
+  });
+});
+
+test("opening the actual add route for an uninstalled service does not install, even after mount", async (t) => {
+  const entry = { ...amazon, registrationStatus: undefined };
+  t.mock.module("../../components/recordroom-shell-with-palette.tsx", {
+    namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children },
+  });
+  t.mock.module("./add-source-list.tsx", { namedExports: { AddSourceLoadFailed: () => null } });
+  t.mock.module("./program-connect.tsx", { namedExports: { ProgramConnect: () => null } });
+  t.mock.module("./add-source-catalog-read.ts", {
+    namedExports: {
+      findCatalogEntry: () => entry,
+      readAddSourceCatalog: async () => ({
+        catalog: [entry], catalogTransientlyUnavailable: false, lifecycleFor: () => notInstalled("amazon"),
+      }),
+    },
+  });
+  const { default: ConnectServicePage } = await import("../../data-sources/add/[connector]/page.tsx");
+  installCalls.length = 0;
+  readinessCalls.length = 0;
+  const page = await ConnectServicePage({ params: Promise.resolve({ connector: "amazon" }) });
+  const html = renderToStaticMarkup(page);
+  assert.deepEqual(installCalls, []);
+  await mount(page, async (container) => {
+    assert.deepEqual(installCalls, [], "the page + mounted control must not install");
+    assert.deepEqual(readinessCalls, []);
+    assert.equal(container.querySelector("button")?.textContent, "Add Amazon");
+    assert.match(html, />Add Amazon<\/button>/);
+  });
+});
 
 /** A clock the test moves by hand, so no test waits in real time. */
 function fakeClock() {
@@ -40,7 +263,7 @@ function deps(overrides: Partial<GettingReadyDeps> & Pick<GettingReadyDeps, "che
   };
 }
 
-// Design "Getting ready": "When ready, the form appears on the same page without a click."
+// Once the person starts installation, continue to the form when the service is ready.
 test("getting ready: installs once, then opens the form when the server reports ready", async () => {
   let installs = 0;
   let checks = 0;
@@ -169,7 +392,7 @@ test("installation and readiness show distinct progress", async () => {
   const { GettingReadyBody } = await bodyModule;
   const installing = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "installing" } }));
   const checking = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "checking" } }));
-  assert.match(installing, /Installing support for Amazon…/);
+  assert.match(installing, /Adding Amazon…/);
   assert.match(installing, /The first time this can take up to a minute\. The form opens by itself when it is ready\./);
   assert.doesNotMatch(checking, /The first time this can take up to a minute/);
   assert.match(checking, /Checking that Amazon is ready…/);

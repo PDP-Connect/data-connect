@@ -28,3 +28,28 @@ export function traceEndorseStatus(status: string): TraceEndorseVariant {
       return "unknown";
   }
 }
+
+/**
+ * One event's Endorse variant.
+ *
+ * `traceEndorseStatus` owns the recognised spellings. The two mappings this
+ * function adds on top are detail-page vocabulary that the trace-list status
+ * enum does not carry: `completed` as a synonym for `succeeded`, and
+ * `cancelled`/`revoked`/`pending` as their own definite states. A null or
+ * unrecognised status maps to `unknown` — it is not evidence of progress.
+ */
+export function traceEventEndorseStatus(status: string | null): TraceEndorseVariant {
+  if (!status) {
+    return "unknown";
+  }
+  if (status === "completed") {
+    return "active";
+  }
+  if (status === "cancelled" || status === "revoked") {
+    return "revoked";
+  }
+  if (status === "pending") {
+    return "expiring";
+  }
+  return traceEndorseStatus(status);
+}

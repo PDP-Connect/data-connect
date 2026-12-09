@@ -6,19 +6,32 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { buildDemoInputs, demoAppsReads } from "./components/views/standing-demo-data.ts";
 import { buildHomeViewModel } from "./components/views/standing-view-model.ts";
 Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Explore opens ordinary record rows without a Details fold or boxed chevron", () => {
   const source = read("./explore/explore-canvas.tsx");
-  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} />"));
+  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(!source.includes("<summary>Details</summary>"));
   assert.ok(!source.includes('aria-label="Show filter chips"'));
 });
 
 test("source list uses the shared row and breadcrumb keeps its full trail", () => {
-  assert.ok(read("./sources/sources-view.tsx").includes("<Row href={instance.detailHref}"));
+  const source = ts.createSourceFile("sources-view.tsx", read("./sources/sources-view.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const isSourceDetailRow = (node: ts.Node): boolean => {
+    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && ts.isIdentifier(node.tagName) && node.tagName.text === "Row") {
+      const href = node.attributes.properties.find(
+        (attribute): attribute is ts.JsxAttribute => ts.isJsxAttribute(attribute) && ts.isIdentifier(attribute.name) && attribute.name.text === "href"
+      );
+      const value = href?.initializer && ts.isJsxExpression(href.initializer) ? href.initializer.expression : undefined;
+      if (value && ts.isPropertyAccessExpression(value) && ts.isIdentifier(value.expression) &&
+          value.expression.text === "instance" && value.name.text === "detailHref") return true;
+    }
+    return ts.forEachChild(node, (child) => isSourceDetailRow(child) || undefined) === true;
+  };
+  assert.ok(isSourceDetailRow(source), "the shared Row must link to its own instance detail");
   assert.ok(read("./components/page-kinds.tsx").includes("items.map"));
 });
 
@@ -54,10 +67,10 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
         demoAppsReads(inputs).tracesHaveMore = true;
       }
     }
-    const data = buildHomeViewModel(inputs);
+    const data = buildHomeViewModel({ ...inputs, language: "en-US" });
     assert.equal(data.apps.length > 0, apps);
     const { StandingOverview } = await import("./components/views/standing-overview.tsx");
-    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
     const { document } = new JSDOM(html).window;
     const header = document.querySelector("header");
     assert.ok(header);
@@ -98,9 +111,9 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 test("Today reports an unavailable app read instead of prompting as if there were no apps", async () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
   Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [], grantsFailed: true });
-  const data = buildHomeViewModel(inputs);
+  const data = buildHomeViewModel({ ...inputs, language: "en-US" });
   const { StandingOverview } = await import("./components/views/standing-overview.tsx");
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   const { document } = new JSDOM(html).window;
 
   assert.equal(document.querySelector('header a[href="/connect-an-app"]'), null);

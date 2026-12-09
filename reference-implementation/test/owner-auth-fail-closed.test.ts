@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createOwnerAuthPlaceholder, type OwnerAuthPlaceholder } from "../server/owner-auth.ts";
+import { createPeopleStore, type PersonRecord } from "../server/stores/people-store.ts";
 
 interface TestAuthRequestHeaders {
   accept?: string;
@@ -43,6 +44,7 @@ interface TestAuthResponse {
   redirect: (url: string) => void;
   redirectedTo: string | null;
   send: (body: string) => TestAuthResponse;
+  sendNotFound: () => TestAuthResponse;
   setHeader: (name: string, value: string | string[]) => TestAuthResponse;
   status: (code: number) => TestAuthResponse;
   statusCode: number;
@@ -71,6 +73,11 @@ function makeReqRes({ accept }: { accept?: string } = {}): { req: TestAuthReques
     redirectedTo: null,
     send(body) {
       this.body = body;
+      this._sent = true;
+      return this;
+    },
+    sendNotFound() {
+      this.statusCode = 404;
       this._sent = true;
       return this;
     },
@@ -193,4 +200,49 @@ test("GET /owner/session: disabled auth in the open local-dev posture answers 20
   await route(req, res);
   assert.equal(res.statusCode, 204);
   assert.equal(res._sent, true);
+});
+
+test("open People refuses the roster if another person becomes active after the first role read", async () => {
+  const admin: PersonRecord = {
+    personId: "admin",
+    subjectId: "admin",
+    name: "Administrator",
+    nameSource: "typed",
+    signInName: null,
+    isAdmin: true,
+    createdAt: 0,
+    pausedAt: null,
+    removedAt: null,
+    purgedAt: null,
+    lastSignedInAt: null,
+    hasVerifier: false,
+    hasRecoveryCode: false,
+  };
+  const other = { ...admin, personId: "member", subjectId: "member", isAdmin: false };
+  let active = [admin];
+  const peopleStore = {
+    ...createPeopleStore(),
+    async list() {
+      // The next database read observes that the other person has become active.
+      const snapshot = active;
+      active = [admin, other];
+      return snapshot;
+    },
+    async findBySubject(subjectId: string) {
+      return active.find((person) => person.subjectId === subjectId) ?? null;
+    },
+  };
+  const auth = createOwnerAuthPlaceholder({ password: null, peopleStore });
+  let rosterGuard: ((req: TestAuthRequest, res: TestAuthResponse, next: () => void) => unknown) | undefined;
+  auth.attachRoutes({
+    get(path, handler) {
+      if (path === "/owner/people") rosterGuard = handler as typeof rosterGuard;
+    },
+    post() {},
+  });
+  const { req, res } = makeReqRes({ accept: "application/json" });
+  assert.ok(rosterGuard);
+  await rosterGuard(req, res, () => assert.fail("the roster handler must not read any rows"));
+  assert.equal(res.statusCode, 401);
+  assert.deepEqual(Object.keys(res.body ?? {}), ["error"]);
 });

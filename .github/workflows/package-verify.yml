@@ -47,8 +47,8 @@ on:
   merge_group: {}
 
 concurrency:
-  group: package-verify-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('package-verify-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('package-verify-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -248,3 +248,24 @@ jobs:
             fi
           fi
           echo "verify passed for: ${PACKAGES}"
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: package-verify passed
+    needs:
+      - classify
+      - verify
+      - node-floor
+      - gate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

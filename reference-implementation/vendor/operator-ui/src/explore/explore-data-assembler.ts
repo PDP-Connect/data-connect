@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { storedTimeSortKey } from "@pdpp/display/date-words";
+import { attachmentFields, type DeclaredAttachment, ownRecordContentFields } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
@@ -16,6 +19,8 @@ import {
   humanizeFieldLabel,
   humanRecordTitle,
   parseFieldRole,
+  streamSingularLabel,
+  type StreamManifestEntry,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
 /**
@@ -45,9 +50,16 @@ import {
   parseExplorerPeekParam,
   type RecordsExplorerData,
 } from "../components/views/records-explorer-view.tsx";
+import { hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "../components/views/explorer-utils.ts";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExploreTimelinePage, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
-import type { RecordsWindowMeta, SearchRecallMeta, SearchResultPage, StreamMetadata } from "../lib/rs-client.ts";
+import type {
+  RecordsPage,
+  RecordsWindowMeta,
+  SearchRecallMeta,
+  SearchResultPage,
+  StreamMetadata,
+} from "../lib/rs-client.ts";
 import {
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
@@ -59,6 +71,7 @@ import { chartIsVisible } from "./over-time-chart.ts";
 import { buildPeekReadUrl } from "./peek-read-url.ts";
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
+import { isRealCalendarDay } from "./zone-day.ts";
 
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
 // call (listExploreTimeline) capped at FEED_TOTAL_CAP for a cheap first paint;
@@ -72,6 +85,14 @@ const FEED_TOTAL_CAP = 32;
 const UPCOMING_PAGE_LIMIT = 500;
 const TIME_RANGE_RECORDS_PER_STREAM = 50;
 const TIME_RANGE_TOTAL_CAP = 500;
+/** Pages of a date window read from one source before the page says the window was cut short. */
+const TIME_RANGE_MAX_PAGES_PER_STREAM = 10;
+/**
+ * What one date-window request may spend across all its sources: how many sources are read at once, and one deadline
+ * for the whole request. A source not finished by then is reported as cut; the sources that finished are kept.
+ * Exported so a test can shrink them.
+ */
+export const TIME_RANGE_LIMITS = { concurrency: 4, deadlineMs: 10_000 };
 const SEARCH_PAGE_LIMIT = 25;
 /** Shared empty set: the no-op default for the optional exclusion filter. */
 const EMPTY_SET: ReadonlySet<string> = new Set<string>();
@@ -307,8 +328,14 @@ function validateFacetPageEnvelope<T>(
   return { error: null, hasMore: validation.hasMore, items: [...validation.data], nextCursor: validation.nextCursor };
 }
 
+const BARE_CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 function isValidIsoDate(value: string): boolean {
   if (!value) {
+    return false;
+  }
+  // A bare day must exist: Date.parse rolls "2026-02-30" into March, which would silently move the window.
+  if (BARE_CALENDAR_DAY.test(value) && !isRealCalendarDay(value)) {
     return false;
   }
   return !Number.isNaN(Date.parse(value));
@@ -554,6 +581,7 @@ interface StreamUiMetadata {
   declaredFieldTypes?: DeclaredFieldTypes | undefined;
   fieldCapabilities: ExplorerFieldCapability[];
   fieldNames?: readonly string[] | undefined;
+  fieldSchema?: Readonly<Record<string, unknown>>;
 }
 
 export function fieldCapabilitiesFromMetadata(metadata: StreamMetadata | null): ExplorerFieldCapability[] {
@@ -566,7 +594,7 @@ export function fieldCapabilitiesFromMetadata(metadata: StreamMetadata | null): 
     // Declared presentation ROLE (field_capabilities[].role), additive + optional.
     const rawRole = (cap as { role?: unknown } | null | undefined)?.role;
     const role = typeof rawRole === "string" && rawRole.length > 0 ? rawRole : undefined;
-    const granted = cap?.granted !== false && cap?.usable !== false;
+    const granted = isFieldGranted(cap);
     return {
       granted,
       name,
@@ -661,11 +689,13 @@ async function loadStreamUiMetadata(
   summary: RefConnectorIdentitySummary,
   streamName: string,
   fallbackDeclaredTypes: DeclaredFieldTypes | undefined,
-  fallbackFieldNames: readonly string[] | undefined
+  fallbackFieldNames: readonly string[] | undefined,
+  signal?: AbortSignal
 ): Promise<{ metadata: StreamUiMetadata; warning: ExplorerWarning | null }> {
   try {
     const metadata = await dataSource.getStreamMetadata(summary.connector_id, streamName, {
       connectorInstanceId: summary.connector_instance_id,
+      ...(signal ? { signal } : {}),
     });
     const fieldCapabilities = fieldCapabilitiesFromMetadata(metadata);
     return {
@@ -673,10 +703,15 @@ async function loadStreamUiMetadata(
         declaredFieldTypes: declaredTypesFromCapabilities(fieldCapabilities) ?? fallbackDeclaredTypes,
         fieldCapabilities,
         fieldNames: metadataFieldNames(fieldCapabilities) ?? fallbackFieldNames,
+        fieldSchema: Object.fromEntries(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => [name, field?.schema])),
       },
       warning: null,
     };
   } catch (err) {
+    if (signal?.aborted) {
+      // Told to stop: the caller is no longer waiting, so this is not a metadata fault to report.
+      throw err;
+    }
     // Owner-facing copy carries no engine/implementation vocabulary and no raw
     // error detail. The source/stream name is genuinely useful and stays; the
     // raw error and impl-nouns ("grant projection", "blob affordances") are
@@ -774,13 +809,42 @@ function activitySummaryForFeed(feed: FeedLoadResult): RecordsExplorerData["acti
  */
 type TimelineSource = Pick<RefConnectorIdentitySummary, "connection_id" | "connector_id"> & Partial<RefConnectorIdentitySummary>;
 
+function timelineParentFacts(record: ExploreTimelinePage["data"][number]): ExplorerFeedEntry["parentFacts"] {
+  if (!("parent_facts" in record)) return undefined;
+  const facts = record.parent_facts;
+  if (!facts || typeof facts !== "object") return undefined;
+  const value = facts as Record<string, unknown>;
+  if (typeof value.record_key !== "string" || !value.record_key || typeof value.stream !== "string" || !value.stream) return undefined;
+  return { recordKey: value.record_key, stream: value.stream, ...(typeof value.title === "string" ? { title: value.title } : {}) };
+}
+
+/** Consume the bounded server projection without displaying it twice or replacing the parent's own text. */
+function timelinePreviewWithChildLine(
+  preview: ExplorerFeedEntry["preview"],
+  childLine: unknown,
+): { preview: ExplorerFeedEntry["preview"]; hasChildLine: boolean } {
+  const line = titleText(childLine);
+  if (!line || titleText(preview?.title) === line || titleText(preview?.body) === line) {
+    return { preview, hasChildLine: false };
+  }
+  const title = titleText(preview?.title);
+  const body = preview?.body?.trim();
+  if (body) return { preview, hasChildLine: false };
+  return {
+    preview: { ...(preview ?? { kind: "titled" }), ...(title ? { body: line } : { title: line }) },
+    hasChildLine: true,
+  };
+}
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
   filteredSummaries: readonly TimelineSource[],
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
-  timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>
+  timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
 ): ExplorerFeedEntry {
   const metaKey = searchTimestampMetadataKey(rec.connector_id, rec.stream);
   const data =
@@ -836,6 +900,10 @@ function timelineRecordToEntry(
     (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
   );
   const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
+  const { preview, hasChildLine } = timelinePreviewWithChildLine(
+    buildRecordPreview(kind, data, dtypes, droles, attachments.get(metaKey), undefined, fieldSchemas.get(metaKey)) ?? undefined,
+    rec.child_line,
+  );
   return {
     accountLabel: summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
@@ -852,10 +920,13 @@ function timelineRecordToEntry(
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
     kind,
-    preview: buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    preview,
+    ...(hasChildLine ? { hasOwnContent: true } : {}),
     hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
       ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
     recordId: rec.record_key,
+    parentFacts: timelineParentFacts(rec),
+    timelineInstanceId: rec.connector_instance_id,
     stream: rec.stream,
   };
 }
@@ -876,6 +947,8 @@ function mergedTimelinePageEntries(
   filterConnections: ReadonlySet<string>,
   allowedInstanceIds: ReadonlySet<string>,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
   // EXCLUSION (facet "is not" / `-con:`/`-stream:`). The PRIMARY mechanism is now
   // SERVER-SIDE (the endpoint excludes excluded partitions at enumeration, so counts
   // stay exact). This client-side drop is DEFENCE-IN-DEPTH — the same belt-and-braces
@@ -915,7 +988,9 @@ function mergedTimelinePageEntries(
         declaredFieldTypes,
         declaredFieldRoles,
         manifestFieldNames,
-        timestampMetadata
+        timestampMetadata,
+        attachments,
+        fieldSchemas
       )
     );
 }
@@ -1040,6 +1115,8 @@ function mergedEntryKey(entry: ExplorerFeedEntry): string {
  */
 interface UpcomingPresentationCtx {
   allowedInstanceIds: ReadonlySet<string>;
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>;
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   /** Declared presentation ROLES per connector::stream (parallel to declaredFieldTypes). */
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>;
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -1076,6 +1153,8 @@ function capturePage1Upcoming(
     ctx.filterConnections,
     ctx.allowedInstanceIds,
     ctx.timestampMetadata,
+    ctx.attachments,
+    ctx.fieldSchemas,
     ctx.exclude
   );
   // The server's upcoming_total is EXACT and already excludes the excluded partitions
@@ -1121,6 +1200,8 @@ async function loadUpcomingTrailPages(
       ctx.filterConnections,
       ctx.allowedInstanceIds,
       ctx.timestampMetadata,
+      ctx.attachments,
+      ctx.fieldSchemas,
       ctx.exclude
     );
     for (const entry of entries) {
@@ -1149,6 +1230,8 @@ async function loadMergedTimelineFeed(
   filterStreams: ReadonlySet<string>,
   filterConnections: ReadonlySet<string>,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
   // EXCLUSION (facet "is not" / `-con:`/`-stream:`): instance ids + streams to drop
   // from BOTH the past feed and the Upcoming projection, applied client-side over the
   // loaded window. Empty sets drop nothing.
@@ -1215,6 +1298,10 @@ async function loadMergedTimelineFeed(
         // Only page 1 carries the Upcoming head; give it the larger upcoming limit so
         // the bounded future set is revealed on first expand (the others discard it).
         ...(stepIndex === 0 ? { upcomingLimit: UPCOMING_PAGE_LIMIT } : {}),
+        // The head is shown with the Upcoming trail's later pages: bind it to the trail's ordering, so a change of
+        // order between these requests is refused (and the page restarts) instead of mixing two orders. Needed most
+        // when there is no feed trail, because page 1 is then a fresh read with no cursor of its own.
+        ...(stepIndex === 0 && upcomingTrail[0] ? { upcomingTrailHead: upcomingTrail[0] } : {}),
         ...(step.rewindToFirstPage ? { rewindToFirstPage: true } : {}),
         excludeConnectionIds,
         excludeStreams,
@@ -1258,6 +1345,8 @@ async function loadMergedTimelineFeed(
         filterStreams,
         manifestFieldNames,
         timestampMetadata,
+        attachments,
+        fieldSchemas,
       });
       upcomingEntries = head.entries;
       upcomingTotal = head.total;
@@ -1276,6 +1365,8 @@ async function loadMergedTimelineFeed(
         filterConnections,
         allowedInstanceIds,
         timestampMetadata,
+        attachments,
+        fieldSchemas,
         exclude
       ),
       accumulated,
@@ -1298,6 +1389,8 @@ async function loadMergedTimelineFeed(
       filterStreams,
       manifestFieldNames,
       timestampMetadata,
+      attachments,
+      fieldSchemas,
     });
     upcomingNextCursor = walked.nextCursor;
     upcomingHasMore = walked.hasMore;
@@ -1340,6 +1433,7 @@ function toTimeRangeEntry({
   data,
   declaredFieldTypes,
   fieldCapabilities,
+  fieldSchema,
   emittedAt,
   recordId,
   sinceMs,
@@ -1351,6 +1445,7 @@ function toTimeRangeEntry({
   data: Record<string, unknown>;
   declaredFieldTypes: DeclaredFieldTypes | undefined;
   fieldCapabilities: readonly ExplorerFieldCapability[];
+  fieldSchema: Readonly<Record<string, unknown>> | undefined;
   emittedAt: string;
   recordId: string;
   sinceMs: number | null;
@@ -1377,11 +1472,11 @@ function toTimeRangeEntry({
     // field resolved to a valid timestamp on this record (the `ms === null`
     // guard above).
     displayIsSemantic: true,
-    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime.trim(), data, declaredFieldRoles) : undefined,
+    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime, data, declaredFieldRoles) : undefined,
     emittedAt,
     // No `summary`: this body-backed row renders from declared-role `preview` slots.
     kind,
-    preview: buildRecordPreview(kind, data, declaredFieldTypes, declaredFieldRoles) ?? undefined,
+    preview: buildRecordPreview(kind, data, declaredFieldTypes, declaredFieldRoles, [], undefined, fieldSchema) ?? undefined,
     recordId,
     stream: streamName,
   };
@@ -1391,8 +1486,8 @@ function timeRangeStreamTargets(
   summary: RefConnectorIdentitySummary,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   filterStreams: ReadonlySet<string>
-): Array<{ consentTimeField: string; streamName: string }> {
-  const targets: Array<{ consentTimeField: string; streamName: string }> = [];
+): Array<{ consentTimeField: string; rangeFilterable: boolean; streamName: string }> {
+  const targets: Array<{ consentTimeField: string; rangeFilterable: boolean; streamName: string }> = [];
   // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
   for (const streamName of summary.streams ?? []) {
     if (filterStreams.size > 0 && !filterStreams.has(streamName)) {
@@ -1401,7 +1496,8 @@ function timeRangeStreamTargets(
     const metadata = lookupSearchTimestampMetadata(timestampMetadata, summary.connector_id, streamName);
     const consentTimeField = metadata?.consent_time_field;
     if (typeof consentTimeField === "string" && consentTimeField.length > 0) {
-      targets.push({ consentTimeField, streamName });
+      const operators = metadata?.consent_time_range_operators ?? [];
+      targets.push({ consentTimeField, rangeFilterable: operators.includes("gte") && operators.includes("lt"), streamName });
     }
   }
   return targets;
@@ -1418,6 +1514,8 @@ type StreamFetchResult =
       exactWindow: RecordsWindowMeta | null;
       hasMore: boolean;
       warning: ExplorerWarning | null;
+      /** The window could not be read to its end for this source: more of it exists than was read. */
+      windowCut?: boolean;
     }
   | { ok: false; failure: FanInFailure };
 
@@ -1472,38 +1570,131 @@ function collectStreamFetchResults(results: StreamFetchResult[]): CollectedStrea
   return { entries, exactWindows, failures, okCount, streamInfos, warnings };
 }
 
-async function fetchOneTimeRangeStream(
+/**
+ * Read one source's records for the window, pushing each page onto `pages` as it arrives so a read that is stopped
+ * part-way still leaves the pages it finished. With a range the pages are the window's own and are followed until the
+ * window ends; without one it is a single page of the newest records. The result says the window was cut when it was
+ * not read to its end: the source holds more than was read, or paging stopped making progress (a cursor came back that
+ * was already used, or `has_more` came without one), or the page cap was reached, or the read was stopped at the
+ * shared deadline, or the source handed back a record outside the window and so did not apply the range it was sent.
+ */
+async function readTimeRangePages(
+  dataSource: DashboardDataSource,
   summary: RefConnectorIdentitySummary,
   streamName: string,
+  read: {
+    consentTimeField: string;
+    pages: RecordsPage[];
+    range: { field: string; gte?: string; lt?: string } | undefined;
+    signal: AbortSignal;
+    sinceMs: number | null;
+    untilMs: number | null;
+  }
+): Promise<{ cut: boolean }> {
+  const { consentTimeField, pages, range, signal, sinceMs, untilMs } = read;
+  const usedCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let index = 0; index < (range ? TIME_RANGE_MAX_PAGES_PER_STREAM : 1); index += 1) {
+    if (signal.aborted) {
+      return { cut: true };
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the page before it.
+    const page: RecordsPage = await dataSource.queryRecords(summary.connector_id, streamName, {
+      connectorInstanceId: summary.connector_instance_id,
+      ...(cursor ? { cursor } : {}),
+      limit: TIME_RANGE_RECORDS_PER_STREAM,
+      order: "desc",
+      // `[field]: { gte, lt }`: the records whose time field is in [since, until).
+      ...(range
+        ? {
+            range: {
+              [range.field]: {
+                ...(range.gte === undefined ? {} : { gte: range.gte }),
+                ...(range.lt === undefined ? {} : { lt: range.lt }),
+              },
+            },
+          }
+        : {}),
+      signal,
+      window: index === 0 ? "exact" : "none",
+    });
+    pages.push(page);
+    if (range && page.data.some((record) => timeIsOutsideWindow(record.data, consentTimeField, sinceMs, untilMs))) {
+      // A source that was sent a range and returned records outside it did not filter by date.
+      return { cut: true };
+    }
+    if (!page.has_more) {
+      return { cut: false };
+    }
+    if (!page.next_cursor || usedCursors.has(page.next_cursor)) {
+      return { cut: true };
+    }
+    usedCursors.add(page.next_cursor);
+    cursor = page.next_cursor;
+  }
+  return { cut: true };
+}
+
+/** Whether a record's own time field holds a readable time that lies outside [since, until). */
+function timeIsOutsideWindow(
+  data: unknown,
   consentTimeField: string,
   sinceMs: number | null,
-  untilMs: number | null,
-  declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
-  manifestFieldNames: ReadonlyMap<string, readonly string[]>,
-  dataSource: DashboardDataSource
-): Promise<StreamFetchResult> {
-  try {
-    const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
-    const [{ metadata, warning }, page] = await Promise.all([
-      loadStreamUiMetadata(
-        dataSource,
-        summary,
-        streamName,
-        declaredFieldTypes.get(metaKey),
-        manifestFieldNames.get(metaKey)
-      ),
-      dataSource.queryRecords(summary.connector_id, streamName, {
-        connectorInstanceId: summary.connector_instance_id,
-        limit: TIME_RANGE_RECORDS_PER_STREAM,
-        order: "desc",
-        window: "exact",
-      }),
-    ]);
+  untilMs: number | null
+): boolean {
+  const ms = parseRecordTimestamp(recordData(data)[consentTimeField]);
+  return ms !== null && !isWithinWindow(ms, sinceMs, untilMs);
+}
+
+interface TimeRangeTask {
+  /**
+   * What the source reads as when it was not read to its end (not started, or still reading at the deadline): the
+   * pages it had already finished, marked cut.
+   */
+  cut: () => StreamFetchResult;
+  /** Reads the source. `signal` is aborted at the shared deadline; the read is passed it so the request can end. */
+  run: (signal: AbortSignal) => Promise<StreamFetchResult>;
+}
+
+function timeRangeTask(
+  target: { consentTimeField: string; rangeFilterable: boolean; streamName: string },
+  summary: RefConnectorIdentitySummary,
+  window: { sinceMs: number | null; untilMs: number | null },
+  context: {
+    dataSource: DashboardDataSource;
+    declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
+    manifestFieldNames: ReadonlyMap<string, readonly string[]>;
+    fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  }
+): TimeRangeTask {
+  const { consentTimeField, rangeFilterable, streamName } = target;
+  const { sinceMs, untilMs } = window;
+  const { dataSource, declaredFieldTypes, manifestFieldNames } = context;
+  const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
+  // The window goes to the source as a range on the stream's time field, so the records read are the window's own.
+  // A source that does not declare a range on that field can only hand back its newest records: the window is
+  // then read from those, and the result says so whenever the source holds more than was read.
+  const range =
+    rangeFilterable && (sinceMs !== null || untilMs !== null)
+      ? {
+          field: consentTimeField,
+          ...(sinceMs === null ? {} : { gte: new Date(sinceMs).toISOString() }),
+          ...(untilMs === null ? {} : { lt: new Date(untilMs).toISOString() }),
+        }
+      : undefined;
+  // What the read has so far; a stopped read is answered from this.
+  const pages: RecordsPage[] = [];
+  let loaded: { metadata: StreamUiMetadata; warning: ExplorerWarning | null } | null = null;
+
+  const result = (cut: boolean): StreamFetchResult => {
+    const metadata =
+      loaded?.metadata ?? streamUiMetadataFromManifest(declaredFieldTypes.get(metaKey), manifestFieldNames.get(metaKey));
     return {
       connectionId: summary.connection_id,
       connectorId: summary.connector_id,
       displayName: connectorSummaryDisplayName(summary),
-      entries: page.data
+      entries: pages
+        .flatMap((one) => one.data)
         .map((record) =>
           toTimeRangeEntry({
             consentTimeField,
@@ -1511,6 +1702,7 @@ async function fetchOneTimeRangeStream(
             declaredFieldTypes: metadata.declaredFieldTypes,
             emittedAt: record.emitted_at,
             fieldCapabilities: metadata.fieldCapabilities,
+            fieldSchema: { ...metadata.fieldSchema, ...context.fieldSchemas.get(metaKey) },
             recordId: record.id,
             sinceMs,
             streamName,
@@ -1519,24 +1711,99 @@ async function fetchOneTimeRangeStream(
           })
         )
         .filter((entry): entry is ExplorerFeedEntry => entry !== null),
-      exactWindow: exactWindowFromPage(page),
-      hasMore: page.has_more,
+      exactWindow: pages[0] ? exactWindowFromPage(pages[0]) : null,
+      hasMore: cut,
       ok: true,
       stream: streamName,
-      warning,
+      warning: loaded?.warning ?? null,
+      windowCut: cut,
     };
-  } catch (err) {
-    const { expected, reason } = classifyFanInFailure(err);
-    return {
-      failure: {
-        connectionName: connectorSummaryDisplayName(summary),
-        expected,
-        reason,
-        stream: streamName,
-      },
-      ok: false,
-    };
+  };
+
+  return {
+    cut: () => result(true),
+    run: async (signal) => {
+      try {
+        const [, { cut }] = await Promise.all([
+          loadStreamUiMetadata(
+            dataSource,
+            summary,
+            streamName,
+            declaredFieldTypes.get(metaKey),
+            manifestFieldNames.get(metaKey),
+            signal
+          ).then((one) => {
+            loaded = one;
+          }),
+          readTimeRangePages(dataSource, summary, streamName, {
+            consentTimeField,
+            pages,
+            range,
+            signal,
+            sinceMs,
+            untilMs,
+          }),
+        ]);
+        return result(cut);
+      } catch (err) {
+        if (signal.aborted) {
+          // Stopped at the deadline: the pages that finished stay, and the source reads as cut.
+          return result(true);
+        }
+        const { expected, reason } = classifyFanInFailure(err);
+        return {
+          failure: {
+            connectionName: connectorSummaryDisplayName(summary),
+            expected,
+            reason,
+            stream: streamName,
+          },
+          ok: false,
+        };
+      }
+    },
+  };
+}
+
+/**
+ * Read the sources a few at a time, all within one deadline. At the deadline every read still going is told to stop
+ * (one signal is passed down to the requests), and the answer does not wait for a read that does not stop: a source
+ * that has not finished, or was never started, comes back as cut with the pages it had finished; the ones that
+ * finished are kept as they are.
+ */
+async function runTimeRangeTasks(tasks: readonly TimeRangeTask[], deadlineAt: number): Promise<StreamFetchResult[]> {
+  const results: StreamFetchResult[] = [];
+  const controller = new AbortController();
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"expired">((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve("expired");
+      controller.abort();
+    }, Math.max(0, deadlineAt - Date.now()));
+  });
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const index = next;
+      next += 1;
+      const task = tasks[index] as TimeRangeTask;
+      if (expired) {
+        results[index] = task.cut();
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: a worker reads one source after another.
+      const outcome = await Promise.race([task.run(controller.signal), deadline]);
+      results[index] = outcome === "expired" ? task.cut() : outcome;
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(TIME_RANGE_LIMITS.concurrency, tasks.length) }, worker));
+  } finally {
+    clearTimeout(timer);
   }
+  return results;
 }
 
 async function loadTimeRangeFeed(
@@ -1546,6 +1813,7 @@ async function loadTimeRangeFeed(
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
   filterStreams: ReadonlySet<string>,
   // EXCLUDE scope ("is not" / `-con:`/`-stream:`): skip excluded connections + streams
   // at the fetch source so the time-range feed honors "everything except X".
@@ -1555,7 +1823,7 @@ async function loadTimeRangeFeed(
   // Time-anchored cross-stream feed. Connection-first so row attribution stays exact.
   const sinceMs = since ? Date.parse(since) : null;
   const untilMs = until ? Date.parse(until) : null;
-  const fetches: Promise<StreamFetchResult>[] = [];
+  const tasks: TimeRangeTask[] = [];
 
   for (const summary of filteredSummaries) {
     // EXCLUDE: skip an excluded connection entirely (by either identity).
@@ -1565,31 +1833,50 @@ async function loadTimeRangeFeed(
     ) {
       continue;
     }
-    for (const { consentTimeField, streamName } of timeRangeStreamTargets(summary, timestampMetadata, filterStreams)) {
+    for (const { consentTimeField, rangeFilterable, streamName } of timeRangeStreamTargets(summary, timestampMetadata, filterStreams)) {
       // EXCLUDE: skip an excluded stream.
       if (exclude.streams.size > 0 && exclude.streams.has(streamName)) {
         continue;
       }
-      fetches.push(
-        fetchOneTimeRangeStream(
-          summary,
-          streamName,
-          consentTimeField,
-          sinceMs,
-          untilMs,
+      tasks.push(
+        timeRangeTask({ consentTimeField, rangeFilterable, streamName }, summary, { sinceMs, untilMs }, {
+          dataSource,
           declaredFieldTypes,
           manifestFieldNames,
-          dataSource
-        )
+          fieldSchemas,
+        })
       );
     }
   }
 
-  const results = await Promise.all(fetches);
-  const { entries, exactWindows, failures, okCount, streamInfos, warnings } = collectStreamFetchResults(results);
+  const results = await runTimeRangeTasks(tasks, Date.now() + TIME_RANGE_LIMITS.deadlineMs);
+  const { entries: collected, exactWindows, failures, okCount, streamInfos, warnings } = collectStreamFetchResults(results);
+  // A source that repeats a record (a page that did not advance) lists it once.
+  const seenRecords = new Set<string>();
+  const entries = collected.filter((entry) => {
+    const identity = JSON.stringify([entry.connectionId, entry.stream, entry.recordId]);
+    if (seenRecords.has(identity)) {
+      return false;
+    }
+    seenRecords.add(identity);
+    return true;
+  });
   warnings.push(...summarizeFanInFailures(failures));
-  entries.sort((a, b) => (Date.parse(b.displayAt) || 0) - (Date.parse(a.displayAt) || 0));
+  entries.sort((a, b) => (storedTimeSortKey(b.eventAt ?? b.displayAt) ?? -Infinity) - (storedTimeSortKey(a.eventAt ?? a.displayAt) ?? -Infinity));
   const truncated = entries.length > TIME_RANGE_TOTAL_CAP;
+  // A window the page could not read to its end is a part of the window. It is said so, and an empty list from such
+  // a read never passes as "no records".
+  const cutSources = results.flatMap((result) =>
+    result.ok && result.windowCut ? [`${result.displayName} · ${result.stream}`] : []
+  );
+  if (cutSources.length > 0 || truncated) {
+    warnings.push({
+      code: "time_range_cut",
+      message: `This date range holds more records than are shown here${
+        cutSources.length > 0 ? `: ${cutSources.join(", ")}` : ""
+      }. Open a source to see all of its records.`,
+    });
+  }
 
   const streamSeeAllLinks: ExplorerStreamSeeAllLink[] = streamInfos
     .filter((si) => si.hasMore || truncated)
@@ -2228,6 +2515,8 @@ async function dispatchFeed(args: {
   until: string;
   filteredSummaries: RefConnectorIdentitySummary[];
   filterStreamSet: ReadonlySet<string>;
+  attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>;
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>;
   manifestFieldNames: ReadonlyMap<string, readonly string[]>;
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -2261,6 +2550,8 @@ async function dispatchFeed(args: {
     until,
     filteredSummaries,
     filterStreamSet,
+    attachments,
+    fieldSchemas,
     timestampMetadata,
     manifestFieldNames,
     declaredFieldTypes,
@@ -2309,6 +2600,7 @@ async function dispatchFeed(args: {
       timestampMetadata,
       declaredFieldTypes,
       manifestFieldNames,
+      fieldSchemas,
       filterStreamSet,
       exclude,
       dataSource
@@ -2330,6 +2622,8 @@ async function dispatchFeed(args: {
     filterStreamSet,
     filterConnectionSet,
     timestampMetadata,
+    attachments,
+    fieldSchemas,
     exclude,
     feedDirection,
     dataSource
@@ -2338,17 +2632,20 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
+  serviceNames: Map<string, string>;
   /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
   parentKeys: Map<string, readonly string[]>;
   /**
-   * The fields whose value is the record's own content: a declared title, secondary text or amount, a blob
-   * field, or a declared attachment list. Empty when the stream declares none, which means "cannot tell".
+   * The stream's own declared content fields and their declared blob projections, whether or not it has
+   * readable children. No declarations means unknown.
    */
   contentFields: Map<string, readonly string[]>;
+  attachments: Map<string, readonly DeclaredAttachment[]>;
   /** Where a record of the stream with an empty title may borrow its name (see `streamTitleFromChild`). */
-  childTitles: Map<string, ChildTitleSource>;
+  childTitles: Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>;
   feedRoles: Map<string, FeedRole>;
   recordLabels: Map<string, string>;
+  recordTitleLabels: Map<string, string>;
   /**
    * Declared presentation ROLES (field name → role: which card SLOT a field
    * fills), keyed by connector::stream. The manifest-side parallel of
@@ -2371,6 +2668,7 @@ interface ManifestMetadata {
   declaredFieldTypes: Map<string, DeclaredFieldTypes>;
   /** Field names from manifest schema.properties, keyed by connector::stream. */
   manifestFieldNames: Map<string, readonly string[]>;
+  fieldSchemas: Map<string, Readonly<Record<string, unknown>>>;
   /**
    * Declared exact-filterable scalar field names per connector::stream — the
    * fields a `field:value` operator may push to the server as `filter[field]=`.
@@ -2387,9 +2685,9 @@ interface ManifestMetadata {
 interface ManifestStream {
   consent_time_field?: unknown;
   cursor_field?: unknown;
-  display?: { label?: string; feed_role?: FeedRole };
+  display?: StreamManifestEntry["display"] & { feed_role?: FeedRole };
   parent_streams?: string[];
-  query?: { expand?: Array<{ name: string }> };
+  query?: { expand?: Array<{ name: string }>; range_filters?: Record<string, unknown> };
   relationships?: Array<{ cardinality?: unknown; foreign_key?: unknown; name: string; stream?: string }>;
   fields?: unknown;
   name: string;
@@ -2544,6 +2842,13 @@ function unionServerFilterableFields(
   return union;
 }
 
+/** The range operators a stream declares for its consent time field (the source filters a date window only through these). */
+function declaredRangeOperators(stream: ManifestStream): readonly string[] {
+  const field = stream.consent_time_field;
+  const declared = typeof field === "string" ? stream.query?.range_filters?.[field] : undefined;
+  return Array.isArray(declared) ? declared.filter((operator): operator is string => typeof operator === "string") : [];
+}
+
 /** Build the per-stream metadata for one manifest stream, mutating the maps. */
 function indexManifestStream(
   connectorId: string,
@@ -2552,6 +2857,7 @@ function indexManifestStream(
     declaredFieldRoles: Map<string, DeclaredFieldRoles>;
     declaredFieldTypes: Map<string, DeclaredFieldTypes>;
     manifestFieldNames: Map<string, readonly string[]>;
+    fieldSchemas: Map<string, Readonly<Record<string, unknown>>>;
     serverFilterableFields: Map<string, Set<string>>;
     streamDisplayLabels: Map<string, string>;
     timestampMetadata: Map<string, SearchTimestampMetadata>;
@@ -2563,11 +2869,13 @@ function indexManifestStream(
   }
   maps.timestampMetadata.set(key, {
     consent_time_field: typeof stream.consent_time_field === "string" ? stream.consent_time_field : null,
+    consent_time_range_operators: declaredRangeOperators(stream),
     cursor_field: typeof stream.cursor_field === "string" ? stream.cursor_field : null,
   });
   const props = stream.schema?.properties;
   const fieldNames = props && typeof props === "object" ? Object.keys(props) : undefined;
-  if (fieldNames) {
+  if (props && fieldNames) {
+    maps.fieldSchemas.set(key, props);
     maps.manifestFieldNames.set(key, fieldNames);
   }
   const declared = extractDeclaredFieldTypes(stream);
@@ -2612,20 +2920,25 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
 
 async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
+    serviceNames: new Map<string, string>(),
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
-    childTitles: new Map<string, ChildTitleSource>(),
+    attachments: new Map<string, readonly DeclaredAttachment[]>(),
+    childTitles: new Map<string, ChildTitleSource & { allowTimelineLookup: boolean }>(),
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
+    recordTitleLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),
     manifestFieldNames: new Map<string, readonly string[]>(),
+    fieldSchemas: new Map<string, Readonly<Record<string, unknown>>>(),
     serverFilterableFields: new Map<string, Set<string>>(),
     streamDisplayLabels: new Map<string, string>(),
     timestampMetadata: new Map<string, SearchTimestampMetadata>(),
   };
   for (const manifest of await dataSource.listConnectorManifests()) {
     const connectorKey = manifestConnectorKey(manifest);
+    maps.serviceNames.set(connectorKey, dataSourceServiceName(manifest, connectorKey));
     const summary = (manifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}}).mobile?.pageshim?.summary;
     if (summary?.stream && summary.singular?.trim()) {
       maps.recordLabels.set(searchTimestampMetadataKey(connectorKey, summary.stream), humanizeFieldLabel(summary.singular));
@@ -2634,12 +2947,19 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       indexManifestStream(connectorKey, stream, maps);
       const streams = manifest.streams as ManifestStream[];
       const key = searchTimestampMetadataKey(connectorKey, stream.name);
+      maps.recordTitleLabels.set(key, streamSingularLabel(stream.name, stream, summary));
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
-      maps.contentFields.set(key, streamContentFields(stream));
+      maps.contentFields.set(key, ownRecordContentFields(stream));
+      maps.attachments.set(key, attachmentFields(stream.schema?.properties));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
-        maps.childTitles.set(key, childTitle);
+        // The bounded server projection reads only parent-declared has_many edges.
+        // A reverse-only child declaration still needs the exact-connection lookup.
+        const indexed = stream.relationships?.some((relation) =>
+          relation.cardinality === "has_many" && relation.stream === childTitle.stream &&
+          relation.foreign_key === childTitle.foreignKey);
+        maps.childTitles.set(key, { ...childTitle, allowTimelineLookup: !indexed });
       }
     }
   }
@@ -2655,32 +2975,6 @@ function hasValue(value: unknown): boolean {
   return value !== null && typeof value === "object" && Object.keys(value).length > 0;
 }
 
-/**
- * The fields of a stream that make up what the record itself says: declared title, secondary text and
- * amount, any blob (a declared blob type or blob projection), and a list or flag named for one of the
- * stream's own relationships (`attachments`, `attachment_ids`, `has_attachments`). Checked against the
- * record's raw values, not against how a title would be worded.
- */
-function streamContentFields(stream: ManifestStream): string[] {
-  const fields: string[] = [];
-  const related = (stream.relationships ?? []).map((relation) => relation.name.toLowerCase());
-  for (const [name, schema] of Object.entries(stream.schema?.properties ?? {})) {
-    const declared = (schema ?? {}) as Record<string, unknown>;
-    const role = declared.x_pdpp_role;
-    const lower = name.toLowerCase();
-    const singular = (relation: string) => relation.replace(/s$/u, "");
-    if (
-      role === "primary-title" || role === "secondary" || role === "amount" ||
-      String(declared.x_pdpp_type).toLowerCase() === "blob" ||
-      Object.keys(declared).some((key) => key.startsWith("x_pdpp_blob")) ||
-      related.some((relation) => lower === relation || lower === `${singular(relation)}_ids` || lower === `has_${relation}`)
-    ) {
-      fields.push(name);
-    }
-  }
-  return fields;
-}
-
 /** The manifest's facts about a stream and this record's own values, attached to each feed entry. */
 function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): ExplorerFeedEntry {
   const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
@@ -2691,10 +2985,14 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
     ...rest,
     // Contained only when this record's own parent key has a value: an optional parent left empty contains nothing.
     belongsToParent: (meta.parentKeys.get(key) ?? []).some((field) => present.has(field)),
-    // Undefined when the stream declares nothing to judge by, so the record is never hidden on a guess.
-    hasOwnContent: content.length === 0 || presentFields === undefined ? undefined : content.some((field) => present.has(field)),
+    // A rendered child line already supplies visible text. Otherwise use only declared parent content.
+    hasOwnContent: rest.hasOwnContent === true || (content.length === 0 || presentFields === undefined)
+      ? rest.hasOwnContent
+      : content.some((field) => present.has(field)),
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
+    recordTitleLabel: meta.recordTitleLabels.get(key),
+    sourceName: meta.serviceNames.get(manifestConnectorKey({ connector_id: entry.connectorId })) ?? entry.sourceName,
   };
 }
 
@@ -2708,7 +3006,9 @@ function titleText(value: unknown): string | undefined {
 
 /**
  * Name an untitled record from the first record of the child stream its manifest declares
- * (`streamTitleFromChild`). The lookup asks the source once per record, only for records whose
+ * (`streamTitleFromChild`). Timeline rows with a parent-declared indexed edge use only the bounded
+ * server projection. A reverse-only edge is not eligible for that projection and uses the legacy
+ * lookup. The lookup asks the source once per record, only for records whose
  * own title is empty and whose connection is known exactly (a record whose connection is missing or only
  * matched by source type could read another account's parent), and a failed or empty answer leaves
  * the record as it was.
@@ -2724,8 +3024,11 @@ async function nameEntriesFromFirstChild(
   }
   const wanted = entries
     .map((entry, index) => ({ entry, index, source: meta.childTitles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)) }))
-    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource } =>
-      item.source !== undefined && item.entry.connectionKnown === true && !titleText(item.entry.preview?.title) && !item.entry.snippet)
+    .filter((item): item is { entry: ExplorerFeedEntry; index: number; source: ChildTitleSource & { allowTimelineLookup: boolean } } =>
+      item.source !== undefined &&
+      (!Object.hasOwn(item.entry, "timelineInstanceId") || item.source.allowTimelineLookup) &&
+      item.entry.connectionKnown === true &&
+      !titleText(item.entry.preview?.title) && !item.entry.snippet)
     .slice(0, CHILD_NAME_LOOKUPS_PER_PAGE);
   if (wanted.length === 0) {
     return entries;
@@ -2763,7 +3066,7 @@ export async function presentTimelineRecords(
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
-    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => withManifestFacts(entry, meta));
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
   return nameEntriesFromFirstChild(entries, meta, dataSource);
 }
 
@@ -2795,7 +3098,7 @@ function resolvePeekConnection(
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
-async function buildPeek(
+export async function buildPeek(
   raw: string | undefined,
   byConnectionId: ReadonlyMap<string, RefConnectorIdentitySummary>,
   dataSource: DashboardDataSource,
@@ -2821,12 +3124,13 @@ async function buildPeek(
     const record = await dataSource.getRecord(parsed.connectorId, parsed.stream, parsed.recordId, {
       connectorInstanceId,
     });
-    const data = recordData(record.data);
-    let fieldCapabilities: ExplorerFieldCapability[] = [];
+    const rawData = recordData(record.data);
+    // `null` means the field policy could not be read; the body is then never sent.
+    let fieldCapabilities: ExplorerFieldCapability[] | null = null;
     let peekStreamMetadata: { consent_time_field?: string | null; cursor_field?: string | null } | null = null;
     try {
       const metadata = await dataSource.getStreamMetadata(parsed.connectorId, parsed.stream, { connectorInstanceId });
-      fieldCapabilities = fieldCapabilitiesFromMetadata(metadata);
+      fieldCapabilities = hasFieldCapabilities(metadata) ? fieldCapabilitiesFromMetadata(metadata) : null;
       peekStreamMetadata = {
         consent_time_field:
           typeof (metadata as Record<string, unknown>).consent_time_field === "string"
@@ -2838,7 +3142,26 @@ async function buildPeek(
             : null,
       };
     } catch {
-      fieldCapabilities = [];
+      fieldCapabilities = null;
+    }
+    // Drop withheld fields before deriving anything from the body or serializing it to the client.
+    const data = omitWithheldFields(rawData, fieldCapabilities);
+    if (data === null || fieldCapabilities === null) {
+      return {
+        bodyJson: null,
+        connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
+        // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
+        connectionId: connection?.connection_id ?? null,
+        connectorId: parsed.connectorId,
+        emittedAt: record.emitted_at,
+        // Logged, not shown: the inspector shows its could-not-load words with "try again" for any peek error.
+        error: "field permissions could not be read",
+        fields: [],
+        readUrl,
+        recordId: parsed.recordId,
+        semanticTimestamp: null,
+        stream: parsed.stream,
+      };
     }
     const peekSemantic = pickSearchDisplayTimestamp({
       data,
@@ -2847,7 +3170,10 @@ async function buildPeek(
     });
     // Structural check, not value-equality: an authored time can legitimately
     // equal the ingest time, and we must still show it as the authored date.
-    const semanticTimestamp = peekSemantic.isSemantic ? { label: peekSemantic.label, value: peekSemantic.value } : null;
+    const semanticTimestamp =
+      peekSemantic.isSemantic && peekSemantic.field !== null
+        ? { field: peekSemantic.field, label: peekSemantic.label, value: peekSemantic.value }
+        : null;
     return {
       bodyJson: JSON.stringify(data, null, 2),
       connectionDisplayName: connection ? connectorSummaryDisplayName(connection) : null,
@@ -3289,6 +3615,8 @@ export async function assembleExplorerData(
 
   const [feedDispatch, peek] = await Promise.all([
     dispatchFeed({
+      attachments: manifestMetadata.attachments,
+      fieldSchemas: manifestMetadata.fieldSchemas,
       cursorTrail,
       dataSource,
       declaredFieldRoles,
@@ -3326,7 +3654,7 @@ export async function assembleExplorerData(
           const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
           const data = recordData(record.data);
           const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
-          entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key)) ?? undefined;
+          entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key), [], undefined, manifestMetadata.fieldSchemas.get(key)) ?? undefined;
           const display = pickSearchDisplayTimestamp({ data, emittedAt: entry.emittedAt, metadata: timestampMetadata.get(key) });
           if (display.isSemantic) {
             entry.eventAt = recordEventTime(display.value, data, declaredFieldRoles.get(key));

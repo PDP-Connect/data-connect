@@ -11,7 +11,6 @@ import {
   readingEntries,
   readingParentOf,
   readingViewEdge,
-  singularKind,
   validReadingBound,
 } from "./reading-view.ts";
 
@@ -29,6 +28,7 @@ test("a stream whose children declare an author and a body is read as a conversa
     bodyEncoding: "pdpp-safe-escape-v1",
     bodyField: "content",
     childStream: "messages",
+    eventTimeField: "create_time",
     foreignKey: "conversation_id",
     orderField: "create_time",
     orderFormat: "date-time",
@@ -123,6 +123,14 @@ assert.ok(edge && pathEdge && noKindsEdge);
 
 const record = (id: string, data: Record<string, unknown>) => ({ data, id });
 
+test("with no declared actor values, a readable own sender value is shown tidied and an opaque id, address or empty value names no one", () => {
+  const todayEdge = readingViewEdge(today.streams as never, "conversations");
+  assert.ok(todayEdge);
+  const senders = ["alice smith", "bob@example.com", "3f9a1c7e5b2d4a6f8e0c1b3d5f7a9c2e", "+15551230000", "", null];
+  const items = readingEntries(senders.map((role, i) => record(`s:${i}`, { content: `Text ${i}`, create_time: null, role })), todayEdge);
+  assert.deepEqual(items.map(item => item.kind === "message" ? item.by : "not a message"), [{ name: "Alice smith", who: "other" }, null, null, null, null, null]);
+});
+
 const mixed = [
   record("c:1", { content: "", create_time: null, role: "system" }),
   record("c:2", { content: "Which whey isolate is cheapest per gram?", create_time: "2026-12-04T10:00:00Z", role: "user" }),
@@ -138,11 +146,18 @@ const mixed = [
 test("a declared owner and service are named by class; steps between messages are one group; empty rows are gone", () => {
   const withOther = { ...pathEdge, actorValues: { ...pathEdge.actorValues, critic: "other" as const } };
   assert.deepEqual(readingEntries(mixed, withOther), [
-    { by: { who: "self" }, id: "c:2", kind: "message", text: "Which whey isolate is cheapest per gram?" },
+    { by: { who: "self" }, eventAt: "2026-12-04T10:00:00.000Z", id: "c:2", kind: "message", text: "Which whey isolate is cheapest per gram?" },
     { id: "c:4", kind: "steps", steps: [{ id: "c:4", text: "search(whey isolate)" }, { id: "c:5", text: "results: 14 pages" }] },
-    { by: { who: "service" }, id: "c:6", kind: "message", text: "Bulk powders are usually cheapest." },
-    { by: null, id: "c:8", kind: "message", text: "No author named on this one" },
-    { by: { name: "critic", who: "other" }, id: "c:9", kind: "message", text: "An author declared other is shown as written" },
+    { by: { who: "service" }, eventAt: "2026-12-04T10:00:04.000Z", id: "c:6", kind: "message", text: "Bulk powders are usually cheapest." },
+    { by: null, eventAt: "2026-12-04T10:00:06.000Z", id: "c:8", kind: "message", text: "No author named on this one" },
+    { by: { name: "critic", who: "other" }, eventAt: "2026-12-04T10:00:07.000Z", id: "c:9", kind: "message", text: "An author declared other is shown as written" },
+  ]);
+});
+
+test("retains the written time next to a conversation message", () => {
+  const eventAt = "2026-11-25T00:30:00";
+  assert.deepEqual(readingEntries([record("c:1", { content: "See you soon.", create_time: eventAt, role: "user" })], edge), [
+    { by: { who: "self" }, eventAt, id: "c:1", kind: "message", text: "See you soon." },
   ]);
 });
 
@@ -159,9 +174,10 @@ test("steps separated by a message are separate groups, and an empty step is not
   assert.deepEqual(groups.map((group) => group.kind === "steps" && group.steps.map((step) => step.id)), [["c:1"], ["c:4"]]);
 });
 
-test("with no declared kinds no author is named and nothing is a step", () => {
+test("with no declared kinds readable author names are tidied and nothing is a step", () => {
   const items = readingEntries(mixed, noKindsEdge);
-  assert.ok(items.every((item) => item.kind === "message" && item.by === null));
+  assert.deepEqual(items.map(item => item.kind === "message" && item.by?.who === "other" ? item.by.name : null),
+    ["User", "Tool", "Tool", "Assistant", null, "Critic"]);
   assert.deepEqual(items.map((item) => item.id), ["c:2", "c:4", "c:5", "c:6", "c:8", "c:9"]);
 });
 
@@ -409,13 +425,6 @@ test("reading-path is read from the manifest and is not a card slot, so no recor
   assert.equal(parseFieldRole("reading-path"), null);
 });
 
-test("the kind of a parent is named in the singular for the link back to it", () => {
-  assert.equal(singularKind("Your conversations"), "conversation");
-  assert.equal(singularKind("Threads"), "thread");
-  assert.equal(singularKind("Address"), "address");
-  assert.equal(singularKind("Chat"), "chat");
-});
-
 test("a message past the scan reads no more, and offers no cursor and no earlier link", async () => {
   const long = Array.from({ length: 400 }, (_, n) => record(`conv-big:b-long-${String(n).padStart(3, "0")}`, { conversation_id: "conv-big", create_time: TIE_TIME, on_current_branch: true }));
   const { calls, query } = store(0, [...tied.slice(0, 20), ...long]);
@@ -524,4 +533,22 @@ test("a bound is valid for the order field's kind: a date for a date field, a pl
   assert.equal(validReadingBound(dated, ""), false);
   assert.equal(validReadingBound(dated, undefined), false);
   assert.equal(validReadingBound(dated, "2026-12-04T12:00:00.000Z".repeat(20)), false);
+});
+
+test("only the selected body field's Markdown declaration reaches the message", () => {
+  const streams = chatgptStreams();
+  const messages = streams.find((stream) => stream.name === "messages");
+  const properties = messages?.schema?.properties;
+  assert.ok(properties?.content && properties.role);
+  Object.assign(properties.role, { contentMediaType: "text/markdown" });
+  const records = [{ id: "m", data: { content: "*literal*", role: "assistant" } }];
+  const literal = readingViewEdge(streams as never, "conversations");
+  assert.ok(literal);
+  assert.equal(readingEntries(records, literal)[0]?.kind, "message");
+  assert.ok(!("markdown" in readingEntries(records, literal)[0]!));
+  Object.assign(properties.content, { contentMediaType: "text/markdown" });
+  const declared = readingViewEdge(streams as never, "conversations");
+  assert.ok(declared);
+  assert.equal(readingEntries(records, declared)[0]?.kind === "message" && declared.bodyMediaType, "text/markdown");
+  assert.equal("markdown" in readingEntries(records, declared)[0]!, true);
 });

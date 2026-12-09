@@ -73,22 +73,28 @@ export async function getConnectorFreshnessEvidence({
   storageBinding,
   manifest,
   connectionIds = null,
+  ownerSubjectId,
 }: {
   storageBinding: StorageBinding;
   manifest: Record<string, unknown> | null | undefined;
   connectionIds?: readonly string[] | null;
+  /** Whose runs count. Null (no person resolved) shows no run evidence at all. */
+  ownerSubjectId: string | null;
 }) {
   const connectorId = storageBinding.connector_id ?? null;
   const refreshPolicy = getManifestRefreshPolicy(manifest);
   const boundInstanceId = storageBinding.connector_instance_id ?? null;
   const latest = (status: string | null) => {
+    if (!ownerSubjectId) {
+      return Promise.resolve(null);
+    }
     if (connectionIds) {
       const ids = boundInstanceId ? connectionIds.filter((id) => id === boundInstanceId) : connectionIds;
-      return getLatestRunSummaryAmongConnections(connectorId, status, ids);
+      return getLatestRunSummaryAmongConnections(connectorId, ownerSubjectId, status, ids);
     }
     return boundInstanceId
-      ? getLatestConnectorRunSummary(connectorId, status, boundInstanceId)
-      : getLatestRunSummaryAcrossConnections(connectorId, status);
+      ? getLatestConnectorRunSummary(connectorId, ownerSubjectId, status, boundInstanceId)
+      : getLatestRunSummaryAcrossConnections(connectorId, ownerSubjectId, status);
   };
   const [lastRun, lastSuccessfulRun] = await Promise.all([latest(null), latest("succeeded")]);
   return {
@@ -122,6 +128,7 @@ export async function getStreamFreshnessEvidenceByStream({
     const shared = await getConnectorFreshnessEvidence({
       connectionIds: connectionId ? [connectionId] : null,
       manifest,
+      ownerSubjectId: person.personId,
       storageBinding,
     });
     return () => shared;
@@ -139,7 +146,7 @@ export async function getStreamFreshnessEvidenceByStream({
         streamName: name,
       });
       const connectionIds = bindings.map((binding) => binding.connectorInstanceId);
-      byStream.set(name, await getConnectorFreshnessEvidence({ connectionIds, manifest, storageBinding }));
+      byStream.set(name, await getConnectorFreshnessEvidence({ connectionIds, manifest, ownerSubjectId: person.personId, storageBinding }));
     })
   );
   return (streamName) => byStream.get(streamName) ?? null;
@@ -239,6 +246,8 @@ function projectManifestStreamForGrant(
     additionalProperties: false,
     properties: Object.fromEntries([...grantedFields].map((field) => {
       const money = moneyFields?.get(field);
+      // The grant schema marks a readable field's units with x_pdpp_money and
+      // the grant-only role "money". Manifests use "amount" to select a card slot.
       return [field, money ? { x_pdpp_money: money, x_pdpp_role: "money" } : {}];
     })),
     type: "object",

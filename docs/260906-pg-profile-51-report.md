@@ -167,11 +167,14 @@ tail:
 ## Scope counts and comparison baseline
 
 The completed profile receipt recorded 1,034 files; that historical receipt
-is unchanged. The template equivalence registry is a different measure:
-198 eligible plus 53 cold-required files, for **251** total. The
-handle-generation, issuance-cutover, opaque-cursor and search-index repair
-tests remain registered. These counts are recomputed from the merged registry arrays;
-the retired local coverage parser test is no longer listed.
+is unchanged. The template equivalence registry is a different measure: the registry in
+`reference-implementation/scripts/postgres-template-eligibility.ts` lists each file as eligible or cold-required. No total is written here: a
+person adding a test file would have to edit it by hand, and the inventory
+test (`test/postgres-template-eligibility-inventory.test.ts`) checks every file
+by name instead. To count the registry, run
+`grep -c '^  "test/' reference-implementation/scripts/postgres-template-eligibility.ts`
+or read the two exported arrays. The handle-generation, issuance-cutover,
+opaque-cursor and search-index repair tests remain registered.
 
 The sibling report supplies only a memory-default cap-2 baseline (10,252
 assertions, 9,690 passed, 209 failed, 353 skipped; about 10 minutes). It is not

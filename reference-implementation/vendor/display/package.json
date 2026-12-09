@@ -6,7 +6,16 @@
   "description": "Framework-independent rules that turn PDPP values and metadata into human-readable display models.",
   "exports": {
     ".": "./src/index.ts",
-    "./health": "./src/health/axis-vocabulary.ts"
+    "./data-source-service-name": "./src/identity/data-source-service-name.ts",
+    "./health": "./src/health/axis-vocabulary.ts",
+    "./zone": "./src/time/zone-calendar.ts",
+    "./relative-time": "./src/time/relative-time.ts",
+    "./date-words": "./src/time/date-words.ts",
+    "./plain-words": "./src/text/plain-words.ts",
+    "./product-words": "./src/text/product-words.ts",
+    "./run-status": "./src/source/run-status.ts",
+    "./binding-kinds": "./src/source/binding-kinds.ts",
+    "./standing-words": "./src/identity/standing-words.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

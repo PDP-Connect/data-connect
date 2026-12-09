@@ -33,7 +33,7 @@ const REPORT_ENTRY = {
   pending_detail_gaps: 0, skipped: null, stream: "messages",
 } as unknown as RefCollectionReportEntry;
 
-test("one run with a set-aside item reads 'with gaps' on every surface", async () => {
+test("a set-aside item keeps the technical status and uses plain copy on person-facing pages", async () => {
   // Run page: the run's own gaps decide.
   const coverageGapCount = classifyKnownGaps([SET_ASIDE_GAP]).coverageGaps.length;
   const runPage = resolveDisplayTerminalStatus({ coverageGapCount, envelopeTerminal: "completed", inPageTerminalStatus: "succeeded" });
@@ -43,7 +43,7 @@ test("one run with a set-aside item reads 'with gaps' on every surface", async (
   // Source page and technical overview: the collection report decides.
   const sourceStatus = runStatusWithCollectionReportGaps("succeeded", [REPORT_ENTRY]);
   assert.equal(sourceStatus, runPage, "the source page derives the same status");
-  assert.equal(describeLastRunOutcome({ failed: false, status: sourceStatus }), "Sync finished with gaps");
+  assert.equal(describeLastRunOutcome({ failed: false, status: sourceStatus }), "Finished · some records not copied");
   assert.equal(recentSyncOutcome(sourceStatus), "partial");
 
   // Sync history: the persisted run's missing list decides. It stays "finished" in storage.
@@ -52,9 +52,9 @@ test("one run with a set-aside item reads 'with gaps' on every surface", async (
   const entry = { id: "run_1", history_id: "h1", connection_id: "conn_1", connector_id: "northwind", outcome: "finished", records: 12, at: "2026-12-01T12:00:00.000Z", cause: null, missing: [{ stream: "messages", retryable: false }], trigger: "scheduled" };
   const sources = [{ id: "conn_1", name: "Northwind", serviceName: "Northwind", connector: "northwind" }];
   const day = textOf(renderToStaticMarkup(React.createElement(SyncDayRows, { name: "Northwind", day: "2026-12-01", offset: 0, rows: [entry] as never, sources: sources as never })));
-  assert.match(day, /Finished with gaps/);
-  const history = textOf(renderToStaticMarkup(React.createElement(HistoryRuns, { rows: [entry] as never, sources: sources as never, offset: 0 })));
-  assert.match(history, /Finished with gaps/);
+  assert.match(day, /Finished · some records not copied/);
+  const history = textOf(renderToStaticMarkup(React.createElement(HistoryRuns, { language: "en-US", rows: [entry] as never, sources: sources as never, offset: 0 })));
+  assert.match(history, /Finished · some records not copied/);
   const clean = textOf(renderToStaticMarkup(React.createElement(SyncDayRows, { name: "Northwind", day: "2026-12-01", offset: 0, rows: [{ ...entry, missing: [] }] as never, sources: sources as never })));
   assert.doesNotMatch(clean, /with gaps/);
 
@@ -62,10 +62,14 @@ test("one run with a set-aside item reads 'with gaps' on every surface", async (
   const { oneSyncPractice } = await import("./[runId]/one-sync-model.ts");
   const { OneSyncView } = await import("./[runId]/one-sync-view.tsx");
   const model = { ...oneSyncPractice("finished", Date.now()), missing: [{ name: "Messages", canRetry: false }], setAside: ["Messages"] };
-  const run = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true })));
-  assert.match(run, /Finished with gaps\./);
-  assert.match(run, /1 message could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./);
+  const run = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true })));
+  assert.match(run, /Finished\. Some records weren(?:&#x27;|\x27)t copied\./);
+  assert.match(run, /1 message could not be copied after several tries, so DataConnect set it aside\./);
+  assert.doesNotMatch(run, /The rest keeps syncing/);
   assert.doesNotMatch(run, /quarantined|not retriable|diagnosis|Retry/);
+  const usaa = { ...model, connector: "usaa", name: "USAA", setAside: ["usaa transactions"] };
+  const usaaRun = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: usaa, offset: 0, practice: true })));
+  assert.match(usaaRun, /1 USAA transaction could not be copied/);
 });
 
 test("the shared derivation only turns a finished run into 'with gaps'", () => {
@@ -87,4 +91,16 @@ test("the set-aside sentence names the kind when it is known and never a raw str
   assert.equal(setAsideItemsSentence(["Messages", "Messages", "Messages"]), `3 messages could not be copied after several tries, so DataConnect set them aside. ${tail}`);
   assert.equal(setAsideItemsSentence(["Messages", "Photos"]), `2 items could not be copied after several tries, so DataConnect set them aside. ${tail}`);
   assert.equal(setAsideItemsSentence(["Messages", null]), `2 items could not be copied after several tries, so DataConnect set them aside. ${tail}`);
+});
+
+test("a set-aside kind keeps proper nouns and the service's own spelling mid-sentence", () => {
+  const usaa = { displayName: "USAA" };
+  assert.match(setAsideItemsSentence(["Your USAA transactions"], usaa) ?? "", /^1 USAA transaction could not/);
+  assert.match(setAsideItemsSentence(["usaa transactions", "usaa transactions"], usaa) ?? "", /^2 USAA transactions could not/);
+  assert.match(setAsideItemsSentence(["Posts you liked on X", "Posts you liked on X"]) ?? "", /^2 posts you liked on X could not/);
+  assert.match(setAsideItemsSentence(["Messages"]) ?? "", /^1 message could not/);
+  const takeout = { displayName: "Google Takeout" };
+  assert.match(setAsideItemsSentence(["Your Google photos"], takeout) ?? "", /^1 Google photo could not/);
+  assert.match(setAsideItemsSentence(["Your Google photos", "Your Google photos"], takeout) ?? "", /^2 Google photos could not/);
+  assert.match(setAsideItemsSentence(["Videos you liked on TikTok", "Videos you liked on TikTok"], { displayName: "TikTok" }) ?? "", /^2 videos you liked on TikTok could not/);
 });

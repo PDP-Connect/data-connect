@@ -123,8 +123,14 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
+  // A person who is not an admin asked to install a catalog version other than the current one.
+  connector_version_not_current: 403,
   connection_tombstoned: 409,
   connector_instance_busy: 503,
+  // A write held the gate past its hold limit and has not finished; waiting does not end on its own.
+  connector_instance_storage_stalled: 503,
+  // A storage lock that is not the writer gate stayed taken past its wait.
+  storage_lock_timeout: 503,
   // A revision exists but is not in a state the requested transition allows
   // (e.g. confirming an already-active or superseded revision).
   connector_instance_config_not_proposed: 409,
@@ -191,6 +197,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   no_pending_interaction: 409,
   not_found: 404,
   owner_subject_required: 400,
+  person_cannot_approve: 403,
   // Provider-pressure cooldown is active; the run was not started. The client
   // may retry after `next_eligible_at`. 425 Too Early is the closest standard
   // status for "this request is valid but the server is not ready to act yet."

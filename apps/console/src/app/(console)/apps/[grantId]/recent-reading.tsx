@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { AppReadRecordRows, AppReadRecordsUnavailable } from "../../components/app-read-records.tsx";
 import type { AppAccess } from "../app-access.ts";
@@ -24,6 +25,8 @@ export function RecentReading({
   now = Date.now(),
   sources,
   offset,
+  language,
+  timeZone,
   demo,
   app,
 }: {
@@ -33,6 +36,10 @@ export function RecentReading({
   now?: number;
   sources: HistorySource[];
   offset: number;
+  /** The person's language, for every date on the page. */
+  language: string;
+  /** The browser's named zone, when it reported one; `offset` otherwise. */
+  timeZone?: string | undefined;
   demo?: string;
   app?: Pick<AppAccess,"state"|"lastRead"|"hrefId">;
 }) {
@@ -49,12 +56,12 @@ export function RecentReading({
       label="What it has read lately"
       note={records.length ? "Latest records it read" : undefined}
     >
-      <AppReadRecordRows records={records} now={now} />
+      <AppReadRecordRows language={language} records={records} now={now} zone={timeZone ?? offset} />
       {rows.slice(0, 5).map((row) => (
         <Row
           href={appDayHref(row, demo)}
           key={row.day}
-          name={`${dayLabel(row.day, offset)} · read your data ${row.reads === 1 ? "once" : `${row.reads.toLocaleString("en-US")} times`}`}
+          name={`${dayLabel(row.day, offset, language)} · read your data ${row.reads === 1 ? "once" : countWords(row.reads, { one: "time", other: "times" }, language)}`}
           second={(
             <ReadDayLines
               row={row}

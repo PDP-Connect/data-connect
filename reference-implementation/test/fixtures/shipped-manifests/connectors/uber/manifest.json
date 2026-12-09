@@ -9,7 +9,7 @@
 	},
 	"connector_key": "uber",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/uber",
-	"version": "1.0.28",
+	"version": "1.0.39",
 	"display_name": "Uber",
 	"brand": {
 		"icon": "icon.svg",
@@ -82,8 +82,7 @@
 						"type": ["string", "null"]
 					},
 					"fare_total_cents": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "amount"
+						"type": ["integer", "null"]
 					},
 					"distance_meters": {
 						"type": ["number", "null"]
@@ -156,6 +155,8 @@
 						"type": ["string", "null"]
 					},
 					"fare_total_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
 						"type": ["integer", "null"],
 						"x_pdpp_role": "amount"
 					},
@@ -207,6 +208,8 @@
 	],
 	"reason_display_messages": {
 		"trips_deferred_page_budget": "Uber trip history stopped early to stay within a safety limit",
-		"trips_deferred_detail_budget": "Uber trip detail stopped early to stay within a safety limit"
+		"trips_deferred_detail_budget": "Uber trip detail stopped early to stay within a safety limit",
+		"trips_source_incomplete": "Uber returned only part of the trip history; the next run tries again",
+		"trips_detail_interrupted": "Uber slowed, refused, or dropped trip detail requests; the next run tries again"
 	}
 }

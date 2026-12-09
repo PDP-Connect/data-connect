@@ -26,6 +26,7 @@ import {
   ensureHostDependencies,
   installStagedDependencies,
   launchScript,
+  rebuiltPackagesKey,
   writeLaunchScript,
   manifestTarget,
   pruneForeignLibcPackages,
@@ -710,6 +711,46 @@ describe("reference stack staging contract", () => {
     expect(result).toEqual({ manifest, reused: true, root })
   })
 
+  it("still verifies a reused root, and refuses to restage when the caller requires the current one", () => {
+    const root = fixtureRoot()
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+    writeLaunchScript(root)
+    const manifest = buildManifest({
+      nodeBinary: process.execPath,
+      projectRoot: root,
+      stageRoot: root,
+      target: "linux-x64",
+      profile: "debug",
+    })
+    writeFileSync(
+      join(root, "manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`
+    )
+    const stage = options =>
+      stageReferenceStack({
+        projectRoot: root,
+        outputRoot: root,
+        nodeBinary: process.execPath,
+        target: "linux-x64",
+        profile: "debug",
+        ...options,
+      })
+
+    expect(stage({ requireCurrent: true }).reused).toBe(true)
+
+    // A staged file that no longer matches the manifest fails either way.
+    writeFileSync(join(root, "launch.mjs"), "// edited after staging\n")
+    expect(() => stage({})).toThrow(/failed integrity verification/)
+    expect(() => stage({ requireCurrent: true })).toThrow(
+      /failed integrity verification/
+    )
+
+    // Changed inputs: the release workflow's caller gets an error, never a
+    // fresh stage that no earlier check has seen.
+    writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\nx: 1\n")
+    expect(() => stage({ requireCurrent: true })).toThrow(/no longer matches/)
+  })
+
   it.skipIf(process.platform !== "linux")(
     "reuses the explicit release stage from Tauri's target-triple hook",
     () => {
@@ -1193,4 +1234,104 @@ describe("bundled ngrok target dependencies", () => {
       expect(() => assertBundledNgrok(stage, { platform, arch, libc })).toThrow(/incomplete/)
     })
   }
+})
+
+
+describe("rebuilt native package cache", () => {
+  function stagedInstall(cacheRoot) {
+    const project = mkdtempSync(join(tmpdir(), "reference-stack-project-"))
+    temporaryRoots.push(project)
+    mkdirSync(join(project, "reference-implementation"), { recursive: true })
+    writeFileSync(
+      join(project, "reference-implementation", "package.json"),
+      JSON.stringify({ dependencies: { "better-sqlite3": "12.0.0" } })
+    )
+    writeFileSync(join(project, "package.json"), JSON.stringify({}))
+    writeFileSync(
+      join(project, "pnpm-workspace.yaml"),
+      "packages:\n  - reference-implementation\n"
+    )
+    writeFileSync(
+      join(project, "pnpm-lock.yaml"),
+      "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  reference-implementation: {}\npackages: {}\n"
+    )
+    const stage = mkdtempSync(join(tmpdir(), "reference-stack-stage-"))
+    temporaryRoots.push(stage)
+    const recorderDir = mkdtempSync(join(tmpdir(), "reference-stack-pnpm-"))
+    temporaryRoots.push(recorderDir)
+    const invocationsPath = join(recorderDir, "invocations.json")
+    writeFileSync(invocationsPath, "[]")
+    const recorderPath = join(recorderDir, "pnpm-recorder.cjs")
+    // install lays the package down; rebuild writes its compiled binary.
+    writeFileSync(
+      recorderPath,
+      `const fs = require("node:fs")
+const path = require("node:path")
+const invocations = JSON.parse(fs.readFileSync(${JSON.stringify(invocationsPath)}, "utf8"))
+invocations.push(process.argv[2])
+fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations))
+const dir = path.join("node_modules", "better-sqlite3")
+if (process.argv[2] === "install") {
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "better-sqlite3", version: "12.0.0" }))
+}
+if (process.argv[2] === "rebuild") {
+  fs.mkdirSync(path.join(dir, "build", "Release"), { recursive: true })
+  fs.writeFileSync(path.join(dir, "build", "Release", "better_sqlite3.node"), "built")
+}
+`
+    )
+    const previous = { npm: process.env.npm_execpath, cache: process.env.NATIVE_REBUILD_CACHE_DIR, node: process.env.PDPP_NODE_VERSION }
+    process.env.npm_execpath = recorderPath
+    process.env.NATIVE_REBUILD_CACHE_DIR = cacheRoot
+    process.env.PDPP_NODE_VERSION = "24.22.1"
+    try {
+      installStagedDependencies(project, stage, process.execPath)
+    } finally {
+      for (const [key, name] of [["npm", "npm_execpath"], ["cache", "NATIVE_REBUILD_CACHE_DIR"], ["node", "PDPP_NODE_VERSION"]]) {
+        if (previous[key] === undefined) delete process.env[name]
+        else process.env[name] = previous[key]
+      }
+    }
+    return { stage, invocations: JSON.parse(readFileSync(invocationsPath, "utf8")) }
+  }
+
+  it("rebuilds once, then copies the rebuilt packages for the same versions and Node", () => {
+    const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
+    temporaryRoots.push(cacheRoot)
+    const first = stagedInstall(cacheRoot)
+    expect(first.invocations).toEqual(["install", "rebuild"])
+    const second = stagedInstall(cacheRoot)
+    expect(second.invocations).toEqual(["install"])
+    expect(
+      readFileSync(join(second.stage, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node"), "utf8")
+    ).toBe("built")
+  })
+
+  it("rebuilds over an unfinished set and drops sets for other versions", () => {
+    const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
+    temporaryRoots.push(cacheRoot)
+    const first = stagedInstall(cacheRoot)
+    const [current] = readdirSync(cacheRoot)
+    rmSync(join(cacheRoot, current, ".complete"))
+    mkdirSync(join(cacheRoot, "older-set"))
+    const second = stagedInstall(cacheRoot)
+    expect(first.invocations).toEqual(["install", "rebuild"])
+    expect(second.invocations).toEqual(["install", "rebuild"])
+    expect(readdirSync(cacheRoot)).toEqual([current])
+    expect(existsSync(join(cacheRoot, current, ".complete"))).toBe(true)
+  })
+
+  it("keys the cache by installed versions and the Node version they target", () => {
+    const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
+    temporaryRoots.push(cacheRoot)
+    const { stage } = stagedInstall(cacheRoot)
+    const key = rebuiltPackagesKey(stage, "24.22.1")
+    expect(rebuiltPackagesKey(stage, "24.23.0")).not.toBe(key)
+    writeFileSync(
+      join(stage, "node_modules", "better-sqlite3", "package.json"),
+      JSON.stringify({ name: "better-sqlite3", version: "12.0.1" })
+    )
+    expect(rebuiltPackagesKey(stage, "24.22.1")).not.toBe(key)
+  })
 })

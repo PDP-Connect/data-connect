@@ -24,6 +24,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { connectionAccountLabels } from "@pdpp/display";
+import { withConsentStreamPresentation } from "./consent-stream-presentation.ts";
+import { buildConsentDemoModel } from "./consent-screen-demo.ts";
 import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 
 const COMPONENT_DIR = fileURLToPath(new URL(".", import.meta.url));
@@ -55,7 +57,7 @@ test("a repeated source name is stripped from the account label", () => {
 });
 
 test("trust explanation is visible with no extra press", () => {
-  assert.match(CLIENT_SOURCE, /\{unverifiedAppWarning\}/);
+  assert.match(CLIENT_SOURCE, /\{identity\.warning\}/);
   assert.doesNotMatch(CLIENT_SOURCE, /What does this mean/);
 });
 
@@ -465,4 +467,23 @@ test("with nothing ticked the hint beside Allow is a link to the source list", (
   assert.match(CLIENT_SOURCE, /nothingChosen && model\.sources\.length && !review \? <a [^>]*href=\{`#\$\{SOURCE_LIST_ID\}`\} onClick=\{jumpToSources\}>\{summary\}<\/a> : summary/);
   assert.match(CLIENT_SOURCE, /className=\{styles\.recordsSection\} id=\{SOURCE_LIST_ID\}/, "the list carries the id the link points to");
   assert.match(CLIENT_SOURCE, /const SOURCE_LIST_ID = "consent-sources"/);
+});
+
+test("only an exact declaration folds a consent kind without changing its opaque selection", () => {
+  const base = buildConsentDemoModel("normal");
+  const source = base.sources[0]!;
+  const sample = source.streams[0]!;
+  const claude = JSON.parse(readFileSync(join(REPO_ROOT, "reference-implementation/test/fixtures/shipped-manifests/connectors/claude_code/manifest.json"), "utf8"));
+  const input = { ...base, sources: [{ ...source, connectorId: claude.source.id, streams: [
+    { ...sample, name: "file_history", label: "File history fallback", selectionValue: "opaque-history" },
+    { ...sample, name: "usage", label: "Usage fallback", selectionValue: "opaque-usage" },
+  ] }] };
+  const [history, usage] = withConsentStreamPresentation(input, [claude]).sources[0]!.streams;
+  assert.equal(history?.inventoryOnly, true);
+  assert.equal(history?.label, "File history fallback");
+  assert.equal(usage?.inventoryOnly, undefined);
+  assert.equal(usage?.label, "Usage fallback");
+  assert.deepEqual([history?.selectionValue, usage?.selectionValue], ["opaque-history", "opaque-usage"]);
+  assert.deepEqual(withConsentStreamPresentation(input, []).sources, input.sources);
+  assert.deepEqual(withConsentStreamPresentation(input, [claude, claude]).sources, input.sources);
 });

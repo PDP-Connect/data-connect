@@ -30,9 +30,55 @@ const HREFS = {
 const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 100 days ago<\/span>/;
 
 Object.assign(globalThis, { React });
+
+test("Home puts the app's own words and the caution on separate lines under the request", () => {
+  const inputs = buildDemoInputs("decide", HREFS);
+  const [approval] = inputs.approvals;
+  assert.ok(approval);
+  for (const returnHost of [null, "callback.example", "localhost"]) {
+    const data = buildHomeViewModel({
+      ...inputs,
+      approvals: [{ ...approval, client: { display_name: "Field Journal Assistant", registered_at: null, return_host: returnHost, verified_domain: null } }],
+      language: "en-US",
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+    const address = returnHost === null ? "No address given." : returnHost === "localhost" ? "It runs on this computer." : "After you approve, you go back to callback.example.";
+    assert.ok(html.includes(`<span class="rr-g-need-note"><bdi>Says it is Field Journal Assistant. ${address}</bdi></span>`), html);
+    assert.ok(html.includes('<span class="rr-g-need-note">Approve only if you started this yourself a moment ago.</span>'), html);
+    assert.match(html, /Asks to read [^<]*·[^<]*<span class="rr-g-need-note"><bdi>Says it is/);
+  }
+});
+
+for (const identity of [
+  { name: "Atlas Mortgage", verified: null, local: false, shown: "Says it is Atlas Mortgage." },
+  { name: "Acme Notes", verified: "acme.example", local: false, shown: "Acme Notes · verified at acme.example" },
+  { name: "Local Journal", verified: null, local: true, shown: "Local Journal · set up on this server" },
+]) {
+  test(`Home names ${identity.name} in the request and Review link`, () => {
+    const inputs = buildDemoInputs("decide", HREFS);
+    const [approval] = inputs.approvals;
+    assert.ok(approval);
+    const data = buildHomeViewModel({
+      ...inputs,
+      approvals: [{ ...approval, client: {
+        display_name: identity.name,
+        registered_at: null,
+        return_host: "callback.example",
+        verified_domain: identity.verified,
+        set_up_on_server: identity.local,
+      } }],
+      language: "en-US",
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+    assert.ok(html.includes(`${identity.name} is asking to read your data`));
+    assert.ok(html.includes(`aria-label="Review ${identity.name}"`));
+    assert.ok(html.includes(identity.shown));
+  });
+}
+
 // First-answer brief Part C: name the group and show the sources an app can read.
 test("Home shows three app names and reading times, then links to the remaining apps", () => {
-  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.apps = Array.from({ length: 8 }, (_, index) => ({
     id: `app-${index}`,
     clientId: `app-${index}`,
@@ -43,7 +89,7 @@ test("Home shows three app names and reading times, then links to the remaining 
     ...(index === 0 ? { endSoon: "Ends today at 16:40" } : {}),
   }));
   data.allAppsLink = "All 8 apps";
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   assert.match(html, PRACTICE_APP_0_RE);
   assert.match(html, PRACTICE_APP_2_RE);
   assert.doesNotMatch(html, PRACTICE_APP_3_PRIVATE_SOURCE_NAME_RE);
@@ -57,25 +103,25 @@ test("Home shows three app names and reading times, then links to the remaining 
 });
 
 test("a grouped action row puts the oldest age below its source names", () => {
-  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.needsVisible = true;
   data.needs = [{
     detail: "Library and Photos", items: [],
     id: "group:install", kind: "group", needKind: "install",
     name: "2 data sources need installing again.", syncNote: "Oldest: 100 days ago",
   }];
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   assert.match(html, AGE_ON_OWN_LINE);
 });
 
 test("only the first row in Needs you has a filled button", () => {
-  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.needsVisible = true;
   data.needs = ["one", "two", "three"].map((id) => ({
     actionHref: `/sources/${id}`, actionLabel: "Review", detail: null, href: `/sources/${id}`,
     iconId: id, id, kind: "source" as const, name: id, syncNote: null,
   }));
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   const reviews = [...html.matchAll(/<a[^>]*>Review<\/a>/g)].map((match) => match[0]);
   assert.equal(reviews.length, 3);
   const filled = (tag: string) => tag.includes(`class="${buttonClass({ tone: "filled" })} `) && !tag.includes(buttonClass({ tone: "outlined" }));
@@ -83,14 +129,14 @@ test("only the first row in Needs you has a filled button", () => {
 });
 
 test("while something needs the person Home shows one summary line, not a second sources list", () => {
-  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.needsVisible = true;
   data.needs = [{
     actionHref: "/sources", actionLabel: "Review", detail: null, href: "/sources",
     iconId: "x", id: "x", kind: "source" as const, name: "Needs a look", syncNote: null,
   }];
   data.sourcesSummary = "34 data sources · 22 synced today";
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   assert.ok(html.includes("34 data sources · 22 synced today"));
   assert.ok(!html.includes("Add a data source"));
   assert.ok(!html.includes("Showing"));
@@ -106,13 +152,13 @@ for (const cause of ["first page fails", "later page fails", "page cap reached"]
       return { object: "list", data: [source], has_more: true, next_cursor: "next" };
     }, cause === "page cap reached" ? 1 : 2);
     assert.equal(read.kind, cause === "first page fails" ? "error" : "ok");
-    const data = buildHomeViewModel({
+    const data = buildHomeViewModel({ ...{
       ...inputs,
       sourcePage: read.kind === "error"
         ? { kind: "error", hasMore: false, sources: [] }
         : { kind: "ok", hasMore: read.hasMore, sources: [...read.items] },
-    });
-    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    }, language: "en-US" });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
     assert.match(html, /is asking to read your data/);
     assert.doesNotMatch(html, />All data sources</);
     if (cause === "first page fails") {
@@ -125,20 +171,20 @@ for (const cause of ["first page fails", "later page fails", "page cap reached"]
 }
 
 test("a sign-in with full access is described as a script or tool that can read everything, linked to Apps", () => {
-  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.activeTokenCount = 1;
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   assert.match(html, /href="\/apps"[^>]*>1 script or tool can read everything</);
   data.activeTokenCount = 3;
-  assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { data })).includes("3 scripts or tools can read everything"));
+  assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data })).includes("3 scripts or tools can read everything"));
 });
 
 test("Home after skipping setup has no Add a data source link in the Data sources header; the top action stays", () => {
-  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.firstRun = false;
   data.noSources = true;
   data.sourcesEmptyLine = "No data sources yet.";
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   assert.ok(html.includes("No data sources yet."));
   const group = html.slice(html.indexOf(">Data sources<"));
   assert.ok(!group.includes("Add a data source"), "no header link in the Data sources section");

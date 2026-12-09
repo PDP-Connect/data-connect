@@ -14,7 +14,7 @@
  * into the compact catalog shape this page renders.
  */
 
-import { formatConnectorNameForDisplay } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 
 import {
   buildConnectionSetupPlan,
@@ -73,6 +73,7 @@ export interface CatalogManifestLike {
       static_secret_live?: { proven?: unknown } | null;
     } | null;
   } | null;
+  source?: { id?: unknown; display?: { name?: unknown } | null } | null;
   connector_id: string;
   connector_key?: string | null;
   display_name?: string | null;
@@ -125,7 +126,7 @@ function catalogManifestFromInstallEntry(entry: ConnectorInstallCatalogEntry): C
     },
     connector_id: connectorId,
     connector_key: entry.connector_key,
-    display_name: entry.display_name ?? entry.connector_key,
+    ...(entry.display_name ? { display_name: entry.display_name } : {}),
     runtime_requirements: { bindings: entry.bindings },
     setup: entry.setup_modality ? { modality: entry.setup_modality } : null,
   };
@@ -289,6 +290,10 @@ export interface ConnectorCatalogEntry {
   deploymentReadiness: ConnectorSetupDeploymentReadiness;
   /** Owner-meaningful display name from the manifest, falling back to the key. */
   displayName: string;
+  /** Presentation only: the service shared by one or more setup implementations. */
+  serviceId?: string | null;
+  serviceName?: string | null;
+  browserExport?: boolean;
   /** What the console can honestly do with this connector today. */
   disposition: CatalogDisposition;
   /**
@@ -362,21 +367,25 @@ export function catalogModalityFromManifest(manifest: CatalogManifestLike): Cata
   return classifyConnectorIntentModality(manifest);
 }
 
-function displayNameFor(manifest: CatalogManifestLike, connectorKey: string): string {
-  const display = manifest.display_name?.trim();
-  if (display) {
-    return display;
-  }
-  const name = manifest.name?.trim();
-  if (name) {
-    return name;
-  }
-  return connectorKey;
-}
+
 
 function cleanManifestText(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
+
+function serviceDisplayFromManifest(manifest: CatalogManifestLike) {
+  const browser = manifest.runtime_requirements?.bindings?.browser;
+  const features = typeof browser === "object" && browser !== null
+    ? (browser as { features?: unknown }).features
+    : undefined;
+  return {
+    serviceId: cleanManifestText(manifest.source?.id),
+    serviceName: cleanManifestText(manifest.source?.display?.name),
+    browserExport: Array.isArray(features) &&
+      features.includes("host_download_capture") && features.includes("host_archive_extraction"),
+  };
+}
+
 
 function listingNoteFromPublicListing(
   listing: { proof_gate?: string | null; rationale?: string | null } | null | undefined
@@ -468,9 +477,10 @@ export function buildConnectorCatalog(
     const setupCopy = setupCopyFromManifest(manifest);
     const entry: ConnectorCatalogEntry = {
       acquisitionPaths: acquisitionPathsFromManifest(manifest),
+      ...serviceDisplayFromManifest(manifest),
       connectorKey,
       deploymentReadiness: plan.deploymentReadiness,
-      displayName: formatConnectorNameForDisplay({ displayName: displayNameFor(manifest, connectorKey), connectorId: connectorKey }),
+      displayName: dataSourceServiceName(manifest, connectorKey),
       disposition: plan.catalogDisposition,
       externalDocs: externalDocsFromManifest(manifest),
       icon: manifest.icon ?? null,
@@ -695,9 +705,10 @@ export function buildOwnerConnectorCatalog(
     const setupCopy = setupCopyFromManifest(manifestForCopy);
     const entry: ConnectorCatalogEntry = {
       acquisitionPaths: acquisitionPathsFromManifest(manifestForCopy),
+      ...serviceDisplayFromManifest(manifestForCopy),
       connectorKey: canonicalConnectorKey(connectorKey),
       deploymentReadiness,
-      displayName: formatConnectorNameForDisplay({ displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey), connectorId: connectorKey }),
+      displayName: dataSourceServiceName(localManifest ?? { display_name: template.display_name }, connectorKey),
       disposition,
       externalDocs: externalDocsFromManifest(manifestForCopy),
       icon: template.icon ?? localManifest?.icon ?? null,

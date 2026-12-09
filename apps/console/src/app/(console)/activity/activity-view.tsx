@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
@@ -10,10 +11,14 @@ import type { AccessChange } from "../lib/ref-client.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceName } from "../apps/app-access.ts";
 import { approvalAllowed, approvalRefused } from "@pdpp/display";
-import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, dayLabel, historyHref, personHistoryTime, visibleDays, type PersonZone } from "../history/day-cut.ts";
 import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
+
+const TIMES = { one: "time", other: "times" };
+const RECORDS = { one: "record", other: "records" };
+
 export function appDayHref(row: NamedAppDay, demo?: string, connection?: string): string {
   return historyHref("/activity/day",{}, { app: row.app.hrefId, day: row.day, ...(connection ? {connection_id:connection} : {}), ...(demo ? { demo: demo==="seven-fifty"?"seven-fifty":"history-reads",fixture:demo } : {}) });
 }
@@ -21,19 +26,21 @@ export function ReadDayLines({
   row,
   sources,
   linked = false,
+  language = DEFAULT_LANGUAGE,
   demo,
   sourceLabel = (source) => sourceName(sources, source.connection_id ?? source.source_id, source.source_id),
 }: {
   row: NamedAppDay;
   sources: HistorySource[];
   linked?: boolean;
+  language?: string;
   demo?: string;
   sourceLabel?: (source: NamedAppDay["sources"][number]) => string;
 }) {
-  const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceLabel(source)} · ${source.reads.toLocaleString("en-US")} time${source.reads===1?"":"s"}${source.records === null ? "" : ` · ${source.records.toLocaleString("en-US")} record${source.records===1?"":"s"}`}` }));
-  if (row.across_sources) { ranked.push({ reads: row.across_sources, href:appDayHref(row,demo), text: `Searched across your data sources · ${row.across_sources.toLocaleString("en-US")} time${row.across_sources===1?"":"s"}` }); }
+  const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceLabel(source)} · ${countWords(source.reads, TIMES, language)}${source.records === null ? "" : ` · ${countWords(source.records, RECORDS, language)}`}` }));
+  if (row.across_sources) { ranked.push({ reads: row.across_sources, href:appDayHref(row,demo), text: `Searched across your data sources · ${countWords(row.across_sources, TIMES, language)}` }); }
   const lines = ranked.sort((a,b)=>b.reads-a.reads).map(line=>line);
-  return <div className="rr-g-text-small mt-1 text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {lines.length-4} more</p> : null}</div>;
+  return <div className="rr-g-text-small mt-1 text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {formatCount(lines.length - 4, language)} more</p> : null}</div>;
 }
 function currentAccessNames(app:AppAccess,sources:HistorySource[]):string[] {
     const currentNames=new Map<string,string>();
@@ -46,7 +53,7 @@ function currentAccessNames(app:AppAccess,sources:HistorySource[]):string[] {
  }
 /** The client DataConnect's own sync runs as; it is not an app a person allowed. */
 const OWN_SYNC_CLIENT_IDS = new Set(["dataconnect-connector-runtime", "dataconnect-console"]);
-export function changeSentence(change: AccessChange, app: AppAccess, sources: HistorySource[]): string {
+export function changeSentence(change: AccessChange, app: AppAccess, sources: HistorySource[], language = DEFAULT_LANGUAGE): string {
 
   const sameService=(left:string,right:string)=>serviceKey(left)===serviceKey(right);
   const storedSources = change.sources ?? (change.source_id ? [{source_id:change.source_id,connection_id:change.connection_id,source_kind:change.source_kind}] : []);
@@ -56,7 +63,7 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
     const name = sourceName(sources,raw.connection_id ?? raw.source_id,matched?.source.connector_id ?? raw.source_id);
     return name === "Data source" && matched ? matched.name || appSourceName(matched.source) || name : name;
   }).filter(name=>name !== "Data source"))];
-  const knownSource = names.length ? `${names.slice(0,3).join(", ")}${names.length > 3 ? ` and ${names.length-3} more` : ""}` : null;
+  const knownSource = names.length ? limitedSourceList(names, 3, language) : null;
   if (OWN_SYNC_CLIENT_IDS.has(change.client_id) || app.clientIds.some((id) => OWN_SYNC_CLIENT_IDS.has(id))) {
     // An own-sync line that cannot name the source says nothing a person can use: "" means do not show it.
     return knownSource ? `DataConnect's own sync was set up for ${knownSource}.` : "";
@@ -65,8 +72,7 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}.` : `You removed ${app.name}'s access.`; }
   if(storedSources.length>1 && app.state === "reading") {
     const current=currentAccessNames(app,sources);
-    const reach=current.slice(0,3).join(", ");
-    return `${approvalAllowed(app.name)} Now it can read ${reach}${current.length>3 ? ` and ${(current.length-3).toLocaleString("en-US")} more` : ""}.`;
+    return `${approvalAllowed(app.name)} Now it can read ${limitedSourceList(current, 3, language)}.`;
   }
   return approvalAllowed(app.name, knownSource ?? undefined);
 }
@@ -89,32 +95,39 @@ export function activityItems({rows,changes,apps,sources,params={}}: {rows:Named
     ...[...repeats.values()].map(change => ({ day: change.day, at: change.at, key: change.id, change })),
   ].sort((a,b) => newestFirst(a.at, b.at));
 }
-/** "Gmail and Steam", "Gmail, Steam and 2 more": the data sources an app read, most-read first; null when it read none by name. */
-export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[]): string | null {
+function limitedSourceList(names: readonly string[], limit: number, language: string): string {
+  const shown = names.slice(0, limit);
+  if (names.length > limit) shown.push(`${formatCount(names.length - limit, language)} more`);
+  return joinList(shown, language);
+}
+
+/** "Gmail and Steam", "Gmail, Steam, and 2 more": the data sources an app read, most-read first; null when it read none by name. */
+export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[], language = DEFAULT_LANGUAGE): string | null {
   const names = [...new Set(
     [...row.sources].sort((a, b) => b.reads - a.reads).map(source => readSourceName(sources, source.connection_id ?? source.source_id, source.source_id))
   )];
   if (!names.length) { return null; }
-  if (names.length <= 2) { return names.join(" and "); }
-  return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+  return limitedSourceList(names, 2, language);
 }
-export function activityDayGroups({rows,changes,apps,sources,offset,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
+export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,now=Date.now(),language,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;zone?:PersonZone;now?:number;language:string;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
   const items = activityItems({rows,changes,apps,sources,params});
   const appTitle = (app: AppAccess) => apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
   return visibleDays(items,days).map(day => ({
     id: day,
-    heading: dayLabel(day,offset),
+    heading: dayLabel(day,zone,language,now),
     rows: items.filter(item=>item.day===day).map((item): ListRowData => {
       if ("row" in item && item.row) {
-        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: historyTime(item.row.last_at,offset) };
+        const readSources = readSourcesPhrase(item.row, sources, language);
+        return { id: item.key, title: `${appTitle(item.row.app)} ${readSources ? `read ${readSources}` : "searched across your data sources"} · ${countWords(item.row.reads, TIMES, language)}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language,now) };
       }
       if ("refusal" in item && item.refusal) {
-        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: historyTime(item.at,offset) };
+        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${countWords(item.refusal.permission_refusals, TIMES, language)}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
       }
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
-      return { id: item.key, title: `${changeSentence(change,app,sources)}${change.count>1 ? ` · ${change.count.toLocaleString("en-US")} times` : ""}`, href: accessChangeHref(app) ?? undefined, time: historyTime(item.at,offset) };
+      const repeated = change.count > 1;
+      return { id: item.key, title: `${changeSentence(change,app,sources,language)}${repeated ? ` · ${countWords(change.count, TIMES, language)}` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
     }),
   }));
 }
@@ -129,9 +142,9 @@ export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
 export function appFilterOptions(apps: AppAccess[]) {
   return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
 }
-export function ActivityView({ rows, changes, apps, sources, offset, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+export function ActivityView({ rows, changes, apps, sources, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
-  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; days?: number; params?: Record<string,string | undefined>; demo?: string;
+  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
   /** Earlier days or an app that has read: the page may be quiet today without the account being quiet. */
@@ -151,6 +164,6 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
         />
       </RowGroup>
     )}
-    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
+    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} zone={zone} now={now} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
   </ListPage>;
 }

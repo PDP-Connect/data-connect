@@ -10,17 +10,7 @@ name: client-tests
 # a single fused red. Splitting them keeps the typecheck result readable independently
 # of the suite result, so a type error cannot mask a suite regression (or vice versa).
 #
-# NOT YET A REQUIRED CHECK. scripts/release-workflow.test.ts >
-# "publishes five files from upload-artifact's preserved subdirectories" fails on main:
-# it extracts the "Publish complete platform set" step out of .github/workflows/release.yml
-# and runs it through `bash -c`, but that step has carried the literal, unexpanded Actions
-# expression `${{ github.repository }}` since #23 (11b986d19, "fix(release): target
-# repository for artifact upload"), and bash rejects it as `bad substitution`. The test was
-# not updated alongside it. Restoring release.yml to 11b986d19's parent makes the file pass
-# 5/5, which is what identifies that commit as the cause. Fixing it means changing either
-# the workflow or the test's expression handling -- a product decision that belongs in its
-# own change, not smuggled into CI wiring. Promote this workflow to a required check once
-# that test passes on main; until then it reports honestly and does not block merges.
+# Required on integration through its `client-tests passed` job (.github/required-checks.json).
 
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
@@ -41,8 +31,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: client-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('client-tests-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('client-tests-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -50,7 +40,8 @@ permissions:
 jobs:
   typecheck-client:
     name: typecheck client
-    runs-on: ubuntu-latest
+    # 24.04 like the reference lanes: their installed-tree cache holds native modules built there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -64,17 +55,23 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore pnpm store downloads and connector release archives
-        uses: ./.github/actions/dependency-download-cache
-
+      # Restore the installed tree the reference lanes save on integration, and run
+      # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
+      # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
 
-      - name: Save missing pnpm store downloads and connector release archives
-        if: github.event_name == 'push'
-        uses: ./.github/actions/dependency-download-cache
-        with:
-          save: 'true'
+      - name: Prove reference job selection
+        run: pnpm exec vitest run scripts/reference-classifier.test.ts --reporter=verbose
+
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Check bundled connectors and generated files
         run: |
@@ -84,15 +81,75 @@ jobs:
       - name: Typecheck and build client
         run: pnpm run build
 
+  # The console Node suite is the longest part of this workflow, so it runs in
+  # two parts on separate runners (node --test-shard), beside test-client.
+  test-console:
+    name: test console part ${{ matrix.part }}
+    # 24.04 like the reference lanes: their installed-tree cache holds native modules built there.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      # Restore the installed tree the reference lanes save on integration, and run
+      # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
+      # so build those packages after a hit, in the reference lanes' order.
+      - name: Install dependencies
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
+
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
+      # Some suite tests serve the built standalone console.
+      - name: Build console standalone server
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm --dir apps/console run build
+
+      # The hosted runner is a disposable VM, which is the isolation boundary here;
+      # test-sandbox runs the command directly.
+      - name: Test console Node suite
+        env:
+          TEST_SANDBOX_DISABLE: "1"
+          # The job owns a 4-vCPU runner; locally the bound stays at 2.
+          PDPP_NODE_TEST_CONCURRENCY: "4"
+          PDPP_NODE_TEST_SHARD: "${{ matrix.part }}/2"
+        run: pnpm --dir apps/console test
+
   test-client:
     name: test client and console
-    runs-on: ubuntu-latest
+    # 24.04 like the reference lanes: their installed-tree cache holds native modules built there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The site’s picture check needs the path from HEAD to the captured app commit.
+          fetch-depth: 16
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -106,17 +163,25 @@ jobs:
       - name: Check vendored build serialization
         run: timeout 900 node --test scripts/vendor-build-race.test.mjs
 
-      - name: Restore pnpm store downloads and connector release archives
-        uses: ./.github/actions/dependency-download-cache
+      - name: Test developer helper scripts
+        run: |
+          bash scripts/dev/gate-once.test.sh
+          bash scripts/dev/link-dependencies.test.sh
 
+      # Restore the installed tree the reference lanes save on integration, and run
+      # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
+      # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
 
-      - name: Save missing pnpm store downloads and connector release archives
-        if: github.event_name == 'push'
-        uses: ./.github/actions/dependency-download-cache
-        with:
-          save: 'true'
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Test desktop release version rules
         run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
@@ -130,17 +195,13 @@ jobs:
       - name: Typecheck console
         run: pnpm --dir apps/console run types:check
 
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
+
       - name: Build console standalone server
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: pnpm --dir apps/console run build
-
-      # The hosted runner is a disposable VM, which is the isolation boundary here;
-      # test-sandbox runs the command directly.
-      - name: Test console Node suite
-        env:
-          TEST_SANDBOX_DISABLE: "1"
-        run: pnpm --dir apps/console test
 
       - name: Test copied standalone skill routes
         env:
@@ -158,6 +219,11 @@ jobs:
           if ! command -v bwrap >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          # Ubuntu 24.04's AppArmor denies unprivileged user namespaces, so bwrap cannot set up
+          # the sandbox's loopback there. Allow them, as the default runner image does.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           node --test e2e/owned-root-sandbox.test.mjs
 
@@ -177,7 +243,7 @@ jobs:
 
       - name: Test retained connector source
         run: |
-          pnpm --dir packages/connector-protocol run build
+          pnpm --filter @pdpp/connector-protocol run build
           node --import tsx scripts/test-scratch/run-command.ts -- node --import tsx --test \
             'packages/polyfill-connectors/connectors/**/*.test.ts' 'packages/polyfill-connectors/src/*.test.ts'
 
@@ -259,11 +325,17 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Setup pnpm
-        uses: ./.github/actions/setup-pnpm
+      - name: Restore pnpm store downloads and connector release archives
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Save missing pnpm store downloads and connector release archives
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
 
       # Node 26 bundles no Corepack, so the release tooling installs and runs
       # with npm, which ships with it.
@@ -271,9 +343,31 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26.13.1"
+          package-manager-cache: false
 
       - name: Install release tooling
         run: npm ci --prefix release-tooling
 
       - name: Test release tooling
         run: npm run test:release-tooling
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: client-tests passed
+    needs:
+      - typecheck-client
+      - test-console
+      - test-client
+      - test-release-tooling
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

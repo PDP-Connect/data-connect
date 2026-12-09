@@ -19,6 +19,8 @@ import test, { after, before, mock } from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
@@ -69,6 +71,7 @@ before(async () => {
       .prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
       .run(CONNECTOR_ID, JSON.stringify({ connector_id: CONNECTOR_ID }), "2026-11-02T00:00:00.000Z");
   }
+  await createPeopleStore().adoptInstallOwner("owner_local");
   const namespace = await admitOwnerRunConnection({
     connectorId: CONNECTOR_ID,
     connectorInstanceStore: createRequestConnectorInstanceStore(),
@@ -210,7 +213,7 @@ async function runStub(
 }
 
 function persistedRecord(runId: string) {
-  return getDefaultConnectorObservationStore().get({
+  return getDefaultConnectorObservationStore().get(personScopeFromCheckedSubject("owner_local", "owner_session"), {
     connectorId: CONNECTOR_ID,
     connectorInstanceId: INSTANCE_ID,
     runId,
@@ -794,7 +797,7 @@ async function terminalEventSeenAtStoreWrite(stub: Stub, runId: string): Promise
   let terminalSeen: boolean | null = null;
   const spy = mock.method(store, "put", async (input: Parameters<typeof store.put>[0]) => {
     // PostgreSQL returns a promise here, SQLite a page; await covers both.
-    const page = await listSpineEventsPage("run", runId, { limit: 500 });
+    const page = await listSpineEventsPage("run", runId, { subjectId: "owner_local", limit: 500 });
     terminalSeen = page.events.some((event) => event.event_type === "run.failed");
     return put(input);
   });
@@ -904,7 +907,7 @@ test("a cancel that lands while the record is being stored cannot split the reco
   try {
     const record = await persistedRecord("run_c020_cancel_during_put");
     assert.ok(record, "the diagnostic record must be persisted");
-    const page = await listSpineEventsPage("run", "run_c020_cancel_during_put", { limit: 500 });
+    const page = await listSpineEventsPage("run", "run_c020_cancel_during_put", { subjectId: "owner_local", limit: 500 });
     const terminal = page.events.map((event) => event.event_type);
     assert.equal(
       terminal.includes("run.cancelled"),

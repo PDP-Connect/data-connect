@@ -22,7 +22,10 @@
  * mistake at compile time.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-session-constants.ts";
+import { isMintedReadAuthority } from "./read-authority.ts";
 
 declare const madeByPersonScopeModule: unique symbol;
 
@@ -31,7 +34,7 @@ interface PersonScopeFields {
   /** The person whose rows the call may read or change (the `owner_subject_id`). */
   readonly personId: string;
   /** Which checked credential the person came from. */
-  readonly source: "owner_session" | "bearer" | "owner_token";
+  readonly source: "owner_session" | "bearer" | "owner_token" | "read_authority" | "connection_owner";
 }
 
 interface SystemScopeFields {
@@ -77,6 +80,17 @@ export function requirePersonScope(value: unknown): PersonScope {
   return value;
 }
 
+/** Refuses anything this module did not make, and person scopes. Install-wide stores call it on entry. */
+export function requireSystemScope(value: unknown): SystemScope {
+  if (!isStorageScope(value)) {
+    throw new TypeError("an install-wide scope is required: it is made by server/person-scope.ts");
+  }
+  if (value.kind !== "system") {
+    throw new TypeError("an install-wide scope is required, not one person's scope");
+  }
+  return value;
+}
+
 export function requireStorageScope(value: unknown): StorageScope {
   if (!isStorageScope(value)) {
     throw new TypeError("a storage scope is required: it is made by server/person-scope.ts");
@@ -115,6 +129,95 @@ export function personScopeFromOwnerToken(req: {
   readonly tokenInfo?: { readonly subject_id?: string | null } | null;
 }): PersonScope {
   return personScope(req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_token");
+}
+
+/**
+ * A person the read authority resolved from a checked credential (a session,
+ * an app approval, a person token). An install with several people uses this
+ * maker: it never falls back to a default owner. A server-pages authority has
+ * no data owner and is refused.
+ */
+export function personScopeFromReadAuthority(authority: unknown): PersonScope {
+  if (!isMintedReadAuthority(authority)) {
+    throw new TypeError("a read authority made by resolveReadAuthority is required");
+  }
+  if (authority.access !== "own_data") {
+    throw new TypeError("a server-pages authority has no data owner, so it cannot make a person scope");
+  }
+  return personScope(authority.dataOwner, "read_authority");
+}
+
+/**
+ * The signed-in person of a route that runs behind the read authority middleware, as a scope.
+ * Like `ownDataOwner` in read-authority.ts it throws, rather than choosing someone, on a request
+ * the middleware did not mark or on a server page.
+ */
+export function ownPersonScope(req: { readonly readAuthority?: unknown }): PersonScope {
+  if (!isMintedReadAuthority(req.readAuthority) || req.readAuthority.access !== "own_data") {
+    throw new Error("read authority missing: route is not behind readAuthorityMiddleware");
+  }
+  return personScope(req.readAuthority.dataOwner, "read_authority");
+}
+
+/**
+ * A subject the request path already resolved from a checked credential
+ * (session cookie, token, or the sole person of an install with sign-in off),
+ * for routes that do not run the read-authority middleware. The caller must
+ * have refused a request with no such subject; this maker takes none by default.
+ */
+export function personScopeFromCheckedSubject(
+  subjectId: string,
+  source: PersonScopeFields["source"]
+): PersonScope {
+  if (typeof subjectId !== "string" || subjectId.length === 0) {
+    throw new TypeError("a checked subject is required: this maker has no default owner");
+  }
+  return personScope(subjectId, source);
+}
+
+// --- Work the server starts on its own. ---
+
+const handlingRequest = new AsyncLocalStorage<true>();
+
+/**
+ * Runs `next` as the handling of one network request. The transport calls it
+ * from its first request hook, so every later hook, handler and promise the
+ * request starts runs inside it. Inside, `personScopeForConnectionOwner`
+ * refuses to run: a request acts for the person who sent it.
+ */
+export function runAsRequest<T>(next: () => T): T {
+  return handlingRequest.run(true, next);
+}
+
+/**
+ * Starts work that a request queues but that the server then does on its own
+ * (a repair after a connection is created). The work no longer counts as the
+ * request. Every call is listed by the person-scope ratchet and reviewed.
+ */
+export function detachFromRequest<T>(work: () => T): T {
+  return handlingRequest.exit(work);
+}
+
+/**
+ * The owner of a connection, for work the server starts on its own behalf: a
+ * scheduled sync, a queued repair, a sweep that acts on one connection at a
+ * time. The caller found the connection while doing install-wide work, so it
+ * must hold the `SystemScope` it read the connection under, and it passes the
+ * owner that the connection's own row names (`connector_instances.owner_subject_id`).
+ * Request paths never use this: they take the person from the request, and
+ * a call made while a request is being handled throws (see `runAsRequest`).
+ */
+export function personScopeForConnectionOwner(system: SystemScope, ownerSubjectId: string): PersonScope {
+  if (!isStorageScope(system) || system.kind !== "system") {
+    throw new TypeError("a connection owner's scope is made only during install-wide work");
+  }
+  if (handlingRequest.getStore()) {
+    throw new TypeError("a request cannot act as a connection's owner: take the person from the request");
+  }
+  if (typeof ownerSubjectId !== "string" || ownerSubjectId.length === 0) {
+    throw new TypeError("a connection owner is required: this maker has no default owner");
+  }
+  return personScope(ownerSubjectId, "connection_owner");
 }
 
 /**

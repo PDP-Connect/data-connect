@@ -288,6 +288,207 @@ describe("ensure console stack", () => {
     }
   })
 
+  describe("reusing a stage built earlier in the same job", () => {
+    function stageTwice({ between = () => {}, env = { CI: "1" }, secondEnv = env } = {}) {
+      const root = createConsoleBuildFixture()
+      const builds = []
+      const spawn = () => {
+        builds.push("build")
+        return { status: 0 }
+      }
+      const first = stageConsoleStack({ env, profile: "release", projectRoot: root, spawn })
+      const firstManifest = readFileSync(first.manifestPath, "utf8")
+      between(root, first)
+      let second
+      let secondError
+      try {
+        second = stageConsoleStack({
+          env: secondEnv,
+          profile: "release",
+          projectRoot: root,
+          reuseCurrent: true,
+          spawn,
+        })
+      } catch (error) {
+        secondError = error
+      }
+      return { builds, first, firstManifest, root, second, secondError }
+    }
+
+    it("records the input hash and skips the build when nothing changed", () => {
+      const { builds, first, firstManifest, root, second } = stageTwice()
+      try {
+        expect(JSON.parse(firstManifest).inputs.sha256).toMatch(/^[0-9a-f]{64}$/)
+        expect(builds).toHaveLength(1)
+        expect(first.reused).toBe(false)
+        expect(second.reused).toBe(true)
+        expect(readFileSync(second.manifestPath, "utf8")).toBe(firstManifest)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("recognises a staged tree whose directory order differs from the manifest's path order", () => {
+      // "a-b/x" sorts before "a/x" as a string, but a walk visits "a" first.
+      const root = createConsoleBuildFixture()
+      const standalone = join(root, "apps/console/.next/standalone/apps/console")
+      for (const directory of ["a", "a-b"]) {
+        mkdirSync(join(standalone, directory), { recursive: true })
+        writeFileSync(join(standalone, directory, "x.js"), directory)
+      }
+      let builds = 0
+      const spawn = () => {
+        builds += 1
+        return { status: 0 }
+      }
+      try {
+        const options = { env: { CI: "1" }, profile: "release", projectRoot: root, spawn }
+        stageConsoleStack(options)
+        const second = stageConsoleStack({ ...options, reuseCurrent: true })
+        expect(builds).toBe(1)
+        expect(second.reused).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refuses, without building, when any source the build reads has changed", () => {
+      for (const changed of [
+        "apps/console/public/favicon.svg",
+        "reference-implementation/server/index.ts",
+        "packages/collector-runtime/src/index.ts",
+        "pnpm-lock.yaml",
+      ]) {
+        const { builds, root, secondError } = stageTwice({
+          between: (fixtureRoot) => {
+            mkdirSync(dirname(join(fixtureRoot, changed)), { recursive: true })
+            writeFileSync(join(fixtureRoot, changed), `changed ${changed}`)
+          },
+        })
+        try {
+          expect(builds, changed).toHaveLength(1)
+          expect(secondError?.message, changed).toMatch(/no longer matches/)
+        } finally {
+          rmSync(root, { force: true, recursive: true })
+        }
+      }
+    })
+
+    it("ignores build output, generated files and installed dependencies when hashing inputs", () => {
+      const { builds, root, second } = stageTwice({
+        between: (fixtureRoot) => {
+          writeFileSync(join(fixtureRoot, "apps/console/.next/BUILD_ID"), "new build")
+          // Next writes this gitignored file into the source tree on every build.
+          writeFileSync(join(fixtureRoot, "apps/console/next-env.d.ts"), "/// <reference />")
+          mkdirSync(join(fixtureRoot, "reference-implementation/node_modules/x"), {
+            recursive: true,
+          })
+          writeFileSync(join(fixtureRoot, "reference-implementation/node_modules/x/i.js"), "x")
+          mkdirSync(join(fixtureRoot, "packages/read-core/dist"), { recursive: true })
+          writeFileSync(join(fixtureRoot, "packages/read-core/dist/i.js"), "x")
+        },
+      })
+      try {
+        expect(builds).toHaveLength(1)
+        expect(second.reused).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refuses, without building, when a build-time environment value differs", () => {
+      const { builds, root, secondError } = stageTwice({
+        env: { CI: "1", NEXT_PUBLIC_FLAG: "a" },
+        secondEnv: { CI: "1", NEXT_PUBLIC_FLAG: "b" },
+      })
+      try {
+        expect(builds).toHaveLength(1)
+        expect(secondError?.message).toMatch(/no longer matches/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("does not count the reuse switch itself as an input", () => {
+      const { builds, root, second } = stageTwice({
+        secondEnv: { CI: "1", PDPP_REUSE_STAGED_STACKS: "1" },
+      })
+      try {
+        expect(builds).toHaveLength(1)
+        expect(second.reused).toBe(true)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("refuses, without building, when a staged file was edited, added or removed after staging", () => {
+      for (const damage of [
+        (stage) => writeFileSync(join(stage, "apps/console/server.js"), "tampered"),
+        (stage) => writeFileSync(join(stage, "extra.txt"), "unlisted"),
+        (stage) => rmSync(join(stage, "launch.mjs")),
+        (stage) => rmSync(join(stage, "manifest.json")),
+      ]) {
+        const { builds, root, secondError } = stageTwice({
+          between: (_root, first) => damage(first.stageDirectory),
+        })
+        try {
+          expect(builds).toHaveLength(1)
+          expect(secondError?.message).toMatch(/no longer matches/)
+        } finally {
+          rmSync(root, { force: true, recursive: true })
+        }
+      }
+    })
+
+    it("never reuses unless asked to", () => {
+      const root = createConsoleBuildFixture()
+      let builds = 0
+      const spawn = () => {
+        builds += 1
+        return { status: 0 }
+      }
+      try {
+        for (let run = 0; run < 2; run += 1) {
+          const result = stageConsoleStack({
+            env: { CI: "1" },
+            profile: "release",
+            projectRoot: root,
+            spawn,
+          })
+          expect(result.reused).toBe(false)
+        }
+        expect(builds).toBe(2)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+
+    it("still refuses a reused stage whose connector catalog is empty", () => {
+      const { root } = stageTwice()
+      try {
+        const stageManifests = join(
+          root,
+          "src-tauri/target/release/reference-stack/console/apps/console/node_modules/@pdpp/polyfill-connectors/manifests"
+        )
+        // Emptying the catalog also breaks the manifest's hashes, so reuse is
+        // declined, and reuse never falls back to a fresh stage.
+        rmSync(join(stageManifests, "ynab.json"))
+        rmSync(join(root, "node_modules/@pdpp/polyfill-connectors/manifests/ynab.json"))
+        expect(() =>
+          stageConsoleStack({
+            env: { CI: "1" },
+            profile: "release",
+            projectRoot: root,
+            reuseCurrent: true,
+            spawn: () => ({ status: 0 }),
+          })
+        ).toThrow(/no longer matches/)
+      } finally {
+        rmSync(root, { force: true, recursive: true })
+      }
+    })
+  })
+
   it("replaces stale output and records deterministic sha256 hashes", () => {
     const root = createConsoleBuildFixture()
     try {

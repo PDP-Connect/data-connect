@@ -20,6 +20,8 @@
  */
 
 import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { NEEDS_YOU, needsYouOf, recordsKept } from "@pdpp/display/standing-words";
 import type { Metadata } from "next";
 import { buttonClass } from "../(console)/components/button.tsx";
 import { navTrail } from "../(console)/components/navigation-trail.ts";
@@ -38,6 +40,12 @@ export const metadata: Metadata = {
 };
 
 // ─── Specimen panel ───────────────────────────────────────────────
+
+/** Sample times are fixed against a fixed clock, so the specimen reads the same on every visit. */
+const DEMO_NOW = Date.UTC(2026, 11, 8, 12);
+function demoAgo(ms: number): string {
+  return relativeTime(DEMO_NOW - ms, { now: DEMO_NOW, language: "en-US", zone: 0 });
+}
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -95,10 +103,10 @@ function GrammarSpecimens() {
   return (
     <div style={{ display: "grid", gap: "3rem" }}>
       <Spec name="ListPage" use="A page that lists things (Data sources, Apps, Tokens, Settings). At most one head button: the add.">
-        <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary="3 sources, 1 needs you" technical="#technical" title="List page">
+        <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary={`3 sources, ${needsYouOf("1")}`} technical="#technical" title="List page">
           <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group's one optional line under its label.">
             <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
-            <Row href="#time" name="Link row with a time" second="Second line" time="2 hours ago" />
+            <Row href="#time" name="Link row with a time" second="Second line" time={demoAgo(2 * 3_600_000)} />
             <Row action={<Button tone="outlined">Pause</Button>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
             <Row control={<input aria-label="Switch" type="checkbox" />} name="Row with a switch" second="Stored in this browser" />
             <Row external href="#release" name="DataConnect 0.7.63" second="See the latest version" />
@@ -115,17 +123,17 @@ function GrammarSpecimens() {
       <Spec name="ThingPage" use="One thing (a source, an app, a sync, a record). Its mark and name, a state line with its one action, then groups; actions are rows, Remove is the last group.">
         <ThingPage
           mark={<Tile letter="V" />}
-          state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
+          state={<><StateMark tone="attention">{NEEDS_YOU}: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
           technical="#technical"
           title="Thing page"
           trail={navTrail("/data-sources", { label: "Venmo" })}
         >
           <RowGroup label="Manage">
             <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
-            <Row href="#again" name="Copy everything again" second="Starts over. Your records and sign-in are kept while it runs." />
+            <Row href="#again" name="Copy everything again" second={`Starts over. ${recordsKept("en-US", ["records", "sign-in"])}`} />
           </RowGroup>
           <RowGroup label="Remove">
-            <Row href="#keep" name="Disconnect" second="Syncing stops. Your records stay." />
+            <Row href="#keep" name="Disconnect" second={`Syncing stops. ${recordsKept("en-US")}`} />
             <Row href="#remove" name="Delete Venmo" second="Deletes its records from this computer." tone="danger" />
           </RowGroup>
         </ThingPage>
@@ -146,7 +154,7 @@ function GrammarSpecimens() {
         </TaskPage>
       </Spec>
       <Spec name="CheckPage" use="What went wrong or how things stand (Server, What arrived). A one-sentence verdict, then a row per check; a check that is not fine carries its fix as the row's action.">
-        <CheckPage technical="#technical" title="Check page" verdict="One thing needs you: the background service is stopped.">
+        <CheckPage technical="#technical" title="Check page" verdict={`${needsYouOf("One thing")}: the background service is stopped.`}>
           <RowGroup label="Checks">
             <Row action={<Button tone="outlined">Start it</Button>} name="Background service" second={<StateMark tone="danger">Stopped</StateMark>} />
             <Row name="Database" second={<StateMark>Fine</StateMark>} />
@@ -218,7 +226,7 @@ function GrammarSpecimens() {
       <Spec name="CopyField" use="A value the person copies (an address, a command): the value in tabular type and a small Copy inside the field.">
         <CopyField label="Server address" value="https://dataconnect.example" />
       </Spec>
-      <Spec name="StateMark" use="One way to say state: attention (needs you), accent (happening now), danger (only a failure that lost something, and removal), none. Never a typed ! or a bordered box.">
+      <Spec name="StateMark" use={`One way to say state: attention (${NEEDS_YOU.toLowerCase()}), accent (happening now), danger (only a failure that lost something, and removal), none. Never a typed ! or a bordered box.`}>
         <div className="rr-g-buttons">
           <StateMark tone="attention">Attention</StateMark>
           <StateMark tone="accent">Accent</StateMark>
@@ -259,7 +267,7 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       <Section title="Grammar — page kinds">
         <GrammarSpecimens />
         <RowGroup label="Steps"><Steps steps={[{ title: "Add a data source", state: "done" }, { title: "Connect your assistant", state: "current", content: <Row name="ChatGPT" href="/connect-an-app?app=chatgpt" /> }, { title: "Ask it something", state: "later" }]} /></RowGroup>
-        <RowGroup label="Record row"><RecordRow now={Date.parse("2026-11-28T12:00:00Z")} entry={{connectorId:"steam",connectionId:"example",connectionDisplayName:"Steam",recordId:"example",stream:"owned_games",kind:"titled",displayIsSemantic:true,displayAt:"2026-11-28T11:58:00Z",emittedAt:"2026-11-28T11:58:00Z",preview:{kind:"titled",title:"Portal 2"}}} /></RowGroup>
+        <RowGroup label="Record row"><RecordRow language="en-US" now={Date.parse("2026-11-28T12:00:00Z")} zone={0} entry={{connectorId:"steam",connectionId:"example",connectionDisplayName:"Steam",recordId:"example",stream:"owned_games",kind:"titled",displayIsSemantic:true,displayAt:"2026-11-28T11:58:00Z",emittedAt:"2026-11-28T11:58:00Z",preview:{kind:"titled",title:"Portal 2"}}} /></RowGroup>
       </Section>
 
       {/* ─── Type scale ─── */}
@@ -395,7 +403,7 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
           <BandCell k="grants" v="14" />
           <BandCell k="streams" v="6" />
           <BandCell k="records" v="4,201" />
-          <BandCell k="last run" v="4m ago" />
+          <BandCell k="last run" v={demoAgo(4 * 60_000)} />
         </Band>
       </Section>
 

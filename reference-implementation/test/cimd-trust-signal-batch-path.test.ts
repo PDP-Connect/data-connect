@@ -30,6 +30,7 @@ import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts"
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts"
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const AS_PUBLIC_URL = "https://as.cimd-batch.test"
 const SUBJECT_ID = "owner_local"
@@ -151,6 +152,7 @@ async function withCimdBatchHarness(
     ignoreAmbientPublicUrls: true,
     introspectionCallerCredentials: TEST_RS_INTROSPECTION_CREDENTIALS,
     ownerAuthPassword: "",
+    ownerAuthSubjectId: SUBJECT_ID,
     quiet: true,
     reconcilePolyfillManifests: false,
     rsPort: 0,
@@ -190,6 +192,7 @@ async function withCimdBatchHarness(
     const documentId = await createCimdDocument({
       clientName: "CIMD Batch Client",
       redirectUris: [`${AS_PUBLIC_URL}/callback`],
+      scope: scopeFor(SUBJECT_ID),
     })
 
     await fn({
@@ -220,9 +223,15 @@ async function assertBatchChildGrantRetainsTrustSignal(backend: "postgres" | "sq
     const review = await jsonPost(`${asUrl}/consent/review`, {
       confirm_approve_all: true,
       request_uri: par.body.request_uri,
-      subject_id: SUBJECT_ID,
     })
     assert.equal(review.status, 200, `batch consent review for a CIMD client: ${JSON.stringify(review.body)}`)
+    const consentUrl = new URL("/consent", asUrl)
+    consentUrl.searchParams.set("request_uri", String(par.body.request_uri))
+    const reviewedPage = await fetch(consentUrl, { headers: { Accept: "text/html" } })
+    const reviewedHtml = await reviewedPage.text()
+    assert.equal(reviewedPage.status, 200, reviewedHtml)
+    assert.match(reviewedHtml, /CIMD Batch Client · set up on this server/)
+
     const reviewClient = (review.body.approval_review as Record<string, unknown> | undefined)?.client
     assert.deepEqual(
       Object.keys(reviewClient as Record<string, unknown>).sort(),

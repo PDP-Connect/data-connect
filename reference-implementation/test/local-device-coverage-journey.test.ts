@@ -81,6 +81,8 @@ import { __setLocalCollectorReleaseForTest } from "../server/local-collector-pro
 import { __setTerminalRunCommitFaultHookForTest } from "../server/stores/terminal-run-commit-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { fixtureConnectorSource } from "./helpers/install-path-fixture.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR_ID = "claude-code";
 const LOCAL_BINDING_NAME = "journey-laptop";
@@ -415,7 +417,7 @@ async function ownerConnectionRow(journey: Lane): Promise<OwnerConnectionRow> {
   // The owner routes read a summary read model that the server refreshes from
   // dirty evidence in the background. Refresh it here, as the projection oracle
   // does, so the read reflects the terminal commit just made.
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const list = await requestJson(`${journey.asUrl}/_ref/connectors?limit=100`, { headers: { Cookie: journey.cookie } });
   assert.equal(list.status, 200, JSON.stringify(list.body));
   const rows = (list.body?.data ?? []) as Record<string, unknown>[];
@@ -1277,7 +1279,7 @@ function coverageView(body: Record<string, unknown>): CoverageView {
 
 /** The owner's view of the connection, read from the list and the detail. The two must agree. */
 async function ownerCoverage(lane: Lane): Promise<CoverageView> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const list = await requestJson(`${lane.asUrl}/_ref/connectors?limit=100`, {
     headers: { Cookie: lane.cookie },
   });

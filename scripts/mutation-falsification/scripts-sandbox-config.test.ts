@@ -57,6 +57,13 @@ describe("scripts cohort sandbox", () => {
     "reference-implementation/connector-dependency-loader-bootstrap.mjs",
   ]
 
+  // The changed-file classifier that `scripts/reference-classifier.test.ts` runs
+  // through the reference workflow's `classify` step, by relative path.
+  const CLASSIFIER = "reference-implementation/scripts/run-tests-impact-paths.ts"
+
+  // The release checkout test imports the receipt's fixed provenance baseline.
+  const ARTIFACT_RECEIPT = "reference-implementation/vendor/mcp-server/scripts/artifact-receipt.ts"
+
   // The release scripts read each lockstep package's manifest.
   const VENDORED_MANIFEST =
     /^reference-implementation\/vendor\/[^/]+\/package\.json$/
@@ -64,7 +71,7 @@ describe("scripts cohort sandbox", () => {
     .map(({ root }) => `${root}/package.json`)
     .filter(manifest => manifest.startsWith("reference-implementation/"))
 
-  it("holds the reference configuration, test tree, loader files and package manifests that scripts tests read, and nothing else of the reference implementation", async () => {
+  it("holds only the reference files the scripts tests use", async () => {
     const reference = (await scriptsSandboxInputs()).filter(file =>
       file.startsWith("reference-implementation/")
     )
@@ -76,6 +83,8 @@ describe("scripts cohort sandbox", () => {
     for (const loader of LOADER_FILES) {
       expect(reference).toContain(loader)
     }
+    expect(reference).toContain(CLASSIFIER)
+    expect(reference).toContain(ARTIFACT_RECEIPT)
     expect(lockstepManifests.length).toBeGreaterThan(0)
     for (const manifest of lockstepManifests) {
       expect(reference).toContain(manifest)
@@ -85,6 +94,8 @@ describe("scripts cohort sandbox", () => {
         file !== "reference-implementation/stryker.config.mjs" &&
         file !== "reference-implementation/package.json" &&
         !LOADER_FILES.includes(file) &&
+        file !== CLASSIFIER &&
+        file !== ARTIFACT_RECEIPT &&
         !VENDORED_MANIFEST.test(file) &&
         !file.startsWith("reference-implementation/test/")
     )

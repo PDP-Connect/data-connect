@@ -1,6 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { APP_UNCONFIRMED, appAccessEndLine, appAccessKindLine, appOriginLine } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, knownAppPlace } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -10,32 +10,49 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
-import { type AppAccess, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
-import { approvalEnd } from "@pdpp/display";
-import { personDate, personDay } from "../../history/day-cut.ts";
+import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
+import { appConnectionsLine, appIdentityDescription, appNameSharedLine, approvalEnd, localAppName } from "@pdpp/display";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
-import { useAppRemoval } from "./use-app-removal.ts";
+import { type EarlierRemoval, useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
+import type { AppConnectionRow } from "../app-presentation.ts";
+import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
+
+/** A row that joins many connections lists this many before "Show all". */
+export const CONNECTIONS_SHOWN = 3;
 
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
 
 export function AppPage({
   app,
   demo,
+  connectionRows = [],
   recent,
   hasSeparateAccess = false,
 }: {
   app: AppAccess;
   demo?: string;
+  connectionRows?: readonly AppConnectionRow[];
   hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
-  const date = (value: string) => personDate(value, offset);
+  const zone = recent?.timeZone ?? offset;
+  const { language } = usePersonDate();
+  const [shownAt] = useState(() => Date.now());
+  const now = recent?.now ?? shownAt;
+  const relativeOptions = { language, now, zone };
+  // The loader's clock, not the render's: with no clock every date shows its year, so the server and the browser agree.
+  const date = (value: string) => recent?.now === undefined ? personDateWithYear(personDay(value, zone), language, true) : personDate(value, zone, language, recent.now);
   const removal = useAppRemoval(
     app.clientIds,
     Boolean(demo),
@@ -46,40 +63,58 @@ export function AppPage({
         : null,
     demo === "app-remove-failed"
   );
+  const projectedClientIds = new Set(connectionRows.map((row) => row.clientId));
   const { reading, visibleRows, showRemoveAll, justRemoved, lastSourceRemoved } = deriveAppReadingView(app, removal.removed);
   // When access ends, in the same words as the Allow bar the person agreed from. Said once when every source the app
   // can read ends at the same time (or none ends); the source rows say the rest.
   const ends = new Set(visibleRows.filter((row) => row.in_force).map((row) => row.expires_at ?? null));
   const [onlyEnd] = ends;
   const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { offsetMinutes: offset, timeZone: recent?.timeZone }) : "";
-  const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
-    removal.question === key ? (
-      <div aria-label={title} className="rr-g-stack" role="alertdialog">
-        <p>{title}</p>
-        <p className="rr-g-second">{sentence}</p>
-        <div className="rr-g-buttons">
-          <Button tone="danger" disabled={removal.busy} onClick={submit}>
-            {label}
-          </Button>
-          <Button tone="outlined" onClick={() => removal.setQuestion(null)}>
-            Cancel
-          </Button>
-        </div>
+  const confirmation = (title: string, sentence: string, submit: (() => void) | undefined, label: string, cancel: () => void) => (
+    <div aria-label={title} className="rr-g-stack" role="alertdialog">
+      <p>{title}</p>
+      <p className="rr-g-second">{sentence}</p>
+      <div className="rr-g-buttons">
+        <Button tone="danger" disabled={removal.busy || !submit} onClick={submit}>
+          {label}
+        </Button>
+        <Button tone="outlined" onClick={cancel}>
+          Cancel
+        </Button>
       </div>
-    ) : null;
-  const failure = (source: string, retry: () => void) =>
-    removal.error?.source === source ? (
-      <div className="rr-g-stack" role="alert">
-        <StateMark tone="attention">Access could not be removed.</StateMark>
+    </div>
+  );
+  const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
+    removal.question === key ? confirmation(title, sentence, submit, label, () => removal.setQuestion(null)) : null;
+  const removalFailure = (action?: { retry: () => void; technicalHref: string }) => (
+    <div className="rr-g-stack" role="alert">
+      <StateMark tone="attention">Access could not be removed.</StateMark>
+      {action ? (
         <div className="rr-g-buttons">
-          <Button tone="outlined" disabled={removal.busy} onClick={retry}>
+          <Button tone="outlined" disabled={removal.busy} onClick={action.retry}>
             Try again
           </Button>
-          <Link className="underline" href={`/apps/${encodeURIComponent(app.hrefId)}/technical`}>
+          <Link className="underline" href={action.technicalHref}>
             What went wrong
           </Link>
         </div>
-      </div>
+      ) : null}
+    </div>
+  );
+  const failure = (source: string, retry: () => void) =>
+    removal.error?.source === source ? removalFailure({ retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
+  const earlierDetails = (entry: EarlierRemoval | undefined, action?: { retry: () => void; technicalHref: string }) =>
+    entry && entry.status !== "removed" ? (
+      <>
+        {entry.confirmationOpen ? confirmation(
+          "Remove this earlier connection?",
+          action ? "It will no longer be able to read your data. It keeps anything it already read." : "No longer has access.",
+          action?.retry,
+          "Remove connection",
+          removal.cancelEarlier,
+        ) : null}
+        {entry.status === "failed" ? removalFailure(action) : null}
+      </>
     ) : null;
   const state =
     app.state === "waiting" ? (
@@ -100,12 +135,17 @@ export function AppPage({
       <span>
         No longer has access.
         {justRemoved
-          ? " You removed it just now."
+          ? ` You removed it ${relativeTime(now, relativeOptions)}.`
           : app.stoppedAt
-            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${formatAppLastRead(app.stoppedAt)}.`
+            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${relativeTime(app.stoppedAt, relativeOptions)}.`
             : ""}
       </span>
     );
+  const connections = reading ? appActiveConnections(app).filter((connection) => !removal.removed.includes(`connection:${connection.clientId}`)) : [];
+  // A row that joins several registrations lists them, and removes them one by one or all at once.
+  const joined = connections.length > 1;
+  const local = app.localSignIns === true;
+  const removeAllLabel = joined ? "Remove all" : "Remove access";
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
     <>
@@ -114,33 +154,36 @@ export function AppPage({
         `Remove ${app.name}'s access?`,
         `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
         () => void removal.remove("all"),
-        "Remove access"
+        removeAllLabel
       )}
       {failure("all", () => void removal.remove("all"))}
     </>
   );
-  // An app DataConnect could not confirm says "remove its access" first, so the action sits right under that sentence.
-  const unrecognized = reading && !app.verified;
-  // A verified app says what DataConnect checked, and its removal action keeps its place lower on the page.
-  const origin = reading && app.verified ? appOriginLine(app) : "";
+  // A removal prompt in the identity sentence keeps the page-level action beside it.
+  const unrecognized = reading && !app.verified && !app.returnsToVerifiedOrigin;
+  const identity = reading ? appIdentityDescription({
+    verifiedHost: app.verifiedHost,
+    place: knownAppPlace(app.place),
+    grouped: local && joined,
+    returnsToVerifiedOrigin: app.returnsToVerifiedOrigin === true,
+  }) : "";
   const approvals = appApprovals(app, offset);
-  // The loader's clock, not the render's: with no clock every approval shows its year.
-  const thisYear = recent?.now === undefined ? "" : personDay(recent.now, offset).slice(0, 4);
   const approvalLabel = (day: string, count: number) =>
-    `Allowed ${personDate(day, offset, day.slice(0, 4) !== thisYear)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+    `Allowed ${date(day)}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
   return (
     <ThingPage
-      state={<>{state}{origin ? <span className="rr-g-second">{origin}.</span> : null}{unrecognized ? (
+      state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
         <>
-          <span className="rr-g-second">{APP_UNCONFIRMED} If you don’t recognize it, remove its access.</span>
-          <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
-            Remove access
-          </Button>
-          {removeAllQuestion}
+          {!local ? <>
+            <Button tone="danger" aria-expanded={removal.question === "all"} onClick={() => removal.setQuestion("all")}>
+              {removeAllLabel}
+            </Button>
+            {removeAllQuestion}
+          </> : null}
         </>
       ) : null}</>}
       technical={`/apps/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
-      title={app.name}
+      title={!app.verifiedHost && app.place === "this computer" ? localAppName(app.name) : app.name}
       trail={navTrail("/apps", { label: app.name })}
     >
       {app.state !== "waiting" && !reading ? (
@@ -156,7 +199,7 @@ export function AppPage({
             const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
             const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
-            const canRead = reading;
+            const canRead = reading && !local;
             return (
               <Row
                 action={canRead ? (
@@ -170,8 +213,8 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
-                second={[appAccessKindLine(source), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }) : ""].filter(Boolean).join(" · ")}
+                name={sourceHref ? <Link href={sourceHref}>{joinList(source.accountNames ?? [], language) || name}</Link> : joinList(source.accountNames ?? [], language) || name}
+                second={[appAccessKindLine(source, language), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
@@ -187,6 +230,48 @@ export function AppPage({
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
+      {joined || (local && connections.length > 0) ? (
+        <RowGroup label={appConnectionsLine(connections.length)}>
+          {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
+            const key = `connection:${connection.clientId}`;
+            const name = connection.since
+              ? `Connected ${date(connection.since)}`
+              : "Connection";
+            return (
+              <Row
+                action={
+                  <Menu.Root>
+                    <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
+                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove this connection</Menu.Item>
+                    </Menu.Popup></Menu.Positioner></Menu.Portal>
+                  </Menu.Root>
+                }
+                key={key}
+                label="connection"
+                name={name}
+                second={[joinList(connection.sources, language), connection.lastRead ? `${local ? "Last used" : "Read"} ${relativeTime(connection.lastRead, relativeOptions)}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
+              >
+                {question(
+                  key,
+                  `Remove ${app.name}'s ${name.toLowerCase()}?`,
+                  "That connection will no longer be able to read your data. It keeps anything it already read.",
+                  () => void removal.remove(key, undefined, [connection.clientId]),
+                  "Remove connection"
+                )}
+                {failure(key, () => void removal.remove(key, undefined, [connection.clientId]))}
+              </Row>
+            );
+          })}
+          {connections.length > CONNECTIONS_SHOWN ? (
+            <Row
+              expanded={connectionsOpen}
+              name={connectionsOpen ? "Show fewer" : `Show all ${formatCount(connections.length, language)}`}
+              onClick={() => setConnectionsOpen(!connectionsOpen)}
+            />
+          ) : null}
+        </RowGroup>
+      ) : null}
       {approvals.length > 1 ? (
         <RowGroup label="Approvals">
           {(approvalsOpen ? approvals : approvals.slice(0, 1)).map((approval) => (
@@ -195,7 +280,7 @@ export function AppPage({
           {approvals.length > 1 ? (
             <Row
               expanded={approvalsOpen}
-              name={approvalsOpen ? "Hide earlier approvals" : `${approvals.length - 1} earlier approval${approvals.length === 2 ? "" : "s"}`}
+              name={approvalsOpen ? "Hide earlier approvals" : countWords(approvals.length - 1, { one: "earlier approval", other: "earlier approvals" }, language)}
               onClick={() => setApprovalsOpen(!approvalsOpen)}
             />
           ) : null}
@@ -203,13 +288,41 @@ export function AppPage({
       ) : null}
       {hasSeparateAccess ? <RowGroup><Row href="/server-checks/access-for-scripts-and-tools" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
-      {showRemoveAll && !unrecognized ? (
+      {showRemoveAll && !unrecognized && !local ? (
         <RowGroup label="Remove">
-          <Row expanded={removal.question === "all"} label="action" name="Remove access" onClick={() => removal.setQuestion("all")} tone="danger">
+          <Row expanded={removal.question === "all"} label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
             {removeAllQuestion}
           </Row>
         </RowGroup>
       ) : null}
+      <EarlierConnections rows={[
+        ...connectionRows.flatMap((row) => {
+          const { clientId, activeGrantIds, href, words, technicalHref } = row;
+          const entry = clientId ? removal.earlierRemovals.get(clientId) : undefined;
+          const removed = entry?.status === "removed" &&
+            (activeGrantIds === null || activeGrantIds.every((id) => entry.grantIds.includes(id)));
+          if (!row.earlier && !removed && (!entry || entry.status === "removed")) return [];
+          const retry = clientId && activeGrantIds && !removed
+            ? () => void removal.removeEarlier(clientId, words, activeGrantIds)
+            : undefined;
+          return [{
+            key: clientId ?? href,
+            words,
+            href,
+            action: row.earlier && retry && clientId ? (
+              <Button aria-expanded={entry?.status !== "removed" && entry?.confirmationOpen === true} disabled={removal.busy} onClick={() => removal.confirmEarlier(clientId, words)} tone="outlined">
+                Remove connection
+              </Button>
+            ) : undefined,
+            details: earlierDetails(entry, retry ? { retry, technicalHref } : undefined),
+          }];
+        }),
+        ...[...removal.earlierRemovals].flatMap(([clientId, entry]) =>
+          entry.status !== "removed" && (entry.confirmationOpen || entry.status === "failed") &&
+          !projectedClientIds.has(clientId)
+            ? [{ key: clientId, words: entry.words, details: earlierDetails(entry) }]
+            : []),
+      ]} />
     </ThingPage>
   );
 }

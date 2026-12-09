@@ -12,12 +12,15 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.ts";
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { settingsTrail } from "../settings-trail.ts"
 
 export const metadata: Metadata = { title: packagesCopy.heading };
 export const dynamic = "force-dynamic";
 
 export default async function DataSourcePackagesPage() {
+  // Updates apply to the whole install, so only an admin has this page.
+  await requireAdminConsolePage("/settings/data-source-updates");
   let rows: ReturnType<typeof buildPackageRows> = [];
   let error: string | null = null;
   let catalogNotice: string | null = null;

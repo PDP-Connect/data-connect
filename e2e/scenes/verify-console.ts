@@ -105,7 +105,7 @@ export function missingSceneCaptures(
   const missing: string[] = []
   for (const scene of scenes) {
     for (const page of scene.pages) {
-      const prolonged = page.captureFault === "loading-after-eight-seconds"
+      const prolonged = page.captureFault === "loading-after-deadline"
       const found = captures.some(shot => shot.scene === scene.id && shot.page === page.path &&
         shot.loading === prolonged && shot.expect.text === page.expect && shot.expect.found)
       if (!found) {

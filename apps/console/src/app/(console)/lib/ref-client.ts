@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Server-only helper for the reference-designated `_ref` read surfaces on
  * the PDPP authorization server. These are inspection endpoints, not part
@@ -15,6 +18,7 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+import { viewerOwnsRun } from "./viewer-owns-run.ts";
 import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
 export type {
   AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
@@ -384,6 +388,8 @@ export interface RefConnectorRunSummary {
   status: string;
   /** What started the run: manual, scheduled, retry or webhook. */
   trigger_kind?: string;
+  /** Present while a running sync waits for DataConnect to finish saving; the sync carries on by itself. */
+  waiting_for_save?: { since: string };
   yield_counts_present?: boolean;
 }
 
@@ -615,6 +621,18 @@ export interface RefCollectionReportEntry {
   detail_gap_retry?: "pending" | "exhausted";
   /** Open items DataConnect set aside on this stream. Absent when none. Follows the open rows, not the latest run. */
   set_aside_items?: number;
+  /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none. */
+  permanent_items?: number;
+  /** Those items by recorded reason (`reason: null` holds the rows with none worded). Sums to `permanent_items`. */
+  permanent_reasons?: readonly { count: number; reason: string | null }[];
+  /** True when `permanent_items` came from a bounded read: it is a floor, not a count. */
+  permanent_items_is_floor?: boolean;
+  /**
+   * Open retryable items, one per gap row read, oldest first: when each first failed and the try evidence its
+   * row holds (`tried` null = the row says nothing). The read is bounded, so this can understate.
+   */
+  waiting_items?: readonly { first_failed_at: string; last_attempt_at: string | null; tried: boolean | null }[];
+  waiting_items_complete?: true;
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
@@ -695,6 +713,8 @@ export interface RefCoverageAsOf {
 }
 
 export interface RefConnectorSummary {
+  /** Set by `listConnectorSummaries` for the session that read this row: whether that reader is the owner of the runs it describes. Decides "You stopped this sync." versus the neutral words. */
+  viewer_is_run_owner?: boolean;
   /**
    * Owner/control-plane acquisition provenance for manual imports, device
    * syncs, backup imports, and future multi-path coverage. Never appears on
@@ -751,6 +771,12 @@ export interface RefConnectorSummary {
   scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   scheduled_failure_streak_since?: string | null;
+  /** Which automatic try the newest run was (0: a person or the schedule started it), while it stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
+  saving_resume_tries?: number | null;
+  /** The newest run ended a chain of saving stops (the last automatic try failed or was cut short): nothing resumes it again. */
+  saving_chain_spent?: boolean;
+  /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`. */
+  saving_stalled_after_ms?: number | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted
@@ -881,6 +907,8 @@ export interface RefConnectorSummary {
  * (`explore-data-assembler.ts`) accepts either interchangeably.
  */
 export interface RefConnectorIdentitySummary {
+  /** See {@link RefConnectorSummary.viewer_is_run_owner}. */
+  viewer_is_run_owner?: boolean;
   connection_id: string;
   connection_account_label?: string | undefined;
   connector_display_name: string;
@@ -1024,11 +1052,14 @@ export type RefVerdictTone = "amber" | "green" | "grey" | "red";
 export type RefRenderedChannel = "advisory" | "attention" | "calm";
 
 export interface RefVerdictPill {
+  /** Stable identifier of the verdict; the label is only its wording. Older responses omit it. */
+  code?: string;
   label:
     | "Archived"
     | "Can't collect"
     | "Checking"
     | "Collected, not independently checked"
+    | "Expired while waiting for you"
     | "Healthy"
     | "Import complete"
     | "Missing data"
@@ -1450,6 +1481,7 @@ export type WebPushServerUnavailableCause =
   | "stored_keys_unreadable";
 
 export interface WebPushConfig {
+  current_web_origin?: string;
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
@@ -1472,6 +1504,7 @@ export interface WebPushSubscriptionSummary {
   revoked_at: string | null;
   updated_at: string;
   user_agent: string | null;
+  web_origin?: string | null;
 }
 
 class RefNotFoundError extends Error {
@@ -1852,6 +1885,11 @@ export async function listExploreTimeline(
     /** Page-1 head size for the bounded Upcoming set, independent of `limit`. */
     upcomingLimit?: number;
     /**
+     * The first cursor of the Upcoming trail the page-1 Upcoming head is shown with. The server refuses the page
+     * (`invalid_cursor`) when that trail was read in another order, so the head and the trail never mix two orders.
+     */
+    upcomingTrailHead?: string | null;
+    /**
      * Sort DIRECTION for the merged feed. "desc" (default) = newest-first browse;
      * "asc" = the `order=oldest` re-page (earliest record first). Sent as
      * `direction=asc` only when non-default so the newest-first URL stays clean.
@@ -1864,7 +1902,7 @@ export async function listExploreTimeline(
       limit: opts.limit,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
-    })) as ExploreTimelinePage;
+    }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
   }
   const connection = opts.connectionIds?.filter((v) => typeof v === "string" && v.length > 0).join(",");
   const stream = opts.streams?.filter((v) => typeof v === "string" && v.length > 0).join(",");
@@ -1879,9 +1917,10 @@ export async function listExploreTimeline(
     rewind: opts.rewindToFirstPage ? 1 : undefined,
     stream: stream || undefined,
     upcoming_limit: opts.upcomingLimit,
+    upcoming_trail_head: opts.upcomingTrailHead ?? undefined,
     xconnection: xconnection || undefined,
     xstream: xstream || undefined,
-  })) as ExploreTimelinePage;
+  }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
 }
 
 /** Max page size the reference accepts (`CONNECTOR_SUMMARY_PAGE_LIMIT_MAX`). */
@@ -1979,24 +2018,47 @@ export async function listConnectorSummaries(
   // the reference projects only that one connection (a 0-or-1 list) instead of
   // running the per-connection fan-out for every configured connection.
   if (options.connectionRouteId) {
-    return (await refFetch("/_ref/connectors", {
+    return withViewerOwnership((await refFetch("/_ref/connectors", {
       connection: options.connectionRouteId,
       profile: options.profile,
       sources_visibility: options.sourcesVisibility ? 1 : undefined,
-    }, { signal: options.signal })) as RefConnectorSummariesResponse;
+    }, { signal: options.signal })) as RefConnectorSummariesResponse);
   }
   // Unscoped callers always page — the reference's unbounded compat branch
   // (no `limit`/`cursor`) runs a full per-connection fan-out plus a
   // full-fleet-scoped evidence reconcile on every request; there is no
   // first-party reason to ever take that branch anymore.
-  return (await refFetch("/_ref/connectors", {
+  return withViewerOwnership((await refFetch("/_ref/connectors", {
     connector_id: options.connectorId,
     cursor: options.cursor,
     include_fleet_health: options.includeFleetHealth ? 1 : undefined,
     limit: options.limit ?? CONNECTOR_SUMMARY_DEFAULT_PAGE_LIMIT,
     profile: options.profile,
     sources_visibility: options.sourcesVisibility ? 1 : undefined,
-  })) as RefConnectorSummariesResponse;
+  })) as RefConnectorSummariesResponse);
+}
+
+/**
+ * `refFetch` returns data only for a request the console admitted as the instance owner. A row that already says whether
+ * the reader owns its run (`viewer_is_run_owner`, true or false) keeps what the server said: an explicit false is never
+ * overwritten. A row that says nothing (field absent) gets the single-person fallback: the owner session owns the run, which is right only
+ * while one person starts and stops runs on the instance. The server scopes these rows to the reader's own connections, so an
+ * absent mark means the reader's own. A value that is present but not a boolean is unknown and counts as not the viewer's run. The history views read this mark from the connection summary, not from each run; per-run attribution is the People work. The words layer reads the mark, and a row without it reads the neutral words.
+ */
+function withViewerOwnership<T extends { data?: readonly object[] }>(page: T): T {
+  if (!Array.isArray(page.data)) {
+    return page;
+  }
+  const viewer = { isInstanceOwner: true };
+  return {
+    ...page,
+    data: page.data.map((row) => {
+      const said = (row as { viewer_is_run_owner?: unknown }).viewer_is_run_owner;
+      // Absent: the single-person fallback. Present but not a boolean: the server said something this client cannot read,
+      // which is unknown, and unknown is not the viewer's run.
+      return { ...row, viewer_is_run_owner: typeof said === "boolean" ? said : said === undefined || said === null ? viewerOwnsRun(viewer) : false };
+    }),
+  };
 }
 
 /**
@@ -2129,11 +2191,9 @@ export async function getDatasetSummary(): Promise<DatasetSummary> {
 /**
  * Force a synchronous rebuild of the dataset-summary projection via the
  * existing owner-authenticated `POST /_ref/dataset/summary/rebuild` route.
- * This is the owner recovery path for a projection auto-heal has given up
- * on (`failed` after exhausting its bounded consecutive-failure cap in
- * `dataset-summary-read-model.ts`) — it calls the same bounded-retry
- * rebuild directly, independent of the read path's own cooldown/cap, so an
- * owner is never blocked from trying again immediately.
+ * This is the owner recovery path for a projection the read path's retained-size
+ * auto-reconcile has not repaired — it rebuilds directly, independent of the
+ * read path's own cooldown, so an owner is never blocked from trying again.
  */
 export async function rebuildDatasetSummary(): Promise<DatasetSummary> {
   return (await refFetch("/_ref/dataset/summary/rebuild", undefined, {
@@ -2392,9 +2452,23 @@ export interface DeploymentDiagnostics {
       | "vector_index_fallback"
       | "browser_connectors_need_collector"
       | "collector_protocol_outdated"
-      | "low_disk_headroom";
+      | "low_disk_headroom"
+      | "relation_key_indexes_missing";
     message: string;
   }>;
+}
+
+/** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
+export const SERVER_ADDRESS_READ_MS = 5000;
+
+/**
+ * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
+ * report that also holds it is an admin's page), so the Connect page uses this one. The read is optional
+ * (the page shows a neutral retry when it fails), so a request or a body that never settles is cut off at
+ * `timeoutMs`: the abort signal covers the wait for the answer and the reading of its body.
+ */
+export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
+  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
 }
 
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {
@@ -3067,6 +3141,8 @@ export interface PendingApprovalClient {
   return_host: string | null;
   /** Set only when this server verified the app's domain. */
   verified_domain: string | null;
+  /** Set only for an app configured on this server. */
+  set_up_on_server?: boolean;
 }
 
 export interface PendingConsentApproval {
@@ -3673,11 +3749,11 @@ function parseGrantPackageRevokeResult(bodyText: string): GrantPackageRevokeResu
 }
 
 function formatGrantPackageRevokePartialFailure(result: GrantPackageRevokeResult): string {
-  const failed = result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`).join(", ");
+  const failed = joinList(result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`), DEFAULT_LANGUAGE);
   const failedSummary = failed || "unknown source authorization";
-  return `Partial revoke: ${result.revoked_child_count} source authorization${
-    result.revoked_child_count === 1 ? "" : "s"
-  } revoked; ${result.not_revoked_child_count} not revoked: ${failedSummary}. Access remains active.`;
+  const revoked = countWords(result.revoked_child_count, { one: "source authorization", other: "source authorizations" }, DEFAULT_LANGUAGE);
+  const remaining = formatCount(result.not_revoked_child_count, DEFAULT_LANGUAGE);
+  return `Partial revoke: ${revoked} revoked; ${remaining} not revoked: ${failedSummary}. Access remains active.`;
 }
 
 export async function listGrantPackages(): Promise<ListResponse<GrantPackageSummary>> {
@@ -3833,9 +3909,9 @@ export async function abandonBrowserEnrollmentShell(
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
 }
 
-export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { SyncHistory, SyncHistoryQuery as SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
 export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
-export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryQuery): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {

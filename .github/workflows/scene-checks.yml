@@ -9,10 +9,10 @@ name: scene-checks
 # `match` until it is /./ and every scene runs.
 #
 # Shape mirrors reference-implementation.yml: `classify` decides from the changed files whether the
-# scenes can have changed, the job runs only then, and `scene checks gate` always reports. The gate
-# is the one context to make a required check: unlike a workflow-level `paths:` filter, it still
-# reports on a pull request that touches none of the paths, so a required context never waits
-# for a run that will not come.
+# scenes can have changed, the job runs only then, and `scene-checks passed` always reports. That
+# job is the required check (.github/required-checks.json): unlike a workflow-level `paths:`
+# filter, it still reports on a pull request that touches none of the paths, so a required check
+# never waits for a run that will not come.
 
 env:
   # onnxruntime-node's install script downloads CUDA binaries on linux/x64 even on CPU-only
@@ -44,10 +44,8 @@ on:
         default: "light,dark"
 
 concurrency:
-  # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
-  # A manual run is its own group: it neither cancels nor is cancelled by a CI run or another manual run.
-  group: ${{ github.event_name == 'workflow_dispatch' && format('scene-checks-manual-{0}', github.run_id) || format('scene-checks-{0}', github.ref == 'refs/heads/integration' && github.sha || github.ref) }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('scene-checks-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('scene-checks-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -117,9 +115,15 @@ jobs:
           fi
 
   scenes:
-    name: scene checks
+    name: scene checks (${{ matrix.part }})
     needs: classify
     if: needs.classify.outputs.scene_impacting == 'true'
+    # Both parts need the console build. The scene tooling's own tests (about 1.5 min) and the
+    # scene checks (about 3 min) run on separate runners, so neither waits for the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tooling, scenes]
     # Pinned to 24.04 like the reference-implementation jobs, so the browser and native modules
     # stay on one ABI.
     runs-on: ubuntu-24.04
@@ -143,9 +147,11 @@ jobs:
       # Restore the installed trees (keyed on the lockfiles) and install only on a miss, as
       # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
       # fixes the Playwright revision, and so which headless shell the scenes launch.
+      # Pull requests only restore. Each PR ref is its own cache scope, so saving there
+      # stored a 724 MB copy per PR and evicted integration's shared caches.
       - name: Restore installed node_modules
         id: node-modules-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -167,6 +173,10 @@ jobs:
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
           key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+
+      - name: Restore pnpm store downloads and connector release archives
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -207,6 +217,34 @@ jobs:
             timeout --kill-after=15s 3m pnpm --dir e2e exec playwright install-deps chromium-headless-shell
             check_browser
           fi
+
+      - name: Save installed node_modules
+        if: github.event_name == 'push' && matrix.part == 'scenes' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            .connector-release-cache
+            apps/console/node_modules
+            e2e/node_modules
+            packages/collector-runtime/node_modules
+            packages/connector-protocol/node_modules
+            packages/local-collector/node_modules
+            packages/polyfill-connectors/node_modules
+            reference-implementation/node_modules
+            reference-implementation/vendor/brand/node_modules
+            reference-implementation/vendor/brand-react/node_modules
+            reference-implementation/vendor/cli/node_modules
+            reference-implementation/vendor/display/node_modules
+            reference-implementation/vendor/list-envelope/node_modules
+            reference-implementation/vendor/mcp-server/node_modules
+            reference-implementation/vendor/operator-ui/node_modules
+            reference-implementation/vendor/read-core/node_modules
+            ~/.cache/ms-playwright
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
 
       # The workspace packages the server imports, then the production console build the
       # scenes serve. `doctor` also checks that the browser and the scene ports are there.
@@ -249,9 +287,11 @@ jobs:
       # The scenes' own tests: each check fires on a page made to break it, the outside-service
       # stand-ins, the port claims. The live ones need the build above and skip without it.
       - name: Test the scene tooling
+        if: matrix.part == 'tooling'
         run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
 
       - name: Check the scenes
+        if: matrix.part == 'scenes'
         env:
           SCOPE: ${{ inputs.all_scenes && 'all' || 'ci' }}
           THEME: ${{ inputs.theme || 'light' }}
@@ -261,7 +301,7 @@ jobs:
           pnpm --dir e2e run -s scenes shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
       - name: Upload the scene manifest and pictures
-        if: always()
+        if: always() && matrix.part == 'scenes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scene-checks-output
@@ -269,33 +309,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  gate:
-    name: scene checks gate
-    needs: [classify, scenes]
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: scene-checks passed
+    needs:
+      - classify
+      - scenes
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Aggregate required sub-job results
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-
-          fail=0
-          for job_result in \
-            "classify:${{ needs.classify.result }}" \
-            "scenes:${{ needs.scenes.result }}"
-          do
-            name="${job_result%%:*}"
-            result="${job_result##*:}"
-            if [[ "${result}" != "success" && "${result}" != "skipped" ]]; then
-              echo "::error::${name} reported ${result}"
-              fail=1
-            fi
-          done
-
-          if [[ "${{ needs.classify.result }}" != "success" ]]; then
-            echo "::error::classify reported ${{ needs.classify.result }}"
-            fail=1
-          fi
-
-          exit "${fail}"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

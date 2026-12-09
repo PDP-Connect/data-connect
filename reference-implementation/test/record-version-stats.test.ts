@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,22 +12,30 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { personScopeFromOwnerSession, systemScope } from "../server/person-scope.ts";
+import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   buildRecordVersionStatsEnvelope,
   classifyRecordVersionChurn,
   isVersionChurnCandidate,
+  listInstallRecordVersionGroundTruthStreams,
+  listPersonRecordVersionGroundTruthForKeys,
   listRecordVersionGroundTruthForKeys,
   listRecordVersionGroundTruthStreams,
 } from "../server/record-version-stats.ts";
 import { ingestRecord } from "../server/records.ts";
 import { rebuildRetainedSize } from "../server/retained-size-read-model.ts";
 import {
+  createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { resetReviewedCompactionResidueCacheForTests } from "../server/version-disposition.ts";
+import { eachBackend } from "./helpers/people/both-backends.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { retainedTotals } from "./helpers/retained-size-totals.ts";
+
+const diagnosticScope = systemScope("test the install-wide record-version scan");
 
 // Real reviewed-at timestamp used by the tests below, matching the operator
 // runtime-state fixture seeded via withReviewedCompactionResidueFixture. Not
@@ -145,7 +154,11 @@ async function buildEnvelopeWithGroundTruthForKeysDisabled(): Promise<VersionSta
     params: Record<string, unknown>,
     collaborators: Record<string, unknown>
   ) => Promise<VersionStatsEnvelope>;
-  return untyped({}, { listGroundTruthForKeys: null });
+  return untyped({}, {
+    getProjection: retainedTotals,
+    listGroundTruthForKeys: null,
+    listGroundTruthStreams: () => listInstallRecordVersionGroundTruthStreams(diagnosticScope),
+  });
 }
 
 // One row of the envelope's `data` array, as shaped by
@@ -265,12 +278,13 @@ async function seedConnection() {
 function seedRetainedSizeProjection() {
   getDb()
     .prepare(
-      `INSERT INTO retained_size_global(
-         projection_key, current_record_json_bytes, record_history_json_bytes, blob_bytes,
-         record_count, record_history_count, blob_count, dirty, computed_at, metadata_json
-       ) VALUES ('global', 10, 20000, 0, 2, 20000, 0, 0, ?, ?)`
+      `INSERT INTO retained_size_connection(
+         connector_instance_id, connector_id,
+         current_record_json_bytes, record_history_json_bytes, blob_bytes,
+         record_count, record_history_count, blob_count, dirty, computed_at
+       ) VALUES (?, ?, 10, 20000, 0, 2, 20000, 0, 0, ?)`
     )
-    .run(NOW, JSON.stringify({ last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" }));
+    .run(CONNECTOR_INSTANCE_ID, CONNECTOR_ID, NOW);
   getDb()
     .prepare(
       `INSERT INTO retained_size_stream(
@@ -1101,7 +1115,7 @@ test("projection record_history_count is exact and clean after ingest+rebuild", 
   try {
     await seedHotpathCorpus();
     // Ground truth straight from record_changes.
-    const gt = await listRecordVersionGroundTruthStreams({});
+    const gt = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     const hotGt = streamRow(gt, "hot");
     assert.ok(hotGt);
     assert.equal(hotGt.record_history_count, 30);
@@ -1148,9 +1162,9 @@ test("bounded for-keys helper returns facts identical to the full scan", async (
   initDb();
   try {
     await seedHotpathCorpus();
-    const full = await listRecordVersionGroundTruthStreams({});
+    const full = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     const fullHot = streamRow(full, "hot");
-    const bounded = await listRecordVersionGroundTruthForKeys({
+    const bounded = await listRecordVersionGroundTruthForKeys(diagnosticScope, {
       keys: [{ connectorInstanceId: GT_INSTANCE, stream: "hot" }],
     });
     assert.equal(bounded.length, 1, "bounded helper returns only the requested key");
@@ -1166,7 +1180,13 @@ test("unfiltered envelope candidate path equals the full-scan envelope", async (
     await seedHotpathCorpus();
     // Candidate path (production default): listGroundTruthForKeys is the bounded
     // helper; the clean global projection enables narrowing.
-    const candidate = await buildRecordVersionStatsEnvelope({});
+    const candidate = await buildRecordVersionStatsEnvelope(
+      {},
+      {
+        getProjection: retainedTotals,
+        listGroundTruthForKeys: (params) => listRecordVersionGroundTruthForKeys(diagnosticScope, params),
+      }
+    );
     // Force the legacy full-scan seam by disabling the bounded helper. This is a
     // test-only comparison; production unfiltered reads keep the bounded path
     // even when the global projection is dirty.
@@ -1234,7 +1254,13 @@ test("a dirty projection row stays bounded and advisory on the unfiltered route"
       )
       .run(GT_INSTANCE);
 
-    const envelope = await buildRecordVersionStatsEnvelope({});
+    const envelope = await buildRecordVersionStatsEnvelope(
+      {},
+      {
+        getProjection: retainedTotals,
+        listGroundTruthForKeys: (params) => listRecordVersionGroundTruthForKeys(diagnosticScope, params),
+      }
+    );
     const hot = streamRow(envelope.data, "hot");
     assert.ok(hot, "dirty hot row is still surfaced");
     assert.equal(hot.record_history_count, 1, "unfiltered default uses the dirty projection facts");
@@ -1247,24 +1273,25 @@ test("a dirty projection row stays bounded and advisory on the unfiltered route"
   }
 });
 
-test("dirty global projection keeps the unfiltered request bounded", async () => {
+test("dirty connection totals keep the unfiltered request bounded", async () => {
   initDb();
   try {
     await seedHotpathCorpus();
-    // Mark the global row dirty: the candidate path still handles the default
-    // advisory. A dirty/rebuilding global projection is reported in metadata,
+    // Mark the connection row dirty: the candidate path still handles the default
+    // advisory. A dirty/rebuilding projection is reported in metadata,
     // not repaired synchronously by a whole-history aggregate.
-    getDb().prepare(`UPDATE retained_size_global SET dirty = 1 WHERE projection_key = 'global'`).run();
+    getDb().prepare("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?").run(GT_INSTANCE);
 
     let forKeysCalled = false;
     let fullScanCalled = false;
     const envelope = await buildRecordVersionStatsEnvelope(
       {},
       {
+        getProjection: retainedTotals,
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         listGroundTruthForKeys: async ({ keys }: { keys?: StreamKey[] } = {}) => {
           forKeysCalled = true;
-          return listRecordVersionGroundTruthForKeys(keys ? { keys } : {});
+          return listRecordVersionGroundTruthForKeys(diagnosticScope, keys ? { keys } : {});
         },
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         listGroundTruthStreams: async () => {
@@ -1273,7 +1300,7 @@ test("dirty global projection keeps the unfiltered request bounded", async () =>
         },
       }
     );
-    assert.equal(fullScanCalled, false, "dirty global must not force the unbounded full-scan helper");
+    assert.equal(fullScanCalled, false, "dirty totals must not force the unbounded full-scan helper");
     assert.equal(forKeysCalled, true, "clean hot candidates still use the bounded for-keys helper");
     const hot = streamRow(envelope.data, "hot");
     assert.ok(hot);
@@ -1370,6 +1397,207 @@ async function seedGroundTruthCorpusPostgres() {
   }
 }
 
+// Two owners share one connector type on the same install. Per-fixture IDs
+// keep the PostgreSQL exercise isolated from other suites sharing its database.
+async function testPersonGroundTruthIsolation(dialect: "sqlite" | "postgres") {
+  const id = randomUUID();
+  const connectorId = `https://test.pdpp.dev/connectors/vstats-person-${id}`;
+  const instanceA = `cin_vstats_a_${id}`;
+  const instanceB = `cin_vstats_b_${id}`;
+  const ownerA = `vstats-owner-a-${id}`;
+  const ownerB = `vstats-owner-b-${id}`;
+  const pg = dialect === "postgres";
+  const store = pg ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+  const query = async (sql: string, params: string[]) => {
+    if (pg) {
+      await postgresQuery(sql, params);
+    } else {
+      getDb().prepare(sql.replace(/\$\d+/g, "?").replace(/::jsonb/g, "")).run(...params);
+    }
+  };
+  try {
+    await query("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2::jsonb, $3)", [
+      connectorId,
+      JSON.stringify({ connector_id: connectorId, streams: [] }),
+      NOW,
+    ]);
+    const seed = async (ownerSubjectId: string, connectorInstanceId: string, stream: string) => {
+      await store.upsert({
+        connectorId,
+        connectorInstanceId,
+        createdAt: NOW,
+        displayName: stream,
+        ownerSubjectId,
+        sourceBinding: { fixture: true },
+        sourceBindingKey: "fixture",
+        sourceKind: "manual",
+        updatedAt: NOW,
+      });
+      const params = [connectorId, connectorInstanceId, stream, "key", '{"id":"key"}', NOW];
+      const active = pg ? "FALSE" : "0";
+      await query(
+        `INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, 1, ${active})`,
+        params
+      );
+      // primary_key_text is a PostgreSQL-only column.
+      await query(
+        pg
+          ? `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
+             VALUES ($1, $2, $3, $4, $5::jsonb, $6, 1, FALSE, 'key')`
+          : `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+             VALUES ($1, $2, $3, $4, $5, $6, 1, 0)`,
+        params
+      );
+    };
+    await seed(ownerA, instanceA, "only_a");
+    await seed(ownerB, instanceB, "only_b");
+    // A row whose connection was never registered belongs to no one: nobody's stats count it.
+    const orphanInstance = `cin_vstats_orphan_${id}`;
+    const orphanParams = [connectorId, orphanInstance, "orphan_stream", "key", '{"id":"key"}', NOW];
+    const live = pg ? "FALSE" : "0";
+    await query(
+      `INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, 1, ${live})`,
+      orphanParams
+    );
+    await query(
+      pg
+        ? `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, 1, FALSE, 'key')`
+        : `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+           VALUES ($1, $2, $3, $4, $5, $6, 1, 0)`,
+      orphanParams
+    );
+
+    const allStreams = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
+    assert.deepEqual(
+      allStreams
+        .filter((row) => row.connector_id === connectorId)
+        .map((row) => row.connector_instance_id)
+        .sort(),
+      // Install-wide totals count every row, including the unregistered connection's.
+      [instanceA, instanceB, orphanInstance].sort()
+    );
+    const scope = personScopeFromOwnerSession({ ownerSession: { sub: ownerB } }, null);
+    const rows = await listRecordVersionGroundTruthStreams(scope);
+    assert.deepEqual(
+      rows.map((row) => [row.connector_instance_id, row.stream, row.record_history_count, row.current_record_count]),
+      [[instanceB, "only_b", 1, 1]]
+    );
+    assert.deepEqual(
+      await listRecordVersionGroundTruthStreams(scope, { connectorInstanceId: instanceA, stream: "only_a" }),
+      []
+    );
+    assert.deepEqual(
+      await listRecordVersionGroundTruthStreams(scope, { connectorInstanceId: instanceB, stream: "only_b" }),
+      rows
+    );
+    assert.deepEqual(await listInstallRecordVersionGroundTruthStreams(diagnosticScope, { person: scope }), rows);
+    // A stream-only read counts rows only when their connection exists and B owns it.
+    assert.deepEqual(await listRecordVersionGroundTruthStreams(scope, { stream: "orphan_stream" }), []);
+    assert.deepEqual(
+      await listPersonRecordVersionGroundTruthForKeys(scope, {
+        keys: [{ connectorInstanceId: orphanInstance, stream: "orphan_stream" }],
+      }),
+      []
+    );
+    // The old selector: B's scope with A's subject. The reader takes no subject, so it ignores one,
+    // and what comes back is exactly B's rows, none of A's.
+    const withSubjectOfA = await (
+      listRecordVersionGroundTruthStreams as (scope: unknown, filters: Record<string, unknown>) => Promise<typeof rows>
+    )(scope, { subjectId: ownerA });
+    assert.deepEqual(withSubjectOfA, rows);
+    assert.ok(withSubjectOfA.every((row) => row.connector_instance_id !== instanceA));
+    // B's scope with only A's connection, or only A's stream, still shows none of A's rows.
+    assert.deepEqual(await listRecordVersionGroundTruthStreams(scope, { connectorInstanceId: instanceA }), []);
+    assert.deepEqual(await listRecordVersionGroundTruthStreams(scope, { stream: "only_a" }), []);
+    // The bounded scan names A's key and B's key; B's scope keeps only B's.
+    const keys = [
+      { connectorInstanceId: instanceA, stream: "only_a" },
+      { connectorInstanceId: instanceB, stream: "only_b" },
+    ];
+    assert.deepEqual(await listPersonRecordVersionGroundTruthForKeys(scope, { keys }), rows);
+    assert.deepEqual(await listPersonRecordVersionGroundTruthForKeys(scope, { keys: [keys[0] as StreamKey] }), []);
+    // The route's envelope on the person's own readers. The projection stub is deliberately
+    // generous: it offers a candidate for A as well as B, filtered only by the request, so
+    // what keeps A out is the stats reader itself.
+    const candidate = (instance: string, stream: string) => ({
+      connector_id: connectorId,
+      connector_instance_id: instance,
+      dirty: 0,
+      record_count: 0,
+      record_history_count: 9,
+      stream,
+    });
+    let readerRows: Awaited<ReturnType<typeof listPersonRecordVersionGroundTruthForKeys>> = [];
+    const readers = {
+      getProjection: async () => ({ computed_at: null, dirty: false, metadata: null }),
+      listGroundTruthForKeys: async (params?: { keys?: StreamKey[] }) => {
+        readerRows = await listPersonRecordVersionGroundTruthForKeys(scope, params);
+        return readerRows;
+      },
+      listGroundTruthStreams: (filters?: { connectorInstanceId?: string | undefined; stream?: string | undefined }) =>
+        listRecordVersionGroundTruthStreams(scope, filters),
+      listStreams: async (filters?: { connectorInstanceId?: string | undefined; stream?: string | undefined }) =>
+        [candidate(instanceA, "only_a"), candidate(instanceB, "only_b")].filter(
+          (row) =>
+            (!filters?.connectorInstanceId || row.connector_instance_id === filters.connectorInstanceId) &&
+            (!filters?.stream || row.stream === filters.stream)
+        ),
+    };
+    const filteredByA = await buildRecordVersionStatsEnvelope({ connectorInstanceId: instanceA }, {
+      ...readers,
+      // A request filtered to A's connection reaches the person's full-scan reader, which finds nothing.
+      listStreams: async () => [],
+    });
+    assert.deepEqual(filteredByA.data, []);
+    const unfiltered = await buildRecordVersionStatsEnvelope({}, readers);
+    // The bounded reader ran for both candidates and returned only B's row, with its real history count.
+    assert.deepEqual(
+      readerRows.map((row) => [row.connector_instance_id, row.stream, row.record_history_count]),
+      [[instanceB, "only_b", 1]]
+    );
+    const onlyB = unfiltered.data.find((row: { stream: string }) => row.stream === "only_b");
+    assert.equal(onlyB?.record_history_count, 1, "the count comes from the stats reader, not the projection's 9");
+    assert.ok(!JSON.stringify(unfiltered).includes("orphan_stream"), "an unregistered connection is counted for no one");
+  } finally {
+    if (pg) {
+      const orphan = `cin_vstats_orphan_${id}`;
+      await postgresQuery("DELETE FROM record_changes WHERE connector_instance_id IN ($1, $2, $3)", [instanceA, instanceB, orphan]);
+      await postgresQuery("DELETE FROM records WHERE connector_instance_id IN ($1, $2, $3)", [instanceA, instanceB, orphan]);
+      await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id IN ($1, $2)", [instanceA, instanceB]);
+      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [connectorId]);
+    }
+  }
+}
+
+eachBackend("record-version stats show only the signed-in person's counts and timestamps", async () => {
+  await testPersonGroundTruthIsolation(isPostgresStorageBackend() ? "postgres" : "sqlite");
+});
+
+test("SQLite record-version ground truth only lists the signed-in person's streams", async () => {
+  initDb();
+  try {
+    await testPersonGroundTruthIsolation("sqlite");
+  } finally {
+    closeDb();
+  }
+});
+
+test("Postgres record-version ground truth only lists the signed-in person's streams", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  const databaseUrl = configuredPostgresTestUrl;
+  assert.ok(databaseUrl);
+  await initPostgresStorage({ backend: "postgres", databaseUrl });
+  try {
+    await testPersonGroundTruthIsolation("postgres");
+  } finally {
+    await closePostgresStorage();
+  }
+});
+
 test("Postgres ground-truth streams + for-keys produce the same shaped facts as SQLite", {
   skip: !configuredPostgresTestUrl,
 }, async () => {
@@ -1381,7 +1609,7 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     await seedGroundTruthCorpusPostgres();
 
     // Full-scan ground truth straight from record_changes on Postgres.
-    const full = await listRecordVersionGroundTruthStreams({});
+    const full = await listInstallRecordVersionGroundTruthStreams(diagnosticScope);
     const hotGt = streamRow(full, "hot");
     const coldGt = streamRow(full, "cold");
     assert.ok(hotGt, "postgres full scan surfaces the hot stream");
@@ -1402,7 +1630,7 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     assert.equal(coldGt.current_record_count, 12);
 
     // Scoped full-scan: connectorInstanceId + stream filter narrows to one row.
-    const scoped = await listRecordVersionGroundTruthStreams({
+    const scoped = await listInstallRecordVersionGroundTruthStreams(diagnosticScope, {
       connectorInstanceId: PG_GT_INSTANCE,
       stream: "hot",
     });
@@ -1412,14 +1640,14 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     // Bounded for-keys helper returns facts identical to the full scan, just
     // like the SQLite "bounded for-keys helper returns facts identical to the
     // full scan" test asserts.
-    const bounded = await listRecordVersionGroundTruthForKeys({
+    const bounded = await listRecordVersionGroundTruthForKeys(diagnosticScope, {
       keys: [{ connectorInstanceId: PG_GT_INSTANCE, stream: "hot" }],
     });
     assert.equal(bounded.length, 1, "bounded helper returns only the requested key");
     assert.deepEqual(bounded[0], hotGt, "bounded facts byte-identical to full-scan facts");
 
     // for-keys with both streams returns both, matching the full scan rows.
-    const both = await listRecordVersionGroundTruthForKeys({
+    const both = await listRecordVersionGroundTruthForKeys(diagnosticScope, {
       keys: [
         { connectorInstanceId: PG_GT_INSTANCE, stream: "hot" },
         { connectorInstanceId: PG_GT_INSTANCE, stream: "cold" },
@@ -1430,7 +1658,7 @@ test("Postgres ground-truth streams + for-keys produce the same shaped facts as 
     assert.deepEqual(streamRow(both, "cold"), coldGt);
 
     // Empty key list short-circuits to [] on the Postgres path too.
-    const none = await listRecordVersionGroundTruthForKeys({ keys: [] });
+    const none = await listRecordVersionGroundTruthForKeys(diagnosticScope, { keys: [] });
     assert.deepEqual(none, []);
   } finally {
     await cleanupGroundTruthPostgres();

@@ -3,6 +3,7 @@ import { optionalServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 
 import { buttonClass } from "../../../components/button.tsx";
@@ -11,19 +12,22 @@ import { EmptyRows } from "../../../components/row.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import {
   buildRecordPreview,
+  declaredAttachmentsFromMetadata,
+  type DeclaredAttachment,
   classifyRecordKind,
   type DeclaredFieldTypes,
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
   formatRecordFieldValue,
   formatStructuredCell,
+  hasOwnRecordContent,
   humanizeFieldLabel,
   parseTimestampValue,
 } from "@pdpp/display";
 import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/stream-page-count.ts";
 import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
-import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { type ExplorerFieldCapability, isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
@@ -32,8 +36,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
-import { exploreRecordRow, exploreRecordSecond, groupDateFallbackRuns } from "../../../explore/explore-presentation.ts";
-import { RecordRunRow } from "../../../components/record-row.tsx";
+import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
@@ -61,9 +64,13 @@ import {
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { ColumnsMenu } from "../../../sources/[connector]/[stream]/columns-menu.tsx";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../sources/[connector]/[stream]/record-list-presentation.ts";
+import { recordLead } from "../../../explore/explore-presentation.ts";
+import { StreamRecordRow } from "./record-row.tsx";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
+
+const RECORDS = { one: "record", other: "records" };
 
 export const dynamic = "force-dynamic";
 
@@ -72,10 +79,8 @@ const TH = "pdpp-eyebrow border-border/70 border-b px-3 py-2 text-left text-mute
 const TD = "pdpp-caption border-border/70 border-b px-3 py-2";
 
 const FILTER_PARAM_RE = /^filter\[(.+)\]$/;
-const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/;
-
 function isDateValue(value: unknown): value is string {
-  return typeof value === "string" && DATE_PREFIX_RE.test(value) && parseTimestampValue(value) !== null;
+  return typeof value === "string" && parseTimestampValue(value) !== null;
 }
 
 function exactCountFromPage(page: RecordsPage): number | null {
@@ -141,6 +146,8 @@ export default async function StreamPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { connector, stream } = await params;
+  const zone = await readPersonZone();
+  const language = await readPersonLanguage();
   const resolvedSearchParams = await searchParams;
   const columnsParam = firstRecordPageParam(resolvedSearchParams.columns);
   const cursorsParam = firstRecordPageParam(resolvedSearchParams.cursors);
@@ -166,6 +173,8 @@ export default async function StreamPage({
   let latestSourceRun: RefConnectorRunSummary | null = null;
   let streamCollectionFacts: StreamCollectionFacts | null = null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
+  let fieldSchemas: Record<string, unknown> = {};
+  let attachments: readonly DeclaredAttachment[] = [];
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
   // Declared field roles drive the row's honest title and money preview.
   let fieldCapabilities: ExplorerFieldCapability[] = [];
@@ -186,6 +195,7 @@ export default async function StreamPage({
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
     const [pageResult, manifestRead, streamMetadata] = await Promise.all([
       queryRecords(connectorId, streamName, {
+        browseText: true,
         connectionId,
         connectorInstanceId,
         count: countModeForFilters(filtered),
@@ -205,9 +215,10 @@ export default async function StreamPage({
     ]);
     page = pageResult;
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);
+    attachments = declaredAttachmentsFromMetadata(streamMetadata);
     fieldSchemaTypes = deriveFieldSchemaTypes(streamMetadata);
     fieldCapabilities = Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({
-      granted: capability.granted !== false,
+      granted: isFieldGranted(capability),
       name,
       role: typeof capability.role === "string" ? capability.role : undefined,
       type: typeof capability.type === "string" ? capability.type : undefined,
@@ -219,6 +230,10 @@ export default async function StreamPage({
     streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
+    fieldSchemas = {
+      ...Object.fromEntries(Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
+      ...(streamManifest?.schema as { properties?: Record<string, unknown> } | undefined)?.properties,
+    };
     streamRecordTotal =
       typeof streamMetadata?.record_count === "number" && Number.isFinite(streamMetadata.record_count)
         ? Math.max(0, Math.floor(streamMetadata.record_count))
@@ -294,7 +309,7 @@ export default async function StreamPage({
   // the existing empty-cell handling holds.
   const cellText = (record: StreamRecord, column: string): string => {
     const value = record.data?.[column];
-    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data);
+    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data, language);
     if (formatted) {
       return formatted.text;
     }
@@ -307,8 +322,11 @@ export default async function StreamPage({
   const recordPreviewFor = (record: StreamRecord) => {
     const data = record.data ?? {};
     const { kind } = classifyRecordKind(streamName, data, declaredFieldTypes, undefined, declaredRoles);
-    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles);
+    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language, fieldSchemas);
   };
+
+  // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
+  const leadOf = (record: StreamRecord) => recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, record.data ?? {}) });
 
   const partialReadMessage = partialReadSentence(page.warnings);
 
@@ -320,6 +338,7 @@ export default async function StreamPage({
         filtered={filtered}
         filters={exactFilters}
         hasMore={page.has_more}
+        language={language}
         latestSourceRun={latestSourceRun}
         pageNumber={trail.length + 1}
         healthHref={`${streamPath}/health`}
@@ -339,7 +358,7 @@ export default async function StreamPage({
             <span>
               {streamRecordTotal === null
                 ? "Record count unavailable"
-                : `${streamRecordTotal.toLocaleString()} record${streamRecordTotal === 1 ? "" : "s"}`}{" "}
+                : countWords(streamRecordTotal, RECORDS, language)}{" "}
               · <span className="text-foreground">{sourceLabel}</span>
             </span>
           </span>
@@ -398,38 +417,24 @@ export default async function StreamPage({
           const listed = page.data.map((record) => {
             const preview = recordPreviewFor(record);
             const timestamp = primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at);
-            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
+            return { connectionDisplayName: sourceLabel, connectionId, connectorId, displayAt: timestamp.value, lead: leadOf(record), preview: preview ?? undefined, record, recordId: record.id, stream: streamName, timestamp };
           });
-          // The whole list is one source: no icon on its rows. A run of records that would all read the
-          // same date fallback is one row that opens to them (the table view lists every record as is).
-          const items = tableView ? listed.map((entry) => ({ entry })) : groupDateFallbackRuns(listed);
-          const renderRecord = ({ record: r, preview, timestamp }: (typeof listed)[number], Item: "div" | "li" = "li") => {
-            const row = exploreRecordRow({
-              connectionDisplayName: sourceLabel,
-              displayAt: timestamp.value,
-              preview: preview ?? undefined,
-              stream: streamName,
-            });
+          // This page already chooses one source and kind. Keep every record
+          // directly visible in both views, even when their titles repeat.
+          const renderRecord = ({ lead, record: r, preview, timestamp }: (typeof listed)[number]) => {
             return (
-              <Item className="py-2" key={r.id}>
-                <Link
-                  aria-label={`Open ${row.title} · ${row.kind} · ${row.source}`}
-                  className="rr-x-row"
+              <li className="py-2" key={r.id}>
+                <StreamRecordRow
+                  connectionDisplayName={sourceLabel}
+                  displayAt={timestamp.value}
                   href={recordHref(r.id)}
-                >
-                  <span className="rr-x-row__body">
-                    <span className="rr-x-row__title rr-g-text-body">{row.title}</span>
-                    <span className="rr-x-row__meta rr-g-text-small truncate text-muted-foreground">
-                      {exploreRecordSecond({ connectionDisplayName: sourceLabel, preview: preview ?? undefined, stream: streamName }, { hideKind: true })}
-                    </span>
-                  </span>
-                  <span className="ml-auto flex shrink-0 items-center gap-4">
-                    {row.time ? <span className="rr-x-row__time rr-g-text-body">{row.time}</span> : null}
-                    {preview?.amount ? (
-                      <span className="rr-g-text-body text-foreground tabular-nums">{preview.amount}</span>
-                    ) : null}
-                  </span>
-                </Link>
+                  language={language}
+                  lead={lead}
+                  now={Date.now()}
+                  preview={preview ?? undefined}
+                  stream={streamName}
+                  zone={zone}
+                />
 
                 {tableView ? (
                   <div className="px-3 pb-2 pt-3">
@@ -438,6 +443,7 @@ export default async function StreamPage({
                         columns={columns}
                         declaredFieldTypes={declaredFieldTypes}
                         fieldSchemaTypes={fieldSchemaTypes}
+                        language={language}
                         record={r}
                       />
                     </div>
@@ -479,22 +485,12 @@ export default async function StreamPage({
                     </div>
                   </div>
                 ) : null}
-              </Item>
+              </li>
             );
           };
           return (
             <ul className="divide-y divide-border/70 border-border/70 border-y">
-              {items.map((item) =>
-                "run" in item ? (
-                  <li key={item.run[0]?.record.id}>
-                    <RecordRunRow at={item.run[0]?.displayAt ?? ""} connectorId={connectorId} hideMark label={item.label} now={Date.now()} source={sourceLabel}>
-                      {item.run.map((member) => renderRecord(member, "div"))}
-                    </RecordRunRow>
-                  </li>
-                ) : (
-                  renderRecord(item.entry)
-                )
-              )}
+              {listed.map(renderRecord)}
             </ul>
           );
         })()
@@ -511,6 +507,7 @@ function StreamEvidenceSection({
   filters,
   hasMore,
   healthHref,
+  language,
   latestSourceRun,
   pageNumber,
   shown,
@@ -522,6 +519,7 @@ function StreamEvidenceSection({
   filters: Record<string, string>;
   hasMore: boolean;
   healthHref: string;
+  language: string;
   latestSourceRun: RefConnectorRunSummary | null;
   pageNumber: number;
   shown: number;
@@ -539,12 +537,12 @@ function StreamEvidenceSection({
         <StreamEvidenceRow
           detail={streamTotalEvidenceLabel(totalHeld)}
           label="Record total"
-          value={totalHeld === null ? "not counted yet" : `${totalHeld.toLocaleString()} saved`}
+          value={totalHeld === null ? "not counted yet" : `${formatCount(totalHeld, language)} saved`}
         />
         <StreamEvidenceRow
-          detail={`${shown.toLocaleString()} record${shown === 1 ? "" : "s"} shown on page ${pageNumber}${hasMore ? " · more pages available" : ""}`}
+          detail={`${countWords(shown, RECORDS, language)} shown on page ${formatCount(pageNumber, language)}${hasMore ? " · more pages available" : ""}`}
           label="Current page"
-          value={`page ${pageNumber}`}
+          value={`page ${formatCount(pageNumber, language)}`}
         />
         <StreamEvidenceRow
           detail={latestStreamRun.detail}
@@ -555,7 +553,7 @@ function StreamEvidenceSection({
         <StreamEvidenceRow
           detail={filtered ? exactFilterEvidenceLabel(filters) : "Showing every record in this stream."}
           label="Filters"
-          value={filtered ? `${Object.keys(filters).length.toLocaleString()} exact` : "none"}
+          value={filtered ? `${formatCount(Object.keys(filters).length, language)} exact` : "none"}
         />
         <StreamEvidenceRow
           detail="A technical check of which details each record carried and which were missing."
@@ -668,18 +666,20 @@ function RecordCard({
   columns,
   declaredFieldTypes,
   fieldSchemaTypes,
+  language,
 }: {
   record: StreamRecord;
   columns: string[];
   declaredFieldTypes: DeclaredFieldTypes;
   fieldSchemaTypes: Readonly<Record<string, string>>;
+  language: string;
 }) {
   return (
     <div>
       <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         {columns.map((c) => {
           const raw = record.data?.[c];
-          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data);
+          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data, language);
           const structured = formatted ? null : formatStructuredCell(raw);
           const dateValue = isDateValue(raw) ? raw : null;
           let v: string;

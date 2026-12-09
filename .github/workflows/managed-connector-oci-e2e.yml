@@ -58,23 +58,7 @@ on:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
-    paths:
-      # The consumer implementation and its tests.
-      - "packages/local-collector/src/managed/**"
-      - "packages/local-collector/test/managed-connectors.test.ts"
-      - "packages/local-collector/test/managed-connectors-live-registry.test.ts"
-      - "packages/local-collector/test/helpers/live-registry-client.ts"
-      # The install-path journey (J2-install) and the fixture it packages.
-      - "reference-implementation/test/local-device-coverage-journey.test.ts"
-      - "reference-implementation/test/helpers/install-path-fixture.ts"
-      - "reference-implementation/test/helpers/build-install-path-releases.ts"
-      # The shipped selection and binding the journey calls (selectedReleaseForPin, bindOptionalRunCoverageToRelease).
-      - "packages/local-collector/bin/pdpp-local-collector.ts"
-      # This job's own control files: a PR that only edits the workflow or moves the producer pin
-      # would otherwise not run the thing it changed. Same reasoning as consumer-drift-signal.yml's
-      # "Producer workflows should include their own control files in triggers".
-      - ".github/workflows/managed-connector-oci-e2e.yml"
-      - ".github/managed-connector-e2e-pin.json"
+  merge_group: {}
   push:
     branches: [main]
     paths:
@@ -90,12 +74,63 @@ on:
       - ".github/managed-connector-e2e-pin.json"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('managed-connector-oci-e2e-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('managed-connector-oci-e2e-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
+
 permissions:
   contents: read
 
 jobs:
+  # GitHub starts this workflow on every pull request and merge group, so its
+  # required check always reports. This job decides whether the jobs below run:
+  # only when a file the pull request or merge group changes matches these paths.
+  # Pushes keep their own trigger paths, and a manual run runs everything.
+  changes:
+    name: decide whether the jobs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history to find the merge base. A sparse checkout fetches no
+          # file contents beyond the two paths below.
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/changed-paths
+            scripts/ci/changed-paths.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide from the changed files
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          paths: |
+            # The consumer implementation and its tests.
+            packages/local-collector/src/managed/**
+            packages/local-collector/test/managed-connectors.test.ts
+            packages/local-collector/test/managed-connectors-live-registry.test.ts
+            packages/local-collector/test/helpers/live-registry-client.ts
+            # The install-path journey (J2-install) and the fixture it packages.
+            reference-implementation/test/local-device-coverage-journey.test.ts
+            reference-implementation/test/helpers/install-path-fixture.ts
+            reference-implementation/test/helpers/build-install-path-releases.ts
+            # The shipped selection and binding the journey calls (selectedReleaseForPin, bindOptionalRunCoverageToRelease).
+            packages/local-collector/bin/pdpp-local-collector.ts
+            # This job's own control files: a PR that only edits the workflow or moves the producer pin
+            # would otherwise not run the thing it changed. Same reasoning as consumer-drift-signal.yml's
+            # "Producer workflows should include their own control files in triggers".
+            .github/workflows/managed-connector-oci-e2e.yml
+            .github/managed-connector-e2e-pin.json
+
   end-to-end:
     name: Pull a real artifact from a real registry (no Sigstore, no GHCR)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 25
 
@@ -536,3 +571,22 @@ jobs:
             exit 1
           fi
           rm -f result.txt
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: managed-connector OCI end-to-end (local registry; NOT GHCR, NOT Sigstore) passed
+    needs:
+      - changes
+      - end-to-end
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { INTERNAL_OWNER_CLIENT_IDS } from "../server/reference-local-defaults.ts";
-import { CLIENT_DOMAIN_VERIFICATIONS_SQL, hasDomainControlEvidence, jsonObject, type AppAccess } from "./app-access.ts";
+import { CLIENT_DOMAIN_VERIFICATIONS_SQL, hasDomainControlEvidence, jsonObject, returnHostFrom, type AppAccess } from "./app-access.ts";
 import { isPostgresReadIndexValid, postgresQueryWithoutJit, SERVED_COMBINATION_INDEX_NAME, SERVED_COMBINATION_KEY_COLUMNS } from "../server/postgres-storage.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export interface AppHistoryInput extends HistoryInput { client_ids?: string[] }
@@ -103,7 +103,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     const data = rows.map(({ event_type, ...row }) => ({ ...row, records: row.records === null ? null : Number(row.records), refused: event_type === "query.rejected" }));
     return { ...historyPage(data, limit, "reads", row => Buffer.from(JSON.stringify([row.at, row.id])).toString("base64url")), discovery };
   }
-  const day = historyDaySql("e.occurred_at", backend, input.offset);
+  const day = historyDaySql("e.occurred_at", backend, input.offset, input.time_zone);
   const disclosure = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   const refusal = `e.event_type='query.rejected' AND ${reason} IN (${PERMISSION_REFUSALS.map(value => `'${value}'`).join(",")})`;
   let page: { dates: string[]; selected: string[]; ids: string[]; where: string; values: unknown[] } | undefined;
@@ -112,7 +112,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     // Discover that day before paging so an older duplicate never creates a
     // second row on an earlier page.
     const change = `CASE WHEN e.event_type='consent.denied' THEN 'not_allowed' WHEN e.event_type IN ('grant.revoked','grant_package.revoked','client.deleted') THEN 'removed' ELSE 'allowed' END`;
-    const latestDay = historyDaySql("MAX(occurred_at)", backend, input.offset);
+    const latestDay = historyDaySql("MAX(occurred_at)", backend, input.offset, input.time_zone);
     const occupied = await historyRows<{day:string; client_id:string}>(`WITH relevant AS MATERIALIZED (
       SELECT ${day} AS day, ${client} AS client_id, e.trace_id, e.occurred_at, ${change} AS decision,
         CASE WHEN (${disclosure}) OR (${refusal}) THEN 1 ELSE 0 END AS is_read
@@ -181,7 +181,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     const data = jsonObject(metadata.find(row=>row.client_id===id)?.metadata_json);
     let host: string | null = null;
     try { if (Array.isArray(data.redirect_uris) && typeof data.redirect_uris[0] === "string") host = new URL(data.redirect_uris[0]).hostname; } catch { /* unknown address */ }
-    return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: hasDomainControlEvidence(id,null,recorded) || signals.some(row=>row.client_id===id && hasDomainControlEvidence(id,row.trust_signal_json)), sources: [], reads_last_7_days: 0 };
+    return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, return_host_from: returnHostFrom(data.redirect_uris, null), returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: hasDomainControlEvidence(id,null,recorded) || signals.some(row=>row.client_id===id && hasDomainControlEvidence(id,row.trust_signal_json)), sources: [], reads_last_7_days: 0 };
   });
   const allData=[...days.values()].sort((a,b)=>b.day.localeCompare(a.day) || (b.last_at ?? "").localeCompare(a.last_at ?? "") || a.client_id.localeCompare(b.client_id));
   const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();

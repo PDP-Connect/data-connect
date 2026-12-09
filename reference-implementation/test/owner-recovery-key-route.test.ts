@@ -60,9 +60,8 @@ function mount(store: RecoveryKeyStore, ownerPassword: typeof PASSWORD_OK = PASS
         .status(500)
         .json({ error: { message: err instanceof Error ? err.message : String(err) } });
     },
-    requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
+    requireAdmin: (...args: unknown[]) => (args[2] as () => void)(),
     ownerPassword,
-    requireToken: (...args: unknown[]) => (args[2] as () => void)(),
     store,
   });
   return app.routes;
@@ -92,13 +91,11 @@ test("POST export surfaces a refusal from the store as an error response, not a 
   assert.match(String((captured.body as { error: { message: string } }).error.message), /No encrypted vault/);
 });
 
-test("POST export registers requireToken and requireOwner ahead of the handler", async () => {
+test("POST export registers the recovery-key authorization guard ahead of the handler", async () => {
   // FakeApp (matching owner-remote-access-route.test.ts's own harness) only
   // captures the final positional arg as the handler; it does not invoke
-  // registered middlewares, so this checks REGISTRATION order/count rather
-  // than runtime invocation -- the actual `requireToken`/`requireOwner`
-  // enforcement is exercised by those middlewares' own tests, the same
-  // boundary owner-remote-access-route.test.ts already draws.
+  // registered middlewares, so this checks registration order/count; the
+  // shared guard is exercised through the server in people-risks.test.ts.
   const registeredArgs: unknown[] = [];
   const app = {
     post(_path: string, ...args: unknown[]) {
@@ -109,11 +106,10 @@ test("POST export registers requireToken and requireOwner ahead of the handler",
   mountOwnerRecoveryKey(app as unknown as Parameters<typeof mountOwnerRecoveryKey>[0], {
     handleError: () => {},
     ownerPassword: PASSWORD_OK,
-    requireOwner: () => {},
-    requireToken: () => {},
+    requireAdmin: () => {},
     store: { requestExport: async () => "CODE" },
   });
-  assert.equal(registeredArgs.length, 3, "expected requireToken, requireOwner, and the handler");
+  assert.equal(registeredArgs.length, 2, "expected the recovery authorization guard and the handler");
 });
 
 test("POST export asks for the owner password again before relaying, like the recovery kit", async () => {

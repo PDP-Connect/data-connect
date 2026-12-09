@@ -12,10 +12,6 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import {
-  executeRecordDeliveryFailure,
-  executeVerificationOutcome,
-} from "../operations/as-client-event-subscriptions/index.ts";
-import {
   type DeliveryDependencies,
   type DeliveryOutcome,
   executeDelivery,
@@ -27,12 +23,12 @@ import {
   resolveAllowedAddresses,
 } from "./ssrf-guard.ts";
 import {
-  claimDueQueue,
-  getDefaultClientEventSubscriptionStore,
-  insertAttempt,
+  claimQueueDelivery,
+  finishQueueDelivery,
+  listDueQueue,
   type QueueRow,
-  updateQueueAttempt,
 } from "./stores/client-event-subscription-store.ts";
+import { sqlAll } from "./stores/people-store.ts";
 
 export type HttpTransport = (req: {
   url: string;
@@ -48,6 +44,7 @@ export type HttpTransport = (req: {
 }>;
 
 const RESPONSE_WINDOW_MS = 10_000;
+const LOOKUP_WINDOW_MS = 5_000;
 
 // Injectable seams so the SSRF guard is unit-testable without real DNS, mirroring
 // `fetchCimdDocument`'s `dnsLookupImpl` seam in `cimd.js`. `DnsLookupAll` is
@@ -55,6 +52,8 @@ const RESPONSE_WINDOW_MS = 10_000;
 export interface HttpTransportDeps {
   dnsLookupImpl?: DnsLookupAll;
   isGlobalUnicastAddressImpl?: (ip: string) => boolean;
+  lookupTimeout?: (milliseconds: number) => AbortSignal;
+  fetchImpl?: typeof fetch;
 }
 
 // The sanctioned local-development callback exception, kept in lockstep with
@@ -125,14 +124,27 @@ async function checkSsrfGuard(
   return { addresses: resolved.addresses, kind: "pinned" };
 }
 
-export const defaultHttpTransport: HttpTransport = async (
-  { url, method, headers, body },
-  deps: HttpTransportDeps = {}
-) => {
+export const defaultHttpTransport = async (
+  { url, method, headers, body }: Parameters<HttpTransport>[0],
+  deps: HttpTransportDeps = {},
+  beforeDispatch?: () => Promise<void>
+): ReturnType<HttpTransport> => {
   const dnsLookupImpl = deps.dnsLookupImpl ?? (dnsLookup as unknown as DnsLookupAll);
   const isGlobalUnicastAddressImpl = deps.isGlobalUnicastAddressImpl ?? isGlobalUnicastAddress;
   const start = Date.now();
-  const guard = await checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl);
+  const signal = (deps.lookupTimeout ?? AbortSignal.timeout)(LOOKUP_WINDOW_MS);
+  let onAbort: (() => void) | undefined;
+  const timeout = new Promise<SsrfGuardResult>((resolve) => {
+    onAbort = () => resolve({ kind: "blocked", reason: "DNS resolution timed out" });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  let guard: SsrfGuardResult;
+  try {
+    guard = await Promise.race([checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl), timeout]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
   if (guard.kind === "blocked") {
     return {
       bodyText: null,
@@ -141,6 +153,9 @@ export const defaultHttpTransport: HttpTransport = async (
       statusCode: null,
     };
   }
+  // DNS can take time. Check again before opening the connection, outside
+  // the transport error handler so refusal isn't treated as a failed send.
+  await beforeDispatch?.();
   // For the exempt (sanctioned local-dev) case, no addresses were validated, so
   // no dispatcher is pinned — the connection uses default resolution, matching
   // the pre-guard behavior for that narrow, non-SSRF-reachable exception.
@@ -149,7 +164,7 @@ export const defaultHttpTransport: HttpTransport = async (
     // `dispatcher` is typed via Node's bundled undici-types, a structurally
     // identical but nominally distinct package from the `undici` npm dependency
     // that provides `Agent` here; the runtime object satisfies the interface.
-    const resp = await fetch(url, {
+    const resp = await (deps.fetchImpl ?? fetch)(url, {
       body,
       headers,
       method,
@@ -190,6 +205,10 @@ export const defaultHttpTransport: HttpTransport = async (
 };
 
 export interface DeliveryWorkerOptions {
+  readonly afterClaimForTest?: () => Promise<void>;
+  readonly beforeSendForTest?: () => Promise<void>;
+  readonly beforeSubscriptionTransitionForTest?: () => Promise<void>;
+  readonly defaultTransportDeps?: HttpTransportDeps;
   readonly nowMs?: () => number;
   readonly randomJitterFactor?: () => number;
   readonly tickIntervalMs?: number;
@@ -205,7 +224,7 @@ export interface DeliveryWorker {
 
 export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): DeliveryWorker {
   const nowMs = opts.nowMs ?? (() => Date.now());
-  const transport = opts.transport ?? defaultHttpTransport;
+  const transport = opts.transport;
   const interval = opts.tickIntervalMs ?? 5000;
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight = false;
@@ -213,106 +232,97 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
   // biome-ignore lint/suspicious/noEmptyBlockStatements: The empty handler intentionally absorbs this best-effort cleanup failure.
   let finishInFlight = (): void => {};
   let stopping = false;
-  const store = getDefaultClientEventSubscriptionStore();
+  async function mayDeliver(row: QueueRow, claimId: string): Promise<boolean> {
+    const [subscription] = await sqlAll<{ status: string }>(
+      `SELECT s.status FROM client_event_subscriptions s
+       LEFT JOIN people p ON p.subject_id = s.subject_id
+       WHERE s.subscription_id = ? AND s.subject_id = ? AND s.callback_url = ?
+         AND p.removed_at IS NULL AND p.paused_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM client_event_queue q WHERE q.queue_id = ? AND q.subscription_id = s.subscription_id
+             AND q.status = 'pending' AND q.delivery_claim_id = ? AND q.delivery_claim_until > ?
+         )`,
+      [row.subscription_id, row.subject_id, row.callback_url, row.queue_id, claimId, new Date(nowMs()).toISOString()]
+    );
+    return subscription?.status === row.subscription_status;
+  }
 
-  async function processOne(row: QueueRow): Promise<DeliveryOutcome> {
+  async function processOne(row: QueueRow, claimId: string): Promise<DeliveryOutcome | null> {
+    if (opts.afterClaimForTest) await opts.afterClaimForTest();
+    const inactive = new Error("person_inactive_before_send");
+    const requireLiveClaim = async () => {
+      if (!(await mayDeliver(row, claimId))) throw inactive;
+    };
     const deliveryDeps: DeliveryDependencies = {
       nowIso: () => new Date(nowMs()).toISOString(),
       nowSeconds: () => Math.floor(nowMs() / 1000),
-      request: transport,
+      request: async (request) => {
+        await requireLiveClaim();
+        return transport ? transport(request) : defaultHttpTransport(request, opts.defaultTransportDeps, requireLiveClaim);
+      },
       ...(opts.randomJitterFactor ? { randomJitterFactor: opts.randomJitterFactor } : {}),
     };
-    const outcome = await executeDelivery(
-      {
-        attemptCount: row.attempt_count,
-        callbackUrl: row.callback_url,
-        eventId: row.event_id,
-        eventType: row.event_type,
-        payloadJson: row.payload_json,
-        queueId: row.queue_id,
-        secret: row.secret_text,
-        subscriptionId: row.subscription_id,
-        verificationChallenge: row.verification_challenge,
-      },
-      deliveryDeps
-    );
-    const attemptedAt = new Date(nowMs()).toISOString();
-
-    if (outcome.kind === "delivered" || outcome.kind === "verified") {
-      await insertAttempt(
-        row.queue_id,
-        attemptedAt,
-        outcome.statusCode,
-        true,
-        outcome.latencyMs,
-        null,
-        outcome.bodyText
-      );
-      await updateQueueAttempt(row.queue_id, row.attempt_count + 1, attemptedAt, "delivered", null);
-      if (outcome.kind === "verified") {
-        await executeVerificationOutcome(row.subscription_id, "verified", {
-          nowIso: () => attemptedAt,
-          store,
-        });
-      }
-    } else if (outcome.kind === "retry") {
-      await insertAttempt(
-        row.queue_id,
-        attemptedAt,
-        outcome.statusCode,
-        false,
-        outcome.latencyMs,
-        outcome.error,
-        outcome.bodyText
-      );
-      await updateQueueAttempt(row.queue_id, outcome.attemptCount, outcome.nextAttemptIso, "pending", outcome.error);
-    } else if (outcome.kind === "throttle") {
-      // Log the attempt but do NOT increment attempt_count — the delivery slot
-      // is preserved. Reschedule at nextAttemptIso derived from retry-after.
-      await insertAttempt(
-        row.queue_id,
-        attemptedAt,
-        outcome.statusCode,
-        false,
-        outcome.latencyMs,
-        outcome.error,
-        outcome.bodyText
-      );
-      await updateQueueAttempt(row.queue_id, outcome.attemptCount, outcome.nextAttemptIso, "pending", outcome.error);
-    } else if (outcome.kind === "permanent_failure") {
-      // 410 Gone: disable the subscription immediately without consuming retry slots.
-      await insertAttempt(
-        row.queue_id,
-        attemptedAt,
-        outcome.statusCode,
-        false,
-        outcome.latencyMs,
-        outcome.error,
-        outcome.bodyText
-      );
-      await updateQueueAttempt(row.queue_id, outcome.attemptCount, attemptedAt, "final_failure", outcome.error);
-      await executeRecordDeliveryFailure(row.subscription_id, {
-        nowIso: () => attemptedAt,
-        store,
-      });
-    } else {
-      await insertAttempt(
-        row.queue_id,
-        attemptedAt,
-        outcome.statusCode,
-        false,
-        outcome.latencyMs,
-        outcome.error,
-        outcome.bodyText
-      );
-      await updateQueueAttempt(row.queue_id, outcome.attemptCount, attemptedAt, "final_failure", outcome.error);
-      await executeRecordDeliveryFailure(row.subscription_id, {
-        nowIso: () => attemptedAt,
-        store,
-      });
+    if (!(await mayDeliver(row, claimId))) {
+      await dropRow(row, claimId, "person_inactive");
+      return null;
     }
-    return outcome;
+    await opts.beforeSendForTest?.();
+    let result: DeliveryOutcome;
+    try {
+      result = await executeDelivery(
+        {
+          attemptCount: row.attempt_count,
+          callbackUrl: row.callback_url,
+          eventId: row.event_id,
+          eventType: row.event_type,
+          payloadJson: row.payload_json,
+          queueId: row.queue_id,
+          secret: row.secret_text,
+          subscriptionId: row.subscription_id,
+          verificationChallenge: row.verification_challenge,
+        },
+        deliveryDeps
+      );
+    } catch (error) {
+      if (error !== inactive) throw error;
+      await dropRow(row, claimId, "person_inactive");
+      return null;
+    }
+    if (!(await mayDeliver(row, claimId))) {
+      await dropRow(row, claimId, "person_inactive");
+      return null;
+    }
+    const outcome = result;
+    const delivered = outcome.kind === "delivered" || outcome.kind === "verified";
+    const reschedule = outcome.kind === "retry" || outcome.kind === "throttle";
+    const subscriptionStatus = statusAfterDelivery(row, outcome);
+    if (subscriptionStatus) await opts.beforeSubscriptionTransitionForTest?.();
+    const attemptedAt = new Date(nowMs()).toISOString();
+    const committed = await finishQueueDelivery(row, claimId, attemptedAt, {
+      attemptCount: delivered ? row.attempt_count + 1 : outcome.attemptCount,
+      nextAttemptAt: reschedule ? outcome.nextAttemptIso : attemptedAt,
+      status: delivered ? "delivered" : reschedule ? "pending" : "final_failure",
+      lastError: delivered ? null : outcome.error,
+      ...(subscriptionStatus ? { subscriptionStatus } : {}),
+      attempt: {
+        statusCode: outcome.statusCode,
+        ok: delivered,
+        latencyMs: outcome.latencyMs,
+        responseSnippet: outcome.bodyText,
+      },
+    });
+    return committed ? outcome : null;
   }
+
+  function statusAfterDelivery(row: QueueRow, outcome: DeliveryOutcome): "active" | "disabled_failure" | undefined {
+    if (outcome.kind === "verified" && row.subscription_status === "pending_verification") return "active";
+    if (
+      (outcome.kind === "permanent_failure" || outcome.kind === "final_failure") &&
+      (row.subscription_status === "active" || row.subscription_status === "pending_verification")
+    ) return "disabled_failure";
+    return undefined;
+  }
+
   // Classifies a queue row into one of three pre-delivery dispositions. The
   // table is the spec; this function makes the table local and exhaustive so
   // the tick loop only orchestrates I/O around it.
@@ -341,8 +351,11 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
     return { kind: "deliver" };
   }
 
-  async function dropRow(row: QueueRow, reason: string): Promise<void> {
-    await updateQueueAttempt(row.queue_id, row.attempt_count, new Date(nowMs()).toISOString(), "dropped", reason);
+  async function dropRow(row: QueueRow, claimId: string, reason: string): Promise<void> {
+    const now = new Date(nowMs()).toISOString();
+    await finishQueueDelivery(row, claimId, now, {
+      attemptCount: row.attempt_count, nextAttemptAt: now, status: "dropped", lastError: reason,
+    });
   }
 
   async function tickInternal(): Promise<{ attempted: number; outcomes: DeliveryOutcome[] }> {
@@ -354,19 +367,22 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       finishInFlight = resolve;
     });
     try {
-      const due = await claimDueQueue(new Date(nowMs()).toISOString());
+      const due = await listDueQueue(new Date(nowMs()).toISOString());
       const outcomes: DeliveryOutcome[] = [];
       for (const row of due) {
         const disposition = classifyRow(row);
         if (disposition.kind === "skip") {
           continue;
         }
+        const claimId = await claimQueueDelivery(row, nowMs());
+        if (!claimId) continue;
         if (disposition.kind === "drop") {
           // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-          await dropRow(row, disposition.reason);
+          await dropRow(row, claimId, disposition.reason);
           continue;
         }
-        outcomes.push(await processOne(row));
+        const outcome = await processOne(row, claimId);
+        if (outcome) outcomes.push(outcome);
       }
       return { attempted: outcomes.length, outcomes };
     } finally {

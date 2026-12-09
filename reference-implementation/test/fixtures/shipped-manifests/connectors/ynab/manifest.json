@@ -9,7 +9,7 @@
 	},
 	"connector_key": "ynab",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/ynab",
-	"version": "0.3.27",
+	"version": "0.3.34",
 	"display_name": "YNAB",
 	"brand": {
 		"icon": "icon.svg",
@@ -333,8 +333,7 @@
 						"x_pdpp_role": "event-time"
 					},
 					"balance": {
-						"type": "integer",
-						"x_pdpp_role": "amount"
+						"type": "integer"
 					},
 					"cleared_balance": {
 						"type": "integer"
@@ -701,6 +700,8 @@
 						"x_pdpp_role": "event-time"
 					},
 					"amount": {
+						"x_pdpp_role": "amount",
+						"x_pdpp_type": "currency_milliunits",
 						"type": "integer"
 					},
 					"payee_id": {

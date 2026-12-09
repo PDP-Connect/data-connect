@@ -6,12 +6,45 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
+import { dateChipLabel } from "./explore-date.ts";
 import { chartHeading, OverTimeChart } from "./over-time-chart.tsx";
 
-test("chart headings describe the actual granularity and range", () => {
-  assert.equal(chartHeading("day", "", ""), "Records per day, last month");
-  assert.equal(chartHeading("month", "2025-01-01", "2026-01-01"), "Records per month, 2025-01-01 – 2026-01-01");
-  assert.equal(chartHeading("year", "2020-01-01", ""), "Records per year, 2020-01-01 – now");
+const HEADING_NOW = Date.parse("2026-12-05T12:00:00Z");
+
+test("chart headings describe the actual granularity and range, in the chip's words", () => {
+  assert.equal(chartHeading("day", "", "", "UTC", HEADING_NOW, "en-US"), "Records per day, last month");
+  assert.equal(
+    chartHeading("month", "2026-01-01", "2026-06-30", "UTC", HEADING_NOW, "en-US"),
+    "Records per month · Jan 1 – Jun 30"
+  );
+  assert.equal(chartHeading("year", "2020-01-01", "", "UTC", HEADING_NOW, "en-US"), "Records per year · Since Jan 1, 2020");
+});
+
+test("a range across a year carries the year in the chart caption, in the chip's words", () => {
+  // Without the year both ends read "Jan 1".
+  const heading = chartHeading("month", "2025-01-01", "2026-01-01", "UTC", HEADING_NOW, "en-US");
+  assert.equal(heading, "Records per month · Jan 1, 2025 – Jan 1, 2026");
+  assert.equal(heading, `Records per month · ${dateChipLabel("2025-01-01", "2026-01-01", HEADING_NOW, "UTC", "en-US")}`);
+  // A window wholly in an earlier year names that year too.
+  assert.equal(
+    chartHeading("day", "2025-12-04", "2025-12-04", "UTC", HEADING_NOW, "en-US"),
+    "Records per day · Dec 4, 2025"
+  );
+});
+
+test("a one-day window reads as one date in the chart caption and not as a range", () => {
+  const LA = "America/Los_Angeles";
+  // Dec 4 in Los Angeles: 08:00Z on the 4th to 08:00Z on the 5th.
+  const since = "2026-12-04T08:00:00.000Z";
+  const until = "2026-12-05T08:00:00.000Z";
+  assert.equal(chartHeading("day", since, until, LA, HEADING_NOW, "en-US"), "Records per day · Dec 4");
+  assert.equal(dateChipLabel(since, until, HEADING_NOW, LA, "en-US"), "Dec 4");
+  assert.equal(
+    chartHeading("day", since, "2026-12-08T08:00:00.000Z", LA, HEADING_NOW, "en-US"),
+    `Records per day · ${dateChipLabel(since, "2026-12-08T08:00:00.000Z", HEADING_NOW, LA, "en-US")}`
+  );
+  assert.equal(dateChipLabel(since, "2026-12-08T08:00:00.000Z", HEADING_NOW, LA, "en-US"), "Dec 4 – Dec 7");
 });
 
 test("captured chart brushes ignore other pointers, cancel without committing and retain click toggle", async () => {
@@ -71,4 +104,32 @@ test("the daily chart needs seven populated days even when the extent spans more
   };
   assert.equal(render(6), "");
   assert.ok(render(7).includes("Records per day, last month"));
+});
+
+test("the chart says how many records have no usable date, and says nothing when none", () => {
+  const day = 86_400_000;
+  const start = Date.UTC(2026, 0, 1);
+  const buckets = Array.from({ length: 14 }, (_, index) => ({
+    key: new Date(start + index * day).toISOString(),
+    startMs: start + index * day,
+    endMs: start + (index + 1) * day,
+    count: 1,
+  }));
+  const render = (unplaced: number | undefined, language = "en-US") => {
+    const chart = React.createElement(OverTimeChart, {
+      descriptorKind: "complete_chronological",
+      series: { buckets, granularity: "day", partial: false, total: 14 + (unplaced ?? 0), ...(unplaced ? { unplaced } : {}) },
+      since: "",
+      until: "",
+      onSelectRange: () => undefined,
+    });
+    return renderToStaticMarkup(React.createElement(PersonDateProvider, {
+      children: chart,
+      settings: { language, zone: "UTC" },
+    }));
+  };
+  assert.ok(render(1_205, "de-DE").includes("1.205 records without a usable date"));
+  assert.ok(render(3).includes("3 records without a usable date"));
+  assert.ok(render(1).includes("1 record without a usable date"));
+  assert.equal(render(undefined).includes("without a usable date"), false);
 });

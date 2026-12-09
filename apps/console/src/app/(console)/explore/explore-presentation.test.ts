@@ -14,6 +14,8 @@ import {
   exploreRecordRow,
   exploreResultsLine,
   exploreScopeWords,
+  exploreRecordCalendarDate,
+  exploreRecordMoment,
   exploreRecordTime,
   exploreRecordTitle,
   EXPLORE_EMPTY_MESSAGE,
@@ -64,10 +66,10 @@ test("one data-source list keeps account toggles above their own kind toggles", 
 });
 
 test("Explore titles use a declared title, else a record's own text, never the kind (round-6)", () => {
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", title: "My title" })), "My title");
+  assert.equal(exploreRecordTitle({ ...entry({ kind: "generic", title: "My title" }), language: "en-US", now: Date.UTC(2026, 11, 7) }), "My title");
   // A field that is not a title, subject, name or description is not promoted to a name.
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Message", name: "body", value: "A readable sentence" }] })), "Untitled record");
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Is self", name: "is_self", value: "true" }, { label: "Count", name: "count", value: "145" }] })), "Untitled record");
+  assert.equal(exploreRecordTitle({ ...entry({ kind: "generic", fields: [{ label: "Message", name: "body", value: "A readable sentence" }] }), language: "en-US", now: Date.UTC(2026, 11, 7) }), "Untitled record");
+  assert.equal(exploreRecordTitle({ ...entry({ kind: "generic", fields: [{ label: "Is self", name: "is_self", value: "true" }, { label: "Count", name: "count", value: "145" }] }), language: "en-US", now: Date.UTC(2026, 11, 7) }), "Untitled record");
 });
 
 test("Explore titles skip raw lists and objects, whatever the field order", () => {
@@ -77,8 +79,8 @@ test("Explore titles skip raw lists and objects, whatever the field order", () =
     { label: "Images", name: "images", value: '{"url":"https://example.test/a.jpg"}' },
     { label: "Name", name: "name", value: "Taylor Swift" },
   ];
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields })), "Taylor Swift");
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: fields.slice(0, 3) })), "Untitled record");
+  assert.equal(exploreRecordTitle({ ...entry({ kind: "generic", fields }), language: "en-US", now: Date.UTC(2026, 11, 7) }), "Taylor Swift");
+  assert.equal(exploreRecordTitle({ ...entry({ kind: "generic", fields: fields.slice(0, 3) }), language: "en-US", now: Date.UTC(2026, 11, 7) }), "Untitled record");
 });
 
 test("Explore rows show one title, a human kind and data-source name, and a relative time", () => {
@@ -90,13 +92,25 @@ test("Explore rows show one title, a human kind and data-source name, and a rela
     displayAt: "2026-11-25T15:00:00.000Z",
   } as ExplorerFeedEntry;
 
-  assert.deepEqual(exploreRecordRow(sourceEntry, now), {
+  assert.deepEqual(exploreRecordRow(sourceEntry, now, 0, "en-US"), {
     kind: "Top artists",
     source: "Household archive",
     time: "3 hours ago",
     title: "Demo order D-1048",
   });
-  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now), "Oct 1, 2026");
+  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct 1");
+});
+
+test("Explore rejects impossible stored dates and keeps a written clock as written", () => {
+  const zone = "America/Los_Angeles";
+  const now = Date.parse("2026-03-09T12:00:00Z");
+  const invalid = "2026-03-08T24:00:00-08:00";
+  assert.equal(exploreRecordTime(invalid, now, zone, "en-US"), "");
+  assert.equal(exploreRecordMoment(invalid, now, zone, "en-US"), "");
+  assert.equal(exploreRecordCalendarDate(invalid, zone, "en-US", now), "");
+  assert.equal(exploreRecordMoment(" 2026-03-08T02:30:00 ", now, zone, "en-US"), "Mar 8, 2:30 AM");
+  assert.equal(exploreRecordTime("2026-03-08T02:30:00", now, zone, "en-US"), "Mar 8, 2:30 AM");
+  assert.equal(exploreRecordTime("2026-03-09T11:58:25Z", now, zone, "en-US"), "1 minute ago");
 });
 
 test("Explore empty, loading and failed states use one plain sentence each", () => {
@@ -124,8 +138,8 @@ test("all Explore demo samples keep visible copy free of system words", () => {
         connection.displayName,
         ...connection.streams.map(exploreKindLabel),
       ]),
-      ...data.feed.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1))).join(" · ")),
-      ...data.upcoming.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1))).join(" · ")),
+      ...data.feed.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1), 0, "en-US")).join(" · ")),
+      ...data.upcoming.map((item) => Object.values(exploreRecordRow(item, Date.UTC(2026, 6, 1), 0, "en-US")).join(" · ")),
       ...data.warnings.map((warning) => warning.message),
       ...(state === "empty" ? [EXPLORE_EMPTY_MESSAGE] : []),
       ...(state === "failed" ? [EXPLORE_FAILED_MESSAGE] : []),
@@ -148,9 +162,9 @@ test("empty and failed Explore demos contain no record decorations", () => {
 // round-4.md: raw identifiers and empty-name placeholders must fall back to the kind.
 test("record names reject placeholders, identifiers and field-name values", () => {
   for (const title of ["(no name)", "g-user_id", "550e8400-e29b-41d4-a716-446655440000"]) {
-    assert.equal(exploreRecordTitle({ stream: "user_stats", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", title} }), "User stat from Nov 30, 2026");
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user_stats", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", title} }), "User stat from Nov 30");
   }
-  assert.equal(exploreRecordTitle({stream: "user", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User from Nov 30, 2026");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User from Nov 30");
 });
 
 test("exploreScopeWords names the chosen kind and source in words", () => {

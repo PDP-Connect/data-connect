@@ -17,9 +17,11 @@ import type {
   ExplorerPeekData,
 } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
-import { formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
+import { type DeclaredFieldTypes, formatRecordFieldValue, humanizeFieldLabel } from "@pdpp/display";
 import { browseKindLinkText } from "../lib/record-field-words.ts";
 import type { ParentBackLink, RelatedLink, ReverseChildListLink } from "../sources/lib/relationships.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
+import { COULD_NOT_BE_LOADED } from "./load-failure-words.ts";
 
 const IMAGE_MIME_RE = /^image\//i;
 const IDENTIFIER_FIELD_RE = /(?:^|[_\s-])id$/i;
@@ -56,6 +58,41 @@ function parseRecordBody(record: ExplorerPeekData): Record<string, unknown> {
     return {};
   }
 }
+
+/**
+ * The record with each hidden or withheld field dropped. A field is named by the schema at the top of the record, so
+ * only top-level keys match: a nested key of the same name inside a visible compound field is a different field.
+ */
+function omitHiddenFields(record: Record<string, unknown>, isShown: (name: string) => boolean): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([name]) => isShown(name)));
+}
+
+/**
+ * The text for Raw JSON. Untouched when nothing is hidden or withheld. Otherwise the parsed record with those top-level
+ * fields dropped, which is a normalized re-serialization (see `RAW_JSON_NORMALIZED_LABEL`); or nothing at all when the
+ * text is not a JSON object, because it could carry a hidden value.
+ */
+function shownRawJson(bodyJson: string | null | undefined, anyHidden: boolean, isShown: (name: string) => boolean): string | null {
+  if (!bodyJson) {
+    return null;
+  }
+  if (!anyHidden) {
+    return bodyJson;
+  }
+  try {
+    const parsed = JSON.parse(bodyJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    return JSON.stringify(omitHiddenFields(parsed as Record<string, unknown>, isShown));
+  } catch {
+    return null;
+  }
+}
+
+/** With fields hidden, Raw JSON is parsed and written again: large integers lose precision and a repeated key keeps its last value. */
+const RAW_JSON_LABEL = "Raw JSON";
+const RAW_JSON_NORMALIZED_LABEL = "Raw JSON (normalized, hidden fields removed)";
 
 function isIdentifierField(name: string): boolean {
   return IDENTIFIER_FIELD_RE.test(name) || CAMEL_CASE_IDENTIFIER_FIELD_RE.test(name);
@@ -104,9 +141,9 @@ function IdentifierDetails({
   );
 }
 
-function blobAffordance(record: ExplorerPeekData): ExplorerBlobAffordance | null {
+function blobAffordance(record: ExplorerPeekData, isShown: (name: string) => boolean): ExplorerBlobAffordance | null {
   for (const field of record.fields) {
-    if (field.blobAffordance) {
+    if (field.blobAffordance && isShown(field.name) && isShown(field.blobAffordance.fieldName)) {
       return field.blobAffordance;
     }
   }
@@ -164,30 +201,35 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   }
 
   const body = parseRecordBody(record);
+  const hiddenBodyFieldNames = new Set(hiddenBodyFields);
+  const withheldFieldNames = new Set(record.fields.filter((field) => field.state === "withheld").map((field) => field.name));
+  // A field the page asked to hide, or this view may not read, shows no value anywhere in the inspector.
+  const isShown = (name: string) => !(hiddenBodyFieldNames.has(name) || withheldFieldNames.has(name));
   const identifierFields = [...new Set([
     ...Object.keys(body),
     ...record.fields.map((field) => field.name),
-  ].filter(isIdentifierField))];
-  const hiddenBodyFieldNames = new Set(hiddenBodyFields);
-  const visibleBody = Object.fromEntries(
-    Object.entries(body).filter(([name]) => !isIdentifierField(name) && !hiddenBodyFieldNames.has(name))
+  ].filter((name) => isIdentifierField(name) && isShown(name)))];
+  const shownBody = omitHiddenFields(body, isShown);
+  const anyHidden = hiddenBodyFieldNames.size > 0 || withheldFieldNames.size > 0;
+  const rawJson = shownRawJson(record.bodyJson, anyHidden, isShown);
+  const visibleBody = Object.fromEntries(Object.entries(shownBody).filter(([name]) => !isIdentifierField(name)));
+  const declaredTypes: DeclaredFieldTypes = Object.fromEntries(
+    record.fields.flatMap((field) =>
+      field.type
+        ? [[field.name, field.currency || field.currencyField ? { currency: field.currency, currencyField: field.currencyField, type: field.type } : field.type] as const]
+        : []
+    )
   );
-  const declaredTypes: Record<string, string> = {};
-  for (const field of record.fields) {
-    if (field.type) {
-      declaredTypes[field.name] = field.type;
-    }
-  }
   const readableBody = Object.fromEntries(
     Object.entries(visibleBody).map(([name, value]) => {
-      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name]);
+      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], shownBody);
       return [name, formatted?.kind === "plain" ? formatted.text : value];
     })
   );
   const withheld = record.fields.filter((field) => field.state === "withheld");
   const visibleFieldCount = record.fields.filter((field) => field.state === "visible").length;
-  const blob = blobAffordance(record);
-  const blobMime = blob ? declaredBlobMime(body, blob.fieldName) : undefined;
+  const blob = blobAffordance(record, isShown);
+  const blobMime = blob ? declaredBlobMime(shownBody, blob.fieldName) : undefined;
   const relationGroups = [
     ...(relationships?.parentBackLinks ?? []).map((item) => ({ href: item.href, label: `${humanizeFieldLabel(item.parentStream)} · ${humanizeFieldLabel(item.childParentKeyField)}` })),
     ...(relationships?.relatedLinks ?? []).filter((item) => item.navigable && item.href).map((item) => ({ href: item.href as string, label: humanizeFieldLabel(item.relation) })),
@@ -204,9 +246,9 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
       </SheetHead>
       <SheetBody>
         {record.error ? (
-          <p className="rr-x-warn__msg">This could not be loaded. Reload this page to try again.</p>
+          <p className="rr-x-warn__msg">{COULD_NOT_BE_LOADED} <TryAgain /></p>
         ) : (
-          <RecordBody blobAffordance={blob ?? undefined} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
+          <RecordBody blobAffordance={blob ?? undefined} context={shownBody} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
         )}
         {withheld.length > 0 ? <p>Some fields are hidden because this view does not allow access to them.</p> : null}
         {blob ? <BlobAffordanceView affordance={blob} mimeType={blobMime} /> : null}
@@ -230,9 +272,9 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
               <span className="rr-x-compiled__label">Read request</span>
               <CopyMono text={`GET ${record.readUrl}`} />
             </div>
-            <IdentifierDetails body={body} fields={identifierFields} record={record} />
+            <IdentifierDetails body={shownBody} fields={identifierFields} record={record} />
             <dl className="rr-x-inspector-details__fields">
-              {record.fields.filter((field) => !isIdentifierField(field.name)).map((field) => (
+              {record.fields.filter((field) => !isIdentifierField(field.name) && !hiddenBodyFieldNames.has(field.name)).map((field) => (
                 <div className="rr-x-inspector-details__row" key={field.name}>
                   <dt>{humanizeFieldLabel(field.name)} · {field.name}</dt>
                   <dd>{field.type ?? "Type not declared"} · {field.state}</dd>
@@ -240,7 +282,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
               ))}
             </dl>
             <dl className="rr-x-inspector-details__fields">
-              {record.semanticTimestamp ? (
+              {record.semanticTimestamp && !withheldFieldNames.has(record.semanticTimestamp.field) ? (
                 <div className="rr-x-inspector-details__row">
                   <dt>Source time · {record.semanticTimestamp.label}</dt>
                   <dd>{record.semanticTimestamp.value}</dd>
@@ -259,10 +301,10 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
               </p>
             ))}
             <p>Record size: {recordSizeLabel(record.recordSizeBytes)}</p>
-            {record.bodyJson ? (
+            {rawJson ? (
               <details>
-                <summary>Raw JSON</summary>
-                <pre>{record.bodyJson}</pre>
+                <summary>{anyHidden ? RAW_JSON_NORMALIZED_LABEL : RAW_JSON_LABEL}</summary>
+                <pre>{rawJson}</pre>
               </details>
             ) : null}
             {blob?.state === "unavailable" ? <p>{blob.reason ?? "File unavailable for this view."}</p> : null}

@@ -26,9 +26,12 @@ type Trailing =
   | { time?: never; action?: never; control: ReactNode }
   | { time?: never; action?: never; control?: never };
 
-export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
+export type RowProps = Trailing & Pick<AriaAttributes, "aria-current" | "aria-label"> & {
   name: ReactNode;
   second?: ReactNode;
+  /** Opt into a responsive stylesheet that flows the trailing value with the second line. */
+  timeInDetails?: boolean;
+  className?: string;
   /** Keep long record context on one line at desktop widths. */
   oneLine?: boolean;
   mark?: ReactNode;
@@ -67,15 +70,17 @@ export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
   disabled?: boolean | undefined;
 };
 
-function Inner({ mark, name, second, trail }: { mark?: ReactNode; name: ReactNode; second?: ReactNode; trail: ReactNode }) {
+function Inner({ mark, name, second, trail, timeInDetails }: { mark?: ReactNode; name: ReactNode; second?: ReactNode; trail: ReactNode; timeInDetails: boolean }) {
+  const detail = second ? <span className="rr-g-row__second">{second}</span> : null;
+  const trailing = trail ? <span className="rr-g-row__trail">{trail}</span> : <span />;
   return (
     <>
       {mark ? <span className="rr-g-row__mark">{mark}</span> : null}
       <span className="rr-g-row__text">
         <span className="rr-g-row__name">{name}</span>
-        {second ? <span className="rr-g-row__second">{second}</span> : null}
+        {timeInDetails ? <span className="rr-g-row__details">{detail}{trailing}</span> : detail}
       </span>
-      {trail ? <span className="rr-g-row__trail">{trail}</span> : <span />}
+      {timeInDetails ? null : trailing}
     </>
   );
 }
@@ -84,30 +89,36 @@ const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" /
 const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" />;
 
 export function Row(props: RowProps) {
-  const { name, second, oneLine, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
-  const pressable = Boolean(href || onClick || submit);
+  const { name, second, timeInDetails, className, oneLine, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
+  // A disabled row with a link is not a link: it is drawn as a plain row, marked unavailable.
+  const linkDisabled = Boolean(disabled && href);
+  const pressable = Boolean((href && !linkDisabled) || onClick || submit);
   const independentTrail = pressable && !add && !time ? action ?? control : null;
-  const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
+  const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external && !linkDisabled ? outward : pressable && showChevron ? chevron : null);
+  const flowingTime = Boolean(timeInDetails && time && !add);
   const common = {
-    className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
+    className: ["rr-g-row", add ? "rr-g-row--add" : null, className].filter(Boolean).join(" "),
+    "data-time-flow": flowingTime ? "" : undefined,
     "data-mark": mark ? "" : undefined,
     "data-row": label,
     "data-second": oneLine ? "one" : undefined,
     "data-testid": testId,
     "data-tone": tone,
     "aria-current": props["aria-current"],
+    "aria-disabled": linkDisabled ? true : undefined,
+    "aria-label": props["aria-label"],
   };
-  const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
+  const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} timeInDetails={flowingTime} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press
   // that opens it does not remount the row (and the pressed control keeps its focus).
   let row: ReactNode;
-  if (href && external) {
+  if (href && !linkDisabled && external) {
     row = (
       <a {...common} href={href} id={id}>
         {inner}
       </a>
     );
-  } else if (href) {
+  } else if (href && !linkDisabled) {
     row = (
       <Link {...common} href={href} id={id} prefetch={props.prefetch} scroll={props.scroll}>
         {inner}
@@ -118,6 +129,13 @@ export function Row(props: RowProps) {
       <button {...common} aria-expanded={expanded} disabled={disabled} id={id} onClick={onClick} type={submit ? "submit" : "button"}>
         {inner}
       </button>
+    );
+  } else if (linkDisabled) {
+    // Unavailable: a plain row, never a link and never the switch's label.
+    row = (
+      <div {...common} id={id}>
+        {inner}
+      </div>
     );
   } else if (htmlFor) {
     row = (

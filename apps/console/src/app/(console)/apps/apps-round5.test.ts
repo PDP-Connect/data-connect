@@ -14,7 +14,7 @@ test("the Apps page shows one Connect an app button when the header already has 
 
 test("the app page puts the warning before Remove access, and says 'not read yet' once", async () => {
   const page = await read("./[grantId]/app-page.tsx");
-  assert.ok(page.indexOf("could not confirm who runs this app") < page.indexOf('name="Remove access"'));
+  assert.ok(page.indexOf("could not confirm who runs this app") < page.indexOf("name={removeAllLabel}"));
   // round-5.md: an empty reading message belongs in the access group.
   assert.ok(page.includes("recent && !hasRecentReading"));
   assert.match(page, /aria-label=\{`Stop reading \$\{name\}`\}/);

@@ -6,7 +6,7 @@ import type {
   ConnectorInstallRecord,
   ConnectorInstallService,
 } from "../connector-install/index.ts";
-import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
+import { ConnectorAddInstallRefusal, ConnectorUpdateReleaseChangedError, isRegistryUnreachable } from "../connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -92,11 +92,10 @@ async function readinessCandidateKeys(
   service: ConnectorInstallService,
   catalog: readonly ConnectorCatalogEntry[] | null
 ): Promise<string[]> {
+  // A listing that fails fails the request: a shorter list that looks complete is worse than an error.
   const [installed, local] = await Promise.all([
-    (service.installedConnectorIds?.() ?? service.status().then((records) => records.map((r) => r.connectorId))).catch(
-      () => []
-    ),
-    (service.listLocalSources?.() ?? Promise.resolve([])).catch(() => []),
+    service.installedConnectorIds?.() ?? service.status().then((records) => records.map((r) => r.connectorId)),
+    service.listLocalSources?.() ?? Promise.resolve([]),
   ]);
   return [
     ...new Set([
@@ -116,6 +115,12 @@ export function mountOwnerConnectorInstall(
   app: App,
   options: {
     readonly service: ConnectorInstallService;
+    /** Uninstall, developer-local sources and the listing of them (it names server folders): an admin's own session. */
+    readonly requireAdmin: MiddlewareHandler;
+    /** Install and update, which take only verified catalog artifacts: any signed-in person's own session. */
+    readonly requirePerson: MiddlewareHandler;
+    /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
+    readonly callerIsAdmin: (req: unknown) => Promise<boolean>;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
     readonly handleError: (res: unknown, error: unknown) => void;
@@ -141,7 +146,10 @@ export function mountOwnerConnectorInstall(
     const bounded = req.query?.bounded === "1";
     let read: ReturnType<NonNullable<ConnectorInstallService["catalogView"]>> | undefined;
     try {
-      read = options.service.catalogView?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
+      const viewForRequest = req.query?.kept === "1"
+        ? options.service.displayCatalogView ?? options.service.catalogView
+        : options.service.catalogView;
+      read = viewForRequest?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
         options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
       const view = bounded ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
       if (view === "loading") {
@@ -184,7 +192,13 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      const installed = await options.service.install(connectorId, digest, mode);
+      // A person who is not an admin may install only the current version; choosing another is a rollback for everyone.
+      const installed = await options.service.install(
+        connectorId,
+        digest,
+        mode,
+        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
+      );
       implementationChanged();
       res.status(201).json({ data: projectStatus(installed), object: "connector_install" });
     } catch (error) {
@@ -206,10 +220,25 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
-      const updated = await options.service.update(connectorId);
+      // The release the person saw, checked again under the lifecycle lock. Every page that shows a version sends it.
+      // Only the repair of a package that is not installed shows none, and gets the current release.
+      const expectDigest = req.body?.digest;
+      if (expectDigest !== undefined && (typeof expectDigest !== "string" || !DIGEST.test(expectDigest))) {
+        options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
+        return;
+      }
+      const restriction = (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true };
+      const updated = await options.service.update(
+        connectorId,
+        expectDigest === undefined ? restriction : { ...restriction, expectDigest }
+      );
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
+      if (error instanceof ConnectorUpdateReleaseChangedError) {
+        options.pdppError(res, 409, error.code, error.message, "digest");
+        return;
+      }
       if (isRegistryUnreachable(error)) {
         options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
         return;
@@ -332,10 +361,15 @@ export function mountOwnerConnectorInstall(
         : await (options.readinessResolver.readCatalog?.() ?? readReadinessCatalog(() => options.service.catalog()));
       const keys = requested.length > 0 ? requested :
         await readinessCandidateKeys(options.service, catalog === "loading" ? null : catalog ?? null);
+      // `detail` can name store errors and host paths; the verdict is for every signed-in person, the detail for an admin.
+      const showDetail = await options.callerIsAdmin(req);
       res.json({
         ...(catalog === "loading" ? { catalog_loading: true } :
           requested.length === 0 ? { catalog_available: catalog !== null } : {}),
-        data: (await options.readinessResolver.resolveMany(keys, catalog)).map(toReadinessWire),
+        data: (await options.readinessResolver.resolveMany(keys, catalog)).map((readiness) => ({
+          ...toReadinessWire(readiness),
+          ...(showDetail ? {} : { detail: null }),
+        })),
         object: "connector_browser_enrollment_readiness",
       });
     } catch (error) {
@@ -345,13 +379,13 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/catalog", ...guarded, catalogHandler);
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
-  app.get("/v1/owner/connector-install/local-sources", ...guarded, localSourcesHandler);
-  app.post("/v1/owner/connector-install/install", ...guarded, installHandler("pinned"));
-  app.post("/v1/owner/connector-install/install-for-add", ...guarded, installHandler("add"));
-  app.post("/v1/owner/connector-install/update", ...guarded, updateHandler);
-  app.post("/v1/owner/connector-install/uninstall", ...guarded, uninstallHandler);
-  app.post("/v1/owner/connector-install/local-sources/add", ...guarded, localAddHandler);
-  app.post("/v1/owner/connector-install/local-sources/reload", ...guarded, localReloadHandler);
-  app.post("/v1/owner/connector-install/local-sources/remove", ...guarded, localRemoveHandler);
-  app.post("/v1/owner/connector-install/local-sources/select", ...guarded, localSelectHandler);
+  app.get("/v1/owner/connector-install/local-sources", options.requireAdmin, localSourcesHandler);
+  app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler("pinned"));
+  app.post("/v1/owner/connector-install/install-for-add", options.requirePerson, installHandler("add"));
+  app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
+  app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
+  app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);
+  app.post("/v1/owner/connector-install/local-sources/reload", options.requireAdmin, localReloadHandler);
+  app.post("/v1/owner/connector-install/local-sources/remove", options.requireAdmin, localRemoveHandler);
+  app.post("/v1/owner/connector-install/local-sources/select", options.requireAdmin, localSelectHandler);
 }

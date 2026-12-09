@@ -54,6 +54,7 @@ import {
   resolveEnrolledSourceKind,
   type SourceKindManifestLike,
 } from "./connector-source-kind.ts";
+import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 interface RouteRequest {
   readonly body?: unknown;
@@ -552,6 +553,8 @@ export interface MountRefDeviceExportersContext {
   ) => RegisteredCollectionProfileRelease | null;
   getDefaultConnectorDetailGapStore: () => ConnectorDetailGapStore;
   getOwnerSubjectId: (req: unknown) => string;
+  /** The person signed in on this request, or null when it carries no sign-in (a device presenting only its code). */
+  readSignedInPerson: (req: unknown) => Promise<string | null>;
   getSemanticCapabilityIdentity: () => string;
   getSyncState: (storageTarget: StorageTarget, options: { grantId: null }) => Promise<SyncStateProjection>;
   handleError: (res: unknown, err: unknown) => void;
@@ -1589,7 +1592,7 @@ function accumulateGapRow(stats: GapStatMap, gap: GapRow): void {
   }
   const current = stats.get(sourceInstanceId) ?? { lastUpdatedAt: null, pending: 0, reasons: new Set<string>() };
   current.pending += 1;
-  if (!current.lastUpdatedAt || (gap.updated_at && gap.updated_at > current.lastUpdatedAt)) {
+  if (!current.lastUpdatedAt || (gap.updated_at && Date.parse(zoneStoredUtcTimestamp(gap.updated_at)) > Date.parse(zoneStoredUtcTimestamp(current.lastUpdatedAt)))) {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
     current.lastUpdatedAt = gap.updated_at ?? current.lastUpdatedAt;
   }
@@ -1702,7 +1705,7 @@ function projectSourceInstance(
     last_ingest_at: stats.lastIngestAt,
     local_binding_name: source.localBindingId,
     local_collector_gaps: {
-      last_updated_at: gap ? gap.lastUpdatedAt : null,
+      last_updated_at: zoneStoredUtcTimestamp(gap?.lastUpdatedAt ?? null),
       pending_count: gap ? gap.pending : 0,
       reasons: gap ? [...gap.reasons].sort() : [],
       unreliable: unreliableIds.has(source.connectorId),
@@ -2168,6 +2171,14 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
           ctx.pdppError(res, 400, "invalid_request", "Enrollment code is invalid or already used", "enrollment_code");
           return;
         }
+        // A computer belongs to the person who made the code. A request that carries a different person's
+        // sign-in is refused before anything is consumed; a bare device exchange (no sign-in) is the code's
+        // own bearer and attaches to the code's person.
+        const signedIn = await ctx.readSignedInPerson(req);
+        if (signedIn !== null && signedIn !== enrollment.ownerSubjectId) {
+          ctx.pdppError(res, 403, "forbidden", "This enrollment code belongs to another person. Make a new one while signed in as yourself.", "enrollment_code");
+          return;
+        }
         // Expiry is enforced for BOTH first enrollment and idempotent retry: a
         // consumed-but-expired code is no longer a valid retry target.
         if (Date.parse(enrollment.expiresAt) <= now.getTime()) {
@@ -2533,6 +2544,7 @@ export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefD
         const code = (err as { code?: unknown } | null)?.code;
         if (
           code === "connector_instance_busy" ||
+          code === "connector_instance_storage_stalled" ||
           code === "device_ingest_retryable" ||
           code === "record_index_busy" ||
           code === "semantic_work_busy" ||
@@ -3240,7 +3252,7 @@ async function reportLocalCollectorGap(
     source_instance_id: sourceInstanceId,
     status: gap.status,
     stream: syntheticStream,
-    updated_at: gap.updated_at,
+    updated_at: zoneStoredUtcTimestamp(gap.updated_at),
   });
 }
 
@@ -3283,7 +3295,7 @@ async function recoverLocalCollectorGap(
     source_instance_id: sourceInstanceId,
     status: recovered.status,
     stream: syntheticStream,
-    updated_at: recovered.updated_at,
+    updated_at: zoneStoredUtcTimestamp(recovered.updated_at),
   });
 }
 

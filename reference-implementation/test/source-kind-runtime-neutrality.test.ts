@@ -130,6 +130,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" as const } : {}),
       dbPath: ":memory:",
       nativeManifest: fulfillment,
+      ownerAuthSubjectId: OWNER_ID,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
       reconcilePolyfillManifests: false,
@@ -177,6 +178,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       status: "succeeded",
     });
     const schemaBuilderEvidence = await getSchemaBuilderFreshnessEvidence({
+      ownerSubjectId: OWNER_ID,
       manifest: runtimeManifest(connectorKey),
       storageBinding: { connector_id: connectorKey },
     });

@@ -60,3 +60,72 @@ test("polls stay cold or stale; actionable reads refresh once and concurrent rea
   assert.equal(refreshed.detection?.fresh, true);
   assert.ok(probes() > beforePolls);
 });
+
+test("the catalog response carries each way fact exactly as the library declares it", {
+  skip: untrusted ?? false,
+}, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "reachability-way-facts-"));
+  const { createEffectFixtures } = await import(EFFECT_FIXTURES) as {
+    createEffectFixtures(): { effects: TestingEffect[]; close(): Promise<void> };
+  };
+  const fixtures = createEffectFixtures();
+  const identity = { bootId: "fixture-boot", instanceId: "fixture-instance" };
+  const harness = await createTestingGozar({ effects: fixtures.effects, identity, secretBackend: new FixtureSecretBackend() });
+  t.after(async () => { await harness.close(); await fixtures.close(); await rm(home, { recursive: true }); });
+  const service = new ReachabilityService(harness.gozar, {
+    identity, hostCapabilities: {}, prepare: async () => {}, acknowledgeDisconnect: async () => {},
+    query: { home, owner: "fixture-owner", schemaVersion: 1, target: "127.0.0.1:19876", requirements: {
+      reach: "internet", transport: "https", address: "any", payloadAccess: "allow-provider", setup: "allow", protocols: [],
+    } },
+  });
+  const list = await service.inventory();
+  // The catalog route sends this projection as JSON.
+  const sent = JSON.parse(JSON.stringify(projectInventory(list))) as ReturnType<typeof projectInventory>;
+  assert.ok(list.providers.length > 0);
+  for (const [index, provider] of list.providers.entries()) {
+    for (const key of ["addressStability", "displayName", "needsAccount"] as const) {
+      assert.ok(provider[key], `${provider.providerId} declares ${key}`);
+      assert.deepEqual(sent.providers[index]![key], provider[key], `${provider.providerId} ${key}`);
+    }
+  }
+});
+
+test("the inventory projection preserves declared way facts and omits absent facts", () => {
+  const fields = {
+    displayName: { known: true, value: "Public address" },
+    addressStability: { known: true, value: "stable" },
+    needsAccount: { known: true, value: true },
+    portInAddress: { known: false, reason: "decided-at-start" },
+    portNote: "Made-up note the way wrote about its port.",
+    accountFree: { known: true, value: false },
+  } as const;
+  const unobserved = { known: false, reason: "not-observed" } as const;
+  const available = { state: "available", reason: "ready" } as const;
+  const provider = {
+    label: "Public address",
+    reach: "internet",
+    transport: "https",
+    availability: { session: available, attached: available, durable: available },
+    configuration: { revision: "revision-1", scopeId: "scope-1", actions: [], inputRequirements: [], credentials: {}, values: {} },
+    copy: { human: { name: unobserved, address: unobserved, summary: unobserved, setup: unobserved } },
+    idleTimeoutMs: unobserved,
+    facts: [],
+    prerequisites: [],
+  } satisfies Omit<Parameters<typeof projectInventory>[0]["providers"][number], "providerId">;
+  const catalog = {
+    schemaVersion: 1,
+    catalogRevision: "catalog-1",
+    observedAt: "2026-12-08T00:00:00.000Z",
+    providers: [{ ...provider, providerId: "declared", ...fields }, { ...provider, providerId: "absent" }],
+  };
+  const project = (providers: typeof catalog.providers) =>
+    projectInventory({ ...catalog, providers });
+  const [declared] = project(catalog.providers.slice(0, 1)).providers;
+  for (const [key, value] of Object.entries(fields)) {
+    assert.deepEqual(Reflect.get(declared!, key), value, key);
+  }
+  const [absent] = project(catalog.providers.slice(1)).providers;
+  for (const key of Object.keys(fields)) {
+    assert.equal(Object.hasOwn(absent!, key), false, key);
+  }
+});

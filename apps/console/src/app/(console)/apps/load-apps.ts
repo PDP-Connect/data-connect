@@ -37,7 +37,7 @@ export interface LoadAppsReads {
 export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
   if (process.env.NODE_ENV !== "production" && demo) {
     const { buildAppPractice } = await import("./app-practice.ts");
-    return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false };
+    return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false, now: Date.now(), sourceNames: new Map<string, string>() };
   }
   const clock = await readReportedPersonClock();
   // One instant for the whole projection: which reads happened, the person's day, and the reading overlay.
@@ -61,11 +61,11 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
         (item) => canonicalConnectorKey(item.connector_id) === canonicalConnectorKey(connector)
       );
       row.declaredSourceId = manifest?.source?.id;
-      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind,canonicalConnectorKey(connector))).map((name) => sourceRecordLabel(name, manifest?.streams));
+      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind, manifest?.streams)).map((name) => sourceRecordLabel(name, manifest?.streams));
     }
   }
   for (const app of apps) {
     app.sources = appSourceNames(app);
   }
-  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable };
+  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable, now, sourceNames };
 }

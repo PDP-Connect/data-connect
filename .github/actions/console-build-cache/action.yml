@@ -1,0 +1,25 @@
+name: Restore Console build cache
+description: >-
+  Restore Next's incremental compiler cache for the console build. Only that cache is
+  portable; the .next build output is always rebuilt. The PostgreSQL reference lane saves
+  it on integration pushes under the key this action returns. The key names the build
+  settings that change the output: one build worker and an empty NEXT_PUBLIC_ASK_E2E,
+  which is also what a build with neither variable set gets.
+outputs:
+  cache-hit:
+    description: Whether the exact key was restored.
+    value: ${{ steps.restore.outputs.cache-hit }}
+  cache-primary-key:
+    description: The exact key, for a later save step.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Restore Console build cache
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: apps/console/.next/cache
+        key: next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('apps/console/**/*', '!apps/console/node_modules/**', '!apps/console/.next/**', 'packages/**/*', '!packages/**/node_modules/**', '!packages/**/dist/**', 'reference-implementation/**/*', '!reference-implementation/**/node_modules/**', '!reference-implementation/**/dist/**', '!reference-implementation/**/coverage/**', 'src/lib/open-resource.ts', 'public/**/*', 'docs/agent-skills/**/*.md', 'scripts/dev-origins.ts', 'package.json', '.npmrc', 'tsconfig*.json') }}
+        restore-keys: |
+          next-build-cache-v1-${{ runner.os }}-node24.22.1-workers1-ask-e2e-empty-${{ hashFiles('pnpm-lock.yaml') }}-

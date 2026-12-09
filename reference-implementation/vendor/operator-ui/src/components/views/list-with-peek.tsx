@@ -19,6 +19,7 @@
  * Pager, peek pane, and pivot links inside the peek.
  */
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import Link from "next/link";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome 2.5.5 cannot resolve this pnpm package export; tsc and pnpm Node resolution validate it.
@@ -276,8 +277,8 @@ export function ListWithPeekView<T>({ params }: { params: ListWithPeekParams<T> 
 
   const pageCount = result.data.length;
   const countBasis = result.has_more
-    ? `${pageCount.toLocaleString()} on this page`
-    : `${pageCount.toLocaleString()} shown`;
+    ? `${formatCount(pageCount, COUNT_LANGUAGE)} on this page`
+    : `${formatCount(pageCount, COUNT_LANGUAGE)} shown`;
 
   return (
     <>

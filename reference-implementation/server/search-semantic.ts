@@ -60,6 +60,7 @@ import {
   parseSearchSemanticParams,
   SearchSemanticRequestError,
 } from "../operations/rs-search-semantic/index.ts";
+import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
   listActiveOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
@@ -119,6 +120,7 @@ import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 type SemanticManifestStream = SearchSemanticManifestStream & {
   query?: { search?: { semantic_fields?: string[] } };
@@ -1219,15 +1221,15 @@ function pruneSemanticQueryVectorCache(maxEntries: number): void {
   }
 }
 
-function embedSemanticQueryWithCache(input: unknown): Promise<SemanticVector> {
+function embedSemanticQueryWithCache(input: unknown, subjectId: string | null): Promise<SemanticVector> {
   const text = normalizeSemanticEmbeddingInput(input) ?? "";
   const ttlMs = semanticQueryVectorCacheTtlMs();
   const maxEntries = semanticQueryVectorCacheMax();
-  if (ttlMs === 0 || maxEntries === 0) {
+  if (!subjectId || ttlMs === 0 || maxEntries === 0) {
     return embedQueryWithAdmission(text);
   }
 
-  const key = `${hashBackendIdentity(backend)}\u0000${text}`;
+  const key = JSON.stringify([subjectId, hashBackendIdentity(backend), text]);
   const now = Date.now();
   const existing = semanticQueryVectorCache.get(key);
   if (existing && existing.expiresAt > now) {
@@ -2869,7 +2871,7 @@ async function rebuildSemanticIndexForStream({
             )
           ,
             undefined,
-            { phase: "semantic-backfill" }
+            { background: true, phase: "semantic-backfill" }
           )
         );
       } else {
@@ -2883,7 +2885,7 @@ async function rebuildSemanticIndexForStream({
             });
           },
           undefined,
-          { phase: "semantic-backfill" }
+          { background: true, phase: "semantic-backfill" }
         );
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);
@@ -3527,7 +3529,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
         }
         assertSemanticRepairBackend(scope);
       });
-    });
+    }, undefined, { purpose: "other" });
     afterOrdinal = page.at(-1)?.inventory_ordinal ?? afterOrdinal;
     await yieldImmediate();
   }
@@ -3614,7 +3616,7 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
           }
         });
       }
-    });
+    }, undefined, { purpose: "other" });
     after = page.at(-1) as SemanticIndexCandidate;
     await yieldImmediate();
   }
@@ -3680,7 +3682,7 @@ async function pruneRemovedSemanticStream({
       ]);
       deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
     });
-  });
+  }, undefined, { purpose: "other" });
 }
 
 /** Read-only two-way identity proof. Counts, cursors and progress are not certificates. */
@@ -4085,7 +4087,7 @@ async function rebuildSemanticBackfillInstance({
         deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
       });
     }
-  });
+  }, undefined, { purpose: "other" });
   log(
     `[PDPP] Semantic index rebuild completed for ${connectorId} stream='${stream}' ` +
       `(records=${recordsToScan}, indexed=${indexed})`
@@ -4150,7 +4152,7 @@ async function deleteSemanticNonParticipatingStream({
           deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
         });
       }
-    });
+    }, undefined, { purpose: "other" });
   }
 }
 
@@ -5063,6 +5065,7 @@ export async function runSemanticSearch({
       buildSemanticSnapshot({
         ...args,
         perConnectorPlans: args.perConnectorPlans as SemanticConnectorPlan[],
+        subjectId: actor.subject_id,
       }),
     formatRecordUrl: ({ stream, recordKey, connectorId, isOwner: ownerActor }) => {
       const recordPath = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordKey)}`;
@@ -5085,7 +5088,8 @@ export async function runSemanticSearch({
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as SemanticSearchManifest;
-      const connectorId = (baseManifest.storage_binding?.connector_id || baseManifest.connector_id) as string;
+      // The grant's connector, by the same rule each binding is planned with.
+      const connectorId = resolveClientBindingConnectorId({ manifest: baseManifest });
       const ownerSubjectIdForGrant =
         (tokenInfo.grant?.subject?.id as string | undefined) || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
       const grantStreams = clientActor?.grant?.streams || [];
@@ -5098,7 +5102,7 @@ export async function runSemanticSearch({
       ];
       const resolveSemanticFanInBindings = resolveFanInBindings as unknown as (args: {
         authorizedInstanceIds: string[];
-        connectorId: string;
+        connectorId: string | null;
         connectorInstanceIdHint: string | null;
         ownerSubjectId: string;
         requestConnectionId: string | null;
@@ -5116,7 +5120,7 @@ export async function runSemanticSearch({
           ...baseManifest,
           storage_binding: {
             ...(baseManifest.storage_binding || {}),
-            connector_id: b.connectorId || connectorId,
+            connector_id: b.connectorId || connectorId || undefined,
             connector_instance_id: b.connectorInstanceId,
           },
         },
@@ -5309,13 +5313,15 @@ async function buildSemanticSnapshot({
   perConnectorPlans,
   isOwner,
   pageLimit = 25,
+  subjectId,
 }: {
   q: string;
   perConnectorPlans: SemanticConnectorPlan[];
   isOwner: boolean;
   pageLimit?: number;
+  subjectId: string | null;
 }): Promise<SearchSemanticSnapshot> {
-  const queryVector = await embedSemanticQueryWithCache(q);
+  const queryVector = await embedSemanticQueryWithCache(q, subjectId);
   const index = isPostgresStorageBackend() ? null : ensureVectorIndex();
 
   // Fetch enough per connector to survive field-level duplicate collapse
@@ -5476,15 +5482,15 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async persistSnapshot({ snapshotId, query, planHash, resultsJson }) {
     await postgresQuery(
       `
-      INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
-      VALUES ($1, $2, $3, $4::jsonb)
+      INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json, created_at)
+      VALUES ($1, $2, $3, $4::jsonb, $5)
       ON CONFLICT(snapshot_id) DO UPDATE SET
         query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
-        created_at = (now() AT TIME ZONE 'utc')::text
+        created_at = excluded.created_at
       `,
-      [snapshotId, query, planHash, resultsJson]
+      [snapshotId, query, planHash, resultsJson, nowIso()]
     );
   },
 };
@@ -5494,7 +5500,7 @@ const sqliteSemanticSearchStore: SemanticSearchStore = {
     getOne(referenceQueries.searchSemanticRecordsGetRecordByKey, [connectorInstanceId, stream, recordKey]),
   loadSnapshotRow: (snapshotId) => getOne(referenceQueries.searchSemanticSnapshotsGetById, [snapshotId]),
   persistSnapshot: ({ snapshotId, query, planHash, resultsJson }) => {
-    exec(referenceQueries.searchSemanticSnapshotsInsert, [snapshotId, query, planHash, resultsJson]);
+    exec(referenceQueries.searchSemanticSnapshotsInsert, [snapshotId, query, planHash, resultsJson, nowIso()]);
   },
 };
 
@@ -5748,7 +5754,7 @@ function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticS
   if (!row) {
     return null;
   }
-  const createdAt = new Date(`${String(row.created_at)}Z`).getTime();
+  const createdAt = Date.parse(zoneStoredUtcTimestamp(String(row.created_at)));
   if (Number.isFinite(createdAt) && Date.now() - createdAt > SNAPSHOT_TTL_MS) {
     return null;
   }

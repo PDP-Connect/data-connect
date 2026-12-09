@@ -160,17 +160,19 @@ export function mountAsAuthorizationServerMetadata(app: AppLike, ctx: MountAsAut
   });
 }
 
-// The server's own resource address comes from `resolveTrustedResourceBase` (configuration or
-// the bound loopback listener), never from the request. Null means nothing trustworthy is
-// configured: answer 503 instead of guessing from the Host header.
+// The server's own resource address comes from `resolveTrustedResourceBase` (configuration,
+// the bound loopback listener, or the exact published origin of a route this server holds
+// and the request arrived for), never from a request header alone. Null means nothing
+// trustworthy is configured: answer 503 instead of guessing from the Host header.
 function trustedResourceOrRespond(
   ctx: {
     pdppError: (res: unknown, status: number, code: string, message: string) => unknown;
-    resolveTrustedResourceBase: () => string | null;
+    resolveTrustedResourceBase: (req?: unknown) => string | null;
   },
+  req: unknown,
   res: unknown
 ): string | null {
-  const base = ctx.resolveTrustedResourceBase();
+  const base = ctx.resolveTrustedResourceBase(req);
   if (!base) {
     ctx.pdppError(res, 503, RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE);
   }
@@ -203,7 +205,7 @@ export interface MountRsRootContext {
   resolveExplicitIssuer: () => string | null;
   resolvePublicUrl: (req: unknown, explicit: unknown) => string;
   resolveSiblingPublicUrl: (req: unknown, origin: string) => string;
-  resolveTrustedResourceBase: () => string | null;
+  resolveTrustedResourceBase: (req?: unknown) => string | null;
   servedRootLandingIfBrowser: (
     req: unknown,
     res: unknown,
@@ -240,7 +242,7 @@ export function mountRsRoot(app: AppLike, ctx: MountRsRootContext): void {
     // mode); a direct/ephemeral root keeps the byte-for-byte JSON envelope
     // without an owner-agent block and without the untrusted-host guard.
     if (ctx.agentDiscoveryOrigin) {
-      const resource = trustedResourceOrRespond(ctx, res);
+      const resource = trustedResourceOrRespond(ctx, req, res);
       if (!resource || ctx.rejectUntrustedMetadataHost(req, res, resource, ctx.trustedMetadataHosts)) {
         return;
       }
@@ -313,7 +315,7 @@ export interface MountRsProtectedResourceMetadataContext {
     | Promise<RsProtectedResourceMetadataSemanticCapability | null>;
   resolveSiblingPublicUrl: (req: unknown, origin: string) => string;
   resolveSourceDeclarationUri: () => string | null;
-  resolveTrustedResourceBase: () => string | null;
+  resolveTrustedResourceBase: (req?: unknown) => string | null;
   shouldUseDirectRequestOrigin: (req: unknown, explicit: unknown) => boolean;
   trustedMetadataHosts: unknown;
 }
@@ -321,7 +323,7 @@ export interface MountRsProtectedResourceMetadataContext {
 export function mountRsProtectedResourceMetadata(app: AppLike, ctx: MountRsProtectedResourceMetadataContext): void {
   // Primary reference surface: RFC 9728 protected-resource metadata.
   app.get("/.well-known/oauth-protected-resource", { contract: "getProtectedResourceMetadata" }, async (req, res) => {
-    const resource = trustedResourceOrRespond(ctx, res);
+    const resource = trustedResourceOrRespond(ctx, req, res);
     if (!resource || ctx.rejectUntrustedMetadataHost(req, res, resource, ctx.trustedMetadataHosts)) {
       return;
     }
@@ -413,7 +415,7 @@ export function mountRsMcpProtectedResourceMetadata(
   ctx: MountRsMcpProtectedResourceMetadataContext
 ): void {
   app.get("/.well-known/oauth-protected-resource/mcp", { contract: "getMcpProtectedResourceMetadata" }, (req, res) => {
-    const resourceBase = trustedResourceOrRespond(ctx, res);
+    const resourceBase = trustedResourceOrRespond(ctx, req, res);
     if (!resourceBase || ctx.rejectUntrustedMetadataHost(req, res, resourceBase, ctx.trustedMetadataHosts)) {
       return;
     }

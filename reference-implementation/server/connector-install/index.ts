@@ -44,7 +44,7 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget } from "./add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -54,6 +54,7 @@ import {
   type LocalConnectorSourceStore,
   readConfinedFile,
 } from "./local-source.ts";
+import { nowIso } from "../utc-timestamp.ts";
 
 const CORE_MODULE = "@opendatalabs/data-connectors-tools/installer-core";
 const MAX_CONFIG_BYTES = 1024 * 1024;
@@ -293,14 +294,14 @@ export function createConnectorInstallStore(): ConnectorInstallStore {
       const pg = await postgres();
       if (pg.isPostgresStorageBackend()) {
         await pg.postgresQuery(
-          "INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES ($1, $2, clock_timestamp()::text) ON CONFLICT(connector_id) DO UPDATE SET record_json = EXCLUDED.record_json, updated_at = EXCLUDED.updated_at",
-          [record.connectorId, value]
+          "INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES ($1, $2, $3) ON CONFLICT(connector_id) DO UPDATE SET record_json = EXCLUDED.record_json, updated_at = EXCLUDED.updated_at",
+          [record.connectorId, value, nowIso()]
         );
         return;
       }
       (await sqlite()).execDynamicSqlAcknowledged(
-        `INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(connector_id) DO UPDATE SET record_json = excluded.record_json, updated_at = excluded.updated_at`,
-        [record.connectorId, value]
+        `INSERT INTO connector_installs(connector_id, record_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(connector_id) DO UPDATE SET record_json = excluded.record_json, updated_at = excluded.updated_at`,
+        [record.connectorId, value, nowIso()]
       );
     },
     dataDir,
@@ -1025,9 +1026,36 @@ async function installStagedEntry(options: {
   }
 }
 
+/**
+ * `currentVersionOnly` limits an install to the catalog's current approved target, the one `update` picks.
+ * An install without it may choose any version the verified catalog still lists, which is also the
+ * deliberate rollback path, so the caller must be an admin.
+ */
+export interface ConnectorInstallOptions {
+  readonly currentVersionOnly?: boolean;
+  /**
+   * The release the person was shown when they asked to update. `update` resolves the target from a fresh
+   * catalog, so without this a withdrawn or superseded release could install a different version than shown.
+   */
+  readonly expectDigest?: string;
+}
+
 type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
+
+/**
+ * An update refused because the current target is not the release the person saw (a newer one, or none: the shown
+ * release was withdrawn). Nothing was installed.
+ */
+export class ConnectorUpdateReleaseChangedError extends Error {
+  readonly code = UPDATE_RELEASE_CHANGED;
+
+  constructor() {
+    super("The newest version of this service changed after this page loaded. Nothing was updated. Reload the page to see the current version.");
+    this.name = "ConnectorUpdateReleaseChangedError";
+  }
+}
 
 export class ConnectorAddInstallRefusal extends Error {
   readonly code: typeof ADD_RELEASE_CHANGED | typeof ADD_RELEASE_NOT_OFFERED;
@@ -1043,6 +1071,7 @@ export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
   catalogView?: (options?: { retainUntilObserved?: boolean; retryToken?: string }) => Promise<ConnectorCatalogView>;
+  displayCatalogView?: (options?: { retainUntilObserved?: boolean; retryToken?: string }) => Promise<ConnectorCatalogView>;
   releaseCatalogView?: (read: Promise<ConnectorCatalogView>) => void;
   /** Last verified catalog for read-only projections. Does not refresh it. */
   peekVerifiedCatalog?: () => ConnectorCatalogView | null;
@@ -1054,7 +1083,12 @@ export interface ConnectorInstallService {
     signal?: AbortSignal,
     onPendingChange?: () => void
   ) => Promise<void>;
-  install: (connectorId: string, digest: string, mode?: "add" | "pinned") => Promise<ConnectorInstallRecord>;
+  install: (
+    connectorId: string,
+    digest: string,
+    mode?: "add" | "pinned",
+    options?: ConnectorInstallOptions
+  ) => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
   inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
   /** Ids of active installs, read from the store without verifying their bytes. */
@@ -1065,7 +1099,7 @@ export interface ConnectorInstallService {
   removeLocalSource?: (sourceId: string) => Promise<void>;
   selectLocalSource?: (connectorKey: string, sourceId: string | null) => Promise<void>;
   status: () => Promise<readonly ConnectorInstallRecord[]>;
-  update: (connectorId: string) => Promise<ConnectorInstallRecord>;
+  update: (connectorId: string, options?: ConnectorInstallOptions) => Promise<ConnectorInstallRecord>;
   uninstall: (connectorKey: string) => Promise<void>;
 }
 
@@ -1132,6 +1166,10 @@ export function createConnectorInstallService(options: {
   let catalogViewRetryToken: string | undefined;
   let catalogViewFallback: ConnectorCatalogView | undefined;
   let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
+  let displayCatalog: { generation: number; view: ConnectorCatalogView; refreshAt: number } | undefined;
+  let displayWarmup: Promise<void> | undefined;
+  let displayRefresh: Promise<void> | undefined;
+  let nextDisplayAttempt = 0;
   const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
   const snapshotPath = join(dataDir, CATALOG_SNAPSHOT_FILE);
   const fallbackWaitMs = options.catalogFallbackWaitMs ?? CATALOG_FALLBACK_WAIT_MS;
@@ -1236,10 +1274,12 @@ export function createConnectorInstallService(options: {
     }
   };
   const refreshCatalog = async (requireFresh = false, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
+    const generation = currentStorageGeneration();
     const refresh = catalogRefresh ?? loadCatalog(requireFresh, bounded, signal).then(
       (view) => {
         if (view.fresh) {
           verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
+          if (currentStorageGeneration() === generation) displayCatalog = { generation, ...verifiedCatalog };
           if (catalogViewFailedAt !== undefined) {
             catalogViewRefresh = undefined;
             catalogViewRetained = false;
@@ -1304,6 +1344,39 @@ export function createConnectorInstallService(options: {
       });
     }
     return catalogViewRefresh;
+  };
+  // Source pages may display an already-verified offer while it refreshes.
+  // Install/update/manifest resolution never uses this presentation snapshot.
+  const displayCatalogView = async (options?: { retainUntilObserved?: boolean; retryToken?: string }): Promise<ConnectorCatalogView> => {
+    const generation = currentStorageGeneration();
+    if (displayCatalog?.generation !== generation) {
+      displayWarmup ??= (async () => {
+        const mark = await store.getCatalogHighWater();
+        const kept = keptWithinHighWater(readCatalogSnapshotFile(dataDir), mark);
+        if (kept && currentStorageGeneration() === generation && displayCatalog?.generation !== generation) {
+          displayCatalog = {
+            generation,
+            view: { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false },
+            refreshAt: 0,
+          };
+        }
+      })().finally(() => { displayWarmup = undefined; });
+      await displayWarmup;
+    }
+    const cached = displayCatalog;
+    // No prior validated catalog: keep the original wait/errors and retry token.
+    if (cached?.generation !== generation || currentStorageGeneration() !== generation) return catalogView(options);
+    const now = Date.now();
+    if (now < cached.refreshAt) return cached.view;
+    if (!displayRefresh && now >= nextDisplayAttempt) {
+      nextDisplayAttempt = now + CATALOG_FAILURE_HOLD_MS;
+      const retryToken = options?.retryToken;
+      displayRefresh = catalogView(retryToken === undefined ? undefined : { retryToken }).then(
+        () => undefined,
+        () => undefined,
+      ).finally(() => { displayRefresh = undefined; });
+    }
+    return { ...cached.view, fresh: false };
   };
   const releaseCatalogView = (read: Promise<ConnectorCatalogView>): void => {
     if (catalogViewRefresh === read) {
@@ -1426,15 +1499,19 @@ export function createConnectorInstallService(options: {
         }
       );
   };
+  /** The target `update` picks: the catalog's current entry for this connector. */
+  const currentCatalogTarget = async (connectorId: string, signal?: AbortSignal): Promise<ConnectorCatalogEntry | undefined> =>
+    connectorCatalogInstallTarget(await freshCatalog(signal), connectorId);
   function installEntry(
-    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing?: false,
+    stopSignal?: AbortSignal, options?: ConnectorInstallOptions
   ): Promise<ConnectorInstallRecord>;
   function installEntry(
     connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null>;
   async function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing = false,
-    stopSignal?: AbortSignal
+    stopSignal?: AbortSignal, installOptions: ConnectorInstallOptions = {}
   ): Promise<ConnectorInstallRecord | null> {
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
@@ -1475,6 +1552,26 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
+            // One reading of the catalog under the lock decides both checks below. Two readings could disagree when
+            // the release changes between them, and the second check would then give the admin-only refusal for what
+            // is a changed release.
+            const current = installOptions.expectDigest !== undefined || installOptions.currentVersionOnly
+              ? await currentCatalogTarget(connectorId, signal)
+              : undefined;
+            // The release the person was shown must still be the catalog's current one: the check before the lock
+            // can be minutes old by now (the wait for the lock, or another install, comes between). Every caller
+            // that names a release gets this, an admin included. It comes first, so a person who may only install
+            // the current release hears "the update changed" (which the page answers by reloading), not the
+            // admin-only refusal for the same cause.
+            if (installOptions.expectDigest !== undefined && (current?.digest !== installOptions.expectDigest || current.digest !== entry.digest)) {
+              throw new ConnectorUpdateReleaseChangedError();
+            }
+            // A pick that was current when the request arrived cannot install after it stopped being current.
+            if (installOptions.currentVersionOnly && current?.digest !== entry.digest) {
+              throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
+                code: "connector_version_not_current",
+              });
+            }
             signal.throwIfAborted();
             const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
@@ -1500,9 +1597,9 @@ export function createConnectorInstallService(options: {
     });
     return result.record;
   }
-  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned") => {
+  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned", options) => {
     if (mode === "add") {
-      return await installEntry(connectorId, { addDigest: digest });
+      return await installEntry(connectorId, { addDigest: digest }, false, undefined, options);
     }
     const entries = await freshCatalog();
     const entry = entries.find((candidate) => candidate.connector_id === connectorId && candidate.digest === digest);
@@ -1510,7 +1607,7 @@ export function createConnectorInstallService(options: {
       throw new Error("Connector digest is not present in the verified catalog.");
     }
     assertCatalogEntry(entry, connectorId, digest);
-    return await installEntry(connectorId, entry);
+    return await installEntry(connectorId, entry, false, undefined, options);
   };
   const reconcileMissingInstalls: NonNullable<ConnectorInstallService["reconcileMissingInstalls"]> = async (
     connectorIds, report, signal, onPendingChange
@@ -1722,6 +1819,7 @@ export function createConnectorInstallService(options: {
     addLocalSource: (sourcePath) => localSourceStore.add(sourcePath),
     catalog,
     catalogView,
+    displayCatalogView,
     releaseCatalogView,
     peekVerifiedCatalog: () => (registryReachFailure ? null : (verifiedCatalog?.view ?? null)),
     install,
@@ -1740,14 +1838,21 @@ export function createConnectorInstallService(options: {
     installedConnectorIds: async () => (await store.listActive()).map((record) => record.connectorId),
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
-    async update(connectorId) {
+    async update(connectorId, options) {
       const entries = await freshCatalog();
       const candidate = connectorCatalogInstallTarget(entries, connectorId);
+      // A person who was shown a release is told it changed, also when it was withdrawn with no replacement.
+      if (!candidate && options?.expectDigest !== undefined) {
+        throw new ConnectorUpdateReleaseChangedError();
+      }
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
+      if (options?.expectDigest !== undefined && candidate.digest !== options.expectDigest) {
+        throw new ConnectorUpdateReleaseChangedError();
+      }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
-      return await installEntry(connectorId, candidate);
+      return await installEntry(connectorId, candidate, false, undefined, options);
     },
   };
 }

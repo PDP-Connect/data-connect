@@ -116,11 +116,12 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "PostgreSQL: zero spine_events statements for a connection with no run at all",
   "PostgreSQL: zero spine_events statements for a terminal run's GET",
   "PostgreSQL: zero spine_events statements for an in-progress run's GET (collection_rate merged via run.progress_reported)",
-  // device-silence PostgreSQL coverage (PR #74): the .sql artifacts are read
-  // only by the SQLite path, so these exercise the hand-written PostgreSQL copy
-  // of the silence query directly. All three are added together because the
+  // device-silence PostgreSQL coverage: the .sql artifacts are read only by the
+  // SQLite path, so these exercise the hand-written PostgreSQL copy of the
+  // silence query directly. All four are mapped together because the
   // accounting parser aborts on the FIRST unexplained skip in a run.
   "Postgres: an undelivered notice stays retryable but an owner decision does not",
+  "Postgres: each legacy null instance resolves to its device owner's connection",
   "Postgres: never-reported collectors are ordered ahead of retries",
   "Postgres: the silence query reports an unreported collector and then stops",
   "Postgres ClientEventSubscriptionStore round-trips a full lifecycle",
@@ -135,6 +136,7 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "Postgres DeviceExporterStore conforms when PDPP_TEST_POSTGRES_URL is set",
   "Postgres SourceWebhookEventStore claims each source event once when PDPP_TEST_POSTGRES_URL is set",
   "Postgres WebPushSubscriptionStore conforms when PDPP_TEST_POSTGRES_URL is set",
+  "Postgres upgrades endpoint-only subscriptions without losing history",
   "SQLite/Postgres parity scenario (Postgres side, skipped: PDPP_TEST_POSTGRES_URL unset)",
   "Postgres bootstrap widens a legacy connector_instances status CHECK to draft",
   "Postgres browser generation hash upsert preserves same-container state and clears on container replacement",
@@ -145,8 +147,6 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "Postgres migrates legacy accepted outcomes to equal named terminal cursor facts",
   "Postgres preserves new run identity and rejects an unbound writer",
   "Postgres replacement ledger matches SQLite append/order/selection contract",
-  "Postgres retained-size reads shape identically to SQLite for global/connection/stream/record-family/top grains",
-  "Postgres retained-size top rows preserve rejection byte and count measures after reconcile",
   "Postgres revokeDevice cascades revoked status when PDPP_TEST_POSTGRES_URL is set",
   "Postgres revokeDevice spares shared connector_instance when PDPP_TEST_POSTGRES_URL is set",
   "Postgres simultaneous empty public bootstraps use polling without concurrent-index deadlock",
@@ -408,10 +408,18 @@ export function resolveNamedSkipMapping(name: string | undefined): { reason: str
 // naturally because the join is over emitted identities, never over static
 // source occurrences. This is NOT a count of source text — it is identity
 // membership, which is the only sound join across a runner that expands loops.
-export function assertNamedSkipMappingsFullyConsumed(consumed: Iterable<string>, configured: readonly string[]): void {
+//
+// `owed` is the part of `configured` this run had to consume: all of it for a run of every file, and for a
+// run of some files only the rows those files emit (named-skip-files.ts). Rows of files the run did not
+// select are neither stale nor consumed; a consumed identity must still be one of `configured`.
+export function assertNamedSkipMappingsFullyConsumed(
+  consumed: Iterable<string>,
+  configured: readonly string[],
+  owed: readonly string[] = configured
+): void {
   const consumedSet = new Set(consumed);
   const configuredSet = new Set(configured);
-  const staleRows = configured.filter((identity) => !consumedSet.has(identity));
+  const staleRows = owed.filter((identity) => !consumedSet.has(identity));
   if (staleRows.length > 0) {
     fail(`stale named skip mapping rows (configured but no emitted skip consumed them): ${staleRows.join("; ")}`);
   }

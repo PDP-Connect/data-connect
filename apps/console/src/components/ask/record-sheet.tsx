@@ -3,6 +3,7 @@
 
 "use client";
 
+import { CHAT_ACCESS_ENDED_NOTICE } from "../../lib/ask/harness/failure-words.ts";
 import { RecordBody } from "@pdpp/brand-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { OpenExternalLink } from "../../app/(console)/components/open-external-link.tsx";
@@ -13,6 +14,7 @@ import {
 	type RecordView,
 	readRecord,
 } from "../../lib/ask/records/read-record.ts";
+import { usePersonDate } from "../../app/(console)/history/person-date-context.tsx";
 import { recordRowText } from "./record-row-text.ts";
 
 /** Lets a record row in the thread ask the page to open it, remembering which element to hand focus back to. */
@@ -61,10 +63,11 @@ export function RecordSheet({
 		return () => controller.abort();
 	}, [harness, record]);
 
+	const { language } = usePersonDate();
 	const { line, title } = recordRowText(
 		record,
 		loaded.status === "ok" ? loaded.view.displayAt : null,
-		{ dateKnown: loaded.status !== "ok" || loaded.view.dateChecked },
+		{ dateKnown: loaded.status !== "ok" || loaded.view.dateChecked, language },
 	);
 
 	useEffect(() => {
@@ -173,7 +176,7 @@ function SheetBody({ loaded, stream }: { loaded: Loaded; stream: string }) {
 		case "access-ended":
 			return (
 				<p className="text-sm" role="status">
-					Chat's access ended. Sign in again to keep going.
+					{CHAT_ACCESS_ENDED_NOTICE}
 				</p>
 			);
 		case "error":

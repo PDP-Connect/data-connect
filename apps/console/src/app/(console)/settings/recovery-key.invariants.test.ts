@@ -9,13 +9,6 @@ import { fileURLToPath } from "node:url"
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const SETTING_FILE = `${HERE}recovery-key-setting.tsx`
 const ACTIONS_FILE = `${HERE}recovery-key-actions.ts`
-const PAGE_FILE = `${HERE}page.tsx`
-
-test("the settings page mounts the Vault recovery code section with the recovery key component", async () => {
-  const page = await readFile(PAGE_FILE, "utf8")
-  assert.match(page, /<RecoveryKeySetting passwordSource=\{ownerPasswordSource\} \/>/)
-  assert.match(page, /<Row name="Recovery code">/)
-})
 
 test("the warning copy is about custody and says the kit is keys-only", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")
@@ -27,10 +20,11 @@ test("the warning copy is about custody and says the kit is keys-only", async ()
   // (not the whole file) since the module doc comment above the component
   // legitimately discusses phishing to explain why the RENDERED copy avoids
   // it.
-  const warningMatch = setting.match(/<p className="rr-g-second">\s*([\s\S]*?)\s*<\/p>/)
-  assert.ok(warningMatch, "expected a rendered warning paragraph")
-  const warningText = warningMatch?.[1] ?? ""
-  assert.match(warningText, /locks your saved sign-ins/)
+  // The rendered paragraph shows `recoveryKeyWords(severalPeople)`; the words live in that function.
+  assert.match(setting, /<p className="rr-g-second">\{recoveryKeyWords\(severalPeople\)\}<\/p>/)
+  const warningText = setting.match(/export function recoveryKeyWords[\s\S]*?\n}/)?.[0] ?? ""
+  assert.ok(warningText, "expected the recovery code words")
+  assert.match(warningText, /saved sign-ins/)
   assert.match(warningText, /backup of your DataConnect files/)
   assert.match(warningText, /read everything/)
   assert.doesNotMatch(
@@ -51,6 +45,13 @@ test("the exported code is rendered in a selectable, copyable block", async () =
   const setting = await readFile(SETTING_FILE, "utf8")
   assert.match(setting, /<pre[^>]*select-all/)
   assert.match(setting, /navigator\.clipboard\?\.writeText/)
+})
+
+test("export asks for the password with a visible label", async () => {
+  const setting = await readFile(SETTING_FILE, "utf8")
+  assert.match(setting, /Enter your password to show your recovery code/)
+  assert.match(setting, /type="password"/)
+  assert.match(setting, /exportKit\(typed\)/)
 })
 
 test("the action calls the recovery-kit client and requires dashboard access, matching the remote-access precedent", async () => {

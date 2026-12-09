@@ -12,9 +12,29 @@
  * Spec: openspec/changes/add-retained-size-read-model/
  */
 
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
+import {
+  boundedPostgresStatement,
+  cancelOnNewConnection,
+  deadlineBackstopMinMs,
+  endedByDeadline,
+  timeoutOriginOf,
+} from "./bounded-pg-statement.ts";
 import { getDb } from "./db.ts";
-import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  requireStorageScope,
+  requireSystemScope,
+  sqlitePersonConnectionFilter,
+  type StorageScope,
+  type SystemScope,
+} from "./person-scope.ts";
+import { jsonPathForTopLevelField } from "./record-filters.ts";
+
+import { sqlAll } from "./stores/people-store.ts";
 
 type SqlValue = string | number | boolean | bigint | null | undefined;
 type RetainedSizeScope = "connection" | "stream" | "record" | "blob";
@@ -52,6 +72,7 @@ type RetainedSizeMeasures = Record<RetainedSizeNumericMeasure, number>;
 
 interface RetainedSizeDelta {
   blobBytesDelta?: number | null;
+  blobOwnedBytesDelta?: number | null;
   blobCountDelta?: number | null;
   connectorId?: string | null;
   connectorInstanceId?: string | null;
@@ -66,6 +87,7 @@ interface RetainedSizeDelta {
 
 interface NormalizedRetainedSizeDelta {
   blob_bytes_delta: number;
+  blob_owned_bytes_delta: number;
   blob_count_delta: number;
   connector_id: string | null;
   connector_instance_id: string | null;
@@ -120,6 +142,7 @@ interface AggregateSourceRow extends RetainedSizeRow {
   stream: string;
 }
 type DeltaField =
+  | "blob_owned_bytes_delta"
   | "current_record_json_bytes_delta"
   | "record_history_json_bytes_delta"
   | "blob_bytes_delta"
@@ -129,7 +152,6 @@ type DeltaField =
   | "blob_count_delta"
   | "record_rejection_count_delta";
 
-const GLOBAL_KEY = "global";
 // Bound the top-N response. Bigger limits invite cardinality blow-ups and
 // turn an owner introspection read into a corpus scan. 25 covers the
 // useful "what's eating my dataset" question without becoming a query
@@ -178,7 +200,23 @@ const RETAINED_SIZE_DELTA_FIELDS: readonly (readonly [keyof RetainedSizeDelta, D
   ["recordHistoryCountDelta", "record_history_count_delta"],
   ["blobCountDelta", "blob_count_delta"],
   ["recordRejectionCountDelta", "record_rejection_count_delta"],
+  ["blobOwnedBytesDelta", "blob_owned_bytes_delta"],
 ];
+
+/** SQL is written with `?` placeholders; PostgreSQL wants `$n`. */
+function forPostgres(sql: string): string {
+  let index = 0;
+  return sql.replace(/\?/gu, () => `$${++index}`);
+}
+
+async function sqlRun(sql: string, params: readonly unknown[] = []): Promise<number> {
+  if (isPostgresStorageBackend()) {
+    return (await postgresQuery(forPostgres(sql), [...params])).rowCount ?? 0;
+  }
+  return getDb()
+    .prepare(sql)
+    .run(...params).changes;
+}
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -275,24 +313,12 @@ function defaultMetadata(at: string): Metadata {
 // One named, per-domain store with two dialect adapters selected ONCE via
 // isPostgresStorageBackend(). Dialect SQL moves VERBATIM from the old inline
 // branches. Adapters return RAW rows / perform writes; row-shaping
-// (shapeGlobalRow, shapeConnectionRow, ...) and the best-effort try/catch
+// (shapeConnectionRow, ...) and the best-effort try/catch
 // wrappers on markers stay CALLER-SIDE.
 // ---------------------------------------------------------------------------
 
 function createRetainedSizePostgresStore() {
   return {
-    async getGlobalRow() {
-      const result = await postgresQuery(
-        `SELECT current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-                record_count, record_history_count, blob_count, record_rejection_count,
-                dirty, computed_at, metadata_json
-           FROM retained_size_global
-          WHERE projection_key = $1`,
-        [GLOBAL_KEY]
-      );
-      return result.rows[0];
-    },
     async listConnectionRows({ connectorInstanceId }: ConnectionFilter = {}) {
       const params: string[] = [];
       let where = "";
@@ -367,78 +393,27 @@ function createRetainedSizePostgresStore() {
       return result.rows;
     },
     async markConnectionRowsDirty({ connectorInstanceId }: { connectorInstanceId: string }) {
-      await postgresQuery("UPDATE retained_size_stream SET dirty = 1 WHERE connector_instance_id = $1", [
+      await postgresQuery("UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
         connectorInstanceId,
       ]);
-      await postgresQuery("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = $1", [
+      await postgresQuery("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
         connectorInstanceId,
       ]);
     },
     async markStreamRowsDirty({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) {
       await postgresQuery(
-        "UPDATE retained_size_stream SET dirty = 1 WHERE connector_instance_id = $1 AND stream = $2",
+        "UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1 AND stream = $2",
         [connectorInstanceId, stream]
       );
-      await postgresQuery("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = $1", [
+      await postgresQuery("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
         connectorInstanceId,
       ]);
-    },
-    async updateGlobalFresh({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `UPDATE retained_size_global SET dirty = 0, computed_at = $1, metadata_json = $2::jsonb
-          WHERE projection_key = $3`,
-        [at, metadataJson, GLOBAL_KEY]
-      );
-    },
-    async upsertGlobalDirty({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `INSERT INTO retained_size_global(
-           projection_key, dirty, computed_at, metadata_json
-         )
-         VALUES($1, 1, $2, $3::jsonb)
-         ON CONFLICT (projection_key) DO UPDATE SET
-           dirty = 1,
-           computed_at = COALESCE(retained_size_global.computed_at, $2),
-           metadata_json = $3::jsonb`,
-        [GLOBAL_KEY, at, metadataJson]
-      );
-    },
-    async upsertGlobalFailed({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-         VALUES($1, 1, $2, $3::jsonb)
-         ON CONFLICT (projection_key) DO UPDATE SET
-           dirty = 1,
-           metadata_json = $3::jsonb`,
-        [GLOBAL_KEY, at, metadataJson]
-      );
-    },
-    async upsertGlobalRebuilding({ at, metadataJson }: { at: string; metadataJson: string }) {
-      await postgresQuery(
-        `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-         VALUES($1, 1, $2, $3::jsonb)
-         ON CONFLICT (projection_key) DO UPDATE SET
-           metadata_json = $3::jsonb`,
-        [GLOBAL_KEY, at, metadataJson]
-      );
     },
   };
 }
 
 function createRetainedSizeSqliteStore() {
   return {
-    getGlobalRow() {
-      return getDb()
-        .prepare(
-          `SELECT current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-                  record_count, record_history_count, blob_count, record_rejection_count,
-                  dirty, computed_at, metadata_json
-             FROM retained_size_global
-            WHERE projection_key = ?`
-        )
-        .get(GLOBAL_KEY);
-    },
     listConnectionRows({ connectorInstanceId }: ConnectionFilter = {}) {
       const db = getDb();
       return connectorInstanceId
@@ -515,62 +490,19 @@ function createRetainedSizeSqliteStore() {
     },
     markConnectionRowsDirty({ connectorInstanceId }: { connectorInstanceId: string }) {
       getDb()
-        .prepare("UPDATE retained_size_stream SET dirty = 1 WHERE connector_instance_id = ?")
+        .prepare("UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = ?")
         .run(connectorInstanceId);
       getDb()
-        .prepare("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?")
+        .prepare("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = ?")
         .run(connectorInstanceId);
     },
     markStreamRowsDirty({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) {
       getDb()
-        .prepare("UPDATE retained_size_stream SET dirty = 1 WHERE connector_instance_id = ? AND stream = ?")
+        .prepare("UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = ? AND stream = ?")
         .run(connectorInstanceId, stream);
       getDb()
-        .prepare("UPDATE retained_size_connection SET dirty = 1 WHERE connector_instance_id = ?")
+        .prepare("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = ?")
         .run(connectorInstanceId);
-    },
-    updateGlobalFresh({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `UPDATE retained_size_global SET dirty = 0, computed_at = ?, metadata_json = ?
-            WHERE projection_key = ?`
-        )
-        .run(at, metadataJson, GLOBAL_KEY);
-    },
-    upsertGlobalDirty({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `INSERT INTO retained_size_global(
-             projection_key, dirty, computed_at, metadata_json
-           )
-           VALUES(?, 1, ?, ?)
-           ON CONFLICT(projection_key) DO UPDATE SET
-             dirty = 1,
-             computed_at = COALESCE(computed_at, ?),
-             metadata_json = ?`
-        )
-        .run(GLOBAL_KEY, at, metadataJson, at, metadataJson);
-    },
-    upsertGlobalFailed({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-           VALUES(?, 1, ?, ?)
-           ON CONFLICT(projection_key) DO UPDATE SET
-             dirty = 1,
-             metadata_json = excluded.metadata_json`
-        )
-        .run(GLOBAL_KEY, at, metadataJson);
-    },
-    upsertGlobalRebuilding({ at, metadataJson }: { at: string; metadataJson: string }) {
-      getDb()
-        .prepare(
-          `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
-           VALUES(?, 1, ?, ?)
-           ON CONFLICT(projection_key) DO UPDATE SET
-             metadata_json = excluded.metadata_json`
-        )
-        .run(GLOBAL_KEY, at, metadataJson);
     },
   };
 }
@@ -583,19 +515,134 @@ function getRetainedSizeStore() {
 // Reads
 // ---------------------------------------------------------------------------
 
-export async function getRetainedSizeGlobal() {
-  const row = await getRetainedSizeStore().getGlobalRow();
-  return shapeGlobalRow(row as RetainedSizeRow | undefined);
+/**
+ * The size of one connection, as People sees it. `measured_at` / `measured_bytes` / `measured_generation` hold the
+ * last full measurement; `generation` moves on every write and every publish; `retained_size_epoch` moves on every
+ * full rebuild, which replaces rows and so restarts their generations.
+ *
+ *  state             what People shows                 how a connection gets there
+ *  unmeasured        no size for the person            no measured_at (never measured, or measured before this column existed)
+ *  measuring         the last measurement, or none     a refresh pass has read the figures and has not published yet
+ *  measured-current  measured_bytes                    measured_generation = generation and no stream dirty
+ *  measured-stale    the last measured_bytes           a write moved generation, or a stream or the row is dirty
+ *  rebuilding        the last measured_bytes           the rebuild's transaction is open; its commit replaces the rows
+ *  publish-lost      the last measured_bytes           a pass's guarded UPDATE missed: a write, a stream refresh or a rebuild
+ *                                                      landed between its read and its publish; the row is unchanged
+ *
+ *  event               unmeasured             measuring               measured-current   measured-stale          publish-lost
+ *  write               stays                  publish will miss       -> stale           stays                   stays
+ *  refresh pass        -> measuring           publishes -> current    -> measuring       -> measuring            retried by the next pass
+ *  bounded reconcile   one step, same job     residual reported until the row is current  --                      residual = 1, caller asks again
+ *  rebuild             -> current (measured)  the pass's publish misses -> current        -> current              --
+ *  publish race lost   --                     -> publish-lost, residual 1                 --                      --
+ *  retry               --                     --                      --                 --                      -> measuring, then current
+ *
+ * A person shows a size only when every one of their connections is past `unmeasured`.
+ */
+
+/**
+ * A connection a refresh pass still has to visit: dirty, or seeded and either never measured or written since its
+ * measurement. A write that only adds or drops an attachment moves `generation` and sets no dirty flag, so the
+ * generation check is what brings it to a pass. The reconcile's selection, its pending-work probe and the page's
+ * "behind" (which starts the automatic refresh) all use this one predicate.
+ */
+const CONNECTION_NEEDS_PASS_SQL =
+  "(dirty <> 0 OR (initialised <> 0 AND (measured_at IS NULL OR measured_generation <> generation)))";
+
+/**
+ * An owned connection that holds nothing and has no size row yet. Its size is a known 0 without any pass: the People
+ * size counts it so, and `measureEmptyConnections` writes that zero when a pass runs. Over `connector_instances ci`.
+ */
+const EMPTY_UNMEASURED_CONNECTION_SQL = `ci.owner_subject_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM retained_size_connection r WHERE r.connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM records WHERE connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM record_changes WHERE connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM blob_bindings WHERE connector_instance_id = ci.connector_instance_id)
+        AND NOT EXISTS (SELECT 1 FROM record_rejections WHERE connector_instance_id = ci.connector_instance_id)`;
+
+/** Bump the install's rebuild epoch; a rebuild runs this first, in its own transaction. */
+const BUMP_EPOCH_SQL =
+  "INSERT INTO retained_size_epoch(id, epoch) VALUES(1, 1) ON CONFLICT (id) DO UPDATE SET epoch = retained_size_epoch.epoch + 1";
+const EPOCH_IS_SQL = "COALESCE((SELECT epoch FROM retained_size_epoch WHERE id = 1), 0) = ?";
+
+async function readEpoch(db: RefreshSql): Promise<number> {
+  const [row] = await db.all<{ epoch: number | string }>("SELECT epoch FROM retained_size_epoch WHERE id = 1");
+  return Number(row?.epoch ?? 0);
 }
 
-function shapeGlobalRow(row: RetainedSizeRow | undefined) {
-  if (!row) {
-    return shapeMissingGlobalRow();
+/**
+ * A measurement writes a zero row for each owned connection that holds nothing, so People can tell "measured zero"
+ * from "never measured". That marker is not a connection to list or rank in the size and top views. A connection that
+ * still owns blob bytes (a second connection may keep them bound) holds something, so it is not a marker.
+ *
+ * Two attributions of a blob, both intended: People counts a blob against the connection it is bound to (measured_bytes
+ * includes bound blob bytes), while Storage counts it against the connection that stored it (blob_owned_bytes). A
+ * connection that owns a blob only another connection binds is therefore listed under Storage, at zero in People.
+ */
+const EMPTY_MEASURED_CONNECTION_SQL =
+  "(dirty = 0 AND measured_bytes = 0 AND record_count = 0 AND record_history_count = 0 AND blob_count = 0 AND record_rejection_count = 0 AND blob_owned_bytes = 0)";
+
+function ownerConnectionsSql(binding: string): string {
+  return `SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${binding}`;
+}
+
+async function personalProjectionRows(
+  table: "retained_size_connection" | "retained_size_stream",
+  scope: PersonScope,
+  filters: readonly SqlFilter[] = []
+): Promise<RetainedSizeRow[]> {
+  const { personId } = requirePersonScope(scope);
+  const postgres = isPostgresStorageBackend();
+  const owner = ownerConnectionsSql(postgres ? "$1" : "?");
+  const where = filters.map(([column], index) => `AND ${column} = ${postgres ? `$${index + 2}` : "?"}`).join(" ");
+  const hideMarker = table === "retained_size_connection" ? ` AND NOT ${EMPTY_MEASURED_CONNECTION_SQL}` : "";
+  const sql = `SELECT * FROM ${table} WHERE connector_instance_id IN (${owner}) ${where}${hideMarker}`;
+  const parameters = [personId, ...filterValues(filters)];
+  if (postgres) {
+    return (await postgresQuery<RetainedSizeRow>(sql, parameters)).rows;
   }
-  return shapePresentGlobalRow(row);
+  return getDb().prepare(sql).all(...parameters) as RetainedSizeRow[];
 }
 
-function shapePresentGlobalRow(row: RetainedSizeRow) {
+export async function listPersonalRetainedSizeConnections(scope: PersonScope, filters: ConnectionFilter = {}) {
+  const conditions: SqlFilter[] = filters.connectorInstanceId ? [["connector_instance_id", filters.connectorInstanceId]] : [];
+  return (await personalProjectionRows("retained_size_connection", scope, conditions)).map(shapeConnectionRow);
+}
+
+export async function listPersonalRetainedSizeStreams(scope: PersonScope, filters: StreamFilter = {}) {
+  const conditions = collectOptionalFilters({ ...filters }, STREAM_FILTER_FIELDS);
+  return (await personalProjectionRows("retained_size_stream", scope, conditions)).map(shapeStreamRow);
+}
+
+export async function getPersonalRetainedSize(scope: PersonScope) {
+  const rows = await personalProjectionRows("retained_size_connection", scope);
+  const computedAt = rows.reduce<string | null>(
+    (latest, row) => row.computed_at && (latest === null || row.computed_at > latest) ? row.computed_at : latest,
+    null
+  );
+  const dirty = rows.some(isDirtyRow);
+  const measures = aggregateMeasureRows(rows.map(numericMeasures));
+  // Storage used is what the disk holds: every blob the person stored, once, however many records bind it.
+  measures.blob_bytes = rows.reduce((sum, row) => sum + Number(row.blob_owned_bytes || 0), 0);
+  return shapeTotalsRow({
+    ...measures,
+    computed_at: computedAt,
+    dirty: dirty ? 1 : 0,
+    metadata_json: { last_error: null, rebuild_status: "idle", stale_since: null, state: dirty ? "stale" : "fresh" },
+  });
+}
+
+export async function rebuildPersonalRetainedSize(scope: PersonScope) {
+  const { personId: subjectId } = requirePersonScope(scope);
+  if (isPostgresStorageBackend()) {
+    await rebuildPostgres(subjectId);
+  } else {
+    rebuildSqlite(subjectId);
+  }
+  return getPersonalRetainedSize(scope);
+}
+
+function shapeTotalsRow(row: RetainedSizeRow) {
   const measures = numericMeasures(row);
   const metadata = parseMetadata(row.metadata_json) || defaultMetadata(row.computed_at || nowIso());
   return {
@@ -605,19 +652,6 @@ function shapePresentGlobalRow(row: RetainedSizeRow) {
     dirty: Number(row.dirty || 0) !== 0,
     metadata: { ...metadata, computed_at: row.computed_at || metadata.computed_at || null },
     total_retained_bytes: totalBytesFromMeasures(measures),
-  };
-}
-
-function shapeMissingGlobalRow() {
-  const at = nowIso();
-  const measures = emptyMeasures();
-  return {
-    grain: "global",
-    ...measures,
-    computed_at: null,
-    dirty: true,
-    metadata: { ...defaultMetadata(at), computed_at: null },
-    total_retained_bytes: 0,
   };
 }
 
@@ -631,31 +665,73 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
   return parseJson<Metadata | null>(String(value), null);
 }
 
+/**
+ * A person's size is the sum of their connections' last full measurements, and only once every one of their
+ * connections has one: a sum over just the measured ones would be a misleading partial number. The mutable
+ * read-model columns can move independently (or hold only a first delta), so they are not used here. A connection
+ * that holds nothing and a person with no connection store nothing: a known 0, not "never measured", so adding an
+ * empty source keeps the person's size without a pass.
+ */
+function peopleRetainedBytesSql(personOnly: boolean): string {
+  return `SELECT ci.owner_subject_id AS subject_id,
+            CASE WHEN COUNT(*) = SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END)
+                 THEN COALESCE(SUM(r.measured_bytes), 0) END AS measured_bytes
+       FROM connector_instances ci
+       LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+       WHERE ci.owner_subject_id IS NOT NULL${personOnly ? " AND ci.owner_subject_id = ?" : ""}
+       GROUP BY ci.owner_subject_id
+     UNION ALL
+     SELECT p.subject_id AS subject_id, 0 AS measured_bytes
+       FROM people p
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)${personOnly ? " AND p.subject_id = ?" : ""}`;
+}
+
+type PeopleRetainedBytesRow = { subject_id: string; measured_bytes: number | string | null };
+
+function toPeopleRetainedBytes(rows: readonly PeopleRetainedBytesRow[]): Map<string, number | null> {
+  return new Map(rows.map((row) => [
+    row.subject_id, row.measured_bytes == null ? null : Number(row.measured_bytes),
+  ]));
+}
+
+export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
+  requireSystemScope(scope);
+  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(false)));
+}
+
+export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<string, number | null>> {
+  const { personId } = requirePersonScope(scope);
+  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(true), [personId, personId]));
+}
+
 export async function listRetainedSizeConnections({ connectorInstanceId }: ConnectionFilter = {}) {
   const rows = await getRetainedSizeStore().listConnectionRows({ connectorInstanceId });
   return (rows as RetainedSizeRow[]).map(shapeConnectionRow);
 }
 
 /** Page-scoped retained connection facts, keyed only by exact instance id. */
-export async function listRetainedSizeConnectionsByInstanceIds(connectorInstanceIds: readonly string[]) {
+export async function listRetainedSizeConnectionsByInstanceIds(scope: PersonScope, connectorInstanceIds: readonly string[]) {
+  requirePersonScope(scope);
   const ids = [...new Set(connectorInstanceIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (ids.length === 0) {
     return new Map<string, ReturnType<typeof shapeConnectionRow>>();
   }
   const rows: RetainedSizeRow[] = [];
   if (isPostgresStorageBackend()) {
+    const owner = postgresPersonConnectionFilter(scope, 2);
     const result = await postgresQuery<RetainedSizeRow>(
       `SELECT connector_instance_id, connector_id,
               current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
               record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
          FROM retained_size_connection
-        WHERE connector_instance_id = ANY($1::text[])
+        WHERE connector_instance_id = ANY($1::text[]) AND ${owner.sql}
         ORDER BY connector_instance_id ASC`,
-      [ids]
+      [ids, owner.param]
     );
     rows.push(...result.rows);
   } else {
+    const owner = sqlitePersonConnectionFilter(scope);
     for (let start = 0; start < ids.length; start += SQLITE_INSTANCE_ID_CHUNK_SIZE) {
       const chunk = ids.slice(start, start + SQLITE_INSTANCE_ID_CHUNK_SIZE);
       rows.push(
@@ -666,10 +742,10 @@ export async function listRetainedSizeConnectionsByInstanceIds(connectorInstance
                 record_rejection_payload_bytes,
                     record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
                FROM retained_size_connection
-              WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")})
+              WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")}) AND ${owner.sql}
               ORDER BY connector_instance_id ASC`
           )
-          .all(...chunk) as RetainedSizeRow[])
+          .all(...chunk, ...owner.binds) as RetainedSizeRow[])
       );
     }
   }
@@ -704,20 +780,22 @@ export async function listRetainedSizeStreams({ connectorInstanceId, connectorId
  * (same shape as listRetainedSizeConnectionsByInstanceIds's fetch, one
  * column wider). Callers own id dedup, the empty guard, and grouping.
  */
-async function fetchRetainedSizeStreamRowsByInstanceIds(ids: readonly string[]): Promise<RetainedSizeRow[]> {
+async function fetchRetainedSizeStreamRowsByInstanceIds(scope: PersonScope, ids: readonly string[]): Promise<RetainedSizeRow[]> {
   if (isPostgresStorageBackend()) {
+    const owner = postgresPersonConnectionFilter(scope, 2);
     const result = await postgresQuery<RetainedSizeRow>(
       `SELECT connector_instance_id, connector_id, stream,
               current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
               record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
          FROM retained_size_stream
-        WHERE connector_instance_id = ANY($1::text[])
+        WHERE connector_instance_id = ANY($1::text[]) AND ${owner.sql}
         ORDER BY connector_instance_id ASC, stream ASC`,
-      [ids]
+      [ids, owner.param]
     );
     return result.rows;
   }
+  const owner = sqlitePersonConnectionFilter(scope);
   const rows: RetainedSizeRow[] = [];
   for (let start = 0; start < ids.length; start += SQLITE_INSTANCE_ID_CHUNK_SIZE) {
     const chunk = ids.slice(start, start + SQLITE_INSTANCE_ID_CHUNK_SIZE);
@@ -729,22 +807,23 @@ async function fetchRetainedSizeStreamRowsByInstanceIds(ids: readonly string[]):
                 record_rejection_payload_bytes,
                   record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
              FROM retained_size_stream
-            WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")})
+            WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")}) AND ${owner.sql}
             ORDER BY connector_instance_id ASC, stream ASC`
         )
-        .all(...chunk) as RetainedSizeRow[])
+        .all(...chunk, ...owner.binds) as RetainedSizeRow[])
     );
   }
   return rows;
 }
 
 /** Page-scoped retained stream facts, grouped by exact instance id. */
-export async function listRetainedSizeStreamsByInstanceIds(connectorInstanceIds: readonly string[]) {
+export async function listRetainedSizeStreamsByInstanceIds(scope: PersonScope, connectorInstanceIds: readonly string[]) {
+  requirePersonScope(scope);
   const ids = [...new Set(connectorInstanceIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (ids.length === 0) {
     return new Map<string, ReturnType<typeof shapeStreamRow>[]>();
   }
-  const rows = await fetchRetainedSizeStreamRowsByInstanceIds(ids);
+  const rows = await fetchRetainedSizeStreamRowsByInstanceIds(scope, ids);
   const result = new Map<string, ReturnType<typeof shapeStreamRow>[]>();
   for (const row of rows) {
     const shaped = shapeStreamRow(row);
@@ -829,6 +908,73 @@ export async function listRetainedSizeTop({ scope, measure, limit }: TopFilter =
   return (rows as RetainedSizeRow[]).map(shapeTopRow);
 }
 
+export async function listPersonalRetainedSizeTop(person: PersonScope, { scope, measure, limit }: TopFilter) {
+  const { personId } = requirePersonScope(person);
+  if (!(isValidTopScope(scope) && isValidTopMeasure(measure))) {
+    throw Object.assign(new Error("Unsupported retained-size scope or measure"), { code: "invalid_request" });
+  }
+  const postgres = isPostgresStorageBackend();
+  const owner = ownerConnectionsSql(postgres ? "$1" : "?");
+  const deleted = postgres ? "FALSE" : "0";
+  const size = (value: string) => postgres ? `octet_length(${value}::text)` : `length(CAST(${value} AS BLOB))`;
+  const base = {
+    blob: `SELECT b.connector_instance_id, b.connector_id, b.stream, b.record_key, b.blob_id,
+                  0 AS current_record_json_bytes, 0 AS record_history_json_bytes,
+                  blobs.size_bytes AS blob_bytes, 0 AS record_rejection_payload_bytes,
+                  0 AS record_count, 0 AS record_history_count, 1 AS blob_count, 0 AS record_rejection_count,
+                  NULL AS computed_at, 0 AS dirty
+             FROM blob_bindings b JOIN blobs ON blobs.blob_id = b.blob_id
+            WHERE b.connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)`,
+    connection: `SELECT *, NULL AS stream, NULL AS record_key, NULL AS blob_id
+                   FROM retained_size_connection
+                  WHERE connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)
+                    AND NOT ${EMPTY_MEASURED_CONNECTION_SQL}`,
+    record: `SELECT connector_instance_id, MAX(connector_id) AS connector_id, stream, record_key, NULL AS blob_id,
+                    SUM(current_record_json_bytes) AS current_record_json_bytes,
+                    SUM(record_history_json_bytes) AS record_history_json_bytes,
+                    SUM(blob_bytes) AS blob_bytes, 0 AS record_rejection_payload_bytes,
+                    SUM(record_count) AS record_count, SUM(record_history_count) AS record_history_count,
+                    SUM(blob_count) AS blob_count, 0 AS record_rejection_count, NULL AS computed_at, 0 AS dirty
+               FROM (
+                 SELECT connector_instance_id, connector_id, stream, record_key,
+                        ${size("record_json")} AS current_record_json_bytes, 0 AS record_history_json_bytes,
+                        0 AS blob_bytes, 1 AS record_count, 0 AS record_history_count, 0 AS blob_count
+                   FROM records WHERE deleted = ${deleted}
+                    AND connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)
+                 UNION ALL
+                 SELECT connector_instance_id, connector_id, stream, record_key,
+                        0, COALESCE(${size("record_json")}, 0), 0, 0, 1, 0
+                   FROM record_changes
+                  WHERE connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)
+                 UNION ALL
+                 SELECT b.connector_instance_id, b.connector_id, b.stream, b.record_key,
+                        0, 0, blobs.size_bytes, 0, 0, 1
+                   FROM blob_bindings b JOIN blobs ON blobs.blob_id = b.blob_id
+                  WHERE b.connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)
+               ) AS facts
+              GROUP BY connector_instance_id, stream, record_key`,
+    stream: `SELECT *, NULL AS record_key, NULL AS blob_id FROM retained_size_stream
+              WHERE connector_instance_id IN (SELECT connector_instance_id FROM owner_connections)`,
+  };
+  const sql = `WITH owner_connections AS (${owner}), candidates AS (${base[scope]})
+    SELECT *, current_record_json_bytes + record_history_json_bytes + blob_bytes +
+              record_rejection_payload_bytes AS total_retained_bytes
+      FROM candidates
+     ORDER BY ${measure} DESC, connector_instance_id, stream, record_key, blob_id
+     LIMIT ${postgres ? "$2" : "?"}`;
+  const take = clampTopLimit(limit);
+  const rows = postgres
+    ? (await postgresQuery<RetainedSizeRow>(sql, [personId, take])).rows
+    : getDb().prepare(sql).all(personId, take) as RetainedSizeRow[];
+  return rows.map((row, index) => shapeTopRow({
+    ...row,
+    grain_key: [row.connector_instance_id, row.stream, row.record_key, row.blob_id].filter(Boolean).join("\n"),
+    measure,
+    rank: index + 1,
+    scope,
+  }));
+}
+
 function shapeTopRow(row: RetainedSizeRow) {
   const measures = numericMeasures(row);
   const leadingFields = {
@@ -879,7 +1025,7 @@ export async function applyRetainedSizeRecordDelta(delta: RetainedSizeDelta): Pr
     }
     applyRecordDeltaSqlite(delta);
   } catch (err) {
-    await markRetainedSizeDirty(`retained-size record delta failed: ${sanitizeProjectionError(err)}`);
+    await markDeltaRowsDirty(delta);
   }
 }
 
@@ -888,6 +1034,67 @@ export async function applyRetainedSizeRecordDelta(delta: RetainedSizeDelta): Pr
  * (connector_instance_id, connector_id, stream) grain captured at blob
  * insert/binding time. Same dirty-on-failure contract as record deltas.
  */
+/**
+ * Add a size delta inside the transaction that makes the write it describes, so the two commit or roll back
+ * together and no size is counted twice or lost between them. Only the delta runs under a savepoint. If it fails,
+ * it alone is undone and the stream and connection are marked for a refresh in this same transaction, outside the
+ * savepoint, so the mark commits with the write. If the mark cannot be written either, this throws and the write
+ * fails: a write is never committed without its size or a mark that says the size is missing.
+ * PostgreSQL only; SQLite deltas already run inside the write's own synchronous transaction.
+ */
+export async function applyRetainedSizeDeltaWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<void> {
+  try {
+    await client.query("SAVEPOINT retained_size_delta");
+    const computedAt = nowIso();
+    await upsertStreamRowPostgres(client, delta, computedAt);
+    await upsertConnectionRowPostgres(client, delta, computedAt);
+    await client.query("RELEASE SAVEPOINT retained_size_delta");
+    return;
+  } catch {
+    // A failed rollback leaves the transaction aborted, so the next statement throws and the write fails too.
+    // ROLLBACK TO keeps the savepoint; releasing it stops repeated failures in one transaction from stacking.
+    await client.query("ROLLBACK TO SAVEPOINT retained_size_delta");
+    await client.query("RELEASE SAVEPOINT retained_size_delta");
+  }
+  await markDeltaRowsDirtyWithin(client, delta);
+}
+
+/** Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction. */
+async function markDeltaRowsDirtyWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<void> {
+  const { connector_id: connectorId, connector_instance_id: id, stream } = normalizedDelta(delta);
+  if (!(id && connectorId && stream)) {
+    return;
+  }
+  const computedAt = nowIso();
+  await client.query(
+    `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
+     SELECT $1, $2, $3, 1, 1, $4
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
+     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
+       dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
+    [id, connectorId, stream, computedAt]
+  );
+  await client.query(
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at)
+     SELECT $1, $2, 1, $3
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
+     ON CONFLICT (connector_instance_id) DO UPDATE SET
+       dirty = 1, generation = retained_size_connection.generation + 1`,
+    [id, connectorId, computedAt]
+  );
+}
+
+/** Top rows are ordered across every connection, so a write anywhere makes them stale. Best effort. */
+export async function markRetainedSizeTopRowsStale(reason: string): Promise<void> {
+  try {
+    if (isPostgresStorageBackend()) {
+      await withPostgresTransaction((client: PoolClient) => markTopRowsDirtyPostgres(client, reason));
+    }
+  } catch {
+    // Best-effort marker; rebuild will repair.
+  }
+}
+
 export async function applyRetainedSizeBlobDelta(delta: RetainedSizeDelta): Promise<void> {
   try {
     if (isPostgresStorageBackend()) {
@@ -896,7 +1103,7 @@ export async function applyRetainedSizeBlobDelta(delta: RetainedSizeDelta): Prom
     }
     applyBlobDeltaSqlite(delta);
   } catch (err) {
-    await markRetainedSizeDirty(`retained-size blob delta failed: ${sanitizeProjectionError(err)}`);
+    await markDeltaRowsDirty(delta);
   }
 }
 
@@ -908,7 +1115,7 @@ export async function applyRetainedSizeRecordRejectionDelta(delta: RetainedSizeD
     }
     applyRecordRejectionDeltaSqlite(delta);
   } catch (err) {
-    await markRetainedSizeDirty(`retained-size rejection delta failed: ${sanitizeProjectionError(err)}`);
+    await markDeltaRowsDirty(delta);
   }
 }
 
@@ -917,7 +1124,6 @@ function applyRecordRejectionDeltaSqlite(delta: RetainedSizeDelta): void {
   getDb().transaction(() => {
     upsertStreamRowSqlite(delta, computedAt);
     upsertConnectionRowSqlite(delta, computedAt);
-    applyGlobalDeltaSqlite(delta, computedAt);
     markTopRowsDirtySqlite(getDb(), "record rejection delta changed retained-size ordering", computedAt);
   })();
 }
@@ -927,7 +1133,6 @@ async function applyRecordRejectionDeltaPostgres(delta: RetainedSizeDelta): Prom
   await withPostgresTransaction(async (client: PoolClient) => {
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
-    await applyGlobalDeltaPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "record rejection delta changed retained-size ordering", computedAt);
   });
 }
@@ -938,7 +1143,6 @@ function applyRecordDeltaSqlite(delta: RetainedSizeDelta): void {
   db.transaction(() => {
     upsertStreamRowSqlite(delta, computedAt);
     upsertConnectionRowSqlite(delta, computedAt);
-    applyGlobalDeltaSqlite(delta, computedAt);
     markTopRowsDirtySqlite(db, "record delta changed retained-size ordering", computedAt);
   })();
 }
@@ -948,7 +1152,6 @@ async function applyRecordDeltaPostgres(delta: RetainedSizeDelta): Promise<void>
   await withPostgresTransaction(async (client: PoolClient) => {
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
-    await applyGlobalDeltaPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "record delta changed retained-size ordering", computedAt);
   });
 }
@@ -959,7 +1162,6 @@ function applyBlobDeltaSqlite(delta: RetainedSizeDelta): void {
   db.transaction(() => {
     upsertStreamRowSqlite(delta, computedAt);
     upsertConnectionRowSqlite(delta, computedAt);
-    applyGlobalDeltaSqlite(delta, computedAt);
     markTopRowsDirtySqlite(db, "blob delta changed retained-size ordering", computedAt);
   })();
 }
@@ -969,7 +1171,6 @@ async function applyBlobDeltaPostgres(delta: RetainedSizeDelta): Promise<void> {
   await withPostgresTransaction(async (client: PoolClient) => {
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
-    await applyGlobalDeltaPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "blob delta changed retained-size ordering", computedAt);
   });
 }
@@ -977,6 +1178,7 @@ async function applyBlobDeltaPostgres(delta: RetainedSizeDelta): Promise<void> {
 function normalizedDelta(delta: RetainedSizeDelta): NormalizedRetainedSizeDelta {
   const normalized: NormalizedRetainedSizeDelta = {
     blob_bytes_delta: 0,
+    blob_owned_bytes_delta: 0,
     blob_count_delta: 0,
     connector_id: delta.connectorId || null,
     connector_instance_id: delta.connectorInstanceId || null,
@@ -994,316 +1196,98 @@ function normalizedDelta(delta: RetainedSizeDelta): NormalizedRetainedSizeDelta 
   return normalized;
 }
 
-function upsertStreamRowSqlite(rawDelta: RetainedSizeDelta, computedAt: string): void {
-  const delta = normalizedDelta(rawDelta);
-  if (!(delta.connector_instance_id && delta.connector_id && delta.stream)) {
-    return;
-  }
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_stream(
-         connector_instance_id, connector_id, stream,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-       ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
-         current_record_json_bytes = MAX(0, current_record_json_bytes + ?),
-         record_history_json_bytes = MAX(0, record_history_json_bytes + ?),
-         blob_bytes = MAX(0, blob_bytes + ?),
-         record_rejection_payload_bytes = MAX(0, record_rejection_payload_bytes + ?),
-         record_count = MAX(0, record_count + ?),
-         record_history_count = MAX(0, record_history_count + ?),
-         blob_count = MAX(0, blob_count + ?),
-         record_rejection_count = MAX(0, record_rejection_count + ?),
-         computed_at = ?`
-    )
-    .run(
-      delta.connector_instance_id,
-      delta.connector_id,
-      delta.stream,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-      computedAt
-    );
-}
+const MEASURE_DELTA_COLUMNS: readonly (readonly [RetainedSizeNumericMeasure, DeltaField])[] = [
+  ["current_record_json_bytes", "current_record_json_bytes_delta"],
+  ["record_history_json_bytes", "record_history_json_bytes_delta"],
+  ["blob_bytes", "blob_bytes_delta"],
+  ["record_rejection_payload_bytes", "record_rejection_payload_bytes_delta"],
+  ["record_count", "record_count_delta"],
+  ["record_history_count", "record_history_count_delta"],
+  ["blob_count", "blob_count_delta"],
+  ["record_rejection_count", "record_rejection_count_delta"],
+];
 
-async function upsertStreamRowPostgres(
-  client: PoolClient,
-  rawDelta: RetainedSizeDelta,
-  computedAt: string
-): Promise<void> {
-  const delta = normalizedDelta(rawDelta);
-  if (!(delta.connector_instance_id && delta.connector_id && delta.stream)) {
-    return;
-  }
-  await client.query(
-    `INSERT INTO retained_size_stream(
-       connector_instance_id, connector_id, stream,
-       current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-       record_count, record_history_count, blob_count, record_rejection_count,
-       dirty, computed_at
-     )
-     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, $12)
-     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
-       current_record_json_bytes = GREATEST(0, retained_size_stream.current_record_json_bytes + $13),
-       record_history_json_bytes = GREATEST(0, retained_size_stream.record_history_json_bytes + $14),
-       blob_bytes = GREATEST(0, retained_size_stream.blob_bytes + $15),
-       record_rejection_payload_bytes = GREATEST(0, retained_size_stream.record_rejection_payload_bytes + $16),
-       record_count = GREATEST(0, retained_size_stream.record_count + $17),
-       record_history_count = GREATEST(0, retained_size_stream.record_history_count + $18),
-       blob_count = GREATEST(0, retained_size_stream.blob_count + $19),
-       record_rejection_count = GREATEST(0, retained_size_stream.record_rejection_count + $20),
-       computed_at = EXCLUDED.computed_at`,
-    [
-      delta.connector_instance_id,
-      delta.connector_id,
-      delta.stream,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-    ]
+/** A record write may move a stream's time bounds; a blob or rejection write cannot. */
+function touchesRecords(delta: NormalizedRetainedSizeDelta): boolean {
+  return (
+    delta.record_count_delta !== 0 ||
+    delta.current_record_json_bytes_delta !== 0 ||
+    delta.record_history_count_delta !== 0
   );
 }
 
-function upsertConnectionRowSqlite(rawDelta: RetainedSizeDelta, computedAt: string): void {
-  const delta = normalizedDelta(rawDelta);
-  if (!(delta.connector_instance_id && delta.connector_id)) {
-    return;
+/**
+ * Add a size delta to a stream or connection row, creating the row if it is missing. A new row starts dirty, so
+ * the next refresh counts what the row's own deltas cannot know about (records written before it existed). Every
+ * change bumps `generation`.
+ */
+function deltaUpsertStatement(
+  table: "retained_size_stream" | "retained_size_connection",
+  delta: NormalizedRetainedSizeDelta,
+  computedAt: string,
+  postgres: boolean
+): { params: SqlValue[]; sql: string } | null {
+  const stream = table === "retained_size_stream";
+  if (!(delta.connector_instance_id && delta.connector_id && (!stream || delta.stream))) {
+    return null;
   }
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_connection(
-         connector_instance_id, connector_id,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-       ON CONFLICT(connector_instance_id) DO UPDATE SET
-         current_record_json_bytes = MAX(0, current_record_json_bytes + ?),
-         record_history_json_bytes = MAX(0, record_history_json_bytes + ?),
-         blob_bytes = MAX(0, blob_bytes + ?),
-         record_rejection_payload_bytes = MAX(0, record_rejection_payload_bytes + ?),
-         record_count = MAX(0, record_count + ?),
-         record_history_count = MAX(0, record_history_count + ?),
-         blob_count = MAX(0, blob_count + ?),
-         record_rejection_count = MAX(0, record_rejection_count + ?),
-         computed_at = ?`
-    )
-    .run(
-      delta.connector_instance_id,
-      delta.connector_id,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-      computedAt
-    );
+  const floor = postgres ? "GREATEST" : "MAX";
+  const keys = stream ? ["connector_instance_id", "connector_id", "stream"] : ["connector_instance_id", "connector_id"];
+  const keyValues: SqlValue[] = stream
+    ? [delta.connector_instance_id, delta.connector_id, delta.stream]
+    : [delta.connector_instance_id, delta.connector_id];
+  const measures = MEASURE_DELTA_COLUMNS.map(([column]) => column);
+  const deltas = MEASURE_DELTA_COLUMNS.map(([, field]) => delta[field]);
+  const owned = stream ? [] : ["blob_owned_bytes"];
+  const ownedDeltas = stream ? [] : [delta.blob_owned_bytes_delta];
+  const columns = [...keys, ...measures, ...owned, "dirty", "computed_at"];
+  const insertValues = [...keyValues, ...deltas.map((value) => Math.max(0, value)), ...ownedDeltas.map((value) => Math.max(0, value))];
+  const updates = [...measures, ...owned].map((column) => `${column} = ${floor}(0, ${table}.${column} + ?)`);
+  const boundsMoved = stream && touchesRecords(delta) ? ", bounds_dirty = 1" : "";
+  const sql = `INSERT INTO ${table}(${columns.join(", ")})
+     VALUES(${[...insertValues.map(() => "?"), "1", "?"].join(", ")})
+     ON CONFLICT (${stream ? "connector_instance_id, stream" : "connector_instance_id"}) DO UPDATE SET
+       ${updates.join(",\n       ")}${boundsMoved},
+       computed_at = excluded.computed_at,
+       generation = ${table}.generation + 1`;
+  return { params: [...insertValues, computedAt, ...deltas, ...ownedDeltas], sql };
 }
 
-async function upsertConnectionRowPostgres(
+function upsertRowSqlite(table: "retained_size_stream" | "retained_size_connection", rawDelta: RetainedSizeDelta, computedAt: string): void {
+  const statement = deltaUpsertStatement(table, normalizedDelta(rawDelta), computedAt, false);
+  if (statement) {
+    getDb()
+      .prepare(statement.sql)
+      .run(...statement.params);
+  }
+}
+
+async function upsertRowPostgres(
   client: PoolClient,
+  table: "retained_size_stream" | "retained_size_connection",
   rawDelta: RetainedSizeDelta,
   computedAt: string
 ): Promise<void> {
-  const delta = normalizedDelta(rawDelta);
-  if (!(delta.connector_instance_id && delta.connector_id)) {
-    return;
+  const statement = deltaUpsertStatement(table, normalizedDelta(rawDelta), computedAt, true);
+  if (statement) {
+    await client.query(forPostgres(statement.sql), statement.params);
   }
-  await client.query(
-    `INSERT INTO retained_size_connection(
-       connector_instance_id, connector_id,
-       current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-       record_count, record_history_count, blob_count, record_rejection_count,
-       dirty, computed_at
-     )
-     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11)
-     ON CONFLICT (connector_instance_id) DO UPDATE SET
-       current_record_json_bytes = GREATEST(0, retained_size_connection.current_record_json_bytes + $12),
-       record_history_json_bytes = GREATEST(0, retained_size_connection.record_history_json_bytes + $13),
-       blob_bytes = GREATEST(0, retained_size_connection.blob_bytes + $14),
-       record_rejection_payload_bytes = GREATEST(0, retained_size_connection.record_rejection_payload_bytes + $15),
-       record_count = GREATEST(0, retained_size_connection.record_count + $16),
-       record_history_count = GREATEST(0, retained_size_connection.record_history_count + $17),
-       blob_count = GREATEST(0, retained_size_connection.blob_count + $18),
-       record_rejection_count = GREATEST(0, retained_size_connection.record_rejection_count + $19),
-       computed_at = $11`,
-    [
-      delta.connector_instance_id,
-      delta.connector_id,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-    ]
-  );
 }
 
-function applyGlobalDeltaSqlite(rawDelta: RetainedSizeDelta, computedAt: string): void {
-  const delta = normalizedDelta(rawDelta);
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-       ON CONFLICT(projection_key) DO UPDATE SET
-         current_record_json_bytes = MAX(0, current_record_json_bytes + ?),
-         record_history_json_bytes = MAX(0, record_history_json_bytes + ?),
-         blob_bytes = MAX(0, blob_bytes + ?),
-         record_rejection_payload_bytes = MAX(0, record_rejection_payload_bytes + ?),
-         record_count = MAX(0, record_count + ?),
-         record_history_count = MAX(0, record_history_count + ?),
-         blob_count = MAX(0, blob_count + ?),
-         record_rejection_count = MAX(0, record_rejection_count + ?),
-         computed_at = ?`
-    )
-    .run(
-      GLOBAL_KEY,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      JSON.stringify({
-        last_error: null,
-        rebuild_status: "idle",
-        stale_since: null,
-        state: "fresh",
-      }),
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-      computedAt
-    );
+function upsertStreamRowSqlite(delta: RetainedSizeDelta, computedAt: string): void {
+  upsertRowSqlite("retained_size_stream", delta, computedAt);
 }
 
-async function applyGlobalDeltaPostgres(
-  client: PoolClient,
-  rawDelta: RetainedSizeDelta,
-  computedAt: string
-): Promise<void> {
-  const delta = normalizedDelta(rawDelta);
-  await client.query(
-    `INSERT INTO retained_size_global(
-       projection_key,
-       current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-       record_count, record_history_count, blob_count, record_rejection_count,
-       dirty, computed_at, metadata_json
-     )
-     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11::jsonb)
-     ON CONFLICT (projection_key) DO UPDATE SET
-       current_record_json_bytes = GREATEST(0, retained_size_global.current_record_json_bytes + $12),
-       record_history_json_bytes = GREATEST(0, retained_size_global.record_history_json_bytes + $13),
-       blob_bytes = GREATEST(0, retained_size_global.blob_bytes + $14),
-       record_rejection_payload_bytes = GREATEST(0, retained_size_global.record_rejection_payload_bytes + $15),
-       record_count = GREATEST(0, retained_size_global.record_count + $16),
-       record_history_count = GREATEST(0, retained_size_global.record_history_count + $17),
-       blob_count = GREATEST(0, retained_size_global.blob_count + $18),
-       record_rejection_count = GREATEST(0, retained_size_global.record_rejection_count + $19),
-       computed_at = $10`,
-    [
-      GLOBAL_KEY,
-      Math.max(0, delta.current_record_json_bytes_delta),
-      Math.max(0, delta.record_history_json_bytes_delta),
-      Math.max(0, delta.blob_bytes_delta),
-      Math.max(0, delta.record_rejection_payload_bytes_delta),
-      Math.max(0, delta.record_count_delta),
-      Math.max(0, delta.record_history_count_delta),
-      Math.max(0, delta.blob_count_delta),
-      Math.max(0, delta.record_rejection_count_delta),
-      computedAt,
-      JSON.stringify({
-        last_error: null,
-        rebuild_status: "idle",
-        stale_since: null,
-        state: "fresh",
-      }),
-      delta.current_record_json_bytes_delta,
-      delta.record_history_json_bytes_delta,
-      delta.blob_bytes_delta,
-      delta.record_rejection_payload_bytes_delta,
-      delta.record_count_delta,
-      delta.record_history_count_delta,
-      delta.blob_count_delta,
-      delta.record_rejection_count_delta,
-    ]
-  );
+function upsertConnectionRowSqlite(delta: RetainedSizeDelta, computedAt: string): void {
+  upsertRowSqlite("retained_size_connection", delta, computedAt);
+}
+
+function upsertStreamRowPostgres(client: PoolClient, delta: RetainedSizeDelta, computedAt: string): Promise<void> {
+  return upsertRowPostgres(client, "retained_size_stream", delta, computedAt);
+}
+
+function upsertConnectionRowPostgres(client: PoolClient, delta: RetainedSizeDelta, computedAt: string): Promise<void> {
+  return upsertRowPostgres(client, "retained_size_connection", delta, computedAt);
 }
 
 function staleTopMetadata(reason: string, at: string): string {
@@ -1339,19 +1323,10 @@ async function markTopRowsDirtyPostgres(client: PoolClient, reason: string, at =
 // Dirty markers
 // ---------------------------------------------------------------------------
 
-export async function markRetainedSizeDirty(reason: string): Promise<void> {
-  const at = nowIso();
-  const sanitized = sanitizeProjectionError(reason || "retained-size projection is stale");
-  const metadataJson = JSON.stringify({
-    last_error: sanitized,
-    rebuild_status: "idle",
-    stale_since: at,
-    state: "stale",
-  });
-  try {
-    await getRetainedSizeStore().upsertGlobalDirty({ at, metadataJson });
-  } catch {
-    // Dirty marker failure is non-fatal; canonical evidence is untouched.
+/** Best effort: a delta that failed to apply leaves its stream and connection rows for reconcile to repair. */
+async function markDeltaRowsDirty(delta: RetainedSizeDelta): Promise<void> {
+  if (delta.connectorInstanceId && delta.stream) {
+    await markRetainedSizeStreamDirty({ connectorInstanceId: delta.connectorInstanceId, stream: delta.stream });
   }
 }
 
@@ -1359,36 +1334,26 @@ export async function markRetainedSizeStreamDirty({
   connectorInstanceId,
   stream,
 }: {
-  connectorInstanceId: string | null;
-  stream: string | null;
+  connectorInstanceId: string;
+  stream: string;
 }): Promise<void> {
-  if (!(connectorInstanceId && stream)) {
-    await markRetainedSizeDirty(`bulk write on (${connectorInstanceId}, ${stream})`);
-    return;
-  }
   try {
     await getRetainedSizeStore().markStreamRowsDirty({ connectorInstanceId, stream });
   } catch {
     // Best-effort marker; rebuild will repair.
   }
-  await markRetainedSizeDirty(`bulk write on (${connectorInstanceId}, ${stream})`);
 }
 
 export async function markRetainedSizeConnectionDirty({
   connectorInstanceId,
 }: {
-  connectorInstanceId: string | null;
+  connectorInstanceId: string;
 }): Promise<void> {
-  if (!connectorInstanceId) {
-    await markRetainedSizeDirty("bulk write on unknown connection");
-    return;
-  }
   try {
     await getRetainedSizeStore().markConnectionRowsDirty({ connectorInstanceId });
   } catch {
     // Best-effort.
   }
-  await markRetainedSizeDirty(`bulk write on connection ${connectorInstanceId}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1402,31 +1367,24 @@ export async function markRetainedSizeConnectionDirty({
  * durable state. On completion, all rows are marked dirty=0 and the
  * global metadata flips to 'fresh'.
  */
-export async function rebuildRetainedSize() {
-  const startedAt = nowIso();
-  await markRetainedSizeRebuilding(startedAt);
-  try {
-    if (isPostgresStorageBackend()) {
-      await rebuildPostgres();
-    } else {
-      rebuildSqlite();
-    }
-    const completedAt = nowIso();
-    await markRetainedSizeFresh(completedAt);
-    return await getRetainedSizeGlobal();
-  } catch (err) {
-    await markRetainedSizeFailed(err);
-    throw err;
+export async function rebuildRetainedSize(): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    await rebuildPostgres();
+  } else {
+    rebuildSqlite();
   }
 }
 
-function rebuildSqlite(): void {
+function rebuildSqlite(subjectId?: string): void {
   const db = getDb();
   const computedAt = nowIso();
   db.transaction(() => {
-    db.prepare("DELETE FROM retained_size_stream").run();
-    db.prepare("DELETE FROM retained_size_connection").run();
-    db.prepare("DELETE FROM retained_size_record_family").run();
+    db.prepare(BUMP_EPOCH_SQL).run();
+    const ownerFilter = subjectId === undefined ? "" : ` WHERE connector_instance_id IN (${ownerConnectionsSql("?")})`;
+    const parameters = subjectId === undefined ? [] : [subjectId];
+    for (const table of ["retained_size_stream", "retained_size_connection", "retained_size_record_family"]) {
+      db.prepare(`DELETE FROM ${table}${ownerFilter}`).run(...parameters);
+    }
 
     const streamAgg = db
       .prepare(
@@ -1434,19 +1392,19 @@ function rebuildSqlite(): void {
                 COUNT(*)              AS record_count,
                 COALESCE(SUM(LENGTH(CAST(record_json AS BLOB))), 0) AS current_record_json_bytes
            FROM records
-          WHERE deleted = 0
+          WHERE deleted = 0 ${ownerFilter.replace("WHERE", "AND")}
           GROUP BY connector_instance_id, connector_id, stream`
       )
-      .all();
+      .all(...parameters);
     const changesAgg = db
       .prepare(
         `SELECT connector_instance_id, connector_id, stream,
                 COUNT(*) AS record_history_count,
                 COALESCE(SUM(LENGTH(CAST(COALESCE(record_json, '') AS BLOB))), 0) AS record_history_json_bytes
-           FROM record_changes
+           FROM record_changes${ownerFilter}
           GROUP BY connector_instance_id, connector_id, stream`
       )
-      .all();
+      .all(...parameters);
     const blobsAgg = db
       .prepare(
         `SELECT blob_bindings.connector_instance_id AS connector_instance_id,
@@ -1455,19 +1413,19 @@ function rebuildSqlite(): void {
                 COUNT(*) AS blob_count,
                 COALESCE(SUM(blobs.size_bytes), 0) AS blob_bytes
            FROM blob_bindings
-           JOIN blobs ON blobs.blob_id = blob_bindings.blob_id
+           JOIN blobs ON blobs.blob_id = blob_bindings.blob_id${ownerFilter.replace("connector_instance_id IN", "blob_bindings.connector_instance_id IN")}
           GROUP BY blob_bindings.connector_instance_id, blob_bindings.connector_id, blob_bindings.stream`
       )
-      .all();
+      .all(...parameters);
     const rejectionAgg = db
       .prepare(
         `SELECT connector_instance_id, connector_id, stream,
                 COUNT(*) AS record_rejection_count,
                 COALESCE(SUM(payload_bytes), 0) AS record_rejection_payload_bytes
-           FROM record_rejections
+           FROM record_rejections${ownerFilter}
           GROUP BY connector_instance_id, connector_id, stream`
       )
-      .all();
+      .all(...parameters);
 
     const merged = mergeAggregateRows(
       streamAgg as AggregateSourceRow[],
@@ -1509,9 +1467,9 @@ function rebuildSqlite(): void {
          current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
          record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at
+         dirty, computed_at, measured_at, measured_bytes
        )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
     );
     for (const row of merged.connections) {
       insertConnection.run(
@@ -1525,76 +1483,70 @@ function rebuildSqlite(): void {
         row.record_history_count,
         row.blob_count,
         row.record_rejection_count,
-        computedAt
+        computedAt,
+        computedAt,
+        totalBytesFromMeasures(row)
       );
     }
 
-    refreshRetainedSizeTopRowsSqlite(db, computedAt);
-
-    const globalRow = merged.global;
+    // No aggregate row means the complete scan measured zero for this connection.
     db.prepare(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-       ON CONFLICT(projection_key) DO UPDATE SET
-         current_record_json_bytes = excluded.current_record_json_bytes,
-         record_history_json_bytes = excluded.record_history_json_bytes,
-         blob_bytes = excluded.blob_bytes,
-         record_rejection_payload_bytes = excluded.record_rejection_payload_bytes,
-         record_count = excluded.record_count,
-         record_history_count = excluded.record_history_count,
-         blob_count = excluded.blob_count,
-         record_rejection_count = excluded.record_rejection_count,
-         dirty = 0,
-         computed_at = excluded.computed_at,
-         metadata_json = excluded.metadata_json`
-    ).run(
-      GLOBAL_KEY,
-      globalRow.current_record_json_bytes,
-      globalRow.record_history_json_bytes,
-      globalRow.blob_bytes,
-      globalRow.record_rejection_payload_bytes,
-      globalRow.record_count,
-      globalRow.record_history_count,
-      globalRow.blob_count,
-      globalRow.record_rejection_count,
-      computedAt,
-      JSON.stringify({
-        last_error: null,
-        rebuild_status: "idle",
-        stale_since: null,
-        state: "fresh",
-      })
-    );
+      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at, measured_at, measured_bytes)
+       SELECT c.connector_instance_id, c.connector_id, 0, ?, ?, 0
+         FROM connector_instances c
+        WHERE c.owner_subject_id IS NOT NULL
+          AND (? IS NULL OR c.owner_subject_id = ?)
+       ON CONFLICT(connector_instance_id) DO NOTHING`
+    ).run(computedAt, computedAt, subjectId ?? null, subjectId ?? null);
+
+    db.prepare(
+      `UPDATE retained_size_connection
+          SET blob_owned_bytes = (
+            SELECT COALESCE(SUM(size_bytes), 0) FROM blobs
+             WHERE blobs.connector_instance_id = retained_size_connection.connector_instance_id
+          ),
+              initialised = 1
+        WHERE (? IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`
+    ).run(subjectId ?? null, subjectId ?? null);
+
+    if (subjectId !== undefined) {
+      return;
+    }
+
+    refreshRetainedSizeTopRowsSqlite(db, computedAt);
   })();
 }
 
-async function rebuildPostgres(): Promise<void> {
+async function rebuildPostgres(subjectId?: string): Promise<void> {
   await withPostgresTransaction(async (client: PoolClient) => {
+    // All four canonical aggregates must measure the same committed state.
+    // A concurrent change that prevents a consistent replacement aborts the rebuild instead of publishing a mixed snapshot.
+    await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    await client.query(BUMP_EPOCH_SQL);
     const computedAt = nowIso();
-    await client.query("DELETE FROM retained_size_stream");
-    await client.query("DELETE FROM retained_size_connection");
-    await client.query("DELETE FROM retained_size_record_family");
+    const ownerFilter = subjectId === undefined ? "" : ` WHERE connector_instance_id IN (${ownerConnectionsSql("$1")})`;
+    const parameters = subjectId === undefined ? [] : [subjectId];
+    for (const table of ["retained_size_stream", "retained_size_connection", "retained_size_record_family"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: A transaction has one connection and each delete must complete before aggregating.
+      await client.query(`DELETE FROM ${table}${ownerFilter}`, parameters);
+    }
 
     const streamAgg = await client.query(
       `SELECT connector_instance_id, connector_id, stream,
               COUNT(*)::bigint AS record_count,
               COALESCE(SUM(octet_length(record_json::text)), 0)::bigint AS current_record_json_bytes
          FROM records
-        WHERE deleted = FALSE
-        GROUP BY connector_instance_id, connector_id, stream`
+        WHERE deleted = FALSE ${ownerFilter.replace("WHERE", "AND")}
+        GROUP BY connector_instance_id, connector_id, stream`,
+      parameters
     );
     const changesAgg = await client.query(
       `SELECT connector_instance_id, connector_id, stream,
               COUNT(*)::bigint AS record_history_count,
               COALESCE(SUM(octet_length(COALESCE(record_json::text, ''))), 0)::bigint AS record_history_json_bytes
-         FROM record_changes
-        GROUP BY connector_instance_id, connector_id, stream`
+         FROM record_changes${ownerFilter}
+        GROUP BY connector_instance_id, connector_id, stream`,
+      parameters
     );
     const blobsAgg = await client.query(
       `SELECT blob_bindings.connector_instance_id AS connector_instance_id,
@@ -1603,15 +1555,17 @@ async function rebuildPostgres(): Promise<void> {
               COUNT(*)::bigint AS blob_count,
               COALESCE(SUM(blobs.size_bytes), 0)::bigint AS blob_bytes
          FROM blob_bindings
-         JOIN blobs ON blobs.blob_id = blob_bindings.blob_id
-        GROUP BY blob_bindings.connector_instance_id, blob_bindings.connector_id, blob_bindings.stream`
+         JOIN blobs ON blobs.blob_id = blob_bindings.blob_id${ownerFilter.replace("connector_instance_id IN", "blob_bindings.connector_instance_id IN")}
+        GROUP BY blob_bindings.connector_instance_id, blob_bindings.connector_id, blob_bindings.stream`,
+      parameters
     );
     const rejectionAgg = await client.query(
       `SELECT connector_instance_id, connector_id, stream,
               COUNT(*)::bigint AS record_rejection_count,
               COALESCE(SUM(payload_bytes), 0)::bigint AS record_rejection_payload_bytes
-         FROM record_rejections
-        GROUP BY connector_instance_id, connector_id, stream`
+         FROM record_rejections${ownerFilter}
+        GROUP BY connector_instance_id, connector_id, stream`,
+      parameters
     );
     const merged = mergeAggregateRows(streamAgg.rows, changesAgg.rows, blobsAgg.rows, rejectionAgg.rows);
 
@@ -1649,9 +1603,9 @@ async function rebuildPostgres(): Promise<void> {
            current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
            record_count, record_history_count, blob_count, record_rejection_count,
-           dirty, computed_at
+           dirty, computed_at, measured_at, measured_bytes
          )
-         VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11)`,
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $11, $12)`,
         [
           row.connector_instance_id,
           row.connector_id,
@@ -1664,52 +1618,38 @@ async function rebuildPostgres(): Promise<void> {
           row.blob_count,
           row.record_rejection_count,
           computedAt,
+          totalBytesFromMeasures(row),
         ]
       );
     });
 
-    const g = merged.global;
-    await refreshRetainedSizeTopRowsPostgres(client, computedAt);
+    // A full rebuild measures also the registered owned connections with no retained rows.
     await client.query(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11::jsonb)
-       ON CONFLICT (projection_key) DO UPDATE SET
-         current_record_json_bytes = EXCLUDED.current_record_json_bytes,
-         record_history_json_bytes = EXCLUDED.record_history_json_bytes,
-         blob_bytes = EXCLUDED.blob_bytes,
-         record_rejection_payload_bytes = EXCLUDED.record_rejection_payload_bytes,
-         record_count = EXCLUDED.record_count,
-         record_history_count = EXCLUDED.record_history_count,
-         blob_count = EXCLUDED.blob_count,
-         record_rejection_count = EXCLUDED.record_rejection_count,
-         dirty = 0,
-         computed_at = EXCLUDED.computed_at,
-         metadata_json = EXCLUDED.metadata_json`,
-      [
-        GLOBAL_KEY,
-        g.current_record_json_bytes,
-        g.record_history_json_bytes,
-        g.blob_bytes,
-        g.record_rejection_payload_bytes,
-        g.record_count,
-        g.record_history_count,
-        g.blob_count,
-        g.record_rejection_count,
-        computedAt,
-        JSON.stringify({
-          last_error: null,
-          rebuild_status: "idle",
-          stale_since: null,
-          state: "fresh",
-        }),
-      ]
+      `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at, measured_at, measured_bytes)
+       SELECT c.connector_instance_id, c.connector_id, 0, $1, $1, 0
+         FROM connector_instances c
+        WHERE c.owner_subject_id IS NOT NULL
+          AND (CAST($2 AS TEXT) IS NULL OR c.owner_subject_id = $2)
+       ON CONFLICT(connector_instance_id) DO NOTHING`,
+      [computedAt, subjectId ?? null]
     );
+
+    await client.query(
+      `UPDATE retained_size_connection
+          SET blob_owned_bytes = (
+            SELECT COALESCE(SUM(size_bytes), 0) FROM blobs
+             WHERE blobs.connector_instance_id = retained_size_connection.connector_instance_id
+          ),
+              initialised = 1
+        WHERE (CAST($1 AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = $1))`,
+      [subjectId ?? null]
+    );
+
+    if (subjectId !== undefined) {
+      return;
+    }
+
+    await refreshRetainedSizeTopRowsPostgres(client, computedAt);
   });
 }
 
@@ -1721,8 +1661,7 @@ function mergeAggregateRows(
 ) {
   const streams = mergeStreamAggregateRows(streamAgg, changesAgg, blobsAgg, rejectionAgg);
   const connections = aggregateConnectionRows(streams);
-  const global = aggregateMeasureRows(streams);
-  return { connections, global, streams };
+  return { connections, streams };
 }
 
 function mergeStreamAggregateRows(
@@ -1923,6 +1862,7 @@ function refreshRetainedSizeTopRowsSqlite(db: ReturnType<typeof getDb>, computed
                 connector_id,
                 ${baseColumns}
            FROM retained_size_connection
+          WHERE NOT ${EMPTY_MEASURED_CONNECTION_SQL}
           ORDER BY ${orderExpr} DESC, connector_instance_id ASC
           LIMIT ?`
         )
@@ -2164,6 +2104,7 @@ async function refreshRetainedSizeTopRowsPostgres(client: PoolClient, computedAt
               blob_count,
               record_rejection_count
          FROM retained_size_connection
+        WHERE NOT ${EMPTY_MEASURED_CONNECTION_SQL}
         ORDER BY ${orderExpr} DESC, connector_instance_id ASC
         LIMIT $1`,
       [MAX_TOP_LIMIT]
@@ -2319,368 +2260,857 @@ async function refreshRetainedSizeTopRowsPostgres(client: PoolClient, computedAt
 // ---------------------------------------------------------------------------
 
 /**
- * Reconcile dirty connection and stream rows by recomputing those rows
- * from canonical state. Reconcile is bounded to "dirty rows only" so it
- * stays cheap relative to a full rebuild. If no rows are dirty, this is
- * a no-op.
+ * Refresh the stored figures of rows marked dirty, from the canonical tables.
+ *
+ * Each row is refreshed by its own step: read its generation, recompute, publish only if the generation is still
+ * the one that was read. A record write, a purge or a dirty mark that lands in between has bumped the generation,
+ * so the older totals are dropped and the row stays dirty for the next step. A connection row is marked clean only
+ * when none of its streams is dirty, so a half-refreshed connection is never published as complete.
+ *
+ * `limit` bounds the streams one call refreshes; `residual` says there are more. Without a subject this is the
+ * whole-database pass (tests and maintenance); the stream time bounds are refreshed only for a person.
  */
-export async function reconcileDirtyRetainedSize() {
-  return isPostgresStorageBackend() ? await reconcileDirtyPostgres() : reconcileDirtySqlite();
+export interface ReconcileOptions {
+  /** Runs after a row is recomputed and before it is published: the point a concurrent write could land. */
+  beforePublish?: (row: { kind: "stream" | "connection" }) => void | Promise<void>;
+  /** The work this run may do before it stops and leaves the rest for the next run. Without one, a run is unbounded. */
+  budget?: WorkBudget;
+  limit?: number;
+  /** How long one PostgreSQL statement of the run may take before it is cancelled. */
+  readTimeoutMs?: number;
 }
 
-function reconcileDirtySqlite(): { streams: number; connections: number } {
-  const db = getDb();
-  const dirtyStreams = db
-    .prepare(
-      `SELECT connector_instance_id, connector_id, stream
-         FROM retained_size_stream
-        WHERE dirty <> 0`
-    )
-    .all();
-  const reconciled = { connections: 0, streams: 0 };
-  for (const row of dirtyStreams) {
-    reconcileDirtyStreamSqlite(db, row as RetainedSizeRow);
-    reconciled.streams += 1;
+/**
+ * What one refresh run may spend: a count of work units (a stream measured, a connection seeded) and a span of
+ * time. A run that has spent it stops, and what it did not reach stays dirty or cold for the next run.
+ */
+export interface WorkBudget {
+  exhausted(): boolean;
+  /** Milliseconds until the clock runs out; 0 once it has. A statement of the run may not be given longer. */
+  remainingMs(): number;
+  /**
+   * Spend one unit. False, with nothing spent, when the budget has run out, or when spending it would leave fewer
+   * than `keep` units for work that must still run.
+   */
+  take(keep?: number): boolean;
+  /** Units not yet spent. */
+  unitsLeft(): number;
+}
+
+export function workBudget({ milliseconds, units }: { milliseconds: number; units: number }): WorkBudget {
+  const deadline = Date.now() + milliseconds;
+  let left = units;
+  const exhausted = () => left <= 0 || Date.now() >= deadline;
+  return {
+    exhausted,
+    remainingMs: () => Math.max(0, deadline - Date.now()),
+    take(keep = 0) {
+      if (exhausted() || left <= keep) {
+        return false;
+      }
+      left -= 1;
+      return true;
+    },
+    unitsLeft: () => left,
+  };
+}
+
+/** One PostgreSQL statement of a refresh may not run longer than this; a hung one ends the run instead of holding it. */
+export const REFRESH_STATEMENT_TIMEOUT_MS = 30_000;
+
+/** How long past the statement's own limit a phase may take: time for the server to cancel and answer. */
+const REFRESH_PHASE_GRACE_MS = 5000;
+
+/**
+ * The statements of one refresh run. On PostgreSQL each runs in its own transaction with a statement timeout, so a
+ * read that hangs is cancelled, the run ends with an error, and the caller's single-flight job is cleared.
+ *
+ * The run's time is a limit checked between statements, not a total deadline. SQLite statements are synchronous and
+ * cannot be cancelled, so `withinMs` does nothing there: a statement that is already running finishes, and the run
+ * stops before the next one. On PostgreSQL `withinMs` is a deadline the statement helper owns when the configured limit
+ * leaves room for it: it cancels the statement then, with its own cancel, while the server's statement timeout stays at
+ * the configured limit. When the configured limit leaves no room, the server's timeout is armed at `withinMs` and its
+ * firing is a failure. Each phase around the
+ * statement (getting a connection, BEGIN, COMMIT, and the server answering a cancel) may take up to
+ * `REFRESH_PHASE_GRACE_MS` more, so a run can end that much past its time. It is not made tighter because a real
+ * total deadline would need the shared helper's phase limits changed, which #1134 owns; the overrun is bounded
+ * by one grace per phase of the one statement in flight.
+ */
+interface RefreshSql {
+  /** `withinMs`, when given, caps this one statement: it is cancelled when that time is spent, if that is sooner than the configured limit. SQLite ignores it. */
+  all<T extends QueryResultRow = RetainedSizeRow>(sql: string, params?: readonly unknown[], withinMs?: number): Promise<T[]>;
+  run(sql: string, params?: readonly unknown[], withinMs?: number): Promise<number>;
+}
+
+function refreshSql(options: ReconcileOptions): RefreshSql {
+  if (!isPostgresStorageBackend()) {
+    return { all: (sql, params = []) => sqlAll(sql, [...params]), run: (sql, params) => sqlRun(sql, params) };
+  }
+  const configuredMs = Math.max(1, Math.trunc(options.readTimeoutMs ?? REFRESH_STATEMENT_TIMEOUT_MS));
+  // The server cancels a slow statement at its limit; every other phase (getting a connection, BEGIN, COMMIT)
+  // has its own client-side bound a little above it, so no phase can leave the run, and the person's job, hanging.
+  const timed = (sql: string, params: readonly unknown[], withinMs: number | undefined) => {
+    const timeoutMs = Math.max(1, Math.trunc(Math.min(configuredMs, withinMs ?? Number.POSITIVE_INFINITY)));
+    const pool = getPostgresPool();
+    // The run's own deadline is the helper's to enforce only when the configured limit leaves room for it (see
+    // `deadlineBackstopMinMs`). Then the server's timeout stays at the configured limit, a backstop whose firing is a
+    // failure. When it does not (a short configured limit, or a run with almost no time left on a long one), the
+    // deadline is not dropped: the server's timeout is armed at the shorter of the two, and its firing is a failure.
+    const withDeadline = withinMs !== undefined && configuredMs >= deadlineBackstopMinMs(timeoutMs) && withinMs < configuredMs;
+    return boundedPostgresStatement(pool, forPostgres(sql), params, {
+      ...(withDeadline ? { deadline: { afterMs: timeoutMs, cancel: cancelOnNewConnection(pool) } } : {}),
+      phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS,
+      statementTimeoutMs: withDeadline ? configuredMs : timeoutMs,
+    });
+  };
+  return {
+    all: async <T extends QueryResultRow>(sql: string, params: readonly unknown[] = [], withinMs?: number) =>
+      (await timed(sql, params, withinMs)).rows as T[],
+    run: async (sql, params = [], withinMs) => (await timed(sql, params, withinMs)).rowCount ?? 0,
+  };
+}
+
+/**
+ * A seeding statement the run's own deadline ended: a quiet stop. It is one only when the statement helper's own
+ * cancel returned true for that statement at the run's deadline (`endedByDeadline`). PostgreSQL
+ * gives an administrator's `pg_cancel_backend` and the configured statement timeout the same SQLSTATE (57014), and
+ * those are failures the caller sees. The server's message is kept so the stop can be read back from the result.
+ */
+export interface SeedStop {
+  /** The run's deadline the statement was given, in ms from the start of the statement call. */
+  boundMs: number;
+  /** The server's message, as the driver gave it ("canceling statement due to statement timeout", "... due to user request"). */
+  message: string;
+  phase: string;
+  /** How long the statement ran, on a monotonic clock. */
+  ranMs: number;
+}
+
+export interface ReconcileResult {
+  connections: number;
+  residual?: number;
+  /** Every stop a seeding pass took for its deadline, with the server's own message. Absent when there were none. */
+  stops?: SeedStop[];
+  streams: number;
+}
+
+/** The person a pass is for, or null for the install-wide pass a `SystemScope` declares. */
+function ownerOf(scope: StorageScope): string | null {
+  const checked = requireStorageScope(scope);
+  return checked.kind === "person" ? checked.personId : null;
+}
+
+/** The install-wide pass (tests and maintenance): refreshes every dirty row and the top rows. */
+export async function reconcileDirtyRetainedSize(scope: SystemScope): Promise<ReconcileResult> {
+  return await reconcileStored(scope, {}, refreshSql({}));
+}
+
+/**
+ * One person's pass: their cold connections are seeded first, then their dirty rows are refreshed. If the budget
+ * ran out before every cold connection was seeded, the result says work is left.
+ */
+export async function reconcilePersonalRetainedSize(
+  scope: PersonScope,
+  options: ReconcileOptions = {}
+): Promise<ReconcileResult> {
+  const db = refreshSql(options);
+  // Seeding must not take everything while a stream waits to be measured: a person with many cold connections
+  // would otherwise spend every run seeding and never publish a figure. Seeding keeps a unit, and half the time, for
+  // measuring; a one-unit budget cannot keep one, so seeding and measuring take that unit in turns.
+  const { budget } = options;
+  const measuringWaits = budget ? await hasDirtyStream(scope, db) : false;
+  const seedUntil = !budget
+    ? Number.POSITIVE_INFINITY
+    : Date.now() + (measuringWaits ? budget.remainingMs() / 2 : budget.remainingMs());
+  const keepUnits = budget && measuringWaits ? unitsKeptForMeasuring(scope, budget) : 0;
+  const seeded = await seedColdConnections(scope, options, db, keepUnits, seedUntil);
+  const result = await reconcileStored(scope, options, db);
+  if (seeded.failure !== undefined) {
+    // A stream's write that the configured limit cancelled: the other streams were seeded and measured first, so
+    // the run made what progress it could, and the failure is reported instead of hidden.
+    throw seeded.failure;
+  }
+  const reported = seeded.stops.length > 0 ? { ...result, stops: seeded.stops } : result;
+  return seeded.complete ? reported : { ...reported, residual: 1 };
+}
+
+/**
+ * Streams whose seeding write was cancelled, by the run's time or by the configured limit, and how often in a row.
+ * The next run writes the streams that have not been cancelled first, so one slow stream cannot take every run's
+ * turn and keep the ones behind it, and the connection, from advancing. In memory: a restart starts over, which only
+ * puts the stream back in order. A stream leaves the map when its row is written.
+ */
+export class SeedDeferrals {
+  private readonly byPerson = new Map<string, Map<string, number>>();
+
+  private readonly capPerPerson: number;
+
+  private readonly capPeople: number;
+
+  /**
+   * `capPerPerson`: how many streams one person may have deferred; past it the oldest entry goes, one at a time.
+   * `capPeople`: how many people may hold entries; past it the person who deferred longest ago goes, so a person who
+   * has left, with a stream that was never seeded, does not stay in memory.
+   */
+  constructor(capPerPerson = 1000, capPeople = 1000) {
+    this.capPerPerson = capPerPerson;
+    this.capPeople = capPeople;
   }
 
-  const dirtyConnections = db
-    .prepare(
-      `SELECT connector_instance_id
-         FROM retained_size_connection
-        WHERE dirty <> 0`
-    )
-    .all();
-  for (const row of dirtyConnections) {
-    reconcileDirtyConnectionSqlite(db, row as RetainedSizeRow);
-    reconciled.connections += 1;
+  defer(scope: PersonScope, key: string): void {
+    const { personId } = requirePersonScope(scope);
+    const mine = this.byPerson.get(personId) ?? new Map<string, number>();
+    const count = (mine.get(key) ?? 0) + 1;
+    mine.delete(key); // re-inserted last, so the entries that have not been seen for longest are the ones evicted
+    mine.set(key, count);
+    while (mine.size > this.capPerPerson) {
+      mine.delete(mine.keys().next().value as string);
+    }
+    this.byPerson.delete(personId); // and the person last, for the same reason
+    this.byPerson.set(personId, mine);
+    while (this.byPerson.size > this.capPeople) {
+      this.byPerson.delete(this.byPerson.keys().next().value as string);
+    }
   }
 
-  recomputeGlobalFromConnectionsSqlite();
-  refreshRetainedSizeTopRowsSqlite(db, nowIso());
-  return reconciled;
+  count(scope: PersonScope, key: string): number {
+    const { personId } = requirePersonScope(scope);
+    return this.byPerson.get(personId)?.get(key) ?? 0;
+  }
+
+  settle(scope: PersonScope, key: string): void {
+    const { personId } = requirePersonScope(scope);
+    const mine = this.byPerson.get(personId);
+    mine?.delete(key);
+    if (mine?.size === 0) {
+      this.byPerson.delete(personId);
+    }
+  }
+
+  size(scope: PersonScope): number {
+    const { personId } = requirePersonScope(scope);
+    return this.byPerson.get(personId)?.size ?? 0;
+  }
 }
 
-function reconcileDirtyStreamSqlite(db: ReturnType<typeof getDb>, row: RetainedSizeRow): void {
-  const recompute = db
-    .prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM records WHERE connector_instance_id = ? AND stream = ? AND deleted = 0) AS record_count,
-         (SELECT COALESCE(SUM(LENGTH(CAST(record_json AS BLOB))), 0) FROM records WHERE connector_instance_id = ? AND stream = ? AND deleted = 0) AS current_record_json_bytes,
-         (SELECT COUNT(*) FROM record_changes WHERE connector_instance_id = ? AND stream = ?) AS record_history_count,
-         (SELECT COALESCE(SUM(LENGTH(CAST(COALESCE(record_json, '') AS BLOB))), 0) FROM record_changes WHERE connector_instance_id = ? AND stream = ?) AS record_history_json_bytes,
-         (SELECT COUNT(*) FROM blob_bindings WHERE connector_instance_id = ? AND stream = ?) AS blob_count,
-         (SELECT COALESCE(SUM(blobs.size_bytes), 0)
-            FROM blob_bindings JOIN blobs ON blobs.blob_id = blob_bindings.blob_id
-           WHERE blob_bindings.connector_instance_id = ? AND blob_bindings.stream = ?) AS blob_bytes,
-         (SELECT COUNT(*) FROM record_rejections WHERE connector_instance_id = ? AND stream = ?) AS record_rejection_count,
-         (SELECT COALESCE(SUM(payload_bytes), 0) FROM record_rejections WHERE connector_instance_id = ? AND stream = ?) AS record_rejection_payload_bytes`
-    )
-    .get(
-      row.connector_instance_id,
-      row.stream,
-      row.connector_instance_id,
-      row.stream,
-      row.connector_instance_id,
-      row.stream,
-      row.connector_instance_id,
-      row.stream,
-      row.connector_instance_id,
-      row.stream,
-      row.connector_instance_id,
-      row.stream,
-      row.connector_instance_id,
-      row.stream,
-      row.connector_instance_id,
-      row.stream
-    );
-  db.prepare(
-    `UPDATE retained_size_stream SET
-       current_record_json_bytes = ?,
-       record_history_json_bytes = ?,
-       blob_bytes = ?,
-       record_rejection_payload_bytes = ?,
-       record_count = ?,
-       record_history_count = ?,
-       blob_count = ?,
-       record_rejection_count = ?,
-       dirty = 0,
-       computed_at = ?
-     WHERE connector_instance_id = ? AND stream = ?`
-  ).run(...reconciledStreamValues(recompute as RetainedSizeRow, row));
+const seedDeferrals = new SeedDeferrals();
+
+/** The server cancelled the statement (SQLSTATE 57014), for whatever reason. A phase limit is a different error. */
+function isStatementCancel(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "57014";
 }
 
-function reconcileDirtyConnectionSqlite(db: ReturnType<typeof getDb>, row: RetainedSizeRow): void {
-  const sums = db
-    .prepare(
-      `SELECT
-         COALESCE(SUM(current_record_json_bytes), 0) AS current_record_json_bytes,
-         COALESCE(SUM(record_history_json_bytes), 0) AS record_history_json_bytes,
-         COALESCE(SUM(blob_bytes), 0) AS blob_bytes,
-         COALESCE(SUM(record_rejection_payload_bytes), 0) AS record_rejection_payload_bytes,
-         COALESCE(SUM(record_count), 0) AS record_count,
-         COALESCE(SUM(record_history_count), 0) AS record_history_count,
-         COALESCE(SUM(blob_count), 0) AS blob_count,
-         COALESCE(SUM(record_rejection_count), 0) AS record_rejection_count
-       FROM retained_size_stream
-      WHERE connector_instance_id = ?`
-    )
-    .get(row.connector_instance_id);
-  db.prepare(
-    `UPDATE retained_size_connection SET
-       current_record_json_bytes = ?,
-       record_history_json_bytes = ?,
-       blob_bytes = ?,
-       record_rejection_payload_bytes = ?,
-       record_count = ?,
-       record_history_count = ?,
-       blob_count = ?,
-       record_rejection_count = ?,
-       dirty = 0,
-       computed_at = ?
-     WHERE connector_instance_id = ?`
-  ).run(...reconciledConnectionValues(sums as RetainedSizeRow, row));
+/**
+ * The people whose turn it is to seed, the next time a one-unit run finds both seeding and measuring waiting. Bounded
+ * like `SeedDeferrals`: past `capPeople` the person who was added longest ago goes, which only gives that person's
+ * next run the measuring turn first, so a person who left does not stay in memory.
+ */
+export class SeedingTurns {
+  private readonly people = new Set<string>();
+
+  private readonly capPeople: number;
+
+  constructor(capPeople = 1000) {
+    this.capPeople = capPeople;
+  }
+
+  /** True when it was the person's turn to seed (the turn is spent); otherwise the turn passes to seeding next time. */
+  takeTurn(scope: PersonScope): boolean {
+    const { personId } = requirePersonScope(scope);
+    if (this.people.delete(personId)) {
+      return true;
+    }
+    this.people.add(personId);
+    while (this.people.size > this.capPeople) {
+      this.people.delete(this.people.values().next().value as string);
+    }
+    return false;
+  }
+
+  size(): number {
+    return this.people.size;
+  }
 }
 
-function reconciledStreamValues(measures: RetainedSizeRow, row: RetainedSizeRow): SqlValue[] {
-  return [...Object.values(numericMeasures(measures)), nowIso(), row.connector_instance_id, row.stream];
+const seedingTurns = new SeedingTurns();
+
+function unitsKeptForMeasuring(scope: PersonScope, budget: WorkBudget): number {
+  if (budget.unitsLeft() > 1) {
+    return 1;
+  }
+  return seedingTurns.takeTurn(scope) ? 0 : 1;
 }
 
-function reconciledConnectionValues(measures: RetainedSizeRow, row: RetainedSizeRow): SqlValue[] {
-  return [...Object.values(numericMeasures(measures)), nowIso(), row.connector_instance_id];
+async function hasDirtyStream(scope: PersonScope, db: RefreshSql): Promise<boolean> {
+  const { personId } = requirePersonScope(scope);
+  const found = await db.all(
+    `SELECT 1 AS found FROM retained_size_stream
+      WHERE (dirty <> 0 OR bounds_dirty <> 0)
+        AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+      LIMIT 1`,
+    [personId]
+  );
+  return found.length > 0;
 }
 
-function recomputeGlobalFromConnectionsSqlite(): void {
-  const sums = getDb()
-    .prepare(
-      `SELECT
-         COALESCE(SUM(current_record_json_bytes), 0) AS current_record_json_bytes,
-         COALESCE(SUM(record_history_json_bytes), 0) AS record_history_json_bytes,
-         COALESCE(SUM(blob_bytes), 0) AS blob_bytes,
-         COALESCE(SUM(record_rejection_payload_bytes), 0) AS record_rejection_payload_bytes,
-         COALESCE(SUM(record_count), 0) AS record_count,
-         COALESCE(SUM(record_history_count), 0) AS record_history_count,
-         COALESCE(SUM(blob_count), 0) AS blob_count,
-         COALESCE(SUM(record_rejection_count), 0) AS record_rejection_count,
-         MAX(dirty) AS dirty
-       FROM retained_size_connection`
-    )
-    .get();
-  const stillDirty = sums ? isDirtyRow(sums as RetainedSizeRow) : false;
-  const at = nowIso();
-  getDb()
-    .prepare(
-      `INSERT INTO retained_size_global(
-         projection_key,
-         current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-         record_count, record_history_count, blob_count, record_rejection_count,
-         dirty, computed_at, metadata_json
-       )
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(projection_key) DO UPDATE SET
-         current_record_json_bytes = excluded.current_record_json_bytes,
-         record_history_json_bytes = excluded.record_history_json_bytes,
-         blob_bytes = excluded.blob_bytes,
-         record_rejection_payload_bytes = excluded.record_rejection_payload_bytes,
-         record_count = excluded.record_count,
-         record_history_count = excluded.record_history_count,
-         blob_count = excluded.blob_count,
-         record_rejection_count = excluded.record_rejection_count,
-         dirty = excluded.dirty,
-         computed_at = excluded.computed_at,
-         metadata_json = excluded.metadata_json`
-    )
-    .run(...reconciledGlobalValues(sums as RetainedSizeRow, stillDirty, at));
-}
-
-function reconciledGlobalValues(sums: RetainedSizeRow, stillDirty: boolean, at: string) {
-  return [
-    GLOBAL_KEY,
-    ...Object.values(numericMeasures(sums)),
-    stillDirty ? 1 : 0,
-    at,
-    reconciledGlobalMetadata(stillDirty, at),
-  ];
-}
-
-function reconciledGlobalMetadata(stillDirty: boolean, at: string): string {
-  return JSON.stringify({
-    last_error: stillDirty ? "connection rows remain dirty after reconcile" : null,
-    rebuild_status: "idle",
-    stale_since: stillDirty ? at : null,
-    state: stillDirty ? "stale" : "fresh",
-  });
-}
-
-async function reconcileDirtyPostgres(): Promise<{ streams: number; connections: number }> {
-  const reconciled = { connections: 0, streams: 0 };
-  const dirtyStreams = (await postgresQuery(
+async function reconcileStored(scope: StorageScope, options: ReconcileOptions, db: RefreshSql): Promise<ReconcileResult> {
+  const { budget, limit } = options;
+  const owner = ownerOf(scope);
+  const streams = await db.all<RetainedSizeRow>(
     `SELECT connector_instance_id, connector_id, stream
        FROM retained_size_stream
-      WHERE dirty <> 0`
-  )) as { rows: RetainedSizeRow[] };
-  await runSequentially(dirtyStreams.rows, async (row) => {
-    await reconcileDirtyStreamPostgres(row);
-    reconciled.streams += 1;
-  });
-  const dirtyConnections = (await postgresQuery(
-    `SELECT connector_instance_id
-       FROM retained_size_connection
-      WHERE dirty <> 0`
-  )) as { rows: RetainedSizeRow[] };
-  await runSequentially(dirtyConnections.rows, async (row) => {
-    await reconcileDirtyConnectionPostgres(row);
-    reconciled.connections += 1;
-  });
-  await recomputeGlobalFromConnectionsPostgres();
-  await withPostgresTransaction(async (client: PoolClient) => {
-    await refreshRetainedSizeTopRowsPostgres(client, nowIso());
-  });
-  return reconciled;
-}
-
-async function reconcileDirtyStreamPostgres(row: RetainedSizeRow): Promise<void> {
-  const recompute = await postgresQuery(
-    `SELECT
-       (SELECT COUNT(*) FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE)::bigint AS record_count,
-       (SELECT COALESCE(SUM(octet_length(record_json::text)), 0) FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE)::bigint AS current_record_json_bytes,
-       (SELECT COUNT(*) FROM record_changes WHERE connector_instance_id = $1 AND stream = $2)::bigint AS record_history_count,
-       (SELECT COALESCE(SUM(octet_length(COALESCE(record_json::text, ''))), 0) FROM record_changes WHERE connector_instance_id = $1 AND stream = $2)::bigint AS record_history_json_bytes,
-       (SELECT COUNT(*) FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2)::bigint AS blob_count,
-       (SELECT COALESCE(SUM(blobs.size_bytes), 0)
-          FROM blob_bindings JOIN blobs ON blobs.blob_id = blob_bindings.blob_id
-         WHERE blob_bindings.connector_instance_id = $1 AND blob_bindings.stream = $2)::bigint AS blob_bytes,
-       (SELECT COUNT(*) FROM record_rejections WHERE connector_instance_id = $1 AND stream = $2)::bigint AS record_rejection_count,
-       (SELECT COALESCE(SUM(payload_bytes), 0) FROM record_rejections WHERE connector_instance_id = $1 AND stream = $2)::bigint AS record_rejection_payload_bytes`,
-    [row.connector_instance_id, row.stream]
+      WHERE (dirty <> 0 OR (CAST(? AS TEXT) IS NOT NULL AND bounds_dirty <> 0))
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
+      ORDER BY connector_instance_id, stream${limit === undefined ? "" : " LIMIT ?"}`,
+    limit === undefined ? [owner, owner, owner] : [owner, owner, owner, limit + 1]
   );
-  await postgresQuery(
-    `UPDATE retained_size_stream SET
-       current_record_json_bytes = $1,
-       record_history_json_bytes = $2,
-       blob_bytes = $3,
-       record_rejection_payload_bytes = $4,
-       record_count = $5,
-       record_history_count = $6,
-       blob_count = $7,
-       record_rejection_count = $8,
-       dirty = 0,
-       computed_at = $9
-     WHERE connector_instance_id = $10 AND stream = $11`,
-    reconciledStreamValues(recompute.rows[0] || {}, row)
-  );
-}
-
-async function reconcileDirtyConnectionPostgres(row: RetainedSizeRow): Promise<void> {
-  const sums = await postgresQuery(
-    `SELECT
-       COALESCE(SUM(current_record_json_bytes), 0)::bigint AS current_record_json_bytes,
-       COALESCE(SUM(record_history_json_bytes), 0)::bigint AS record_history_json_bytes,
-       COALESCE(SUM(blob_bytes), 0)::bigint AS blob_bytes,
-       COALESCE(SUM(record_rejection_payload_bytes), 0)::bigint AS record_rejection_payload_bytes,
-       COALESCE(SUM(record_count), 0)::bigint AS record_count,
-       COALESCE(SUM(record_history_count), 0)::bigint AS record_history_count,
-       COALESCE(SUM(blob_count), 0)::bigint AS blob_count,
-       COALESCE(SUM(record_rejection_count), 0)::bigint AS record_rejection_count
-     FROM retained_size_stream
-    WHERE connector_instance_id = $1`,
-    [row.connector_instance_id]
-  );
-  await postgresQuery(
-    `UPDATE retained_size_connection SET
-       current_record_json_bytes = $1,
-       record_history_json_bytes = $2,
-       blob_bytes = $3,
-       record_rejection_payload_bytes = $4,
-       record_count = $5,
-       record_history_count = $6,
-       blob_count = $7,
-       record_rejection_count = $8,
-       dirty = 0,
-       computed_at = $9
-     WHERE connector_instance_id = $10`,
-    reconciledConnectionValues(sums.rows[0] || {}, row)
-  );
-}
-
-async function recomputeGlobalFromConnectionsPostgres(): Promise<void> {
-  const sums = await postgresQuery(
-    `SELECT
-       COALESCE(SUM(current_record_json_bytes), 0)::bigint AS current_record_json_bytes,
-       COALESCE(SUM(record_history_json_bytes), 0)::bigint AS record_history_json_bytes,
-       COALESCE(SUM(blob_bytes), 0)::bigint AS blob_bytes,
-       COALESCE(SUM(record_rejection_payload_bytes), 0)::bigint AS record_rejection_payload_bytes,
-       COALESCE(SUM(record_count), 0)::bigint AS record_count,
-       COALESCE(SUM(record_history_count), 0)::bigint AS record_history_count,
-       COALESCE(SUM(blob_count), 0)::bigint AS blob_count,
-       COALESCE(SUM(record_rejection_count), 0)::bigint AS record_rejection_count,
-       COALESCE(MAX(dirty), 0)::int AS dirty
-     FROM retained_size_connection`
-  );
-  const s = sums.rows[0] || {};
-  const stillDirty = isDirtyRow(s);
-  const at = nowIso();
-  await postgresQuery(
-    `INSERT INTO retained_size_global(
-       projection_key,
-       current_record_json_bytes, record_history_json_bytes, blob_bytes,
-                record_rejection_payload_bytes,
-       record_count, record_history_count, blob_count, record_rejection_count,
-       dirty, computed_at, metadata_json
-     )
-     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
-     ON CONFLICT (projection_key) DO UPDATE SET
-       current_record_json_bytes = EXCLUDED.current_record_json_bytes,
-       record_history_json_bytes = EXCLUDED.record_history_json_bytes,
-       blob_bytes = EXCLUDED.blob_bytes,
-       record_rejection_payload_bytes = EXCLUDED.record_rejection_payload_bytes,
-       record_count = EXCLUDED.record_count,
-       record_history_count = EXCLUDED.record_history_count,
-       blob_count = EXCLUDED.blob_count,
-       record_rejection_count = EXCLUDED.record_rejection_count,
-       dirty = EXCLUDED.dirty,
-       computed_at = EXCLUDED.computed_at,
-       metadata_json = EXCLUDED.metadata_json`,
-    reconciledGlobalValues(s, stillDirty, at)
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Metadata transitions used by rebuild
-// ---------------------------------------------------------------------------
-
-async function markRetainedSizeRebuilding(at: string): Promise<void> {
-  const metadata = {
-    last_error: null,
-    rebuild_status: "running",
-    stale_since: at,
-    state: "rebuilding",
-  };
-  await getRetainedSizeStore().upsertGlobalRebuilding({ at, metadataJson: JSON.stringify(metadata) });
-}
-
-async function markRetainedSizeFresh(at: string): Promise<void> {
-  const metadata = {
-    last_error: null,
-    rebuild_status: "idle",
-    stale_since: null,
-    state: "fresh",
-  };
-  await getRetainedSizeStore().updateGlobalFresh({ at, metadataJson: JSON.stringify(metadata) });
-}
-
-async function markRetainedSizeFailed(err: unknown): Promise<void> {
-  const metadata = {
-    last_error: sanitizeProjectionError(err),
-    rebuild_status: "failed",
-    stale_since: nowIso(),
-    state: "failed",
-  };
-  try {
-    await getRetainedSizeStore().upsertGlobalFailed({ at: nowIso(), metadataJson: JSON.stringify(metadata) });
-  } catch {
-    // Best-effort.
+  const result: ReconcileResult = { connections: 0, streams: 0 };
+  let lostPublishes = 0;
+  await measureEmptyConnections(owner, db);
+  for (const row of streams.slice(0, limit)) {
+    if (budget && !budget.take()) {
+      return { ...result, residual: 1 };
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: Each row is read, recomputed and published as one step.
+    const outcome = await refreshStoredStream(scope, row, options, db);
+    if (outcome === "published") {
+      result.streams += 1;
+    } else if (outcome === "lost") {
+      lostPublishes += 1;
+    }
   }
+  if (limit !== undefined && streams.length > limit) {
+    return { ...result, residual: 1 };
+  }
+
+  const connections = await db.all<RetainedSizeRow>(
+    `SELECT connector_instance_id FROM retained_size_connection
+      WHERE ${CONNECTION_NEEDS_PASS_SQL}
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
+    [owner, owner]
+  );
+  for (const row of connections) {
+    // A connection is a sum of its streams: cheap, so it costs no unit, but a spent clock ends the run.
+    if (budget?.exhausted()) {
+      return { ...result, residual: 1 };
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: Each row is read, recomputed and published as one step.
+    const outcome = await refreshStoredConnection(scope, row, db, options);
+    if (outcome === "published") {
+      result.connections += 1;
+    } else if (outcome === "lost") {
+      lostPublishes += 1;
+    }
+  }
+  if (owner === null) {
+    await refreshTopRows();
+  }
+  // A guarded publish that missed (a write, a stream refresh or a rebuild landed after the read) changed nothing, so
+  // the row is still waiting. Say so: the caller asks again instead of taking the pass for done.
+  return lostPublishes > 0 || (await hasPendingWork(owner, db)) ? { ...result, residual: 1 } : result;
+}
+
+/** True while a stream is dirty or a connection is dirty, unmeasured, or has moved since it was measured. */
+async function hasPendingWork(owner: string | null, db: RefreshSql): Promise<boolean> {
+  const [stream] = await db.all(
+    `SELECT 1 AS found FROM retained_size_stream
+      WHERE (dirty <> 0 OR (CAST(? AS TEXT) IS NOT NULL AND bounds_dirty <> 0))
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
+      LIMIT 1`,
+    [owner, owner, owner]
+  );
+  if (stream) {
+    return true;
+  }
+  const [connection] = await db.all(
+    `SELECT 1 AS found FROM retained_size_connection
+      WHERE ${CONNECTION_NEEDS_PASS_SQL}
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
+      LIMIT 1`,
+    [owner, owner]
+  );
+  return connection !== undefined;
+}
+
+/**
+ * An owned connection that holds nothing has no row to seed, so nothing would ever say it was measured and its
+ * person's size would stay blank. The pass measures it: a zero row, plus whatever blob bytes it owns. A write that
+ * lands afterwards finds the row and the connection is seeded like any other.
+ */
+async function measureEmptyConnections(owner: string | null, db: RefreshSql): Promise<void> {
+  const at = nowIso();
+  await db.run(
+    `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at, measured_at, measured_bytes, blob_owned_bytes)
+     SELECT ci.connector_instance_id, ci.connector_id, 0, CAST(? AS TEXT), CAST(? AS TEXT), 0,
+            COALESCE((SELECT SUM(size_bytes) FROM blobs WHERE connector_instance_id = ci.connector_instance_id), 0)
+       FROM connector_instances ci
+      WHERE ${EMPTY_UNMEASURED_CONNECTION_SQL}
+        AND (CAST(? AS TEXT) IS NULL OR ci.owner_subject_id = ?)
+     ON CONFLICT(connector_instance_id) DO NOTHING`,
+    [at, at, owner, owner]
+  );
+}
+
+async function refreshTopRows(): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    await withPostgresTransaction(async (client: PoolClient) => {
+      await refreshRetainedSizeTopRowsPostgres(client, nowIso());
+    });
+    return;
+  }
+  refreshRetainedSizeTopRowsSqlite(getDb(), nowIso());
+}
+
+/** What the stream's own records, history, blob bindings and rejections add up to. */
+function streamMeasuresStatement(): string {
+  const postgres = isPostgresStorageBackend();
+  const live = postgres ? "deleted = FALSE" : "deleted = 0";
+  const recordBytes = postgres ? "octet_length(record_json::text)" : "LENGTH(CAST(record_json AS BLOB))";
+  const changeBytes = postgres
+    ? "octet_length(COALESCE(record_json::text, ''))"
+    : "LENGTH(CAST(COALESCE(record_json, '') AS BLOB))";
+  const here = "connector_instance_id = ? AND stream = ?";
+  return `SELECT
+    (SELECT COUNT(*) FROM records WHERE ${here} AND ${live}) AS record_count,
+    (SELECT COALESCE(SUM(${recordBytes}), 0) FROM records WHERE ${here} AND ${live}) AS current_record_json_bytes,
+    (SELECT COUNT(*) FROM record_changes WHERE ${here}) AS record_history_count,
+    (SELECT COALESCE(SUM(${changeBytes}), 0) FROM record_changes WHERE ${here}) AS record_history_json_bytes,
+    (SELECT COUNT(*) FROM blob_bindings WHERE ${here}) AS blob_count,
+    (SELECT COALESCE(SUM(blobs.size_bytes), 0)
+       FROM blob_bindings JOIN blobs ON blobs.blob_id = blob_bindings.blob_id
+      WHERE blob_bindings.connector_instance_id = ? AND blob_bindings.stream = ?) AS blob_bytes,
+    (SELECT COUNT(*) FROM record_rejections WHERE ${here}) AS record_rejection_count,
+    (SELECT COALESCE(SUM(payload_bytes), 0) FROM record_rejections WHERE ${here}) AS record_rejection_payload_bytes
+  WHERE (CAST(? AS TEXT) IS NULL OR CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`;
+}
+
+function consentTimeFieldOf(manifest: unknown, stream: string): string | null {
+  let parsed = manifest;
+  if (typeof manifest === "string") {
+    try {
+      parsed = JSON.parse(manifest);
+    } catch {
+      return null;
+    }
+  }
+  const streams = (parsed as { streams?: unknown } | null | undefined)?.streams;
+  if (!Array.isArray(streams)) {
+    return null;
+  }
+  const field = (streams.find((candidate) => candidate?.name === stream) as { consent_time_field?: unknown } | undefined)
+    ?.consent_time_field;
+  return typeof field === "string" && field ? field : null;
+}
+
+/** When a stream's records were taken in, and the range of its manifest consent_time_field. */
+async function readStreamBounds(
+  scope: StorageScope,
+  db: RefreshSql,
+  connectorInstanceId: string,
+  connectorId: string,
+  stream: string
+) {
+  const owner = ownerOf(scope);
+  const postgres = isPostgresStorageBackend();
+  const [manifest] = await db.all<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = ?", [
+    connectorId,
+  ]);
+  const field = consentTimeFieldOf(manifest?.manifest, stream);
+  const live = postgres ? "deleted = FALSE" : "deleted = 0";
+  const recordTime = field
+    ? postgres
+      ? "MIN(record_json ->> ?) AS earliest_record_time, MAX(record_json ->> ?) AS latest_record_time"
+      : "MIN(json_extract(record_json, ?)) AS earliest_record_time, MAX(json_extract(record_json, ?)) AS latest_record_time"
+    : "NULL AS earliest_record_time, NULL AS latest_record_time";
+  const path = field ? (postgres ? field : jsonPathForTopLevelField(field)) : null;
+  const [row] = await db.all<RetainedSizeRow>(
+    `SELECT MIN(emitted_at) AS earliest_ingested_at, MAX(emitted_at) AS latest_ingested_at, ${recordTime}
+       FROM records
+      WHERE connector_instance_id = ? AND stream = ? AND ${live}
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
+    [...(path ? [path, path] : []), connectorInstanceId, stream, owner, owner]
+  );
+  const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+  return {
+    consent_time_field: field,
+    earliest_ingested_at: text(row?.earliest_ingested_at),
+    earliest_record_time: text(row?.earliest_record_time),
+    latest_ingested_at: text(row?.latest_ingested_at),
+    latest_record_time: text(row?.latest_record_time),
+  };
+}
+
+/**
+ * What a refresh step did: `published` the new figures; `lost` the race (a write, another refresh or a rebuild got
+ * there first, so the row is unchanged and still waiting); or found `nothing` to do.
+ */
+type RefreshOutcome = "published" | "lost" | "nothing";
+
+async function refreshStoredStream(
+  scope: StorageScope,
+  row: RetainedSizeRow,
+  options: ReconcileOptions,
+  db: RefreshSql
+): Promise<RefreshOutcome> {
+  const owner = ownerOf(scope);
+  const epoch = await readEpoch(db);
+  const key = [row.connector_instance_id, row.stream];
+  const [current] = await db.all<RetainedSizeRow>(
+    `SELECT dirty, bounds_dirty, generation FROM retained_size_stream
+      WHERE connector_instance_id = ? AND stream = ?
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
+    [...key, owner, owner]
+  );
+  if (!current) {
+    return "nothing";
+  }
+  const generation = Number(current.generation);
+  const sets: string[] = [];
+  const values: SqlValue[] = [];
+  if (Number(current.dirty) !== 0) {
+    const [measures] = await db.all<RetainedSizeRow>(streamMeasuresStatement(), [
+      ...key,
+      ...key,
+      ...key,
+      ...key,
+      ...key,
+      ...key,
+      ...key,
+      ...key,
+      owner,
+      row.connector_instance_id,
+      owner,
+    ]);
+    if (!measures) {
+      return "nothing";
+    }
+    const numbers = numericMeasures(measures);
+    for (const field of RETAINED_SIZE_MEASURE_FIELDS) {
+      sets.push(`${field} = ?`);
+      values.push(numbers[field]);
+    }
+    sets.push("dirty = 0");
+  }
+  if (owner !== null && Number(current.bounds_dirty) !== 0) {
+    const bounds = await readStreamBounds(scope, db, String(row.connector_instance_id), String(row.connector_id), String(row.stream));
+    for (const [column, value] of Object.entries(bounds)) {
+      sets.push(`${column} = ?`);
+      values.push(value);
+    }
+    sets.push("bounds_dirty = 0");
+  }
+  if (sets.length === 0) {
+    return "nothing";
+  }
+  await options.beforePublish?.({ kind: "stream" });
+  const published = await db.run(
+    `UPDATE retained_size_stream
+        SET ${sets.join(", ")}, computed_at = ?, generation = generation + 1
+      WHERE connector_instance_id = ? AND stream = ? AND generation = ?
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
+        AND ${EPOCH_IS_SQL}`,
+    [...values, nowIso(), ...key, generation, owner, owner, epoch]
+  );
+  return published > 0 ? "published" : "lost";
+}
+
+/** A connection's figures are the sum of its streams, plus the blobs it stored itself. */
+async function refreshStoredConnection(
+  scope: StorageScope,
+  row: RetainedSizeRow,
+  db: RefreshSql,
+  options: ReconcileOptions
+): Promise<RefreshOutcome> {
+  const owner = ownerOf(scope);
+  const epoch = await readEpoch(db);
+  const id = row.connector_instance_id;
+  const [current] = await db.all<RetainedSizeRow>(
+    `SELECT generation FROM retained_size_connection
+      WHERE connector_instance_id = ?
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
+    [id, owner, owner]
+  );
+  if (!current) {
+    return "nothing";
+  }
+  const [sums] = await db.all<RetainedSizeRow>(
+    `SELECT ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `COALESCE(SUM(${field}), 0) AS ${field}`).join(", ")},
+            COALESCE(SUM(generation), 0) AS stream_generations
+       FROM retained_size_stream
+      WHERE connector_instance_id = ?
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
+    [id, owner, owner]
+  );
+  const [owned] = await db.all<RetainedSizeRow>(
+    `SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM blobs
+      WHERE connector_instance_id = ?
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
+    [id, owner, owner]
+  );
+  const numbers = numericMeasures(sums ?? {});
+  // Proven complete: the connection was seeded (every stream it holds has a row) and no stream is waiting to be
+  // measured. Then the sum is a full measurement and People may show it; otherwise the last one stays.
+  const noDirtyStream = "NOT EXISTS (SELECT 1 FROM retained_size_stream WHERE connector_instance_id = ? AND dirty <> 0)";
+  const at = nowIso();
+  // The streams' generations were read with the sums. A stream another pass refreshed since then (it clears the
+  // stream's dirty flag without moving the connection's generation) makes the sums old, so the publish must miss.
+  await options.beforePublish?.({ kind: "connection" });
+  const published = await db.run(
+    `UPDATE retained_size_connection
+        SET ${RETAINED_SIZE_MEASURE_FIELDS.map((field) => `${field} = ?`).join(", ")},
+            blob_owned_bytes = ?,
+            measured_at = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_at END,
+            measured_bytes = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_bytes END,
+            measured_generation = CASE WHEN initialised <> 0 AND ${noDirtyStream} THEN ? ELSE measured_generation END,
+            dirty = CASE WHEN EXISTS (
+              SELECT 1 FROM retained_size_stream WHERE connector_instance_id = ? AND dirty <> 0
+            ) THEN 1 ELSE 0 END,
+            computed_at = ?,
+            generation = generation + 1
+      WHERE connector_instance_id = ? AND generation = ?
+        AND (SELECT COALESCE(SUM(generation), 0) FROM retained_size_stream WHERE connector_instance_id = ?) = ?
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
+        AND ${EPOCH_IS_SQL}`,
+    [
+      ...RETAINED_SIZE_MEASURE_FIELDS.map((field) => numbers[field]),
+      Number(owned?.bytes ?? 0),
+      id,
+      at,
+      id,
+      totalBytesFromMeasures(numbers),
+      id,
+      Number(current.generation) + 1,
+      id,
+      at,
+      id,
+      Number(current.generation),
+      id,
+      Number(sums?.stream_generations ?? 0),
+      owner,
+      owner,
+      epoch,
+    ]
+  );
+  return published > 0 ? "published" : "lost";
+}
+
+/**
+ * Connections that hold records, history, blobs or rejections but whose stored figures are not initialised: they
+ * have no connection row yet (they predate the stored figures), or only a row a write created, which knows the
+ * streams that write touched and no others. Cheap: one flag and four existence probes, only for those.
+ */
+export async function listColdConnectionIds(scope: PersonScope): Promise<string[]> {
+  return (await coldConnections(scope, refreshSql({}))).map((row) => row.connector_instance_id);
+}
+
+async function coldConnections(
+  scope: PersonScope,
+  db: RefreshSql,
+  withinMs?: number
+): Promise<{ connector_id: string; connector_instance_id: string }[]> {
+  return await db.all<{ connector_id: string; connector_instance_id: string }>(
+    `SELECT ci.connector_instance_id AS connector_instance_id, ci.connector_id AS connector_id
+       FROM connector_instances ci
+      WHERE ci.owner_subject_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM retained_size_connection r
+           WHERE r.connector_instance_id = ci.connector_instance_id AND r.initialised <> 0)
+        AND (EXISTS (SELECT 1 FROM records WHERE connector_instance_id = ci.connector_instance_id)
+          OR EXISTS (SELECT 1 FROM record_changes WHERE connector_instance_id = ci.connector_instance_id)
+          OR EXISTS (SELECT 1 FROM blob_bindings WHERE connector_instance_id = ci.connector_instance_id)
+          OR EXISTS (SELECT 1 FROM record_rejections WHERE connector_instance_id = ci.connector_instance_id))`,
+    [requirePersonScope(scope).personId],
+    withinMs
+  );
+}
+
+/**
+ * The streams one connection holds anything in, found without reading its records. Each of records, record_changes
+ * and blob_bindings is walked by a loose index scan: the smallest stream, then the smallest one above it, and so on.
+ * Every step is one index seek, so the cost is the number of streams, not the number of rows; a connection with
+ * millions of records costs the same as one with a hundred. Each walk starts with the owner check, so the walk of a
+ * connection that is not the person's ends at once. The check sits outside the MIN query on purpose: joined to it,
+ * PostgreSQL stops answering MIN from the index. Rejections have no stream index, but a connection holds at most a
+ * small, fixed number of them (the rejection quota), so reading them all is bounded.
+ */
+export const CONNECTION_STREAMS = {
+  params: (id: string, scope: PersonScope): string[] => {
+    const { personId } = requirePersonScope(scope);
+    return [...[id, personId, id, id], ...[id, personId, id, id], ...[id, personId, id, id], personId, id];
+  },
+  sql: `WITH RECURSIVE
+        records_streams(stream) AS (
+          SELECT CASE WHEN EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?)
+                      THEN (SELECT MIN(stream) FROM records WHERE connector_instance_id = ?) END
+          UNION ALL
+          SELECT (SELECT MIN(stream) FROM records WHERE connector_instance_id = ? AND stream > records_streams.stream)
+            FROM records_streams WHERE records_streams.stream IS NOT NULL
+        ),
+        record_changes_streams(stream) AS (
+          SELECT CASE WHEN EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?)
+                      THEN (SELECT MIN(stream) FROM record_changes WHERE connector_instance_id = ?) END
+          UNION ALL
+          SELECT (SELECT MIN(stream) FROM record_changes WHERE connector_instance_id = ? AND stream > record_changes_streams.stream)
+            FROM record_changes_streams WHERE record_changes_streams.stream IS NOT NULL
+        ),
+        blob_bindings_streams(stream) AS (
+          SELECT CASE WHEN EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?)
+                      THEN (SELECT MIN(stream) FROM blob_bindings WHERE connector_instance_id = ?) END
+          UNION ALL
+          SELECT (SELECT MIN(stream) FROM blob_bindings WHERE connector_instance_id = ? AND stream > blob_bindings_streams.stream)
+            FROM blob_bindings_streams WHERE blob_bindings_streams.stream IS NOT NULL
+        )
+       SELECT stream FROM records_streams WHERE stream IS NOT NULL
+       UNION SELECT stream FROM record_changes_streams WHERE stream IS NOT NULL
+       UNION SELECT stream FROM blob_bindings_streams WHERE stream IS NOT NULL
+       UNION SELECT DISTINCT stream FROM record_rejections WHERE owner_subject_id = ? AND connector_instance_id = ?`,
+} as const;
+
+/** What a seeding pass did: `complete` when every cold connection was seeded; `failure` when a stream's write was cancelled by the configured limit. */
+interface SeedOutcome {
+  complete: boolean;
+  failure?: unknown;
+  stops: SeedStop[];
+}
+
+/** The record of a cancelled statement the run took for its deadline: the server's message and what armed the bound. */
+function stopOf(error: unknown): SeedStop {
+  const origin = timeoutOriginOf(error);
+  return {
+    boundMs: origin?.boundMs ?? 0,
+    message: error instanceof Error ? error.message : String(error),
+    phase: origin?.phase ?? "statement",
+    ranMs: origin?.ranMs ?? 0,
+  };
+}
+
+/**
+ * Initialise a cold connection's stored figures: a dirty row for every stream it holds anything in that has none
+ * (a stream a write already created keeps its row), then the connection row, marked initialised and dirty. The
+ * connection row goes last and only when every stream has its row, so a stop part way leaves the connection cold.
+ *
+ * The seeding is resumable and bounded by `seedUntil` (a clock reading in milliseconds) and by the run's own clock.
+ * Before each stream, and before the connection row, the time left is read: when none is left the run stops, and when some is, that is the
+ * most the next statement may take. Only a statement that the run's own deadline armed and cancelled (`endedByDeadline`)
+ * is a clean stop: the stream goes behind the others for the next run, and what is left stays cold. A write the
+ * configured limit cancels, or any other cancellation, is a failure: it is kept, the streams behind it are still
+ * seeded, the connection stays cold, and the failure is reported when the pass ends; any other error is thrown at
+ * once. The next run lists the streams again, skips the ones that have rows, and writes only the rest, so no stream
+ * is written twice. Each connection a run starts costs one unit of its budget. Nothing but the stored rows is lost
+ * if the run stops or the process restarts: the cold and dirty state is durable.
+ */
+async function seedColdConnections(
+  scope: PersonScope,
+  options: ReconcileOptions,
+  db: RefreshSql,
+  keepUnits: number,
+  seedUntil: number
+): Promise<SeedOutcome> {
+  const { personId } = requirePersonScope(scope);
+  // The time this run's seeding may still use: its own share, and never more than the whole run has left.
+  const left = () => Math.min(seedUntil - Date.now(), options.budget?.remainingMs() ?? Number.POSITIVE_INFINITY);
+  let failure: unknown;
+  let complete = true;
+  const stops: SeedStop[] = [];
+  const finish = (done: boolean): SeedOutcome => ({ complete: done, stops, ...(failure === undefined ? {} : { failure }) });
+  try {
+    if (left() <= 0) {
+      return finish(false);
+    }
+    for (const { connector_id: connectorId, connector_instance_id: id } of await coldConnections(scope, db, left())) {
+      if (left() <= 0 || (options.budget && !options.budget.take(keepUnits))) {
+        return finish(false);
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: One connection is seeded before the next.
+      const found = await db.all<{ stream: string }>(CONNECTION_STREAMS.sql, CONNECTION_STREAMS.params(id, scope), left());
+      const have = new Set(
+        (
+          await db.all<{ stream: string }>(
+            `SELECT stream FROM retained_size_stream
+              WHERE connector_instance_id = ?
+                AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)`,
+            [id, personId],
+            left()
+          )
+        ).map((row) => row.stream)
+      );
+      const deferred = (stream: string) => seedDeferrals.count(scope, `${id}\u0000${stream}`);
+      const missing = found
+        .filter((row) => !have.has(row.stream))
+        .sort((x, y) => deferred(x.stream) - deferred(y.stream) || (x.stream < y.stream ? -1 : 1));
+      let everyStreamSeeded = true;
+      for (const { stream } of missing) {
+        if (left() <= 0) {
+          return finish(false);
+        }
+        try {
+          // biome-ignore lint/performance/noAwaitInLoops: Rows of one connection are written in order.
+          await db.run(
+            `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty)
+             SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 1
+              WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+             ON CONFLICT (connector_instance_id, stream) DO NOTHING`,
+            [id, connectorId, stream, id, personId],
+            left()
+          );
+          seedDeferrals.settle(scope, `${id}\u0000${stream}`);
+        } catch (error) {
+          if (!isStatementCancel(error)) {
+            throw error;
+          }
+          seedDeferrals.defer(scope, `${id}\u0000${stream}`);
+          if (endedByDeadline(error)) {
+            // The run's time is spent: stop cleanly, and say so with the server's reason. The stream is behind the others next time.
+            stops.push(stopOf(error));
+            return finish(false);
+          }
+          failure ??= error;
+          everyStreamSeeded = false;
+        }
+      }
+      if (!everyStreamSeeded) {
+        // A connection with a stream that failed stays cold; the connections behind it are still seeded.
+        complete = false;
+        continue;
+      }
+      if (left() <= 0) {
+        return finish(false);
+      }
+      await db.run(
+        `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised)
+         SELECT CAST(? AS TEXT), CAST(? AS TEXT), 1, 1
+          WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+         ON CONFLICT (connector_instance_id) DO UPDATE SET
+           dirty = 1, initialised = 1, generation = retained_size_connection.generation + 1`,
+        [id, connectorId, id, personId],
+        left()
+      );
+    }
+    return finish(complete);
+  } catch (error) {
+    // A statement the run's own deadline cancelled is the run reaching its time, not a fault: what is left stays cold.
+    if (endedByDeadline(error)) {
+      stops.push(stopOf(error));
+      return finish(false);
+    }
+    throw error;
+  }
+}
+
+/** One person's stored figures, as the dataset summary reads them: no record is read. */
+/**
+ * The person's stored figures, and whether a refresh still has work: a connection never counted (`cold`), or any
+ * stream or connection the next pass would visit (`pending`). Reads the size rows only, never records.
+ */
+export async function listPersonalStoredFigures(scope: PersonScope) {
+  const { personId } = requirePersonScope(scope);
+  const [streams, connections, cold, pending] = await Promise.all([
+    personalProjectionRows("retained_size_stream", scope),
+    personalProjectionRows("retained_size_connection", scope),
+    listColdConnectionIds(scope),
+    hasPendingWork(personId, refreshSql({})),
+  ]);
+  return { cold: cold.length > 0, connections, pending, streams };
 }
 
 // ---------------------------------------------------------------------------

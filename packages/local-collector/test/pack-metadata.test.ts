@@ -58,7 +58,8 @@ test("npm pack metadata does not depend on --json stdout: derives filename via r
     const npmCall = invocations.find((i) => i.command === "npm");
     assert.deepEqual(npmCall?.args, ["pack", "--foreground-scripts=false"]);
     const tarCall = invocations.find((i) => i.command === "tar");
-    assert.deepEqual(tarCall?.args, ["-tzf", path.join(scratchDir, "candidate-package-1.0.0.tgz")]);
+    // Named relative to cwd: GNU tar reads an absolute `C:\...` path as a remote host.
+    assert.deepEqual(tarCall?.args, ["-tzf", "candidate-package-1.0.0.tgz"]);
   } finally {
     await rm(scratchDir, { force: true, recursive: true });
   }
