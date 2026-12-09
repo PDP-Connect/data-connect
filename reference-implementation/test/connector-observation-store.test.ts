@@ -43,7 +43,8 @@ import {
 } from "../server/stores/connector-observation-store.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
-import { CONNECTOR_ID_RENAME_MIGRATION_ID } from "../server/connector-id-rename-migration.ts";
+import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { CONNECTOR_ID_RENAMES, CONNECTOR_ID_RENAME_MIGRATION_ID } from "../server/connector-id-rename-migration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
@@ -1154,3 +1155,104 @@ async function otherPersonRunKeepsRecords(postgres: boolean): Promise<void> {
 
 test("SQLite connector observation store: another person's run never prunes my records", () => withSqlite(() => otherPersonRunKeepsRecords(false)));
 test("Postgres connector observation store: another person's run never prunes my records", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, () => withPostgres(() => otherPersonRunKeepsRecords(true)));
+
+type RetiredSnapshot = "untouched" | "rewritten" | "mixed";
+
+function auditSpellings(): readonly [string, string] {
+  const pair = CONNECTOR_ID_RENAMES.find(([, , installOnly]) => !installOnly);
+  assert.ok(pair, "use a real storage rename, not an install-only alias");
+  return [pair[0], pair[1]];
+}
+
+async function writeAuditFixture(postgres: boolean, sql: string, values: (number | string)[]): Promise<void> {
+  if (postgres) {
+    let bind = 0;
+    await postgresQuery(sql.replaceAll("?", () => `$${++bind}`), values);
+  } else {
+    getDb().prepare(sql).run(...values);
+  }
+}
+
+async function exactRetiredBindingAndDelete(
+  harness: Harness,
+  postgres: boolean,
+  snapshot: RetiredSnapshot,
+): Promise<void> {
+  const [retired, current] = auditSpellings();
+  const targetId = uniq("audit-target");
+  const otherId = uniq("audit-other");
+  const binding = uniq("audit-binding");
+  const targetSpelling = snapshot === "rewritten" ? current : retired;
+  const otherSpelling = targetSpelling === retired ? current : retired;
+  const store = postgres ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+  const selector = { ownerSubjectId: "owner_local", sourceBindingKey: binding, sourceKind: "account" };
+  try {
+    await harness.seedConnection(retired, targetId);
+    await writeAuditFixture(postgres, "UPDATE connector_instances SET source_binding_key = ? WHERE connector_instance_id = ?", [binding, targetId]);
+    await inOrder(["ordered-first", "ordered-second"], runId => storeOf().put(runInput(retired, targetId, runId)));
+    if (snapshot === "rewritten") {
+      if (postgres) {
+        await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id = $1", [CONNECTOR_ID_RENAME_MIGRATION_ID]);
+      }
+      await harness.reopen();
+    }
+    if (snapshot === "mixed") {
+      // Seed after boot: it represents a store with both exact binding tuples, without changing boot policy.
+      await harness.seedConnection(current, otherId);
+      await writeAuditFixture(postgres, "UPDATE connector_instances SET source_binding_key = ? WHERE connector_instance_id = ?", [binding, otherId]);
+      await storeOf().put(runInput(current, otherId, "surviving-run"));
+    }
+
+    const targetHistory = await storeOf().list(OWNER, { connectorId: targetSpelling, connectorInstanceId: targetId });
+    assert.deepEqual(targetHistory.map(row => [row.connectorId, row.runId]), [
+      [targetSpelling, "ordered-second"], [targetSpelling, "ordered-first"],
+    ]);
+    assert.equal((await store.getForOwner(targetId, selector.ownerSubjectId))?.connectorId, targetSpelling);
+    assert.equal((await store.getByBinding({ ...selector, connectorId: targetSpelling }))?.connectorInstanceId, targetId);
+    assert.equal((await store.getByBinding({ ...selector, connectorId: otherSpelling }))?.connectorInstanceId, snapshot === "mixed" ? otherId : undefined);
+
+    const eraseRecordRows = (id: string): number => {
+      assert.equal(id, targetId, "the erase phase receives the selected instance, not a type alias");
+      return 0;
+    };
+    await store.deleteConnection(targetId, {
+      now: NOW,
+      ownerSubjectId: selector.ownerSubjectId,
+      purge: {
+        deleteRecordRejectionsPostgres: () => Promise.resolve(0),
+        deleteRecordRejectionsSqlite: () => 0,
+        deleteRecordRowsPostgres: (_client, id) => Promise.resolve(eraseRecordRows(id)),
+        deleteRecordRowsSqlite: eraseRecordRows,
+        enumerateStreams: (target) => {
+          assert.deepEqual(target, { connector_id: targetSpelling, connector_instance_id: targetId });
+          return Promise.resolve({ connectorId: targetSpelling, connectorInstanceId: targetId, streams: [] });
+        },
+        teardownProjection: () => Promise.resolve(),
+      },
+    });
+
+    assert.equal(await store.getForOwner(targetId, selector.ownerSubjectId), null);
+    assert.equal((await store.getTombstoneByConnectionId(targetId))?.connectorId, targetSpelling);
+    assert.equal((await store.getTombstoneByBinding({ ...selector, connectorId: targetSpelling }))?.connectorInstanceId, targetId);
+    assert.equal(await store.getTombstoneByBinding({ ...selector, connectorId: otherSpelling }), null);
+    if (snapshot === "mixed") {
+      assert.equal((await store.getForOwner(otherId, selector.ownerSubjectId))?.connectorId, current);
+      assert.equal((await store.getByBinding({ ...selector, connectorId: current }))?.connectorInstanceId, otherId);
+      assert.ok(await storeOf().get(OWNER, { connectorId: current, connectorInstanceId: otherId, runId: "surviving-run" }));
+    }
+  } finally {
+    await harness.deleteConnection(targetId);
+    await harness.deleteConnection(otherId);
+    await writeAuditFixture(postgres, "DELETE FROM connector_instance_tombstones WHERE connector_instance_id = ?", [targetId]);
+  }
+}
+
+for (const backend of ["SQLite", "Postgres"] as const) {
+  const postgres = backend === "Postgres";
+  const withStore = postgres ? withPostgres : withSqlite;
+  const skip = postgres && !POSTGRES_URL ? "PDPP_TEST_POSTGRES_URL unset" : false;
+  for (const snapshot of ["untouched", "rewritten", "mixed"] as const) {
+    test(`${backend} retired-id audit: exact binding and tombstone stay on the selected ${snapshot} instance`, { skip }, () =>
+      withStore(harness => exactRetiredBindingAndDelete(harness, postgres, snapshot)));
+  }
+}
