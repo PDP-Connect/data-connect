@@ -206,6 +206,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
+  // EXPLAIN-plan index use of the removed-source probe, and the store refusing to activate a recovered fragment.
+  "test/people-first-invite-removed-source-probe.test.ts",
+  "test/recovered-fragment-never-collects.test.ts",
   "test/record-field-window-substrate.test.ts",
   "test/record-first-copied-time.test.ts",
   "test/record-live-counts.test.ts",
