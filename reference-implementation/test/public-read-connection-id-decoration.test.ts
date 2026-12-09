@@ -38,7 +38,7 @@ const grant: any = {
   streams: [{ fields: ["id", "subject", "received_at"], name: STREAM }],
 };
 
-const manifest: any = withFixtureSourceDeclaration(
+const manifest = withFixtureSourceDeclaration(
   {
     capabilities: { human_interaction: [] },
     connector_id: CONNECTOR_ID,

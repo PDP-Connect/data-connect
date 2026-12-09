@@ -141,8 +141,6 @@ export const ENTER_THE_CODE = "Enter the code";
 /** The label of the step that shows what to do at the computer that holds the data. Short: it must fit a row beside the row menu. */
 export const DEVICE_STEPS_LABEL = "What to do";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** The person every time here is worded for: their language and zone, else the default language and the offset (the server's own when none was reported). */
 function personOf(options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">): { language: string; zone: PersonZone } {
   return { language: options.language ?? DEFAULT_LANGUAGE, zone: options.zone ?? options.offset ?? -options.now.getTimezoneOffset() };
@@ -1107,7 +1105,9 @@ export function unrecognisedStopReason(source: Pick<RefConnectorSummary, "last_r
   return resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "").reasonGiven ?? null;
 }
 export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
-  const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);
+  const status: SourceStatusWords & Partial<Pick<SourceAnswer, "sentence" | "problem">> = { ...sourceAnswer(source, options) };
+  delete status.sentence;
+  delete status.problem;
   return status;
 }
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {

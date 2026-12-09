@@ -2009,7 +2009,8 @@ async function loadMostRecentSingleStream(
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>,
-  dataSource: DashboardDataSource
+  dataSource: DashboardDataSource,
+  keepHit: (hit: SearchResultPage["data"][number]) => boolean
 ): Promise<{ entries: ExplorerFeedEntry[]; searchNextCursor: string | null; searchHasMore: boolean }> {
   const page = await dataSource.searchRecordsLexical(query, {
     limit: SEARCH_PAGE_LIMIT,
@@ -2021,7 +2022,9 @@ async function loadMostRecentSingleStream(
   });
   // Post-filter to the exact stream (the server streams param narrows scope but
   // may return results from aliased stream names on older RS builds).
-  const hits = page.data.filter((h) => h.stream === streamName);
+  // The same connection rule the other search paths apply: the search cannot be limited to one connection, so a hit that
+  // names another connection is dropped, and one that names none is matched by its service alone and says so.
+  const hits = page.data.filter((h) => h.stream === streamName && keepHit(h));
   const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
   const metadata = streamUiMetadataFromManifest(declaredFieldTypes.get(metaKey), manifestFieldNames.get(metaKey));
   const entries: ExplorerFeedEntry[] = hits.map((hit) => {
@@ -2037,10 +2040,12 @@ async function loadMostRecentSingleStream(
       metadata.fieldNames,
       declaredFieldRoles.get(metaKey)
     );
+    const attribution = attributeSearchHit(hit, [summary]);
     return {
       blobAffordance: undefined,
-      connectionDisplayName: connectorSummaryDisplayName(summary),
-      connectionId: summary.connection_id,
+      connectionDisplayName: attribution.connectionDisplayName,
+      connectionId: attribution.connectionId,
+      ...(attribution.inferred && { connectionInferred: true as const }),
       connectorId: summary.connector_id,
       displayAt: display.value,
       displayIsSemantic: display.isSemantic,
@@ -2315,7 +2320,14 @@ async function loadSearchFeed(
             manifestFieldNames,
             declaredFieldTypes,
             declaredFieldRoles,
-            dataSource
+            dataSource,
+            (hit) =>
+              shouldIncludeSearchHit(hit, {
+                allowedConnectionIds,
+                allowedConnectors,
+                enforceConnectionFilter,
+                excludeConnectionIds: exclude.instanceIds,
+              })
           );
           return {
             // keyword_pageable ordered by time: genuine emitted_at DESC via lexical
@@ -2392,6 +2404,7 @@ async function loadSearchFeed(
       return {
         connectionDisplayName: attribution.connectionDisplayName,
         connectionId: attribution.connectionId,
+        ...(attribution.inferred && { connectionInferred: true as const }),
         connectorId: hit.connector_id,
         displayAt: display.value,
         displayIsSemantic: display.isSemantic,
@@ -2464,6 +2477,7 @@ async function loadSearchFeed(
     return {
       connectionDisplayName: attribution.connectionDisplayName,
       connectionId: attribution.connectionId,
+      ...(attribution.inferred && { connectionInferred: true as const }),
       connectorId: hit.connector_id,
       displayAt: display.value,
       displayIsSemantic: display.isSemantic,

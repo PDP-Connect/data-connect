@@ -46,6 +46,8 @@ export interface ExplorerFeedEntry {
   blobAffordance?: ExplorerBlobAffordance | undefined;
   /** The account this record's connection is for, without the source's name in front; absent when there is none to show. */
   accountLabel?: string | undefined;
+  /** True when a search hit named no connection, so `connectionId` is only the one its connector type matched. */
+  connectionInferred?: true | undefined;
   /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
   belongsToParent?: boolean | undefined;
   /** Parent context projected by the owner feed from declared relations. */

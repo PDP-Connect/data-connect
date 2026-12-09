@@ -23,7 +23,7 @@ import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { verifiedSceneClient } from "./verified-client.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
-import { artifactDigest, publish, readShippedManifests, registryKey } from "./world/registry.ts"
+import { artifactDigest, type Manifest, type ManifestFieldSchema, publish, readShippedManifests, registryKey } from "./world/registry.ts"
 
 export interface Seeded {
   readonly connections: Record<string, string>
@@ -55,7 +55,23 @@ type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>
 const MANIFESTS = "reference-implementation/test/fixtures/shipped-manifests/connectors"
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "abandoned", "surface_failed", "skipped", "partial"])
 
-function manifestFor(stack: Stack, key: string): Record<string, any> {
+type ScriptManifest = Pick<Manifest, "streams">
+type SetupField = { readonly name: string; readonly secret?: boolean; readonly required?: boolean }
+type SeedManifest = Manifest & {
+  readonly setup?: { readonly credential_capture: { readonly kind: string; readonly fields?: readonly SetupField[] } }
+  readonly source?: { readonly id: string }
+}
+type RunStatus = { readonly status: string; readonly terminal_reason?: string; readonly failure?: { readonly reason?: string } }
+type ClientRegistration = { readonly client_id?: unknown }
+type AppApproval = { readonly grant?: { readonly grant_id?: string }; readonly token?: unknown }
+type SourceSummary = {
+  readonly connection_id: string
+  readonly stream_records?: readonly (Parameters<typeof sourceStreamRecordCount>[0] & { readonly stream: string })[]
+  readonly collection_report?: readonly { readonly stream: string; readonly collected?: number; readonly coverage_condition: string }[]
+  readonly last_run?: { readonly run_id: string; readonly status: string; readonly known_gaps?: readonly { readonly stream: string; readonly reason: string }[] }
+}
+
+function manifestFor(stack: Stack, key: string): SeedManifest {
   const file = join(stack.codeRoot, MANIFESTS, key, "manifest.json")
   if (!existsSync(file))
     throw new SceneError("scene", `No shipped manifest for "${key}"`, `Pick a key from ${MANIFESTS}/`)
@@ -101,7 +117,7 @@ async function call(request: APIRequestContext, method: string, url: string, dat
   // The consent routes answer a page unless JSON is asked for; the others ignore it.
   const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method, ...options })
   const text = await response.text()
-  let body: any = null
+  let body: unknown
   try {
     body = JSON.parse(text)
   } catch {
@@ -110,14 +126,14 @@ async function call(request: APIRequestContext, method: string, url: string, dat
   return { body, ok: response.ok(), status: response.status() }
 }
 
-function must(result: { body: any; ok: boolean; status: number }, what: string, hint: string) {
+function must<Body = unknown>(result: { body: unknown; ok: boolean; status: number }, what: string, hint: string): Body {
   if (!result.ok)
     throw new SceneError("scene", `${what} failed (${result.status}): ${JSON.stringify(result.body).slice(0, 400)}`, hint)
-  return result.body
+  return result.body as Body
 }
 
 /** A value of the schema's type, for required fields. */
-function sample(schema: any, seed: string): unknown {
+function sample(schema: ManifestFieldSchema | undefined, seed: string): unknown {
   const type = Array.isArray(schema?.type) ? schema.type.find((t: string) => t !== "null") : schema?.type
   if (schema?.enum) return schema.enum[0]
   if (schema?.format === "date-time") return "2026-11-20T12:00:00.000Z"
@@ -130,7 +146,7 @@ function sample(schema: any, seed: string): unknown {
 }
 
 /** One schema-valid record for each of the manifest's first two streams. */
-export function autoScript(manifest: Record<string, any>, as: string): Script {
+export function autoScript(manifest: ScriptManifest, as: string): Script {
   const messages: Script["messages"][number][] = []
   for (const stream of (manifest.streams ?? []).slice(0, 2)) {
     const props = stream.schema?.properties ?? {}
@@ -243,7 +259,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     const leave = Object.entries(script.answers ?? {}).filter(([, how]) => how === "leave").map(([id]) => id)
     const holds = script.messages.some(message => message.type === "_hold")
     for (let attempt = 0; attempt < 300; attempt++) {
-      const status = must(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}`), "Reading the run", "Check the server log")
+      const status = must<RunStatus>(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}`), "Reading the run", "Check the server log")
       if (TERMINAL.has(status.status)) return status.status
       if (holds && existsSync(join(queueDir(key), "held"))) return "held"
       const timeline = JSON.stringify(
@@ -251,7 +267,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       )
       const ended = /"event_type":"run\.(completed|failed|cancelled|abandoned)"/.exec(timeline)
       if (ended) {
-        const final = must(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}`), "Reading the run", "")
+        const final = must<RunStatus>(await call(request, "GET", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}`), "Reading the run", "")
         const reason = final.terminal_reason ?? final.failure?.reason
         return `${final.status ?? ended[1]}${reason ? `:${reason}` : ""}`
       }
@@ -277,7 +293,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
 
   async function draft(step: Extract<SceneStep, { draft: string }>) {
     await register(step.draft)
-    const body = must(
+    const body = must<{ connection_id: string }>(
       await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(step.draft)}/draft-connection`, {
         setup_fields: step.fields ?? {},
         ...(step.displayName ? { display_name: step.displayName } : {}),
@@ -295,15 +311,15 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     const manifest = manifestFor(stack, key)
     const first = step.first === "auto" ? autoScript(manifest, step.as) : step.first
     await enqueue(key, first)
-    let runId: string
+    let runId: string | undefined
     let connectionId: string
     if (manifest.setup?.modality === "static_secret") {
       const capture = manifest.setup.credential_capture
       const fields = capture.fields ?? []
       const setupFields = Object.fromEntries(
-        fields.filter((f: any) => !f.secret && (step.fields?.[f.name] || f.required)).map((f: any) => [f.name, step.fields?.[f.name] ?? `scene-${step.as}`])
+        fields.filter(f => !f.secret && (step.fields?.[f.name] || f.required)).map(f => [f.name, step.fields?.[f.name] ?? `scene-${step.as}`])
       )
-      const draft = must(
+      const draft = must<{ connection_id: string }>(
         await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(key)}/draft-connection`, {
           setup_fields: setupFields,
           ...(step.displayName ? { display_name: step.displayName } : {}),
@@ -312,7 +328,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
         "Give every required non-secret field in `fields`"
       )
       connectionId = draft.connection_id
-      const secretFields = fields.filter((f: any) => f.secret)
+      const secretFields = fields.filter(f => f.secret)
       // One secret field is sent as its bare value; several as one JSON object.
       const typed = (name: string) =>
         (typeof step.secret === "object" ? step.secret[name] : undefined) ?? step.fields?.[name] ?? "scene-secret-value-0000000000"
@@ -321,8 +337,8 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
           ? step.secret
           : secretFields.length === 1
             ? typed(secretFields[0].name)
-            : JSON.stringify(Object.fromEntries(secretFields.map((f: any) => [f.name, typed(f.name)])))
-      const captured = must(
+            : JSON.stringify(Object.fromEntries(secretFields.map(f => [f.name, typed(f.name)])))
+      const captured = must<{ auto_resume?: { confirming_run?: { run_id: string } } }>(
         await call(request, "POST", `${stack.asUrl}/_ref/connections/${connectionId}/static-secret-credential`, {
           credential_kind: capture.kind,
           secret,
@@ -334,12 +350,12 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       runId = captured.auto_resume?.confirming_run?.run_id
       if (!runId) throw new SceneError("scene", `Saving the sign-in for ${key} started no first sync`, "Check the connector's setup")
     } else {
-      const started = must(await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(key)}/run`, {}), `Starting ${key}`, "Check the connector key")
+      const started = must<{ run_id: string }>(await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(key)}/run`, {}), `Starting ${key}`, "Check the connector key")
       runId = started.run_id
       const row = db().prepare("SELECT connector_instance_id FROM run_history WHERE run_id = ?").get(runId) as { connector_instance_id?: string } | undefined
       connectionId =
         row?.connector_instance_id ??
-        (db().prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY rowid DESC").get(opKey(key)) as any)?.connector_instance_id
+        ((db().prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY rowid DESC").get(opKey(key)) as { connector_instance_id: string } | undefined)?.connector_instance_id as string)
     }
     connections[step.as] = connectionId
     keys[step.as] = key
@@ -356,7 +372,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     await enqueue(key, step.script)
     let runId: string
     if (step.via === "owner") {
-      runId = must(await call(request, "POST", `${stack.asUrl}/_ref/connections/${connectionId}/run`, {}), "Sync now", "Is the connection paused or revoked?").run_id
+      runId = must<{ run_id: string }>(await call(request, "POST", `${stack.asUrl}/_ref/connections/${connectionId}/run`, {}), "Sync now", "Is the connection paused or revoked?").run_id
     } else {
       const manifest = manifestFor(stack, key)
       const interval = Math.max(manifest.capabilities?.refresh_policy?.minimum_interval_seconds ?? 3600, 300)
@@ -407,7 +423,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     let observed = "No source summary"
     for (let attempt = 0; attempt < 40; attempt++) {
       const result = await call(request, "GET", `${stack.asUrl}/_ref/connectors?connection=${encodeURIComponent(connectionId)}`)
-      const source = must(result, "Reading the source summary", "").data?.find((row: { connection_id: string }) => row.connection_id === connectionId)
+      const source = must<{ data?: readonly SourceSummary[] }>(result, "Reading the source summary", "").data?.find((row: { connection_id: string }) => row.connection_id === connectionId)
       const count = source?.stream_records?.find((row: { stream: string }) => row.stream === stream)
       const report = source?.collection_report?.find((row: { stream: string }) => row.stream === stream)
       const run = source?.last_run
@@ -479,12 +495,12 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     const origin = stack.baseUrl
     // A web-return fixture is metadata only. A surprising redirect must fail the fixture, not be followed.
     const options = webReturn ? { maxRedirects: 0 } : undefined
-    const review = must(
+    const review = must<{ approval_review_revision?: unknown }>(
       await call(request, "POST", `${origin}/consent/review`, { request_uri: requestUri }, options),
       "The owner's review of the request",
       "Is the owner signed in?"
     )
-    const approved = must(
+    const approved = must<AppApproval>(
       await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: requestUri }, options),
       "The owner's approval",
       "The review revision must match"
@@ -516,7 +532,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     if (step.sameClient) {
       client = registeredClient(registeredByName, step.client)
     } else {
-      client = must(
+      client = must<ClientRegistration>(
         await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: [sceneGrantReturnUri(step.returnTarget)], token_endpoint_auth_method: "none" }, options),
         `Registering the app ${step.client}`,
         "The scripted client uses dynamic registration"
@@ -526,7 +542,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     const instanceIds = step.allConnections
       ? Object.entries(connections).filter(([name]) => keys[name] === step.source).map(([, id]) => id)
       : undefined
-    const pushed = must(
+    const pushed = must<{ request_uri?: unknown }>(
       await call(request, "POST", `${origin}/oauth/par`, {
         authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
@@ -545,7 +561,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   const approvals: Record<string, string> = {}
   const pickerQueries: Record<string, string> = {}
   async function registerApprovalApp(clientName: string) {
-    return must(
+    return must<ClientRegistration>(
       await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
       `Registering the app ${clientName}`,
       "The scripted client uses dynamic registration"
@@ -570,7 +586,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
         type: "https://pdpp.dev/data-access",
       })
     }
-    const pushed = must(
+    const pushed = must<{ request_uri?: unknown }>(
       await call(request, "POST", `${stack.baseUrl}/oauth/par`, {
         authorization_details: details,
         client_id: client.client_id,
@@ -585,8 +601,8 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
         request_uri: pushed.request_uri,
       }), "Reviewing the staged request", "The same frozen request is kept for each picture")
     }
-    const pending = must(await call(request, "GET", `${stack.asUrl}/_ref/approvals`), "Reading pending approvals", "")
-    const list: any[] = pending?.data ?? pending?.approvals ?? []
+    const pending = must<{ data?: readonly { approval_id?: unknown }[]; approvals?: readonly { approval_id?: unknown }[] }>(await call(request, "GET", `${stack.asUrl}/_ref/approvals`), "Reading pending approvals", "")
+    const list = pending?.data ?? pending?.approvals ?? []
     const mine = list.find(item => JSON.stringify(item).includes(String(client.client_id))) ?? list[list.length - 1]
     if (mine?.approval_id) approvals[step.as] = String(mine.approval_id)
   }
@@ -613,9 +629,9 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   const people: Record<string, { context: BrowserContext; signInName: string; password: string }> = {}
   let adminSignInName: string | undefined
   /** A people route that takes the admin's session and the CSRF pair. */
-  async function adminPost(path: string, data: Record<string, unknown>, what: string, hint: string) {
+  async function adminPost<Body = unknown>(path: string, data: Record<string, unknown>, what: string, hint: string) {
     const _csrf = await csrfToken(adminContext, stack)
-    return must(await call(adminContext.request, "POST", `${stack.asUrl}${path}`, { ...data, _csrf }), what, hint)
+    return must<Body>(await call(adminContext.request, "POST", `${stack.asUrl}${path}`, { ...data, _csrf }), what, hint)
   }
   async function accept(step: Extract<SceneStep, { accept: unknown }>["accept"]) {
     const token = invites[step.invite]
@@ -625,7 +641,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     if (!browser) throw new SceneError("scene", "The admin's browser context has no browser", "Seed with a context from browser.newContext()")
     const person = await browser.newContext()
     const _csrf = await csrfToken(person, stack)
-    const preview = must(await call(person.request, "POST", `${stack.asUrl}/owner/invite/preview`, { _csrf, token }), "Opening the invitation", "Was it used, cancelled or expired?")
+    const preview = must<{ name?: string }>(await call(person.request, "POST", `${stack.asUrl}/owner/invite/preview`, { _csrf, token }), "Opening the invitation", "Was it used, cancelled or expired?")
     must(
       await call(person.request, "POST", `${stack.asUrl}/owner/invite/accept`, { _csrf, name: step.name ?? preview.name, password: step.password, signInName: step.signInName, token }),
       `Joining as ${step.signInName}`,
@@ -636,7 +652,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   async function personAccess(step: Extract<SceneStep, { personAccess: unknown }>["personAccess"]) {
     const person = people[step.person]
     if (!person) throw new SceneError("scene", `Unknown person "${step.person}"`, "Add an accept step first")
-    const listed = must(await call(adminContext.request, "GET", `${stack.asUrl}/owner/people?view=management`), "Reading People", "Is the admin signed in?")
+    const listed = must<{ people: { id: string; signInName: string | null }[] }>(await call(adminContext.request, "GET", `${stack.asUrl}/owner/people?view=management`), "Reading People", "Is the admin signed in?")
     const id = (listed.people as { id: string; signInName: string | null }[]).find(entry => entry.signInName === person.signInName)?.id
     if (!id) throw new SceneError("scene", `People does not list ${person.signInName}`, "Check the accept step")
     await adminPost(`/owner/people/${encodeURIComponent(id)}/access`, { action: step.action }, `${step.action} ${person.signInName}`, "Only an active person can be paused or removed")
@@ -657,7 +673,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       await signIn(adminContext, stack, adminSignInName)
     }
     else if ("invite" in step) {
-      const made = await adminPost("/owner/people/invites", { name: step.invite.name }, `Inviting ${step.invite.name}`, "Add an adminSignInName step first")
+      const made = await adminPost<{ link?: string }>("/owner/people/invites", { name: step.invite.name }, `Inviting ${step.invite.name}`, "Add an adminSignInName step first")
       const token = new URLSearchParams(new URL(String(made.link)).hash.slice(1)).get("token")
       if (!token) throw new SceneError("scene", "The invitation link has no token", "Check the invite response")
       invites[step.invite.as] = token

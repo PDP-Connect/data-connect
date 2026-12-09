@@ -99,7 +99,7 @@ export function startProxy(port: number, host: string, target: URL, alive: () =>
   })
 }
 
-function post(id: string, path: string, body: unknown): Promise<any> {
+function post(id: string, path: string, body: unknown): Promise<unknown> {
   return new Promise((done, failed) => {
     const req = httpRequest({ headers: { "content-type": "application/json" }, method: "POST", path, socketPath: controlSocket(id) }, res => {
       let text = ""

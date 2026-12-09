@@ -539,6 +539,10 @@ const floorHour = (time: string) => {
  * The dense hourly chart a person's own records give: one bucket per hour from the first record's hour to the last,
  * zero where nothing happened, and the extent of the records themselves. Other granularities are not derived here.
  */
+function canonicalTime(time: string): string {
+	return new Date(time).toISOString();
+}
+
 async function hourlyBuckets(subject: string, request: string) {
 	const query = queryOf(request);
 	const granularity = query.get("granularity");
@@ -570,7 +574,8 @@ async function hourlyBuckets(subject: string, request: string) {
 		buckets.push({ count: counts.get(at) ?? 0, end: new Date(at + 3_600_000).toISOString(), start: new Date(at).toISOString() });
 	return {
 		buckets,
-		extent: { count: times.length, end: times.at(-1), start: times[0] },
+		// The server places a record at its canonical millisecond time, so the extent names it that way.
+		extent: { count: times.length, end: canonicalTime(times.at(-1) as string), start: canonicalTime(times[0] as string) },
 		granularity,
 		object: "explore_record_buckets",
 		time_zone: "UTC",

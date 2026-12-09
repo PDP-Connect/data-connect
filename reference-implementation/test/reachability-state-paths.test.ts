@@ -234,10 +234,10 @@ test("the routes inspect and fix through the admin guards, and answer with data 
     [guardFunctions.get("admin-session")]);
   assert.ok(guardFunctions.get("token"));
   const call = async (key: string) => {
-    let payload: any;
+    let payload: unknown;
     const response = { setHeader: () => undefined, status: () => response, json: (body: unknown) => ((payload = body), response) };
     await routes.get(key)!({ params: {}, body: {} }, response);
-    return payload;
+    return payload as { data: Awaited<ReturnType<typeof inspectStatePaths>> };
   };
   const read = await call("GET /v1/owner/reachability/state-paths");
   assert.ok(read.data.paths.some((item: { path: string }) => item.path === home));
