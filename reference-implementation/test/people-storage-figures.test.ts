@@ -7,6 +7,7 @@
 // The server's total is what is stored, each stored thing once; it is not the people's sizes added.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
@@ -131,7 +132,7 @@ test("a member gets no one's total and no server total", async () => {
   assert.ok("serverStorageBytes" in (await listing(A.sessionCookie)).body);
 });
 
-async function storageFixtureSql(sql: string, ...args: string[]): Promise<void> {
+async function storageFixtureSql(sql: string, ...args: Array<string | number | Buffer>): Promise<void> {
   if (isPostgresStorageBackend()) {
     await postgresQuery(forPostgres(sql), args);
   } else {
@@ -187,6 +188,65 @@ test("Storage distinguishes counted data without a person and uncounted records 
     }
   }
   assert.equal((await read(false, false)).serverStorageBytes, neither.serverStorageBytes, "the shared test world retains neither fixture");
+});
+
+test("Storage does not call a shared blob unowned while a person has it in their size", async () => {
+  const { A, B } = world.people;
+  const b = await people.findBySubject(B.subject);
+  assert.ok(b);
+  const source = "cin_storage_unrostered_blob_fixture";
+  const data = Buffer.from("synthetic shared storage fixture");
+  const hash = createHash("sha256").update(data).digest("hex");
+  const blob = `blob_sha256_${hash}`;
+  const read = async () => (await listing(A.sessionCookie, "?view=management")).body;
+  await rebuildRetainedSize();
+  const before = await read();
+  assert.ok(typeof before.serverStorageBytes === "number");
+  assert.equal(before.countedWithoutPerson, false);
+  const bBefore = bytesOf(before, b.signInName);
+  assert.ok(typeof bBefore === "number");
+  await addSource({ connectorId: A.connectorId, subject: "storage-blob-fixture-without-person" }, source);
+  try {
+    // The unrostered source physically stored the blob; B's source includes it through a binding.
+    await storageFixtureSql(
+      `INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data)
+       VALUES (?, ?, ?, 'attachments', 'legacy', 'text/plain', ?, ?, ?)`,
+      blob, A.connectorId, source, data.byteLength, hash, data
+    );
+    await storageFixtureSql(
+      `INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key)
+       VALUES (?, ?, ?, 'attachments', 'storage-blob-fixture')`,
+      blob, B.connectorId, B.connectionId
+    );
+    await rebuildRetainedSize();
+    const shared = await read();
+    assert.equal(shared.serverStorageBytes, before.serverStorageBytes + data.byteLength);
+    assert.equal(bytesOf(shared, b.signInName), bBefore + data.byteLength);
+    assert.equal(shared.countedWithoutPerson, false, "the shared blob already appears in B's size");
+    assert.equal(shared.uncountedWithoutSource, false);
+
+    await storageFixtureSql("DELETE FROM blob_bindings WHERE blob_id = ?", blob);
+    await rebuildRetainedSize();
+    const unbound = await read();
+    assert.equal(unbound.serverStorageBytes, shared.serverStorageBytes, "the retained blob is still stored");
+    assert.equal(bytesOf(unbound, b.signInName), bBefore);
+    assert.equal(unbound.countedWithoutPerson, true, "no person now has those bytes in their size");
+    assert.equal(unbound.uncountedWithoutSource, false);
+  } finally {
+    try {
+      await storageFixtureSql("DELETE FROM blob_bindings WHERE blob_id = ?", blob);
+      await storageFixtureSql("DELETE FROM blobs WHERE blob_id = ?", blob);
+    } finally {
+      await storageFixtureSql("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?", A.subject, source);
+      assert.equal((await deleteSource(A, source)).status, 200);
+      await rebuildRetainedSize();
+    }
+  }
+  const after = await read();
+  assert.equal(after.serverStorageBytes, before.serverStorageBytes, "the shared test world retains none of this fixture");
+  assert.equal(bytesOf(after, b.signInName), bBefore);
+  assert.equal(after.countedWithoutPerson, false);
+  assert.equal(after.uncountedWithoutSource, false);
 });
 
 test("an admin gets each person's total and the server's total, and nothing finer", async () => {

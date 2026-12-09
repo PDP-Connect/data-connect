@@ -717,8 +717,10 @@ export async function readServerStorageFigures(scope: SystemScope): Promise<{
   uncountedWithoutSource: boolean;
 }> {
   requireSystemScope(scope);
-  const storedBytes = `r.current_record_json_bytes + r.record_history_json_bytes
-                        + r.record_rejection_payload_bytes + r.blob_owned_bytes`;
+  const recordBytes = `r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes`;
+  const storedBytes = `${recordBytes} + r.blob_owned_bytes`;
+  // A blob is already in someone's size if one of their sources binds it, regardless of which source stored it.
+  // Check owned blobs by source and bindings by blob; only a positive stored blob can make the notice true.
   // An unmatched record key is either the first record key, or the first key strictly past a known source.
   // Seek the covering records index (connector_instance_id first) at most once per known source, plus its first key.
   // This avoids walking every record to prove the usual case: no uncounted data.
@@ -739,19 +741,36 @@ export async function readServerStorageFigures(scope: SystemScope): Promise<{
               SELECT 1
                 FROM connector_instances ci
                 JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
-               WHERE ci.owner_subject_id IS NOT NULL AND (${storedBytes}) > 0
+               WHERE ci.owner_subject_id IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM people p WHERE p.subject_id = ci.owner_subject_id AND p.purged_at IS NULL)
+                 AND (
+                   (${recordBytes}) > 0
+                   OR (r.blob_owned_bytes > 0 AND EXISTS (
+                     SELECT 1 FROM blobs b
+                      WHERE b.connector_instance_id = ci.connector_instance_id AND b.size_bytes > 0
+                        AND NOT EXISTS (
+                          SELECT 1
+                            FROM blob_bindings bb
+                            JOIN connector_instances bc ON bc.connector_instance_id = bb.connector_instance_id
+                            JOIN people bp ON bp.subject_id = bc.owner_subject_id AND bp.purged_at IS NULL
+                           WHERE bb.blob_id = b.blob_id
+                        )
+                   ))
+                 )
             ) END AS counted_without_person,
             (EXISTS (
               SELECT 1
                 FROM (SELECT connector_instance_id FROM records ORDER BY connector_instance_id LIMIT 1) first_record
-               WHERE first_record.connector_instance_id NOT IN (SELECT connector_instance_id FROM connector_instances)
+               WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = first_record.connector_instance_id)
             ) OR EXISTS (
               SELECT 1 FROM connector_instances source
-               WHERE (SELECT r.connector_instance_id FROM records r
-                       WHERE r.connector_instance_id > source.connector_instance_id
-                       ORDER BY r.connector_instance_id LIMIT 1)
-                     NOT IN (SELECT connector_instance_id FROM connector_instances)
+               WHERE EXISTS (
+                 SELECT 1
+                   FROM (SELECT r.connector_instance_id FROM records r
+                          WHERE r.connector_instance_id > source.connector_instance_id
+                          ORDER BY r.connector_instance_id LIMIT 1) next_record
+                  WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = next_record.connector_instance_id)
+               )
             )) AS uncounted_without_source
        FROM totals`
   );
