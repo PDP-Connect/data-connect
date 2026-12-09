@@ -14,6 +14,7 @@ test("all nine observed query shapes have a sentence and unknown facts are omitt
   const row = page.data[0]!;
   assert.equal(readSentence({...row,records:null},"Gmail"),"Listed messages from Gmail");
   assert.equal(readSentence({...row,shape:"schema"},"Gmail"),"Asked what it may read");
+  assert.equal(readSentence({...row,shape:"stream_list"},"Gmail"),"Listed the types of data it may read");
   assert.equal(refusalReason("grant_revoked"),"Its permission has ended or is no longer valid.");
   assert.equal(refusalReason("unknown_code"),null);
 });

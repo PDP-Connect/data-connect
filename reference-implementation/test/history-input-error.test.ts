@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { decodeHistoryCursor, HistoryInputError, historyBounds } from "../lib/history-query.ts";
 import { readSyncHistory } from "../lib/sync-history.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { readAppHistory } from "../lib/app-history.ts";
 import { mountRefSyncHistory, type HistoryHandler, type HistoryRouteContext } from "../server/routes/ref-sync-history.ts";
 import { mountRefAppHistory } from "../server/routes/ref-app-history.ts";
@@ -36,7 +37,7 @@ const badCursors = [
   [timestamp, 1], [timestamp, null], [timestamp, ""], [timestamp, {}],
 ];
 for (const [name, read, id] of [
-  ["sync", (input: typeof valid & { cursor: string }) => readSyncHistory({ ...input, day: "2026-11-25", connection_id: "account", subject_id: "owner" }, "postgres", noStorage), "1"],
+  ["sync", (input: typeof valid & { cursor: string }) => readSyncHistory({ ...input, day: "2026-11-25", connection_id: "account", scope: personScopeFromCheckedSubject("owner", "owner_session") }, "postgres", noStorage), "1"],
   ["app", (input: typeof valid & { cursor: string }) => readAppHistory("owner", { ...input, day: "2026-11-25", client_ids: ["app"] }, "postgres", noStorage), "evt_test"],
 ] as const) {
   test(`${name} rejects malformed cursor fields before any storage call`, async () => {
@@ -69,6 +70,7 @@ for (const [route, mount] of [
       }
     } }, ctx);
     const res = { json: () => assert.fail("invalid input produced a success response") };
+    assert.deepEqual(await handler({ readAuthority: SIGNED_IN, query: { ...valid, time_zone: "Unknown/Zone" } }, res), { status: 400, code: "invalid_request" });
     for (const field of ["first", "last", "day", "before"]) {
       assert.deepEqual(await handler({ readAuthority: SIGNED_IN, query: { ...valid, [field]: "2026-13-45" } }, res), { status: 400, code: "invalid_request" });
     }

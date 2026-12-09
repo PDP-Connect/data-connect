@@ -24,8 +24,10 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
+import { CONSOLE_SERVER_FETCH, ForwardAnalyzer, diskFiles } from "./console-forward.ts";
 import { consoleKeys } from "./inventory.ts";
 import { startConsoleHarness } from "./console-harness.ts";
 import type { PeopleWorld } from "./world.ts";
@@ -260,4 +262,302 @@ export async function driveConsoleSeam(
 		bearerReadsA: await reads(world.people.A.connectionId, "private to a"),
 		bearerReadsB: await reads(world.people.B.connectionId, "private to b"),
 	};
+}
+
+/** Which server a URL names: by equality of its parsed origin, never by prefix (`http://host:1234.evil` is neither). */
+export function serverOf(url: string, asUrl: string, rsUrl: string): "AS" | "RS" | null {
+	try {
+		const origin = new URL(url).origin;
+		return origin === new URL(asUrl).origin ? "AS" : origin === new URL(rsUrl).origin ? "RS" : null;
+	} catch {
+		return null;
+	}
+}
+
+/** One request a console function sent to the authorization or resource server, as the fetch boundary saw it. */
+export interface ForwardedRequest {
+	readonly origin: "AS" | "RS";
+	readonly method: string;
+	readonly path: string;
+	/** The `Cookie` header it carried, or null when it carried none. */
+	readonly cookie: string | null;
+	/** The `Authorization` header it carried, or null. */
+	readonly authorization: string | null;
+	/** The `x-pdpp-csrf` header it carried, or null. */
+	readonly csrfHeader: string | null;
+	/**
+	 * The send that called `fetch` (`file#function@n`: the innermost console frame of the call, matched to the one `fetch`
+	 * expression on its line), or null when the call was not made with a plain address (a `Request` object is never
+	 * credited), the frame is not in the console's source, or the line does not name exactly one send.
+	 */
+	readonly site: string | null;
+}
+
+/** What a driven call is known to send: where, with which method and path. The request that matches it is the evidence. */
+export interface ExpectedRequest {
+	readonly origin: "AS" | "RS";
+	readonly method: string;
+	readonly path: string;
+}
+
+export interface SessionForwardObservation {
+	/** What the console sent to the servers while handling each person's requests, in order. */
+	readonly sent: Record<"A" | "B", readonly ForwardedRequest[]>;
+	/** The session cookie each person's browser holds, as issued at login. */
+	readonly sessions: Record<"A" | "B", string>;
+	/** The CSRF values the server issued during the drive, to whichever caller asked: the server does not bind one to a session. */
+	readonly issuedCsrf: readonly string[];
+	/**
+	 * Each driven call. `entry` is the manifest entry the call runs (null for a library function that is no entry),
+	 * `expect` the request it is known to send, and `requests` every request each person's run of it sent to the servers.
+	 */
+	readonly operations: readonly {
+		readonly entry: string | null;
+		readonly expect: ExpectedRequest;
+		readonly requests: Record<"A" | "B", readonly ForwardedRequest[]>;
+	}[];
+}
+
+const OWN_COOKIE_NAMES = new Set(["pdpp_owner_session", "pdpp_owner_csrf"]);
+
+function cookiePairs(header: string): { name: string; value: string }[] {
+	return header
+		.split(";")
+		.map((part) => part.trim())
+		.filter(Boolean)
+		.map((part) => {
+			const at = part.indexOf("=");
+			return { name: part.slice(0, at), value: part.slice(at + 1) };
+		});
+}
+
+/**
+ * Why one request does not carry exactly its caller's own session: no cookie, a session pair that is not exactly one
+ * and the caller's own value as issued at login, another person's session value anywhere, a cookie other than the
+ * session and a CSRF pair, an Authorization header, more than one CSRF pair, a CSRF value the server did not issue
+ * during the drive, or an `x-pdpp-csrf` header that is not the CSRF cookie. The CSRF claim is only that: the server
+ * issues the value to whoever asks and does not bind it to a session, so a value is not tied to a person.
+ */
+function sessionProblems(request: ForwardedRequest, person: "A" | "B", observation: SessionForwardObservation): string[] {
+	const label = `${person}'s request ${request.method} ${request.path}`;
+	if (request.cookie === null) return [`${label} carried no cookie`];
+	const other = person === "A" ? "B" : "A";
+	const problems: string[] = [];
+	const pairs = cookiePairs(request.cookie);
+	const sessions = pairs.filter((pair) => pair.name === "pdpp_owner_session");
+	const csrfs = pairs.filter((pair) => pair.name === "pdpp_owner_csrf");
+	const ownSession = cookiePairs(observation.sessions[person]).find((pair) => pair.name === "pdpp_owner_session")?.value;
+	if (sessions.length !== 1 || sessions[0]?.value !== ownSession) problems.push(`${label} did not carry exactly ${person}'s own session cookie`);
+	if (csrfs.length > 1) problems.push(`${label} carried more than one CSRF cookie`);
+	const csrf = csrfs[0]?.value;
+	if (csrf !== undefined && !observation.issuedCsrf.includes(csrf)) problems.push(`${label} carried a CSRF value the server did not issue`);
+	if (request.csrfHeader !== null && request.csrfHeader !== csrf) problems.push(`${label} sent an x-pdpp-csrf header that is not its CSRF cookie`);
+	for (const pair of pairs) if (!OWN_COOKIE_NAMES.has(pair.name)) problems.push(`${label} carried the cookie ${pair.name}`);
+	if (request.authorization !== null) problems.push(`${label} also carried an Authorization header`);
+	const foreign = cookiePairs(observation.sessions[other]).find((pair) => pair.name === "pdpp_owner_session")?.value;
+	if (foreign && `${request.cookie} ${request.authorization ?? ""} ${request.csrfHeader ?? ""}`.includes(foreign))
+		problems.push(`${label} carried ${other}'s session value`);
+	return problems;
+}
+
+/**
+ * What the console's forwards sent that was not the caller's own session: every request that carried a cookie,
+ * checked by `sessionProblems`. A request that carries only the owner bearer is not a session forward: the bearer
+ * seam settles it. Empty means every forward carried exactly the caller's own session.
+ */
+export function foreignForwards(observation: SessionForwardObservation): string[] {
+	const problems: string[] = [];
+	for (const person of ["A", "B"] as const)
+		for (const request of observation.sent[person]) {
+			if (request.cookie === null && request.authorization !== null) continue;
+			problems.push(...sessionProblems(request, person, observation));
+		}
+	return problems;
+}
+
+/**
+ * The sends credited to each entry, by the entry's own driven call and nothing else. An entry is credited only by the
+ * call that runs it (`entry` names it): the call's expected request (method, exact origin and exact path) must have been
+ * seen for A and for B carrying exactly that person's own session value, and a send is credited when a request
+ * carrying exactly the person's own session was sent by it, for A and for B, in that same call. A call that runs no
+ * entry credits no one; an entry no call runs is not in the map.
+ */
+export function drivenSites(observation: SessionForwardObservation): Map<string, Set<string>> {
+	const credited = new Map<string, Set<string>>();
+	for (const operation of observation.operations) {
+		if (operation.entry === null) continue;
+		const valid = (person: "A" | "B") => operation.requests[person].filter((request) => sessionProblems(request, person, observation).length === 0);
+		const [a, b] = [valid("A"), valid("B")];
+		const expected = (request: ForwardedRequest) =>
+			request.origin === operation.expect.origin && request.method === operation.expect.method && request.path === operation.expect.path;
+		if (!(a.some(expected) && b.some(expected))) continue;
+		const seen = (requests: ForwardedRequest[]) => new Set(requests.flatMap((request) => (request.site === null ? [] : [request.site])));
+		const [forB] = [seen(b)];
+		const both = new Set([...seen(a)].filter((site) => forB.has(site)));
+		credited.set(operation.entry, new Set([...(credited.get(operation.entry) ?? []), ...both]));
+	}
+	return credited;
+}
+
+const STACK_FRAME = /^\s*at (?:.*? \()?(.+?):(\d+):\d+\)?\s*$/;
+
+/**
+ * The send a call stack is at: the innermost frame in the console's own source (not a test or harness file), mapped to
+ * the one `fetch` expression on its line, or null when that is not exactly one.
+ */
+export function consoleSiteOf(stack: string | undefined, sendAt: (file: string, line: number) => string | null): string | null {
+	for (const line of (stack ?? "").split("\n")) {
+		const frame = STACK_FRAME.exec(line);
+		if (!frame) continue;
+		const file = resolve((frame[1] as string).startsWith("file://") ? fileURLToPath(frame[1] as string) : (frame[1] as string));
+		if (!file.startsWith(`${join(CONSOLE, "src")}${sep}`) || /\.(test|harness)\.[a-z]+$/.test(file)) continue;
+		// The console's server fetch is the transport, not a send site: the send is the frame that called it.
+		if (line.includes(` ${CONSOLE_SERVER_FETCH} (`)) continue;
+		return sendAt(file, Number(frame[2]));
+	}
+	return null;
+}
+
+/**
+ * Eight real console calls, each run as A, then B, then A, then B: the shared session helper (a dashboard check, a
+ * session action), and each client that joins the session cookie with a CSRF token read from the server's login page.
+ * At the fetch boundary every request to the servers is recorded with its origin, method, path and headers, and the
+ * console function that called `fetch`. The proof is the transmitted value: a function is credited only when a
+ * request it sent to the call's expected origin (by equality), method and path carried exactly the caller's own
+ * session value. Nothing is stubbed: the console code and the server are the real ones. Each call is one that changes
+ * nothing for a person: an id that names nothing, a stale revision, a wrong password.
+ */
+export async function driveSessionForward(world: PeopleWorld): Promise<SessionForwardObservation> {
+	const harness = await startConsoleHarness(world);
+	const analyzer = new ForwardAnalyzer(diskFiles, CONSOLE_ALIAS_ROOT, []);
+	const load = async <T>(...segments: string[]): Promise<T> =>
+		(await import(pathToFileURL(join(APP, "(console)", ...segments)).href)) as T;
+	const { readDashboardOwnerSession } = harness.ownerToken as unknown as { readDashboardOwnerSession(): Promise<boolean> };
+	const sessionActions = await load<{ revokeOwnerBearerAction(id: string): Promise<unknown>; revokeOwnerSessionAction(id: string): Promise<unknown> }>("settings", "owner-sessions-actions.ts");
+	const installClient = await load<{ uninstallConnector(key: string): Promise<unknown> }>("lib", "connector-install-client.ts");
+	const configClient = await load<{ patchAppConfig(patch: { field: "closeToTray"; value: boolean }, revision: string): Promise<unknown> }>("lib", "app-config-client.ts");
+	const reachability = await load<{ forwardReachability(path: string, body?: Record<string, unknown>): Promise<unknown> }>("settings", "reachability-forward.ts");
+	const accountScope = await load<{ readDashboardOwnerAccountScope(): Promise<unknown> }>("lib", "owner-account-scope.ts");
+	const credentialClient = await load<{ revealOwnerCredential(): Promise<unknown> }>("lib", "owner-credential-client.ts");
+	const quiet = async (run: () => Promise<unknown>) => {
+		try {
+			await run();
+		} catch {
+			// A refusal is an answer; what is observed is the request the console sent.
+		}
+	};
+	const bearerId = `tok_${"x".repeat(43)}`;
+	const ACTIONS = "(console)/settings";
+	const sessionId = "A".repeat(16);
+	const operations: { entry: string | null; expect: ExpectedRequest; run: () => Promise<unknown> }[] = [
+		{ entry: null, expect: { method: "GET", origin: "AS", path: "/owner/session" }, run: () => readDashboardOwnerSession() },
+		{ entry: `console action ${ACTIONS}/owner-sessions-actions.ts#revokeOwnerBearerAction`, expect: { method: "POST", origin: "AS", path: `/owner/bearers/${bearerId}/revoke` }, run: () => quiet(() => sessionActions.revokeOwnerBearerAction(bearerId)) },
+		{ entry: `console action ${ACTIONS}/owner-sessions-actions.ts#revokeOwnerSessionAction`, expect: { method: "POST", origin: "AS", path: `/owner/sessions/${sessionId}/revoke` }, run: () => quiet(() => sessionActions.revokeOwnerSessionAction(sessionId)) },
+		{ entry: `console action ${ACTIONS}/recovery-key-actions.ts#exportRecoveryKitAction`, expect: { method: "POST", origin: "RS", path: "/v1/owner/recovery-kit/export" }, run: () => quiet(() => harness.exportRecoveryKitAction("not-the-owner-password")) },
+		{ entry: null, expect: { method: "POST", origin: "RS", path: "/v1/owner/connector-install/uninstall" }, run: () => quiet(() => installClient.uninstallConnector("no-such-connector")) },
+		{ entry: null, expect: { method: "POST", origin: "RS", path: "/v1/owner/app-config" }, run: () => quiet(() => configClient.patchAppConfig({ field: "closeToTray", value: false }, "no-such-revision")) },
+		{ entry: null, expect: { method: "POST", origin: "RS", path: "/v1/owner/reachability/host-settings" }, run: () => quiet(() => reachability.forwardReachability("/host-settings", { expectedRevision: "no-such-revision", mode: "off", port: null })) },
+		{ entry: null, expect: { method: "GET", origin: "AS", path: "/owner/sessions" }, run: () => quiet(() => accountScope.readDashboardOwnerAccountScope()) },
+		{ entry: null, expect: { method: "GET", origin: "RS", path: "/v1/owner/credential/reveal" }, run: () => quiet(() => credentialClient.revealOwnerCredential()) },
+	];
+	const sent: Record<"A" | "B", ForwardedRequest[]> = { A: [], B: [] };
+	const issuedCsrf: string[] = [];
+	const requests = operations.map(() => ({ A: [] as ForwardedRequest[], B: [] as ForwardedRequest[] }));
+	const sendAt = (file: string, line: number) => analyzer.sendAt(file, line);
+	const previousLimit = Error.stackTraceLimit;
+	Error.stackTraceLimit = 40;
+	const realFetch = globalThis.fetch;
+	let current: { person: "A" | "B"; operation: number } | null = null;
+	const kindOf = (url: string) => serverOf(url, world.asUrl, world.rsUrl);
+	globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+		const plain = typeof input === "string" || input instanceof URL;
+		const url = input instanceof Request ? input.url : String(input);
+		const origin = kindOf(url);
+		const here = current;
+		if (!(here && origin)) return realFetch(input, init);
+		const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+		const request: ForwardedRequest = {
+			authorization: headers.get("authorization"),
+			cookie: headers.get("cookie"),
+			csrfHeader: headers.get("x-pdpp-csrf"),
+			method: (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(),
+			origin,
+			path: new URL(url).pathname,
+			site: plain ? consoleSiteOf(new Error().stack, sendAt) : null,
+		};
+		sent[here.person].push(request);
+		(requests[here.operation] as Record<"A" | "B", ForwardedRequest[]>)[here.person].push(request);
+		const response = await realFetch(input, init);
+		for (const value of response.headers.getSetCookie?.() ?? []) {
+			const csrf = /^pdpp_owner_csrf=([^;]+)/.exec(value)?.[1];
+			if (csrf) issuedCsrf.push(csrf);
+		}
+		return response;
+	}) as typeof fetch;
+	try {
+		for (const person of ["A", "B", "A", "B"] as const) {
+			for (const [operation, entry] of operations.entries()) {
+				current = { operation, person };
+				await harness.asRequest(person, () => quiet(entry.run));
+			}
+		}
+	} finally {
+		current = null;
+		globalThis.fetch = realFetch;
+		Error.stackTraceLimit = previousLimit;
+	}
+	return {
+		issuedCsrf,
+		operations: operations.map((operation, index) => ({ entry: operation.entry, expect: operation.expect, requests: requests[index] as Record<"A" | "B", ForwardedRequest[]> })),
+		sent,
+		sessions: { A: world.people.A.sessionCookie, B: world.people.B.sessionCookie },
+	};
+}
+
+/** The three forwards the drive exercises, by the server path each sends: all must be seen for both people. */
+export const DRIVEN_FORWARD_PATHS = ["/owner/session", "/owner/bearers/", "/v1/owner/recovery-kit/export"] as const;
+
+export interface SessionForwardFacts {
+	/** The manifest entries of the routes this entry forwards to. */
+	readonly targets: readonly { readonly key: string; readonly result: string; readonly evidence?: string | undefined }[];
+	readonly cookieIsOwn: boolean;
+	/** Things the walk found in the entry's code and could not place or follow: it may call a server route the map does not name. */
+	readonly unread: readonly string[];
+	/** The sends this entry reaches that may carry a session: each `fetch` call (`file#function@n`) whose headers may hold one. */
+	readonly sites: readonly string[];
+	/** The sends this entry's own driven call saw carry exactly the caller's own session value, for both people (empty when no call runs the entry). */
+	readonly driven: ReadonlySet<string>;
+	/** The entry reaches the owner bearer, and B's bearer reads A's records. */
+	readonly bearerLeaks: boolean;
+}
+
+/**
+ * The result a console entry that forwards the caller's session cookie takes from what is observed, or why it
+ * stays unproven. It is green when the forward carries only the caller's own cookie, the owner bearer it reaches
+ * (if any) is B's own, and every route it forwards to is settled by a replay or a named test in an entry of its own. It never settles a
+ * route nobody replayed.
+ */
+export function sessionForwardOutcome(
+	facts: SessionForwardFacts,
+): { result: "green_guard" } | { result: "cannot_drive"; unproven: string } {
+	if (!facts.cookieIsOwn) return { result: "cannot_drive", unproven: "a forward carried a cookie that is not the caller's own" };
+	if (facts.bearerLeaks) return { result: "cannot_drive", unproven: "the owner bearer it reaches reads A's records" };
+	if (facts.unread.length > 0)
+		return { result: "cannot_drive", unproven: `the walk cannot place or follow ${facts.unread.join(", ")}, so it may call a route the map does not name` };
+	// An entry with no send the walk can name has nothing observed to pair: zero observed sends never satisfies the proof.
+	if (facts.sites.length === 0)
+		return { result: "cannot_drive", unproven: "the call walk names no send of the session for this entry, so no observed request can carry the proof" };
+	// The entry's own driven call saw only some sends. An entry that reaches another one is not covered by it.
+	const undriven = facts.sites.filter((site) => !facts.driven.has(site));
+	if (undriven.length > 0)
+		return { result: "cannot_drive", unproven: `it reaches ${undriven.join(", ")}, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own` };
+	if (facts.targets.length === 0)
+		return { result: "cannot_drive", unproven: "the call walk found no route it forwards to, so no entry carries the proof" };
+	// Only an entry that a request or a named two-person test settled carries proof; one settled by reading code does not.
+	const open = facts.targets.filter(
+		(target) => !["refused", "green_guard", "not_applicable"].includes(target.result) || !["replayed", "isolation", "test"].includes(target.evidence ?? ""),
+	);
+	if (open.length > 0)
+		return { result: "cannot_drive", unproven: `it forwards to ${open.map((target) => target.key).join(", ")}, which no replay settles` };
+	return { result: "green_guard" };
 }

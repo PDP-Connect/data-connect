@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NEEDS_YOU, recordsKept } from "@pdpp/display/standing-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * The source status derivation itself lives in `@pdpp/display` so this page and
  * the `sources-report` CLI read one producer rather than two hand-synced
@@ -22,7 +25,7 @@ import {
   TERMINAL_SETUP_DISPOSITION_COPY,
 } from "@pdpp/display";
 import { resolveSyncCause, RETRY_AFTER_FAILURE_LABEL } from "./sync-cause.ts";
-import { connectionDisplayName } from "./connection-display-name.ts";
+import { connectionDisplayName, type SourceInventoryLiveness } from "./connection-display-name.ts";
 import { deriveFailureSummary, type FailureSummary } from "./connection-evidence.ts";
 import type { FormattedNextAction } from "./next-action.ts";
 import type {
@@ -129,7 +132,7 @@ export const EMPTY_SOURCE_WORK_GROUPS: SourceWorkGroups = {
  */
 export const SOURCE_WORK_GROUP_COPY: Record<SourceWorkGroupId, { label: string; note: string }> = {
   needsOwner: {
-    label: "Needs you",
+    label: NEEDS_YOU,
     note: "Needs your input before syncing can continue.",
   },
   notMeasured: {
@@ -188,8 +191,10 @@ function sourceWorkGroupFromServerValue(value: unknown): SourceWorkGroupId {
   return UI_GROUP_BY_SERVER_GROUP[value as RefSourceWorkGroup] ?? "unavailable";
 }
 
+const needsYouInSentence = NEEDS_YOU.toLowerCase();
+
 const SERVER_GROUP_STATUS_LABEL: Readonly<Record<Exclude<RefSourceWorkGroup, "none">, string>> = {
-  needs_owner: "needs you",
+  needs_owner: needsYouInSentence,
   not_measured: "is not measured",
   review: "needs review",
   system_issue: "needs attention",
@@ -212,6 +217,15 @@ function connectorLabel(connector: RefConnectorSummary): string {
  */
 export function isRevokedConnector(connector: RefConnectorSummary): boolean {
   return isRevokedSource(connector);
+}
+
+/** Missing lifecycle evidence cannot establish a singleton or exclude another account. */
+export function sourceInventoryLiveness(connector: RefConnectorSummary): SourceInventoryLiveness {
+  if (isArchivedSource(connector) || isRevokedSource(connector) || isSetupFailedSource(connector)
+    || connector.status === "draft") {
+    return "not_live";
+  }
+  return connector.status === "active" || connector.status === "paused" ? "live" : "unknown";
 }
 
 export function isPausedConnector(connector: RefConnectorSummary): boolean {
@@ -473,7 +487,7 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
     return itemFromConnector(connector, "review", {
       actionLabel: RESUME_PAUSED_CTA_LABEL,
       statusLabel: "is paused",
-      what: "Syncing is paused. Your records and schedule are kept. Resume to sync again.",
+      what: `Syncing is paused. ${recordsKept(DEFAULT_LANGUAGE, ["records", "schedule"])} Resume to sync again.`,
     });
   }
 
@@ -495,7 +509,7 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
   if (isSetupInProgressConnector(connector)) {
     return itemFromConnector(connector, "needsOwner", {
       actionLabel: SETUP_IN_PROGRESS_CTA_LABEL,
-      statusLabel: "needs you",
+      statusLabel: needsYouInSentence,
       what: "Finish connecting this source to start its first sync.",
     });
   }
@@ -505,7 +519,7 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
     const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, connectorLabel(connector));
     if (!cause.known) return itemFromConnector(connector, connector.source_work === "needs_owner" ? "needsOwner" : "systemIssue", {
       actionLabel: RETRY_AFTER_FAILURE_LABEL,
-      statusLabel: connector.source_work === "needs_owner" ? "needs you" : "has a sync issue",
+      statusLabel: connector.source_work === "needs_owner" ? needsYouInSentence : "has a sync issue",
       what: cause.sentence,
     });
   }

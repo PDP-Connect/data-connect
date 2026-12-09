@@ -3,10 +3,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement } from "react";
+import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RecordRejectionReceiptPage, RunRecordOutcomes } from "../../lib/ref-client.ts";
 import { RejectedRecordsSection } from "./rejected-records-section.tsx";
+
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
 
 const receipt = {
   firstInputIndex: 4,
@@ -27,7 +29,7 @@ function render({
   outcomes: RunRecordOutcomes | null;
   receipts?: RecordRejectionReceiptPage | null;
 }): string {
-  return renderToStaticMarkup(createElement(RejectedRecordsSection, { moreReceiptsHref, outcomes, receipts }));
+  return renderToStaticMarkup(React.createElement(RejectedRecordsSection, { moreReceiptsHref, outcomes, receipts }));
 }
 
 test("shows the server's rejected total and each receipt's stream and reason", () => {

@@ -68,6 +68,28 @@ async function mount(
   }
 }
 
+test("the setup page explains an uninstalled service between its heading and Add; the installed path is unchanged", async () => {
+  const { ConnectTask } = await import("./connect-parts.tsx");
+  const { GettingReady } = await bodyModule;
+  const name = "Example source";
+  const sentence = "DataConnect needs to add Example source before you can connect it. This takes a moment.";
+  const page = (install: { connectorId: string; digest: string } | null) => renderToStaticMarkup(createElement(
+    ConnectTask,
+    { connectorKey: "example", icon: null, name },
+    createElement(GettingReady, { connectorKey: "example", install, name }),
+  ));
+  const uninstalledHtml = page({ connectorId: "example", digest: "sha256:aaaa" });
+  const heading = uninstalledHtml.match(/<h1[^>]*>Connect Example source<\/h1>/)?.[0];
+  const addButton = uninstalledHtml.match(/<button[^>]*>Add Example source<\/button>/)?.[0];
+  assert.ok(heading);
+  assert.ok(addButton);
+  assert.ok(uninstalledHtml.indexOf(heading) < uninstalledHtml.indexOf(sentence));
+  assert.ok(uninstalledHtml.indexOf(sentence) < uninstalledHtml.indexOf(addButton));
+  const installedHtml = page(null);
+  assert.doesNotMatch(installedHtml, /DataConnect needs to add|>Add Example source<\/button>/);
+  assert.match(installedHtml, /Checking that Example source is ready…/);
+});
+
 test("an uninstalled service does not install on mount, then installs once on Add", async () => {
   const { GettingReady } = await bodyModule;
   installCalls.length = 0;
@@ -370,7 +392,7 @@ test("installation and readiness show distinct progress", async () => {
   const { GettingReadyBody } = await bodyModule;
   const installing = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "installing" } }));
   const checking = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "checking" } }));
-  assert.match(installing, /Installing support for Amazon…/);
+  assert.match(installing, /Adding Amazon…/);
   assert.match(installing, /The first time this can take up to a minute\. The form opens by itself when it is ready\./);
   assert.doesNotMatch(checking, /The first time this can take up to a minute/);
   assert.match(checking, /Checking that Amazon is ready…/);

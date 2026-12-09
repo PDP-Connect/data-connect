@@ -23,6 +23,9 @@
 .summary::-webkit-details-marker { display: none; }
 
 .summary::after {
+  /* The touch-size rule in globals.css makes every summary's ::after an absolute, centred hit area.
+     This arrow is drawn in the row, after the name, so it must leave that placement. */
+  position: static;
   width: .4rem;
   height: .4rem;
   flex: none;
@@ -32,15 +35,32 @@
   transform: translateY(-.1rem) rotate(45deg);
 }
 
+/* The arrow took the place of globals.css's 44 px hit area, so on a touch screen the row is that tall itself. */
+@media (pointer: coarse) {
+  .summary { min-height: 44px; }
+}
+
+/* A name is shown whole, or as the first name (shell-account.tsx, FittedName); it never ends in dots. */
 .name {
+  display: block;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
 }
 
+/* The header gives the name the room the brand and the menu button leave: the viewport less the
+   header's side padding (2 x 16px), the brand (about 128px), the gaps (16px, 8px) and the 44px button. */
+.headerName,
 .headerSummary {
-  max-width: clamp(4rem, 24vw, 9rem);
+  max-width: calc(100vw - 14.5rem);
+}
+
+.headerName {
+  padding: 0 .25rem;
+}
+
+.headerSummary {
   min-height: 44px;
   padding: 0 .25rem;
 }

@@ -2,19 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PendingButton } from "../../../components/pending-button.tsx";
-import { IcTimestamp } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
+import { IcInput, IcTimestamp } from "@pdpp/brand-react";
+import { approvalHeadline, approvalLabels, couldNotCheckWhy, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
-import { appSourceName, pendingApprovalAppName, UNKNOWN_APP_NAME, type AppSourceNamer } from "../../app-access.ts";
+import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
+import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
+import type { ConnectorManifest } from "../../../lib/rs-client.ts";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
 import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import type {
   ApprovalReview as ApprovalReviewData,
   ApprovalReviewJson,
@@ -25,7 +28,9 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
+import { pendingClientHeadlineName, pendingClientIdentity } from "../../app-access-words.ts";
 import { safeHref } from "../../safe-href.ts";
+import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
 
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
@@ -263,11 +268,14 @@ export function ApprovalReview({
   error,
   technical = false,
   client,
-  clientUnreadable = false,
+  identityUnreadable = false,
   connectorDetailsUnavailable = false,
   connectorIcons = {},
+  connectorManifests = [],
   nameSource = appSourceName,
+  now,
   canAllow = true,
+  person,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
   /** Owner-device requests only: whether the owner has already pressed Allow once. */
@@ -278,16 +286,20 @@ export function ApprovalReview({
   technical?: boolean;
   /** Who is asking, from the approvals list; absent when that read failed. */
   client?: PendingApprovalClient | null;
-  /** True when the approvals list could not be read, as opposed to the request not being on it. */
-  clientUnreadable?: boolean;
+  /** The page could not check who is asking (requestIdentityUnreadable): no name or address is presented as checked. */
+  identityUnreadable?: boolean;
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
+  connectorManifests?: readonly ConnectorManifest[];
   nameSource?: AppSourceNamer;
+  now: number;
   /**
    * Owner-device requests only: false when the request the page was asked for and the one it found do not
    * agree (a different id or kind). The owner can then only say no.
    */
   canAllow?: boolean;
+  /** The language and zone the request page is written in. */
+  person: PersonDateSettings;
 }) {
   const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
@@ -296,19 +308,23 @@ export function ApprovalReview({
       return (
         <TechnicalPage title="Approval technical details" trail={navTrail("/apps", { href: reviewHref, label: "Review request" })}>
           <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
+          {identityUnreadable ? <p>{couldNotCheckWhy}</p> : null}
+          {client?.registered_at && Number.isFinite(Date.parse(client.registered_at)) ? (
+            <p>Registered {formatRelative(client.registered_at, now, person)}</p>
+          ) : null}
           <ExactArtifactJson artifact={detail.approval_review} />
         </TechnicalPage>
       );
     }
     // One design for choosing and reviewing: a single-source request is the consent screen in review
     // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
-    const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource });
+    const reviewed = reviewedConsent({ client, connectorIcons, detail, identityUnreadable, nameSource });
     if (reviewed) {
       return (
         <>
           {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
           <ConsentScreen
-            model={reviewed.model}
+            model={withConsentStreamPresentation(reviewed.model, connectorManifests)}
             review={{
               approveAction,
               denyAction,
@@ -323,6 +339,7 @@ export function ApprovalReview({
   }
   const givenName = detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : client?.display_name;
   const appName = pendingApprovalAppName(givenName, "This app");
+  const identity = pendingClientIdentity(givenName ?? null, client, identityUnreadable);
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
@@ -341,7 +358,7 @@ export function ApprovalReview({
     <div className="rr-g-stack">
       {detail.kind === "owner_device" && !canAllow ? (
         <p role="alert">
-          <StateMark tone="attention">We can't confirm which request this is, so it can't be allowed here. You can say no, or reload this page to try again.</StateMark>
+          <StateMark tone="attention">We can't confirm which request this is, so it can't be allowed here. You can say no.</StateMark> <TryAgain />
         </p>
       ) : null}
       {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}
@@ -354,10 +371,10 @@ export function ApprovalReview({
             {detail.kind === "owner_device" ? (
               <label>
                 Code shown on your device
-                <input autoComplete="off" name="typed_code" required type="text" />
+                <IcInput autoComplete="off" name="typed_code" required type="text" />
               </label>
             ) : null}
-            <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
+            <PendingButton tone="filled" size="large" type="submit" pendingLabel="Working…">
               {approvalLabels.allow}
             </PendingButton>
           </form>
@@ -381,7 +398,7 @@ export function ApprovalReview({
     <TaskPage
       submit={decisionControl}
       technical={artifact ? technicalHref : undefined}
-      title={detail.kind === "consent" ? approvalHeadline(appName, sourceNames) : `${appName} wants control of this device`}
+      title={detail.kind === "consent" ? approvalHeadline(pendingClientHeadlineName(givenName ?? null, client, identityUnreadable), sourceNames) : `${appName} wants control of this device`}
     >
       {error ? (
         <p role="alert">
@@ -393,25 +410,24 @@ export function ApprovalReview({
         </p>
       ) : null}
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-      {detail.kind === "owner_device" ? (
+      {detail.kind === "consent" ? (
+        <RowGroup label={approvalLabels.identity}>
+          <p><bdi>{identity.title}</bdi></p>
+          {identity.address ? <p><bdi>{identity.address}</bdi></p> : null}
+          {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}
+        </RowGroup>
+      ) : (
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
-          {pendingApprovalAppName(givenName, "") ? (
-            <p>
-              App: {appName}{" "}
-              {client?.verified_domain ? `(verified domain: ${client.verified_domain})` : "(the app's own name, not checked)"}
-            </p>
-          ) : client ? (
-            <p>App: {UNKNOWN_APP_NAME}</p>
-          ) : (
-            <p>App: its name couldn't be read</p>
-          )}
+          <p><bdi>{identity.title}</bdi></p>
+          {identity.address ? <p><bdi>{identity.address}</bdi></p> : null}
+          {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}
           <p>App id: {detail.client_id}</p>
           <p>To allow it, you will type the code your device shows.</p>
           <p>Asked <IcTimestamp value={detail.created_at} />.</p>
           <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
         </RowGroup>
-      ) : null}
+      )}
     </TaskPage>
   );
 }

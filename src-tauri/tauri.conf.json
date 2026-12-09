@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "node scripts/ensure-connectors.js && node scripts/ensure-reference-stack.js --profile debug && node scripts/ensure-console-stack.js --profile debug && npm run dev",
-    "beforeBuildCommand": "node scripts/ensure-connectors.js && node scripts/ensure-pdpp-runtime.js && node scripts/ensure-reference-stack.js --profile release && node scripts/ensure-console-stack.js --profile release && npm run build"
+    "beforeDevCommand": "node scripts/ensure-connectors.js && node scripts/ensure-reference-stack.js --profile debug && node scripts/ensure-console-stack.js --profile debug && pnpm run dev",
+    "beforeBuildCommand": "node scripts/ensure-connectors.js && node scripts/ensure-pdpp-runtime.js && node scripts/ensure-reference-stack.js --profile release && node scripts/ensure-console-stack.js --profile release && pnpm run build"
   },
   "app": {
     "withGlobalTauri": true,
@@ -42,7 +42,21 @@
     "linux": {
       "deb": {
         "depends": [
-          "libayatana-appindicator3-1"
+          "libayatana-appindicator3-1",
+          "libnss3",
+          "libnspr4",
+          "libasound2 | libasound2t64",
+          "libcups2 | libcups2t64",
+          "libatk1.0-0 | libatk1.0-0t64",
+          "libatk-bridge2.0-0 | libatk-bridge2.0-0t64",
+          "libatspi2.0-0 | libatspi2.0-0t64",
+          "libgbm1",
+          "libdrm2",
+          "libxkbcommon0",
+          "libxcomposite1",
+          "libxdamage1",
+          "libxfixes3",
+          "libxrandr2"
         ],
         "desktopTemplate": "desktop-template.desktop",
         "files": {

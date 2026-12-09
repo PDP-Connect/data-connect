@@ -1,8 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { parseTimestampValue } from "@pdpp/display";
-import { clockLabel, personDateWithYear, personDay, personOffsetAt, personTime, type PersonClock, type PersonZone } from "../history/day-cut.ts";
+import { dayOfReadTime, formatReadTime, readStoredTime } from "@pdpp/display/date-words";
+import { DEFAULT_LANGUAGE, personDateWithYear, personDay, zoneOfClock, type PersonClock, type PersonZone } from "../history/day-cut.ts";
+
+// Keep the established 24-hour clock on rows that have no language setting of their own.
+const RECORD_CLOCK_LOCALE = "en-GB";
 
 export type ViewerTimeZone = PersonZone;
 
@@ -10,38 +13,34 @@ export function recordTimeValue(entry: { eventAt?: string | undefined; displayAt
   return entry.eventAt ?? entry.displayAt;
 }
 
-const WRITTEN_DATE = /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/;
-
 /** The person's calendar day for an instant: the one day function, under the name Explore uses. */
 export const calendarDayAt = personDay;
 
 /** A date written without a zone has a calendar day but no instant to convert. */
 export function writtenRecordDay(value: string): string {
-  const trimmed = value.trim();
-  if (!WRITTEN_DATE.test(trimmed)) {
-    return "";
-  }
-  return parseTimestampValue(trimmed, "calendar-date")?.dateTime ?? "";
+  const read = readStoredTime(value);
+  return read.kind === "calendar-day" || read.kind === "wall-time" ? read.day : "";
 }
 
 export function recordCalendarDay(value: string, zone: ViewerTimeZone): string {
-  if (WRITTEN_DATE.test(value.trim())) {
-    return writtenRecordDay(value);
-  }
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? calendarDayAt(ms, zone) : "";
+  return personDay(value, zone);
 }
 
 /** A written clock stays as written. A date alone has no clock. */
 export function recordClockLabel(value: string, clock: PersonClock): string | null {
-  if (writtenRecordDay(value)) return value.trim().slice(11, 16) || null;
-  return Number.isFinite(Date.parse(value)) ? clockLabel(value, personOffsetAt(value, clock)) : null;
+  const read = readStoredTime(value);
+  if (read.kind === "calendar-day" || read.kind === "unreadable") return null;
+  return formatReadTime(read, zoneOfClock(clock), RECORD_CLOCK_LOCALE, "2-digit");
 }
 
-/** A declared instant as an absolute date and clock in the reader's zone, not the import time. */
-export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = "en-GB"): { dateTime: string; label: string } | null {
-  const parsed = parseTimestampValue(value);
-  if (parsed?.kind !== "instant") return null;
-  const date = personDateWithYear(personDay(parsed.dateTime, zone), language, true);
-  return { dateTime: parsed.dateTime, label: `${date}, ${personTime(parsed.dateTime, zone, language)}` };
+/** A declared date-time as an absolute date and clock in the reader's zone, not the import time. */
+export function declaredRecordDateTime(value: string | undefined, zone: ViewerTimeZone, language = DEFAULT_LANGUAGE): { dateTime: string; label: string } | null {
+  const time = readStoredTime(value);
+  if (time.kind === "unreadable" || time.kind === "calendar-day") return null;
+  const day = dayOfReadTime(time, zone);
+  if (day === undefined) return null;
+  const dateTime = time.kind === "instant" ? new Date(time.ms).toISOString() : value;
+  if (dateTime === undefined) return null;
+  const date = personDateWithYear(day, language, true);
+  return { dateTime, label: `${date}, ${formatReadTime(time, zone, language)}` };
 }

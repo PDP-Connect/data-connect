@@ -4,18 +4,21 @@
 
 import { PendingButton } from "../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
+import { formatCount } from "@pdpp/display/plain-words";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import Link from "next/link";
 import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
 import { appSourceName } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
+import { pendingClientIdentity } from "./app-access-words.ts";
+import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
 /** Queue row only. It can route to review or deny; grant issuance is absent. */
 export function PendingApprovalRow({
   approval,
   appName,
-  place,
   reviewHref,
   sourceName,
   denyAction,
@@ -24,31 +27,35 @@ export function PendingApprovalRow({
   approval: PendingApproval;
   requests?: PendingApproval[];
   appName: string;
-  place?: string;
   reviewHref?: string;
   sourceName?: string;
   connectorIcons?: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
   denyAction: (formData: FormData) => void | Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const { language } = usePersonDate();
   if (approval.kind === "consent" && approval.damaged) {
     return <DamagedRequestRow approval={approval} denyAction={denyAction} />;
   }
+  const unchecked = requestIdentityUnreadable(approval);
+  const identity = pendingClientIdentity(appName, approval.client, unchecked);
+  const deny = denyDialogWords(appName, unchecked);
   return (
     <div className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
       <div className="min-w-0">
         <p className="rr-g-text-body text-foreground">
-          {appName}
-          {requests.length > 1 ? ` is waiting for your answer · ${requests.length} requests` : ""}
+          <bdi>{identity.title}</bdi>
+          {requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}
         </p>
-        {place ? <p className="rr-g-text-small text-muted-foreground">{place}</p> : null}
+        {identity.address ? <p className="rr-g-text-small text-muted-foreground"><bdi>{identity.address}</bdi></p> : null}
+        {identity.warning ? <p className="rr-g-text-small text-muted-foreground">{identity.warning}</p> : null}
         <p className="rr-g-text-small mt-1 text-muted-foreground">
           {approval.grant_preview?.source
             ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`
             : "Wants to read your data"}
         </p>
         <IcTimestamp value={approval.created_at} />
-        {requests.length > 1 ? <Link className="ml-3 text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{requests.length-1} more requests</Link> : null}
+        {requests.length > 1 ? <Link className="ml-3 text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{formatCount(requests.length - 1, language)} more requests</Link> : null}
       </div>
       <div className="flex flex-wrap items-start gap-2">
         <Link
@@ -58,10 +65,10 @@ export function PendingApprovalRow({
           Review
         </Link>
         {confirming ? (
-          <div aria-label={`Don't allow ${appName}?`} role="alertdialog">
+          <div aria-label={deny.label} role="alertdialog">
             <div className="mt-2 rounded-md border border-border-strong p-3">
               <p className="pdpp-caption text-foreground">
-                Don't allow {appName}? It will not get access to your data.
+                {deny.text}
               </p>
               <form action={denyAction} className="mt-3 flex flex-wrap gap-2">
                 <input

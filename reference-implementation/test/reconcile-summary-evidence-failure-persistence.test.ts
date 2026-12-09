@@ -42,6 +42,9 @@ import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summ
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { ingestRecord } from "../server/records.ts";
 import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -106,7 +109,7 @@ function storageTarget() {
 
 // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
 async function listBypassCache() {
-  return listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  return listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
 }
 
 function summaryFor(summaries: JsonRecord[]): JsonRecord {
@@ -125,7 +128,7 @@ test("probe 1: a repair-candidate upsert failure durably fails the row instead o
     seedInstance();
 
     // First pass: create a genuinely current, correct zero-record evidence row.
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0, "the first pass has nothing to fail");
     const before = getDb()
       .prepare(
@@ -165,7 +168,7 @@ test("probe 1: a repair-candidate upsert failure durably fails the row instead o
     let result: Awaited<ReturnType<typeof reconcileConnectorSummaryEvidence>>;
     let summary: ReturnType<typeof summaryFor>;
     try {
-      result = await reconcileConnectorSummaryEvidence(null);
+      result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
       assert.equal(result.repaired, 0, "a failed repair is not counted as repaired");
       assert.equal(result.failed, 1, "the repair pass correctly detects and counts the failure");
@@ -227,7 +230,7 @@ test("probe 1b: a first-ever observation that immediately fails is never left si
     // biome-ignore lint/suspicious/noImplicitAnyLet: value is assigned after backend initialization
     let result;
     try {
-      result = await reconcileConnectorSummaryEvidence(null);
+      result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
       // Read the row state WHILE the fault is still active — this is the
       // fair test of what the failure-persistence path itself durably
@@ -276,7 +279,7 @@ test("probe 1c: simultaneous repair failure AND failure-marker-write failure (bo
     // row (an existing row, so persistFailedEvidence's primary path is the
     // UPDATE branch, not the first-ever-observation INSERT fallback probe
     // 1b already covers).
-    const first = await reconcileConnectorSummaryEvidence(null);
+    const first = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     assert.equal(first.failed, 0);
     const before = getDb()
       .prepare(
@@ -320,7 +323,7 @@ test("probe 1c: simultaneous repair failure AND failure-marker-write failure (bo
     );
     let summary: ReturnType<typeof summaryFor>;
     try {
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.failed, 1, "the repair pass detects the failure even though neither durable write landed");
       assert.equal(
         result.failedRows.size,
@@ -394,8 +397,8 @@ test("probe 2: a fold failure after a previously-clean checkpointed-empty termin
     // zero checkpoint and terminal_facts reads current (see
     // `foldConnectorSummaryStreamFacts`'s "no terminal events exist yet"
     // branch).
-    await reconcileConnectorSummaryEvidence(null);
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const before = getDb()
       .prepare(
         "SELECT terminal_facts_state, record_snapshot_state, dirty, state FROM connector_summary_evidence WHERE connector_instance_id = ?"
@@ -449,7 +452,7 @@ test("probe 2: a fold failure after a previously-clean checkpointed-empty termin
     );
     let afterSummary: ReturnType<typeof summaryFor>;
     try {
-      await reconcileDirtyConnectorSummaryEvidence();
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
       const after = getDb()
         .prepare(
@@ -490,8 +493,8 @@ test("probe 3: simultaneous fold failure AND terminal-facts-failed-marker write 
 
     // Reach a genuinely clean, checkpointed-empty terminal history first —
     // same starting point as probe 2.
-    await reconcileConnectorSummaryEvidence(null);
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const before = getDb()
       .prepare(
         "SELECT terminal_facts_state, dirty, state FROM connector_summary_evidence WHERE connector_instance_id = ?"
@@ -564,7 +567,7 @@ test("probe 3: simultaneous fold failure AND terminal-facts-failed-marker write 
     // read).
     let outcome: Awaited<ReturnType<typeof reconcileDirtyConnectorSummaryEvidence>>;
     try {
-      outcome = await reconcileDirtyConnectorSummaryEvidence();
+      outcome = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     } finally {
       getDb().exec("DROP TRIGGER fault_probe3_fold_write");
       getDb().exec("DROP TRIGGER fault_probe3_marker_write");
@@ -625,7 +628,7 @@ test("probe 4: simultaneous discovery failure AND discovery-failed-marker write 
     // brand-new row (`terminalFactsForRepair`), which would otherwise make
     // the "starts genuinely healthy" baseline below fail for an unrelated
     // reason (`terminal_fold_failed`) before the real probe even begins.
-    const first = await reconcileDirtyConnectorSummaryEvidence();
+    const first = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(first.failed, 0);
     const before = getDb()
       .prepare(
@@ -665,7 +668,7 @@ test("probe 4: simultaneous discovery failure AND discovery-failed-marker write 
     // under the fault, and assert on ITS OWN returned outcome.
     let outcome: Awaited<ReturnType<typeof reconcileDirtyConnectorSummaryEvidence>>;
     try {
-      outcome = await reconcileDirtyConnectorSummaryEvidence();
+      outcome = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     } finally {
       getDb().exec("DROP TRIGGER fault_probe4_marker_write");
       getDb().exec("ALTER TABLE version_counter_hidden_probe4 RENAME TO version_counter");

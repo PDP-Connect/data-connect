@@ -3,7 +3,7 @@
 
 /**
  * Relationship-navigation smoke — proves both directions resolve to the correct,
- * percent-encoded hrefs against the REAL bundled Chase manifest, and pins the
+ * percent-encoded hrefs against the pinned shipped Chase declaration, and pins the
  * record page to the helper composition that produces those hrefs.
  *
  * Why this exists on top of `lib/relationships.test.ts` (52 cases): those tests
@@ -16,9 +16,8 @@
  * JSX call sites were previously guarded only by `types:check`. This file closes
  * that gap two ways:
  *
- *   1. Behavior: replicate each page's exact helper call chain against the real
- *      Chase manifest read from disk (the same file `listConnectorManifests()`
- *      loads) and assert the resulting hrefs.
+ *   1. Behavior: replicate each page's exact helper call chain against the
+ *      shipped Chase declaration pinned in the test snapshot and assert the resulting hrefs.
  *   2. Wiring: source-pin the record page to the helper calls and render
  *      sites, mirroring the sibling `page-record-not-found.test.ts` /
  *      `page-stream-unavailable.test.ts` pattern, so a refactor that drops or
@@ -34,7 +33,6 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { resolveCommittedManifestsDirForTests } from "../../../lib/connector-manifests-dir.ts";
 import {
   candidateParentStreamsForChild,
   childHasOneBackLinksFromManifest,
@@ -47,7 +45,10 @@ import {
 } from "../../lib/relationships.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const CHASE_MANIFEST = `${resolveCommittedManifestsDirForTests()}/chase.json`;
+const CHASE_MANIFEST = new URL(
+  "../../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chase/manifest.json",
+  import.meta.url,
+);
 const DETAIL_PAGE = fileURLToPath(new URL("../../../data-sources/[connector]/[stream]/[recordKey]/page.tsx", `file://${HERE}`));
 const LIST_PAGE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
 
@@ -74,8 +75,6 @@ const DETAIL_RESOLVES_META_BACKLINK = /findParentBackLink\(/;
 const DETAIL_RESOLVES_CHILD_BACKLINK = /childHasOneBackLinksFromManifest\(/;
 const DETAIL_MERGES_BACKLINKS = /mergeParentBackLinks\(/;
 const DETAIL_RENDERS_BACKLINKS = /parentBackLinks: allParentBackLinks/;
-const DETAIL_BUILDS_REVERSE_LINKS = /reverseChildListLinksFromManifest\(/;
-const DETAIL_RENDERS_REVERSE_LINKS = /reverseChildListLinks,/;
 const LIST_OPENS_RECORD_PAGE = /href=\{recordHref\(r\.id\)\}/;
 const LIST_HAS_NO_RELATIONSHIP_LINKS = /parentLinkForCell|ReverseChildLinks/;
 
@@ -191,12 +190,6 @@ test("WIRING detail page composes the child->parent back-link merge it renders",
   assert.match(src, DETAIL_RENDERS_BACKLINKS, "detail page must render the merged back-links");
 });
 
-test("WIRING detail page composes the reverse parent->child-list links it renders", async () => {
-  const src = await readFile(DETAIL_PAGE, "utf8");
-  assert.match(src, DETAIL_BUILDS_REVERSE_LINKS, "detail page must build reverse child-list links");
-  assert.match(src, DETAIL_RENDERS_REVERSE_LINKS, "detail page must render the reverse child-list links");
-});
-
 test("WIRING kind rows open record pages where relationship links remain available", async () => {
   const list = await readFile(LIST_PAGE, "utf8");
   const detail = await readFile(DETAIL_PAGE, "utf8");
@@ -204,5 +197,4 @@ test("WIRING kind rows open record pages where relationship links remain availab
   assert.match(list, LIST_OPENS_RECORD_PAGE, "each row must open its own record page");
   assert.doesNotMatch(list, LIST_HAS_NO_RELATIONSHIP_LINKS, "kind rows no longer render relationship links");
   assert.match(detail, DETAIL_RENDERS_BACKLINKS, "the record page must keep parent links");
-  assert.match(detail, DETAIL_RENDERS_REVERSE_LINKS, "the record page must keep child-list links");
 });

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 import { NextResponse } from "next/server";
 
 /** Resolve the browser-facing origin using the same proxy headers as setup routes. */
@@ -8,7 +9,7 @@ export function publicOrigin(request: Request): string {
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? new URL(request.url).host;
   const proto =
     request.headers.get("x-forwarded-proto") ??
-    (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
+    (isThisDeviceHost(URL.parse(`http://${host}`)?.hostname) ? "http" : "https");
   return `${proto}://${host}`;
 }
 

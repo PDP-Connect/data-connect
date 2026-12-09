@@ -14,6 +14,7 @@ import {
   getOwnerSessionCookieHeader,
   getOwnerToken,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts"
@@ -44,12 +45,12 @@ async function appConfigFetch(path: string, init: RequestInit = {}): Promise<unk
   const session = mutation ? await getOwnerSessionCookieHeader() : null
   let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined
   if (session && !csrf) {
-    const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } })
+    const page = await referenceFetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } })
     csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length)
   }
   let response: Response
   try {
-    response = await fetch(`${getRsInternalUrl()}${path}`, {
+    response = await referenceFetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
       ...init,
       headers: {

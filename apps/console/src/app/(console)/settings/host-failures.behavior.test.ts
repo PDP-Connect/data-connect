@@ -10,7 +10,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { unsafeStateFolderError } from "./real-gozar-shapes.fixture.ts";
+import { unsafeStateFolderError, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 import { publicReachabilityError } from "../../../../../../reference-implementation/server/routes/owner-reachability.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
@@ -48,6 +48,7 @@ const candidate = {
 const review = { id: "rev-1", kind: "route", candidate };
 const provider = {
   providerId: "localhost-run",
+  ...libraryWayFacts("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -228,7 +229,7 @@ test("a background service that is down says so, copies diagnostics, and shows n
 
 test("a path that is too long says so and copies diagnostics", async () => {
   await withScreen(host({ "/catalog": fail("host_path_too_long") }), async ({ mainText, buttons }) => {
-    assert.match(mainText(), /data folder path is too long for remote access\./);
+    assert.match(mainText(), /has a path that is too long\./);
     assert.doesNotMatch(mainText(), SNAKE);
     assert.ok(buttons().includes("Copy details for support"));
   });
@@ -303,7 +304,7 @@ const unknownLive = {
 };
 const unconfirmed = { cleanup: { state: "unconfirmed" } };
 
-test("an address that may still be on offers Turn off, and stays Needs your action until cleanup is confirmed", async () => {
+test("an address that may still be on offers Turn off, and stays Needs you until cleanup is confirmed", async () => {
   const handler = host({ "/state": ok(unknownLive), "/operations/op-1/reconcile": ok(unconfirmed) });
   await withScreen(handler, async ({ calls, press, mainText, buttons }) => {
     assert.match(mainText(), /We lost track of the address\. It may still be on\./);
@@ -397,7 +398,7 @@ test("an empty journal during startup checking does not imply an earlier address
   });
 });
 
-test("a fresh server with a timed-out startup check offers to check remote access before setup", async () => {
+test("a fresh server with a timed-out startup check runs that check itself, then sets up", async () => {
   let checked = false;
   await withScreen(host({
     "/host-settings": headlessHostSettings,
@@ -409,12 +410,35 @@ test("a fresh server with a timed-out startup check offers to check remote acces
     }),
     "/drafts/d-1/commit": () => checked ? ok(draft.configuration) : fail("configuration_in_use"),
     "/recovery/check": () => { checked = true; return ok({ closed: 0, failed: 0, reproved: 0 }); },
-  }), async ({ calls, mainText, press }) => {
+  }), async ({ calls, mainText, buttons, settle }) => {
+    await settle();
     assert.doesNotMatch(mainText(), /already changing|earlier address|possibly live|couldn't confirm that your address closed/i);
     assert.match(mainText(), /This server has no address yet\./);
-    assert.ok(!calls.some((call) => call.url === "/drafts"));
-    await press(/^Check remote access$/);
+    assert.ok(!buttons().includes("Check remote access"), "nothing to press");
+    assert.equal(calls.filter((call) => call.url === "/recovery/check").length, 1);
     assert.ok(calls.some((call) => call.url === "/drafts/d-1/commit"));
+  });
+});
+
+test("an install where no address was ever set up reads Off and the way to turn it on, with no check history", async () => {
+  await withScreen(host({
+    "/state": ok({
+      ...idleState,
+      journalScan: "ok",
+      journalUnreadable: 0,
+      hasAddressHistory: false,
+      recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] },
+    }),
+    "/catalog": ok({ ...catalog, providers: [{ ...provider, detection: { checkedAt: "2026-12-08T19:15:00.000Z", fresh: false, refreshing: false } }] }),
+    "/recovery/check": ok({ closed: 0, failed: 0, reproved: 0 }),
+  }), async ({ mainText, buttons, calls, settle }) => {
+    await settle();
+    const text = mainText();
+    assert.match(text, /\bOff\b/);
+    assert.match(text, /Choose whether to use DataConnect from your phone or with an app\./);
+    assert.doesNotMatch(text, /Checked at|Not checked yet|before the restart|Check again before setting up|took too long/);
+    assert.ok(!buttons().includes("Check remote access") && !buttons().includes("Check earlier addresses"));
+    assert.equal(calls.filter((call) => call.url === "/recovery/check").length, 1, "the page ran the check itself, once");
   });
 });
 

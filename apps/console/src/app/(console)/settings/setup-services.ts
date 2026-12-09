@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { SetupReservation } from "./provider-setup.tsx"
-import { serviceHeading } from "./way-text.ts"
+import { serviceHeading } from "./way-words.ts"
 
 // A service as the host reports it in /state: its draft and its setup.
 export type ServiceEntry = {
@@ -22,8 +22,8 @@ export type ServiceEntry = {
   cleanup?: string[]
 }
 
-// The last non-empty entry for a provider wins.
-export function setupCards(services: ServiceEntry[] | undefined): SetupReservation[] {
+// The last non-empty entry for a provider wins. `heading` is the way's name where a capital starts it, from the way's own words; a way with none is "The service".
+export function setupCards(services: ServiceEntry[] | undefined, heading: (providerId: string) => string = () => serviceHeading(null)): SetupReservation[] {
   const byService = new Map<string, ServiceEntry>()
   for (const entry of services ?? []) {
     if (entry.setup || entry.cleanup?.length) byService.set(entry.providerId, entry)
@@ -42,7 +42,7 @@ export function setupCards(services: ServiceEntry[] | undefined): SetupReservati
         ...base,
         operationId: entry.setup.operationId,
         ...(entry.cleanup?.includes(entry.setup.operationId) ? { cleanup: true } : {}),
-        providerLabel: serviceHeading(entry.providerId),
+        providerLabel: heading(entry.providerId),
         actionId: entry.setup.actionId,
         expectedConfigurationRevision: entry.setup.expectedConfigurationRevision,
       })
@@ -53,7 +53,7 @@ export function setupCards(services: ServiceEntry[] | undefined): SetupReservati
       cards.push({
         ...base,
         operationId,
-        providerLabel: `${serviceHeading(entry.providerId)} (left over)`,
+        providerLabel: `${heading(entry.providerId)} (left over)`,
         cleanup: true,
         actionId: "",
         expectedConfigurationRevision: "",

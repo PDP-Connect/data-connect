@@ -17,7 +17,7 @@ name: deploy-tooling
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -27,41 +27,72 @@ on:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
-    paths:
-      - ".github/workflows/deploy-tooling.yml"
-      - ".railwayignore"
-      - "deploy/**"
-      - "docker-compose.yml"
-      - "docker-compose.dev.yml"
-      - "docker-compose.neko.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "scripts/check-railway-deploy-env.ts"
-      - "scripts/check-railway-deploy-env.test.ts"
-      - "scripts/check-railway-template-artifacts.test.ts"
-      - "scripts/check-flyio-deploy-env.ts"
-      - "scripts/check-flyio-deploy-env.test.ts"
-      - "scripts/check-railway-ghcr-public.ts"
-      - "scripts/check-railway-ghcr-public.test.ts"
-      - "scripts/railway-mcp-query-smoke.ts"
-      - "scripts/railway-mcp-query-smoke.test.ts"
-      - "scripts/railway-sqlite-restart-smoke.sh"
-      - "scripts/lib/owner-session.ts"
   merge_group: {}
   push:
     branches: [main]
   workflow_dispatch: {}
 
 concurrency:
-  group: deploy-tooling-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('deploy-tooling-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('deploy-tooling-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
 
 jobs:
+  # GitHub starts this workflow on every pull request and merge group, so its
+  # required check always reports. This job decides whether the jobs below run:
+  # only when a file the pull request or merge group changes matches these paths.
+  # Pushes keep their own trigger paths, and a manual run runs everything.
+  changes:
+    name: decide whether the jobs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history to find the merge base. A sparse checkout fetches no
+          # file contents beyond the two paths below.
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/changed-paths
+            scripts/ci/changed-paths.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide from the changed files
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          paths: |
+            .github/workflows/deploy-tooling.yml
+            .railwayignore
+            deploy/**
+            docker-compose.yml
+            docker-compose.dev.yml
+            docker-compose.neko.yml
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            scripts/check-railway-deploy-env.ts
+            scripts/check-railway-deploy-env.test.ts
+            scripts/check-railway-template-artifacts.test.ts
+            scripts/check-flyio-deploy-env.ts
+            scripts/check-flyio-deploy-env.test.ts
+            scripts/check-railway-ghcr-public.ts
+            scripts/check-railway-ghcr-public.test.ts
+            scripts/railway-mcp-query-smoke.ts
+            scripts/railway-mcp-query-smoke.test.ts
+            scripts/railway-sqlite-restart-smoke.sh
+            scripts/lib/owner-session.ts
+
   shell-checks:
     name: docker check-script unit tests (bash, no Docker daemon needed)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -78,6 +109,8 @@ jobs:
 
   railway-checks:
     name: railway deploy-contract unit tests (node:test, no network needed)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -92,13 +125,13 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
@@ -121,15 +154,17 @@ jobs:
 
       - name: Run railway check-script unit tests
         run: |
-          npm run railway:template:test
-          npx vitest run scripts/check-railway-template-artifacts.test.ts scripts/check-flyio-deploy-env.test.ts
-          npx --yes ajv-cli@5.0.0 validate --spec=draft2020 --all-errors \
+          pnpm run railway:template:test
+          pnpm exec vitest run scripts/check-railway-template-artifacts.test.ts scripts/check-flyio-deploy-env.test.ts
+          pnpm dlx ajv-cli@5.0.0 validate --spec=draft2020 --all-errors \
             -s .github/schemas/railway.schema.json \
             -d deploy/railway/railway.console.json \
             -d deploy/railway/railway.reference.json
 
   compose-config:
     name: docker compose config parses cleanly
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -154,9 +189,13 @@ jobs:
           PDPP_CREDENTIAL_ENCRYPTION_KEY: ci-placeholder
         run: docker compose -f deploy/docker/docker-compose.yml config >/dev/null
 
-  gate:
-    name: deploy-tooling gate
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: deploy-tooling passed
     needs:
+      - changes
       - shell-checks
       - railway-checks
       - compose-config
@@ -164,22 +203,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Aggregate required sub-job results
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-
-          fail=0
-          for job_result in \
-            "shell-checks:${{ needs.shell-checks.result }}" \
-            "railway-checks:${{ needs.railway-checks.result }}" \
-            "compose-config:${{ needs.compose-config.result }}"
-          do
-            name="${job_result%%:*}"
-            result="${job_result##*:}"
-            if [[ "${result}" != "success" && "${result}" != "skipped" ]]; then
-              echo "::error::${name} reported ${result}"
-              fail=1
-            fi
-          done
-
-          exit "${fail}"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

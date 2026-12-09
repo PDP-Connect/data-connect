@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { allowUnboundedReadAcknowledged, exec, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
-import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { exclusiveProviderDefinition, lockConnectorDefinitionOwnership } from "../connector-definition-store.ts";
+import { getDb } from "../db.ts";
+import { type PostgresTransactionClient, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { createConfigPrecedenceResolver } from "./config-precedence-resolver.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
 
@@ -13,13 +15,10 @@ interface ProviderAppConfigRow {
   updated_at: string;
 }
 
-interface PostgresTransactionClient {
-  query: (sql: string, params: readonly unknown[]) => Promise<unknown>;
-}
-
 interface ProviderAppConfigStoreRead {
   getRaw: (args: { identityGroup: string; logicalKey: string }) => Promise<ProviderAppConfigRow | null>;
   listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
+  listGroup: (identityGroup: string) => Promise<readonly ProviderAppConfigRow[]>;
 }
 
 interface ProviderAppConfigStoreRun {
@@ -54,6 +53,11 @@ export interface ProviderAppConfigStore {
   delete: (args: { identityGroup: string; logicalKey: string }) => Promise<void>;
   get: (args: { identityGroup: string; logicalKey: string }) => Promise<string | null>;
   listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
+  /**
+   * Every saved value in one identity group, read in one query: one snapshot of the group as the owner last saved
+   * it with `setMany`, never part of one save and part of another.
+   */
+  readGroup: (identityGroup: string) => Promise<ReadonlyMap<string, string>>;
   set: (args: { identityGroup: string; logicalKey: string; value: string; updatedAt: string }) => Promise<void>;
   /**
    * Atomic multi-row upsert: every entry commits together, or (on any
@@ -138,6 +142,14 @@ function maybeSetManyFault(rowsWrittenSoFar: number): void {
   setManyFaultHook?.(rowsWrittenSoFar);
 }
 
+// Test-only: runs after each read of saved values, so a test can land a save between two reads. No-op when unset.
+type ReadHook = (read: { identityGroup: string; logicalKey: string | null }) => Promise<void> | void;
+let readHook: ReadHook | null = null;
+
+export function __setProviderAppConfigReadHookForTest(hook: unknown): void {
+  readHook = typeof hook === "function" ? (hook as ReadHook) : null;
+}
+
 function buildStore({
   run,
   read,
@@ -178,6 +190,7 @@ function buildStore({
     async get({ identityGroup, logicalKey }: { identityGroup: string; logicalKey: string }) {
       assertKeyArgs({ identityGroup, logicalKey });
       const row = await read.getRaw({ identityGroup, logicalKey });
+      await readHook?.({ identityGroup, logicalKey });
       if (!row) {
         return null;
       }
@@ -190,6 +203,20 @@ function buildStore({
         throw new Error("identityGroup is required.");
       }
       return read.listConfiguredKeys(identityGroup);
+    },
+
+    async readGroup(identityGroup: string) {
+      if (typeof identityGroup !== "string" || !identityGroup) {
+        throw new Error("identityGroup is required.");
+      }
+      const rows = await read.listGroup(identityGroup);
+      await readHook?.({ identityGroup, logicalKey: null });
+      if (rows.length === 0) {
+        // Like `get`: nothing saved needs no key, so environment-only settings work without one.
+        return new Map();
+      }
+      const c = cipher();
+      return new Map(rows.map((row) => [row.logical_key, c.open(row.sealed_value)]));
     },
 
     async set({
@@ -264,6 +291,13 @@ export function createSqliteProviderAppConfigStore({
         );
         return Promise.resolve(rows.map((row) => row.logical_key));
       },
+      listGroup(identityGroup: string) {
+        return Promise.resolve(
+          allowUnboundedReadAcknowledged<ProviderAppConfigRow>(referenceQueries.providerAppConfigListByIdentityGroup, [
+            identityGroup,
+          ])
+        );
+      },
     },
     run: {
       insertIfAbsent(row) {
@@ -275,12 +309,11 @@ export function createSqliteProviderAppConfigStore({
         return Promise.resolve();
       },
       upsert(row: ProviderAppConfigRow) {
-        exec(referenceQueries.providerAppConfigUpsert, [
-          row.identity_group,
-          row.logical_key,
-          row.sealed_value,
-          row.updated_at,
-        ]);
+        writeTransaction(() => {
+          exec(referenceQueries.providerAppConfigUpsert, [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]);
+          getDb().prepare("DELETE FROM connector_definition_app_settings WHERE identity_group=? AND logical_key=?")
+            .run(row.identity_group, row.logical_key);
+        });
         return Promise.resolve();
       },
       upsertMany(rows: readonly ProviderAppConfigRow[]) {
@@ -289,6 +322,11 @@ export function createSqliteProviderAppConfigStore({
         // so either every row in the batch lands or (on any exec failure) the
         // whole transaction rolls back and none do.
         writeTransaction(() => {
+          const group = rows[0]?.identity_group;
+          if (!group) return;
+          const db = getDb();
+          const owner = exclusiveProviderDefinition(db.prepare("SELECT connector_id, manifest FROM connectors")
+            .all<{ connector_id: string; manifest: unknown }>(), group);
           let written = 0;
           for (const row of rows) {
             exec(referenceQueries.providerAppConfigUpsert, [
@@ -297,6 +335,10 @@ export function createSqliteProviderAppConfigStore({
               row.sealed_value,
               row.updated_at,
             ]);
+            db.prepare("DELETE FROM connector_definition_app_settings WHERE identity_group=? AND logical_key=?")
+              .run(row.identity_group, row.logical_key);
+            if (owner) db.prepare("INSERT INTO connector_definition_app_settings(identity_group, logical_key, connector_id) VALUES(?, ?, ?)")
+              .run(row.identity_group, row.logical_key, owner);
             written += 1;
             maybeSetManyFault(written);
           }
@@ -337,6 +379,16 @@ export function createPostgresProviderAppConfigStore({
         );
         return result.rows.map((row) => row.logical_key);
       },
+      async listGroup(identityGroup: string): Promise<readonly ProviderAppConfigRow[]> {
+        const result = await postgresQuery<ProviderAppConfigRow>(
+          `SELECT identity_group, logical_key, sealed_value, updated_at
+           FROM provider_app_config
+           WHERE identity_group = $1
+           ORDER BY logical_key ASC`,
+          [identityGroup]
+        );
+        return result.rows;
+      },
     },
     run: {
       async insertIfAbsent(row) {
@@ -349,14 +401,18 @@ export function createPostgresProviderAppConfigStore({
         ]);
       },
       async upsert(row: ProviderAppConfigRow): Promise<void> {
-        await postgresQuery(
-          `INSERT INTO provider_app_config(identity_group, logical_key, sealed_value, updated_at)
-           VALUES($1, $2, $3, $4)
-           ON CONFLICT(identity_group, logical_key) DO UPDATE SET
-             sealed_value = excluded.sealed_value,
-             updated_at = excluded.updated_at`,
-          [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]
-        );
+        await withPostgresTransaction(async (client) => {
+          await lockConnectorDefinitionOwnership(client);
+          await client.query(
+            `INSERT INTO provider_app_config(identity_group, logical_key, sealed_value, updated_at)
+             VALUES($1, $2, $3, $4)
+             ON CONFLICT(identity_group, logical_key) DO UPDATE SET
+               sealed_value = excluded.sealed_value,
+               updated_at = excluded.updated_at`,
+            [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]
+          );
+          await client.query("DELETE FROM connector_definition_app_settings WHERE identity_group=$1 AND logical_key=$2", [row.identity_group, row.logical_key]);
+        });
       },
       async upsertMany(rows: readonly ProviderAppConfigRow[]): Promise<void> {
         // withPostgresTransaction issues BEGIN before the callback and
@@ -364,6 +420,12 @@ export function createPostgresProviderAppConfigStore({
         // mid-batch error (e.g. a connection drop) leaves zero rows
         // committed, not a partial write.
         await withPostgresTransaction(async (client: PostgresTransactionClient) => {
+          const group = rows[0]?.identity_group;
+          if (!group) return;
+          await lockConnectorDefinitionOwnership(client);
+          const owner = exclusiveProviderDefinition((await client.query<{ connector_id: string; manifest: unknown }>(
+            "SELECT connector_id, manifest FROM connectors"
+          )).rows, group);
           let written = 0;
           for (const row of rows) {
             // biome-ignore lint/performance/noAwaitInLoops: sequential writes inside one transaction; ordering does not matter for correctness but a single shared client cannot run concurrent queries.
@@ -375,6 +437,12 @@ export function createPostgresProviderAppConfigStore({
                  updated_at = excluded.updated_at`,
               [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]
             );
+            // biome-ignore lint/performance/noAwaitInLoops: ownership and encrypted settings commit together.
+            await client.query("DELETE FROM connector_definition_app_settings WHERE identity_group=$1 AND logical_key=$2", [row.identity_group, row.logical_key]);
+            if (owner) {
+              // biome-ignore lint/performance/noAwaitInLoops: the setting row precedes its ownership marker.
+              await client.query("INSERT INTO connector_definition_app_settings(identity_group, logical_key, connector_id) VALUES($1, $2, $3)", [row.identity_group, row.logical_key, owner]);
+            }
             written += 1;
             maybeSetManyFault(written);
           }

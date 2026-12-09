@@ -106,7 +106,7 @@ export const firstSyncScenes = [
   defineScene({
     id: "first-sync-result-read-failed",
     journey: "first-sync",
-    pages: [{ expect: "We couldn’t show the Steam result just now", failRead: "^/_ref/runs/[^/]+$", path: "/connect/status/{conn:a}" }],
+    pages: [{ expect: "We couldn’t show the Steam result right now.", failRead: "^/_ref/runs/[^/]+$", path: "/connect/status/{conn:a}" }],
     steps: [steam("a", steamRun(3))],
     title: "Steam: the sync result read failed after records were copied",
   }),

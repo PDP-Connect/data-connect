@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseFieldRole } from "../vendor/display/src/record/declared-field-roles.ts";
+import { parseTimestampValue } from "../vendor/display/src/time/timestamp.ts";
+
 /**
  * Pure semantic-time coercion: the single definition of how a raw
  * manifest-declared field value becomes a stored `semantic_time`.
@@ -122,6 +125,56 @@ export function coerceSemanticTimeValue(value: unknown): string | null {
     return Number.isNaN(date.getTime()) ? null : date.toISOString();
   }
   return null;
+}
+
+/** Select the same field after PostgreSQL JSONB or SQLite JSON has stored the manifest. */
+export function declaredRecordEventTimeField(stream: { schema?: { properties?: Record<string, unknown> } } | null | undefined): string | null {
+  const properties = stream?.schema?.properties ?? {};
+  return Object.keys(properties).sort().find((field) => {
+    const schema = properties[field];
+    return schema !== null && typeof schema === "object" &&
+      "x_pdpp_role" in schema && parseFieldRole(schema.x_pdpp_role) === "event-time";
+  }) ?? null;
+}
+
+const ISO_PLACEMENT = /^\d{4}-\d{2}-\d{2}(?:$|[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$)/i;
+const EXPLICIT_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Read the declared event once for storage. An absent event leaves placement to first-copy time. */
+export function recordEventTimeForStorage(data: unknown, field: string | null | undefined): string {
+  if (!field || !data || typeof data !== "object" || Array.isArray(data)) {
+    return SEMANTIC_TIME_UNKNOWN;
+  }
+  const value = coerceSemanticTimeValue((data as Record<string, unknown>)[field]);
+  if (!value || !ISO_PLACEMENT.test(value) || !parseTimestampValue(value.slice(0, 10), "calendar-date")) {
+    return SEMANTIC_TIME_UNKNOWN;
+  }
+  if (value.length === 10) return value;
+
+  const hasOffset = EXPLICIT_OFFSET.test(value);
+  const dateTime = value.replace(" ", "T");
+  // Use UTC only as a calculation frame for a written clock, including ISO end-of-day 24:00.
+  const date = new Date(hasOffset ? dateTime : `${dateTime}Z`);
+  if (!Number.isFinite(date.getTime())) return SEMANTIC_TIME_UNKNOWN;
+  const normalized = date.toISOString();
+  return hasOffset ? normalized : normalized.slice(0, -1);
+}
+
+/** The manifest facts a record's stored date is read from. */
+export interface SemanticTimeFields {
+  readonly consentTimeField?: string | null | undefined;
+  readonly cursorField?: string | null | undefined;
+  readonly eventTimeField?: string | null | undefined;
+}
+
+/**
+ * The one rule for a record's stored date, used at ingest, registration and repair: the declared event-time field
+ * when the stream declares one; otherwise the consent time field, then the cursor field; otherwise absent.
+ */
+export function semanticTimeForStorage(data: unknown, fields: SemanticTimeFields): string {
+  if (fields.eventTimeField) return recordEventTimeForStorage(data, fields.eventTimeField);
+  if (!data || typeof data !== "object" || Array.isArray(data)) return SEMANTIC_TIME_UNKNOWN;
+  return firstSemanticTimeValue(data as Record<string, unknown>, [fields.consentTimeField, fields.cursorField]) ?? SEMANTIC_TIME_UNKNOWN;
 }
 
 /**

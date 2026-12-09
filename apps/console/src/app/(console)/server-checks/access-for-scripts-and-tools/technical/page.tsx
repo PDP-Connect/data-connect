@@ -3,6 +3,7 @@
 import { SCRIPT_ACCESS_LABEL } from "../../../deployment/tokens/script-access-label.ts";
 
 import { developersTrail } from "../../../settings/settings-trail.ts";
+import { requireAdminConsolePage } from "../../../settings/admin-page-guard.ts";
 import { buttonClass } from "../../../components/button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react"
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button"
@@ -186,7 +187,7 @@ function IntrospectResult({ flow }: { flow: FlowState }) {
         {flow.introspectedAt ? (
           <IcTimestamp value={flow.introspectedAt} />
         ) : (
-          "just now"
+          "Time not available"
         )}
       </div>
       <CodeBlock>{JSON.stringify(flow.introspection, null, 2)}</CodeBlock>
@@ -343,6 +344,7 @@ export default async function DeploymentTokensPage({
 }: {
   searchParams: Promise<Params>
 }) {
+  await requireAdminConsolePage("/server-checks/access-for-scripts-and-tools/technical")
   const params = await searchParams
   const storedFlow = params.flow ? await takeOwnerBootstrapFlow(params.flow) : null
   const flow = storedFlow ? {

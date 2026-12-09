@@ -3,11 +3,14 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
+import { requestIdentityUnreadable } from "../../request-identity.ts";
 
 (globalThis as { React?: typeof React }).React = React;
 
@@ -87,8 +90,8 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, canAllow = true): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical, canAllow }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, identityUnreadable = false, technical = false, canAllow = true): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, identityUnreadable, confirm, denyAction: noAction, detail, person: { language: "en-US", zone: 0 }, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
 }
 
 function visibleMarkup(html: string): string {
@@ -135,7 +138,7 @@ test("single consent review links authority evidence and offers Allow in one ste
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  assert.match(html, /Concert Finder wants to read Spotify/);
+  assert.match(html, /An app wants to read Spotify/, "an app that proved nothing is not named in the headline");
   assert.match(html, APPROVAL_CONFIRMATION_RE);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
@@ -219,16 +222,17 @@ test("two owner-device requests render distinguishably, naming the app and its i
   assert.notEqual(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), text(render(other, false, named("Desk Helper"))));
   // An app that gave no name is not given one.
   assert.match(text(render(OWNER_DEVICE_REQUEST, false, named(null))), /gave no name/);
-  // A name the page could not read says so, with the id from the exact request.
-  const unread = text(render(OWNER_DEVICE_REQUEST, false, null, true));
-  assert.match(unread, /its name couldn't be read/);
+  // An owner-device request carries no app facts by design, so it is never "could not check", even when the list failed.
+  assert.equal(requestIdentityUnreadable({ client: null, client_id: OWNER_DEVICE_REQUEST.client_id, kind: OWNER_DEVICE_REQUEST.kind }, true), false);
+  const unread = text(render(OWNER_DEVICE_REQUEST, false, null, false));
+  assert.match(unread, /An app that gave no name\./);
   assert.match(unread, /client_dev/);
 });
 
 test("an app's own name is not shown as proof of who is asking; only a verified domain is", () => {
-  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Desk Helper \(the app's own name, not checked\)/);
+  assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Says it is Desk Helper\./);
   const verified = text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper", "desk.example")));
-  assert.match(verified, /Desk Helper \(verified domain: desk\.example\)/);
+  assert.match(verified, /Desk Helper · verified at desk\.example/);
   assert.doesNotMatch(verified, /not checked/);
 });
 
@@ -282,9 +286,11 @@ test("the headline names the source with the current manifest name, not a stale 
     React.createElement(ApprovalReviewView, {
       approveAction: noAction,
       confirm: false,
+      person: { language: "en-US", zone: 0 },
       denyAction: noAction,
       detail: renamed,
       nameSource: () => "Spotify Music",
+      now: Date.parse("2026-08-11T12:00:00Z"),
     })
   );
   assert.match(visibleMarkup(html), /Spotify Music/);
@@ -298,13 +304,13 @@ test("a request from an app that gave no name says who it is on the review page 
   const html = visibleMarkup(
     render(nameless, false, {
       display_name: null,
-      registered_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+      registered_at: "2026-08-11T11:57:00Z",
       return_host: "tools.example",
       verified_domain: null,
     })
   );
-  assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, />Registered 3 minutes ago</);
+  assert.match(html, /After you approve, you go back to tools\.example\./);
+  assert.doesNotMatch(html, /Registered 3 minutes ago/);
   assert.doesNotMatch(html, /not verified/);
   assert.doesNotMatch(html, /\/cb|code=|state=/);
 });
@@ -313,8 +319,54 @@ test("when who is asking cannot be read, the review page says so instead of gues
   const nameless = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
   });
-  assert.match(visibleMarkup(render(nameless, false, null, true)), /Could not check who is asking\./);
-  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
+  assert.match(visibleMarkup(render(nameless, false, null, true)), /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can(?:&#x27;|')t tell where you go/);
+});
+
+test("a single-source review whose client could not be read states the name only as what the app says it is", () => {
+  // The saved review still holds the name the request gave; it is not a successful read of who is asking now.
+  const html = visibleMarkup(render(consent(), false, null, true));
+  assert.match(html, /Says it is Concert Finder\./);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
+  // Nothing else on the page presents the request's own name as if it had been checked: headline, purpose, copies, retention.
+  assert.doesNotMatch(html.replace(/Says it is Concert Finder\./g, ""), /Concert Finder/, "the claimed name appears only in 'Says it is'");
+  assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the headline names no app");
+  const withApp = render(consent(), false, null, false);
+  assert.match(withApp, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "a checked request from an app that proved nothing still names no app in the headline");
+  assert.match(visibleMarkup(withApp), /Says it is Concert Finder\./, "its claimed name stays in Who is asking");
+  // The button says Allow in every state; the app's name is never on it.
+  for (const markup of [withApp, render(consent(), false, null, true)]) {
+    assert.doesNotMatch(markup, /aria-label="Allow /, "Allow carries no label of its own");
+    assert.match(markup, />Allow</, "Allow says Allow");
+  }
+});
+
+// Risk: a name an app gave about itself became the headline DataConnect states, with a smaller section under it saying the
+// name was not verified. Oracle: the headline of the review page, for an app that proved nothing and one whose identity
+// document DataConnect fetched from its own address.
+test("the review headline names an app only when DataConnect verified its address", () => {
+  const original = artifact();
+  const verified = consent({
+    approval_review: artifact({ client: { ...original.client, client_id: "https://concert.example/id.json", registration_mode: "client_id_metadata_document" } }),
+  });
+  assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/);
+  assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "no address was verified");
+  assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the request could not be checked");
+  // The purpose sentence has the same subject as the headline: the name only when it is vouched for.
+  assert.match(visibleMarkup(render(verified, false, named("Concert Finder", "concert.example"))), /Concert Finder says: “Train a concert-ranking model\.”/);
+  const unproven = visibleMarkup(render(verified, false, named("Concert Finder")));
+  assert.match(unproven, /This app says: “Train a concert-ranking model\.”/);
+  assert.doesNotMatch(unproven, /Concert Finder says/);
+});
+
+test("the reason who is asking was not checked, and the name the app gave, go in technical details", () => {
+  const unchecked = visibleMarkup(render(consent(), false, null, true, true));
+  assert.match(unchecked, /could not be read, so who is asking was not checked/);
+  assert.match(unchecked, /Concert Finder/, "the claimed name is under technical details");
+  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, false, true)), /who is asking was not checked/);
+  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, true)), /could not be read/);
 });
 
 test("the review page does not label the app website as a return destination", () => {
@@ -325,7 +377,7 @@ test("the review page does not label the app website as a return destination", (
     }),
   });
   const visible = visibleMarkup(render(detail));
-  assert.equal(visible.includes("Sends you back to website.example.test"), false);
+  assert.equal(visible.includes("After you approve, you go back to website.example.test"), false);
 });
 
 test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
@@ -335,8 +387,8 @@ test("a verified domain the server sends is not shown when the request's own cli
   const claimed = { display_name: null, registered_at: null, return_host: "tools.example", verified_domain: "claude.ai" };
   const html = visibleMarkup(render(dynamic, false, claimed));
   assert.doesNotMatch(html, /verified domain/);
-  assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, /could not confirm who runs this app/);
+  assert.match(html, /After you approve, you go back to tools\.example\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago/);
 });
 
 test("an HTTPS display id without verification evidence retains the identity warning", () => {
@@ -345,7 +397,7 @@ test("an HTTPS display id without verification evidence retains the identity war
   for (const confirm of [false, true]) {
     const visible = visibleMarkup(render(detail, confirm));
     assert.doesNotMatch(visible, /not verified/);
-    assert.match(visible, /DataConnect could not confirm who runs this app/);
+    assert.match(visible, /Approve only if you started this yourself a moment ago/);
   }
 });
 
@@ -362,15 +414,15 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026, 12:10 UTC\./, /may keep what it has already read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until Aug 11, 2026, 12:10 UTC\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);
   assert.match(visible, /Fields: Name, Popularity/);
-  assert.match(visible, /1 Jan 2026/);
+  assert.match(visible, /Jan 1, 2026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
-  assert.ok(visible.includes(approvalCopies("Concert Finder")));
+  assert.ok(visible.includes(approvalCopies("This app")), "an app that proved nothing is \"this app\" in the sentences, as it is \"An app\" in the headline");
   assert.ok(visible.includes(unverifiedAppWarning));
 });
 
@@ -379,9 +431,11 @@ test("review mode shows the choices as made: no ticks, no select-all, no filter 
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
   // The terms come before the sources, so the pinned Allow never comes before them.
-  assert.ok(html.indexOf("For how long") < html.indexOf("After you allow"));
-  assert.ok(html.indexOf("After you allow") < html.indexOf("What it can read"));
-  assert.ok(html.indexOf("What it can read") < html.indexOf("Allow</button>"));
+  const expected = APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]);
+  const headings = Array.from(html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g), ([, heading]) => heading)
+    .filter(heading => heading !== undefined && expected.includes(heading));
+  assert.deepEqual(headings, expected);
+  assert.ok(html.indexOf(approvalLabels.read) < html.indexOf("Allow</button>"));
 });
 
 test("a review of more than 12 data sources gets a filter box and still no ticks", () => {
@@ -403,5 +457,33 @@ test("a request for one named account shows that account under the source name",
     consent_display: { accounts: ["Spotify · work@example.com"], sourceName: "Spotify", streamLabels: {} },
   });
   const html = visibleMarkup(render(detail));
-  assert.match(html, /work@example\.com/);
+  const dom = new JSDOM(html);
+  try {
+    const doc = dom.window.document;
+    const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
+    assert.ok(label, "the visible account name remains intact with word-break hints");
+    assert.equal(label.querySelectorAll("wbr").length, 2);
+    assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);
+    assert.equal(doc.querySelector('a[href^="javascript:"], a[href^="data:"]'), null);
+  } finally {
+    dom.window.close();
+  }
+});
+
+// Risk: the registered time on the technical page was worded in UTC and en-US whatever the viewer's clock said.
+test("the registered time on the technical page is worded in the viewer's own day and language", () => {
+  const technicalFor = (person: { language: string; zone: string | number }, registered_at: string) =>
+    visibleMarkup(renderToStaticMarkup(React.createElement(ApprovalReviewView, {
+      approveAction: noAction,
+      client: { display_name: null, registered_at, return_host: "tools.example", verified_domain: null },
+      confirm: false,
+      denyAction: noAction,
+      detail: consent(),
+      now: Date.parse("2026-12-08T20:00:00Z"),
+      person,
+      technical: true,
+    }))).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  assert.match(technicalFor({ language: "en-US", zone: "America/Los_Angeles" }, "2026-11-30T03:00:00Z"), /Registered Nov 29/);
+  assert.match(technicalFor({ language: "en-US", zone: 0 }, "2026-11-30T03:00:00Z"), /Registered Nov 30/);
+  assert.match(technicalFor({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), /Registered 1 Dec/);
 });

@@ -76,8 +76,8 @@ function repositoryChanging(changedPath: string, carriesConfig: boolean): string
   // Read, never written: the packet names their digests and versions.
   execFileSync("ln", ["-s", join(REPOSITORY_ROOT, "node_modules"), join(directory, "node_modules")])
   writeFileSync(
-    join(directory, "package-lock.json"),
-    readFileSync(join(REPOSITORY_ROOT, "package-lock.json"))
+    join(directory, "pnpm-lock.yaml"),
+    readFileSync(join(REPOSITORY_ROOT, "pnpm-lock.yaml"))
   )
 
   return directory
@@ -132,6 +132,8 @@ function freezeIntentFor(directory: string): {
         intentPath,
         "--selected-tests",
         join(reports, "selected-tests.txt"),
+        "--selection-outcome",
+        join(reports, "selection-outcome.txt"),
       ],
       { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
     )

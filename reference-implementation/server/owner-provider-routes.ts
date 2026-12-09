@@ -7,9 +7,11 @@ import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import type { PeopleRouteApp } from "./owner-people-routes.ts";
 import { parseCookieHeader, type OwnerSessionProviderProof, type OwnerSessionRecord } from "./owner-session.ts";
 import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./people-oidc.ts";
+import { fenceGaveUp } from "./people-fence-retry.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
 import {
+	applyServiceProfile,
 	beginOidcTest,
 	enableOidc,
 	findOidcPersonSubject,
@@ -368,10 +370,19 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (!session) return error(res, 401, "provider_admin_required");
 		const person = await deps.people.findBySubject(session.sub);
 		if (!person) return error(res, 403, "provider_admin_required");
-		const result = await enableOidc(deps.people, {
-			revision: field(req.body, "revision"), personId: person.personId,
-			sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
-		});
+		let result: Awaited<ReturnType<typeof enableOidc>>;
+		try {
+			result = await enableOidc(deps.people, {
+				revision: field(req.body, "revision"), personId: person.personId,
+				sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+			});
+		} catch (cause) {
+			const gaveUp = fenceGaveUp(cause);
+			if (!gaveUp) throw cause;
+			// The page has its own "try again" words for either code.
+			res.setHeader("Retry-After", gaveUp.retryAfter);
+			return error(res, 503, gaveUp.code);
+		}
 		if (result !== "enabled") return error(res, 409, result);
 		res.status(204).end();
 	});
@@ -478,6 +489,8 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				}
 				return error(res, 403, "provider_person_unavailable");
 			}
+			// A name from the service follows it on every sign-in. A failure here never blocks the sign-in.
+			await applyServiceProfile(identity).catch(() => console.warn("[people] could not update a person from their sign-in service"));
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
 			return;

@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
+import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
@@ -103,9 +103,9 @@ test("a thread with no subject is named from its first message through the decla
 test("without the declared relationship a thread stays unnamed, and a failed lookup never fails the list", async () => {
   const unnamed = [record("gmail", "threads", "t1", { id: "t1", subject: null }, "2026-12-05T10:00:00Z")];
   const shipped = await presentTimelineRecords(unnamed, [], { listConnectorManifests: async () => [manifestOf("gmail")], queryRecords: async () => { throw new Error("must not be asked"); } } as never);
-  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
+  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
   const failing = await presentTimelineRecords(unnamed, [gmailSource], { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async () => { throw new Error("offline"); } } as never);
-  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
+  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
 });
 
 test("a title is borrowed only from the record's own connection, never from another account of the same source", async () => {
@@ -115,7 +115,7 @@ test("a title is borrowed only from the record's own connection, never from anot
   // The record names a connection the page does not know; the first summary of the same source is another account.
   const unmatched = record("gmail", "threads", "t1", { id: "t1", subject: null });
   const [entry] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-gone" }], [other], dataSource);
-  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
+  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
   assert.deepEqual(asked, []);
   // Matched exactly, with two accounts present, the right one is asked.
   const [known] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-2" }], [gmailSource, other], dataSource);
@@ -144,7 +144,7 @@ test("an indexed forward relationship trusts the server child line and never add
   ], [gmailSource], dataSource);
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title), [
     "Indexed first message",
-    "Thread from Dec 5",
+    "Your conversation from Dec 5",
   ]);
   assert.deepEqual(asked, []);
 });
@@ -225,4 +225,132 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   assert.match(canvas, /open=\{selectedPeekParam !== null && run\.some\(\(member\) => explorerPeekParam\(member\) === selectedPeekParam\) \? true : undefined\}/);
   assert.equal((canvas.match(/<FeedRunRow /g) ?? []).length, 2);
   assert.equal((canvas.match(/selectedPeekParam=\{selectedPeekParam\}>/g) ?? []).length >= 2, true, "both run rows are given the selection");
+});
+
+test("records saved from a removed data source name it once, whole, next to a live account of the same service", async () => {
+  const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: [], ...extra });
+  const sources = [
+    steam("steam-live", { connection_account_label: "added Jan 1" }),
+    steam("steam-removed", { display_name: "steam", connection_account_label: "", source_visibility: "archived" }),
+    steam("steam-named", { display_name: "steam", connection_account_label: "scene-account", source_visibility: "archived" }),
+  ];
+  const game = (instance: string) => ({ ...record("steam", "owned_games", instance, { appid: instance, name: "A game" }), connector_instance_id: instance });
+  const entries = await presentTimelineRecords(sources.map(source => game(source.connection_id)), sources, { listConnectorManifests: async () => [manifestOf("steam")] } as never);
+  // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
+  const named = Object.fromEntries(entries.map(entry => [entry.connectionId, {
+    home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
+    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+    source: entry.sourceName,
+  }]));
+  assert.deepEqual(named, {
+    "steam-live": { home: "Steam · added Jan 1", explore: "Steam · added Jan 1", source: "Steam" },
+    "steam-removed": { home: "Steam (removed)", explore: "Steam (removed)", source: "Steam (removed)" },
+    "steam-named": { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)", source: "Steam · scene-account (removed)" },
+  });
+});
+
+test("every lens names a removed data source's records once, whole: the timeline, a date range and search", async () => {
+  const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"], ...extra });
+  const sources = [
+    steam("steam-live", { connection_account_label: "added Jan 1" }),
+    steam("steam-removed", { display_name: "steam", connection_account_label: "", source_visibility: "archived" }),
+    steam("steam-named", { display_name: "steam", connection_account_label: "scene-account", source_visibility: "archived" }),
+  ];
+  const at = "2026-12-05T10:00:00Z";
+  const timeline = sources.map(source => ({ ...record("steam", "owned_games", `game-${source.connection_id}`, { appid: source.connection_id, name: "A game", played_at: at }, at), connector_instance_id: source.connection_id }));
+  const manifest = { connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games", consent_time_field: "played_at" }] };
+  const data = new Proxy({
+    isHybridRetrievalAdvertised: async () => false,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [manifest],
+    listConnectorSummaries: async () => ({ data: sources, has_more: false, object: "list" }),
+    listExploreTimeline: async () => ({ data: timeline, has_more: false, new_since_snapshot: 0, next_cursor: null, object: "list", snapshot_at: at }),
+    queryRecords: async (_connector: string, _stream: string, options: { connectorInstanceId?: string }) => ({
+      data: timeline.filter(row => row.connector_instance_id === options.connectorInstanceId).map(row => ({ data: row.data, emitted_at: at, id: row.record_key, object: "record", stream: "owned_games" })),
+      has_more: false,
+      object: "list",
+    }),
+    searchRecordsLexical: async () => ({
+      data: sources.map(source => ({ connection_id: source.connection_id, connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: `game-${source.connection_id}`, stream: "owned_games" })),
+      has_more: false,
+      object: "list",
+    }),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never; // optional capabilities stay absent
+  // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
+  const lines = (feed: readonly ExplorerFeedEntry[]) => Object.fromEntries(feed.map(entry => [entry.connectionId, {
+    home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
+    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+  }]));
+  const removed = { home: "Steam (removed)", explore: "Steam (removed)" };
+  const named = { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)" };
+  const hits = { data: sources.map(source => ({ connection_id: source.connection_id, connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: `game-${source.connection_id}`, retrieval_mode: "hybrid", stream: "owned_games" })), has_more: false, object: "list" };
+  const hybrid = new Proxy(data as object, { get: (target, name) => name === "isHybridRetrievalAdvertised" ? async () => true : name === "searchRecordsHybrid" ? async () => hits : (target as Record<string | symbol, unknown>)[name] }) as never;
+  for (const [lens, params, source] of [["timeline", {}, data], ["date range", { since: "2026-12-01", until: "2026-12-10" }, data], ["keyword search", { q: "game" }, data], ["hybrid search", { q: "game" }, hybrid]] as const) {
+    const { feed } = await assembleExplorerData(params, source, "https://rs.test");
+    const named_ = lines(feed);
+    assert.deepEqual({ removed: named_["steam-removed"], named: named_["steam-named"] }, { removed, named }, `${lens}: ${JSON.stringify(named_)}`);
+    assert.deepEqual(named_["steam-live"], { home: "Steam · added Jan 1", explore: "Steam · added Jan 1" }, `${lens}: the live account once, by its own label`);
+  }
+});
+
+test("a row on a paged view is named from its own connection, never a sibling of its service on the page: every lens and Home", async () => {
+  const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: ["owned_games"], ...extra });
+  const live = steam("steam-live", { connection_account_label: "added Jan 1" });
+  const archived = steam("steam-named", { display_name: "steam", connection_account_label: "scene-account", source_visibility: "archived" });
+  // One connection whose exact read fails, one the exact read does not know.
+  const unreadable = "steam-unreadable";
+  const unknown = "steam-unknown";
+  const at = "2026-12-05T10:00:00Z";
+  const row = (id: string) => ({ ...record("steam", "owned_games", `game-${id}`, { appid: id, name: "A game" }, at), connector_instance_id: id });
+  const hits = (ids: readonly string[], mode?: string) => ({
+    data: ids.map(id => ({ connection_id: id, connector_id: "steam", emitted_at: at, matched_fields: [], object: "search_result", record_key: `game-${id}`, stream: "owned_games", ...(mode ? { retrieval_mode: mode } : {}) })),
+    has_more: false,
+    object: "list",
+  });
+  // The connection each record body was read from, by record.
+  const bodyReads: Record<string, string | undefined> = {};
+  const world = (page: typeof live, offPage: typeof live, hybrid = false) => new Proxy({
+    getRecord: async (_connector: string, _stream: string, recordId: string, options: { connectorInstanceId?: string }) => {
+      bodyReads[recordId] = options.connectorInstanceId;
+      return { data: { appid: recordId, name: "A game" }, emitted_at: at, id: recordId, object: "record", stream: "owned_games" };
+    },
+    isHybridRetrievalAdvertised: async () => hybrid,
+    isSemanticRetrievalAdvertised: async () => false,
+    kind: "sandbox",
+    listConnectorManifests: async () => [{ connector_id: "steam", display_name: "Steam", streams: [{ name: "owned_games" }] }],
+    // The rail reads one page of sources; an exact read by id reaches any of them.
+    listConnectorSummaries: async (options: { connectionRouteId?: string }) => options.connectionRouteId === undefined
+      ? { data: [page], has_more: true, next_cursor: "page-2", object: "list" }
+      : options.connectionRouteId === unreadable ? Promise.reject(new Error("unavailable"))
+      : { data: [page, offPage].filter(source => source.connection_id === options.connectionRouteId), has_more: false, object: "list" },
+    // The merged timeline is not limited to the rail's page; Upcoming carries the off-page source too.
+    listExploreTimeline: async () => ({ data: [row(page.connection_id), row(offPage.connection_id), row(unreadable), row(unknown)], has_more: false, new_since_snapshot: 0, next_cursor: null, object: "list", snapshot_at: at, upcoming: [row(offPage.connection_id)], upcoming_total: 1 }),
+    searchRecordsHybrid: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown], "hybrid"),
+    searchRecordsLexical: async () => hits([page.connection_id, offPage.connection_id, unreadable, unknown]),
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never;
+  const named = (entries: readonly ExplorerFeedEntry[]) => Object.fromEntries(entries.map(entry => [entry.connectionId, [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ")]));
+  const expected = {
+    "steam-live": "Steam · added Jan 1",
+    "steam-named": "Steam · scene-account (removed)",
+    // Its facts could not be read, or nothing knows it: the service only, never a sibling's account or "(removed)".
+    [unreadable]: "Steam",
+    [unknown]: "Steam",
+  };
+  for (const [page, offPage] of [[archived, live], [live, archived]] as const) {
+    const at_ = `rail page holds ${page.connection_id}`;
+    const result = await assembleExplorerData({}, world(page, offPage), "https://rs.test");
+    assert.deepEqual(named(result.feed), expected, `timeline, ${at_}`);
+    assert.deepEqual(named(result.upcoming), { [offPage.connection_id]: offPage === live ? "Steam · added Jan 1" : "Steam · scene-account (removed)" }, "Upcoming is named the same way");
+    for (const [lens, hybrid] of [["keyword search", false], ["hybrid search", true]] as const) {
+      for (const key of Object.keys(bodyReads)) delete bodyReads[key];
+      const searched = await assembleExplorerData({ q: "game" }, world(page, offPage, hybrid), "https://rs.test");
+      assert.deepEqual(named(searched.feed), expected, `${lens}, ${at_}`);
+      // Each hit's record body is read from its own connection, never from the sibling on the page.
+      assert.deepEqual(bodyReads, Object.fromEntries(Object.keys(expected).map(id => [`game-${id}`, id])), `${lens} reads each body from its own connection, ${at_}`);
+    }
+    // Home reads part of the inventory too, and presents its records through the same rule.
+    const home = await presentTimelineRecords([row(page.connection_id), row(offPage.connection_id), row(unreadable), row(unknown)], [page], world(page, offPage));
+    assert.deepEqual(named(home), expected, `Home, ${at_}`);
+  }
 });

@@ -31,10 +31,8 @@
 import { existsSync, writeFileSync } from "node:fs";
 import {
   type BindValue,
-  exec,
   execDynamicSqlAcknowledged,
   iterateDynamicSqlAcknowledged,
-  referenceQueries,
   writeTransaction,
 } from "../lib/db.ts";
 import {
@@ -50,6 +48,14 @@ import {
   runScopedConnectorReconciliation,
 } from "./connector-summary-evidence-bounded-reconciliation.ts";
 import { getDb } from "./db.ts";
+import {
+  type PersonScope,
+  personScopeForConnectionOwner,
+  postgresPersonConnectionFilter,
+  requireStorageScope,
+  type SystemScope,
+  sqlitePersonConnectionFilter,
+} from "./person-scope.ts";
 import {
   asPostgresStatementTimeoutError,
   isPostgresStorageBackend,
@@ -67,6 +73,42 @@ import {
 // biome-ignore lint/suspicious/noExplicitAny: the db.js/pg boundary is untyped.
 type Db = any;
 type Row = Record<string, unknown>;
+
+/**
+ * Who each part of this module acts for.
+ *
+ * Install-wide maintenance (the census and sweep entry, discovery, the
+ * orphan check and delete, orphan pruning) takes a `SystemScope`: it lists
+ * connections across every person, and an orphan evidence row has no
+ * `connector_instances` row, so no owner to filter by (an owner filter on the
+ * prune once deleted live evidence; see the Sol P1.3 note in discovery).
+ *
+ * Repair of ONE connection acts for that connection's owner: a `PersonScope`
+ * made from the owner the discovery read named
+ * (`personScopeForConnectionOwner`). Every statement it runs on that
+ * connection's rows carries the person filter, so a scope for person B cannot
+ * read or change person A's evidence. A connection that has no
+ * `connector_instances` row for the person is never repaired under a made-up
+ * person: the unit reports `orphan`, and the install-wide caller decides.
+ */
+function requireSystem(system: SystemScope): SystemScope {
+  const checked = requireStorageScope(system);
+  if (checked.kind !== "system") {
+    throw new TypeError("an install-wide scope is required");
+  }
+  return checked;
+}
+
+/**
+ * The person filter on `connector_instance_id` for a PostgreSQL statement: it
+ * pushes the person onto `params` and returns the clause (no leading `AND`).
+ */
+function postgresOwnedConnection(scope: PersonScope, params: unknown[], column = "connector_instance_id"): string {
+  const filter = postgresPersonConnectionFilter(scope, params.length + 1, column);
+  params.push(filter.param);
+  return filter.sql;
+}
+
 const DECIMAL_TEXT_RE = /^\d+$/;
 const LEADING_ZEROES_RE = /^0+(?=\d)/;
 const MAX_SOURCE_REVISION = "9223372036854775807";
@@ -948,7 +990,8 @@ function sqlitePlaceholders(ids: readonly string[]): string {
   return ids.map(() => "?").join(", ");
 }
 
-function readSqliteDiscoveryContext(connectorInstanceIds: readonly string[] | null) {
+function readSqliteDiscoveryContext(system: SystemScope, connectorInstanceIds: readonly string[] | null) {
+  requireSystem(system);
   const db: Db = getDb();
   // `null` = complete census (unscoped). A non-null, EMPTY array is a
   // genuine "scoped to nothing" request — unlike Postgres's
@@ -1153,7 +1196,12 @@ function postgresDiscoveryQuery<R extends Row = Row>(
   return postgresQueryBounded<R>(sql, params, budget);
 }
 
-async function readPostgresDiscoveryContext(connectorInstanceIds: readonly string[] | null, deadline: number | null) {
+async function readPostgresDiscoveryContext(
+  system: SystemScope,
+  connectorInstanceIds: readonly string[] | null,
+  deadline: number | null
+) {
+  requireSystem(system);
   // `null` = complete census (unscoped). A non-null, EMPTY array is a
   // genuine "scoped to nothing" request; short-circuit rather than issue
   // `= ANY($1::text[])` with an empty bind array (which IS valid Postgres
@@ -1386,12 +1434,13 @@ async function readPostgresDiscoveryContext(connectorInstanceIds: readonly strin
  * not a silent no-op pretending to be a fix.
  */
 async function discoverCandidates(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null,
   deadline: number | null = null
 ): Promise<{ instanceRows: readonly Row[]; candidates: ReadonlyMap<string, RepairCandidateReason> }> {
   const ctx = isPostgresStorageBackend()
-    ? await readPostgresDiscoveryContext(connectorInstanceIds, deadline)
-    : readSqliteDiscoveryContext(connectorInstanceIds);
+    ? await readPostgresDiscoveryContext(system, connectorInstanceIds, deadline)
+    : readSqliteDiscoveryContext(system, connectorInstanceIds);
 
   const candidates = new Map<string, RepairCandidateReason>();
   for (const instance of ctx.instanceRows) {
@@ -1504,7 +1553,23 @@ function deferredNotFailedRepairResult(connectorInstanceId: string): RepairedEvi
  * out mid-write would risk leaving `dirty = 1` set without ever clearing
  * it — trading a bounded pre-read for an unbounded correctness question.
  */
-async function repairCandidate(connectorInstanceId: string, deadline: number | null = null): Promise<RepairedEvidence> {
+async function repairCandidate(
+  system: SystemScope,
+  connectorInstanceId: string,
+  discovered: Row | undefined,
+  deadline: number | null = null
+): Promise<RepairedEvidence> {
+  requireSystem(system);
+  const ownerOfConnection = discovered?.owner_subject_id;
+  if (typeof ownerOfConnection !== "string" || ownerOfConnection.length === 0) {
+    // Discovery named no owner for this connection: it is gone (or never
+    // existed). Nobody's scope is made up for it; the install-wide orphan
+    // path decides whether its leftover evidence goes.
+    return orphanRepairResult(system, connectorInstanceId, "reset-scan-state");
+  }
+  // This unit acts for the person who owns the connection, so every statement
+  // below carries that person's filter.
+  const scope = personScopeForConnectionOwner(system, ownerOfConnection);
   const backoffUntil = repairTimeoutBackoffUntil.get(connectorInstanceId);
   if (backoffUntil !== undefined && Date.now() < backoffUntil) {
     // `deferred` is the established "consumed its turn, wrote nothing" outcome
@@ -1513,9 +1578,16 @@ async function repairCandidate(connectorInstanceId: string, deadline: number | n
     return deferredNotFailedRepairResult(connectorInstanceId);
   }
   try {
-    const repaired = isPostgresStorageBackend()
-      ? await repairCandidatePostgres(connectorInstanceId, deadline)
-      : await repairCandidateSqlite(connectorInstanceId);
+    const repairedOrOrphan = isPostgresStorageBackend()
+      ? await repairCandidatePostgres(scope, connectorInstanceId, deadline)
+      : await repairCandidateSqlite(scope, connectorInstanceId);
+    if (repairedOrOrphan === CONNECTION_NOT_OWNED) {
+      // The connection exists but belongs to someone other than the person this
+      // repair acts for. It is not this repair's to touch: a missing connection
+      // still loses its leftover evidence, a live one keeps its scan state.
+      return orphanRepairResult(system, connectorInstanceId, "leave-live-alone");
+    }
+    const repaired = repairedOrOrphan;
     // Clear the back-off ONLY on a real repair. A `deferred` result is not
     // success: the Postgres branch returns `deferred` for exactly the
     // statement_timeout case that just armed the back-off, so clearing here
@@ -1541,9 +1613,61 @@ async function repairCandidate(connectorInstanceId: string, deadline: number | n
     // The lock itself could not be acquired, so nothing about this
     // connection's canonical facts was even re-read this attempt — total
     // failure, every component fails closed (see `buildFailedRow`).
-    const persisted = await persistFailedEvidence(connectorInstanceId, failedRow);
+    const persisted = await persistFailedEvidence(scope, connectorInstanceId, failedRow);
     return { deferred: false, failed: true, persisted, row: failedRow };
   }
+}
+
+/**
+ * Returned by a person repair when the connection has no row for that person
+ * (it was removed after discovery, or it is not theirs). The person path then
+ * writes nothing; `repairCandidate` hands the connection to `orphanRepairResult`.
+ */
+const CONNECTION_NOT_OWNED = Symbol("connection-not-owned");
+
+/**
+ * Test only: repair one connection with the discovery row the caller supplies, so a test can name an owner that does
+ * not own it and show the repair writes nothing to that connection.
+ */
+export async function __testOnlyRepairWithDiscoveredRow(
+  system: SystemScope,
+  connectorInstanceId: string,
+  discoveredOwner: string
+): Promise<void> {
+  await repairCandidate(system, connectorInstanceId, { owner_subject_id: discoveredOwner } as Row);
+}
+
+/**
+ * Test only: run the person-filtered scan-state delete on its own, past the owner lookup that comes before it in a
+ * repair, so a test can show the SQL owner filter by itself keeps one person from deleting another person's scan state.
+ */
+export async function __testOnlyDeleteOwnedRepairChunk(scope: PersonScope, connectorInstanceId: string): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    await withPostgresTransaction((client: Db) => deleteOwnedPostgresRepairChunk(scope, connectorInstanceId, client));
+    return;
+  }
+  deleteOwnedSqliteRepairChunk(getDb(), scope, connectorInstanceId);
+}
+
+/**
+ * What an orphan check does to a connection that turns out to be live: the
+ * install-wide sweep and a discovery that named no owner reset its scan
+ * checkpoint, a repair acting for one person leaves another person's live
+ * connection alone.
+ */
+type WhenConnectionIsLive = "reset-scan-state" | "leave-live-alone";
+
+/**
+ * A connection with no live owner on record: drop its leftover evidence if the
+ * connection is really gone, else leave it dirty for the next pass.
+ */
+async function orphanRepairResult(
+  system: SystemScope,
+  connectorInstanceId: string,
+  whenLive: WhenConnectionIsLive
+): Promise<RepairedEvidence> {
+  const deleted = await deleteEvidenceIfConnectorInstanceMissing(system, connectorInstanceId, whenLive);
+  return missingInstanceRepairResult(connectorInstanceId, deleted);
 }
 
 /**
@@ -1686,6 +1810,7 @@ function failureTerminalFields(
  * repair-failure + failure-write-failure fail-open).
  */
 async function persistFailedEvidence(
+  scope: PersonScope,
   connectorInstanceId: string,
   failedRow: Row,
   ownership?: ConnectorInstanceWriteOwnership
@@ -1696,14 +1821,14 @@ async function persistFailedEvidence(
       async () => {
         if (isPostgresStorageBackend()) {
           await withPostgresTransaction(
-            (client: Db) => persistFailedEvidencePostgres(connectorInstanceId, failedRow, client),
+            (client: Db) => persistFailedEvidencePostgres(scope, connectorInstanceId, failedRow, client),
             { lockConnectorInstanceId: connectorInstanceId }
           );
           return;
         }
-        writeTransaction(() => persistFailedEvidenceSqlite(connectorInstanceId, failedRow));
+        writeTransaction(() => persistFailedEvidenceSqlite(scope, connectorInstanceId, failedRow));
       },
-      ownership
+      ownership, { purpose: "other" }
     );
     return true;
   } catch {
@@ -1714,19 +1839,24 @@ async function persistFailedEvidence(
   }
 }
 
-function persistFailedEvidenceSqlite(connectorInstanceId: string, failedRow: Row): void {
+function persistFailedEvidenceSqlite(scope: PersonScope, connectorInstanceId: string, failedRow: Row): void {
   const db: Db = getDb();
+  const person = sqlitePersonConnectionFilter(scope);
   const instance = db
     .prepare(
-      "SELECT CAST(source_revision AS TEXT) AS source_revision_text FROM connector_instances WHERE connector_instance_id = ?"
+      "SELECT CAST(source_revision AS TEXT) AS source_revision_text FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?"
     )
-    .get(connectorInstanceId) as Row | undefined;
+    .get(connectorInstanceId, scope.personId) as Row | undefined;
   if (!instance) {
     // Deletion wins over a late failure publication. The evidence row is a
     // disposable orphan and the saved scan position cannot be resumed after
-    // the canonical row is gone.
-    exec(referenceQueries.connectorInstancesDeleteSummaryEvidenceByConnectorInstance, [connectorInstanceId]);
-    deleteSqliteRepairChunk(db, connectorInstanceId);
+    // the canonical row is gone. The person filter keeps this from reaching a
+    // connection another person owns.
+    db.prepare(`DELETE FROM connector_summary_evidence WHERE connector_instance_id = ? AND ${person.sql}`).run(
+      connectorInstanceId,
+      ...person.binds
+    );
+    deleteOwnedSqliteRepairChunk(db, scope, connectorInstanceId);
     return;
   }
   const sourceRevision = decimalText(instance.source_revision_text);
@@ -1740,9 +1870,9 @@ function persistFailedEvidenceSqlite(connectorInstanceId: string, failedRow: Row
   }
   const existing = db
     .prepare(
-      "SELECT source_revision, dirty, state, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = ?"
+      `SELECT source_revision, dirty, state, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = ? AND ${person.sql}`
     )
-    .get(connectorInstanceId) as Row | undefined;
+    .get(connectorInstanceId, ...person.binds) as Row | undefined;
   if (shouldSkipFailedEvidencePublication(existing, sourceRevision, failedRow)) {
     // The failure belongs to an older canonical read, or this attempt never
     // verified canonical state. Preserve newer/fresh evidence.
@@ -1766,7 +1896,7 @@ function persistFailedEvidenceSqlite(connectorInstanceId: string, failedRow: Row
               last_error = ?,
               list_summary_projection_reason_code = 'canonical_evidence_failed',
               canonical_evidence_revision = canonical_evidence_revision + 1
-        WHERE connector_instance_id = ?`
+        WHERE connector_instance_id = ? AND ${person.sql}`
     )
     .run(
       failedRow.record_snapshot_state,
@@ -1779,7 +1909,8 @@ function persistFailedEvidenceSqlite(connectorInstanceId: string, failedRow: Row
       terminalReason,
       sourceRevision,
       failedRow.last_error,
-      connectorInstanceId
+      connectorInstanceId,
+      ...person.binds
     );
   if (updateResult.changes > 0) {
     return;
@@ -1787,7 +1918,9 @@ function persistFailedEvidenceSqlite(connectorInstanceId: string, failedRow: Row
   // No prior row: first-ever observation that immediately failed. Insert a
   // visible failed row rather than silently no-op'ing on a missing row.
   // REVIEWED-DYNAMIC: this fixed upsert is part of the evidence engine's
-  // transaction-local SQLite repair seam.
+  // transaction-local SQLite repair seam. The `?` column is the connection id
+  // bound last-but-one, so the insert happens only for this person's connection.
+  const insertPerson = sqlitePersonConnectionFilter(scope, "?");
   execDynamicSqlAcknowledged(
     `INSERT INTO connector_summary_evidence(
        connector_instance_id, connector_id, display_name,
@@ -1798,7 +1931,8 @@ function persistFailedEvidenceSqlite(connectorInstanceId: string, failedRow: Row
        source_revision,
        dirty, state, last_error
      )
-     VALUES(?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'failed', ?)
+     SELECT ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'failed', ?
+      WHERE ${insertPerson.sql}
      ON CONFLICT(connector_instance_id) DO UPDATE SET
        record_snapshot_state = excluded.record_snapshot_state,
        record_snapshot_reason_code = excluded.record_snapshot_reason_code,
@@ -1826,26 +1960,32 @@ function persistFailedEvidenceSqlite(connectorInstanceId: string, failedRow: Row
       failedRow.terminal_facts_reason_code,
       sourceRevision,
       failedRow.last_error,
+      connectorInstanceId,
+      ...insertPerson.binds,
     ] as BindValue[]
   );
 }
 
 async function persistFailedEvidencePostgres(
+  scope: PersonScope,
   connectorInstanceId: string,
   failedRow: Row,
   transactionClient: Db
 ): Promise<void> {
   const query = (sql: string, params?: readonly unknown[]) => transactionClient.query(sql, params);
   const instanceResult = await query(
-    "SELECT source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE",
-    [connectorInstanceId]
+    "SELECT source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE",
+    [connectorInstanceId, scope.personId]
   );
   const instance = instanceResult.rows[0] as Row | undefined;
   if (!instance) {
-    await query("DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1", [connectorInstanceId]);
-    await query("DELETE FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = $1", [
-      connectorInstanceId,
-    ]);
+    // The person filter keeps this from reaching a connection another person owns.
+    const evidenceParams: unknown[] = [connectorInstanceId];
+    await query(
+      `DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1 AND ${postgresOwnedConnection(scope, evidenceParams)}`,
+      evidenceParams
+    );
+    await deleteOwnedPostgresRepairChunk(scope, connectorInstanceId, transactionClient);
     return;
   }
   const sourceRevision = decimalText(instance.source_revision_text);
@@ -1857,9 +1997,10 @@ async function persistFailedEvidencePostgres(
     // that publication back to failed.
     return;
   }
+  const existingParams: unknown[] = [connectorInstanceId];
   const existingResult = await query(
-    "SELECT source_revision, dirty, state, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = $1",
-    [connectorInstanceId]
+    `SELECT source_revision, dirty, state, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = $1 AND ${postgresOwnedConnection(scope, existingParams)}`,
+    existingParams
   );
   const existing = existingResult.rows[0] as Row | undefined;
   if (shouldSkipFailedEvidencePublication(existing, sourceRevision, failedRow)) {
@@ -1868,6 +2009,19 @@ async function persistFailedEvidencePostgres(
     return;
   }
   const { terminalReason, terminalState } = failureTerminalFields(existing, failedRow);
+  const updateParams: unknown[] = [
+    connectorInstanceId,
+    failedRow.record_snapshot_state,
+    failedRow.record_snapshot_reason_code,
+    failedRow.manifest_declaration_state,
+    failedRow.manifest_declaration_reason_code,
+    failedRow.retained_bytes_state,
+    failedRow.retained_bytes_reason_code,
+    terminalState,
+    terminalReason,
+    sourceRevision,
+    failedRow.last_error,
+  ];
   const updateResult = await query(
     `UPDATE connector_summary_evidence
         SET record_snapshot_state = $2,
@@ -1884,24 +2038,13 @@ async function persistFailedEvidencePostgres(
             last_error = $11,
             list_summary_projection_reason_code = 'canonical_evidence_failed',
             canonical_evidence_revision = canonical_evidence_revision + 1
-      WHERE connector_instance_id = $1`,
-    [
-      connectorInstanceId,
-      failedRow.record_snapshot_state,
-      failedRow.record_snapshot_reason_code,
-      failedRow.manifest_declaration_state,
-      failedRow.manifest_declaration_reason_code,
-      failedRow.retained_bytes_state,
-      failedRow.retained_bytes_reason_code,
-      terminalState,
-      terminalReason,
-      sourceRevision,
-      failedRow.last_error,
-    ]
+      WHERE connector_instance_id = $1 AND ${postgresOwnedConnection(scope, updateParams)}`,
+    updateParams
   );
   if ((updateResult.rowCount ?? 0) > 0) {
     return;
   }
+  const insertPerson = postgresPersonConnectionFilter(scope, 12, "$1::text");
   await query(
     `INSERT INTO connector_summary_evidence(
        connector_instance_id, connector_id, display_name,
@@ -1912,7 +2055,8 @@ async function persistFailedEvidencePostgres(
        source_revision,
        dirty, state, last_error
      )
-     VALUES($1, '', '', $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, 'failed', $11)
+     SELECT $1, '', '', $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, 'failed', $11
+      WHERE ${insertPerson.sql}
      ON CONFLICT (connector_instance_id) DO UPDATE SET
        record_snapshot_state = EXCLUDED.record_snapshot_state,
        record_snapshot_reason_code = EXCLUDED.record_snapshot_reason_code,
@@ -1940,6 +2084,7 @@ async function persistFailedEvidencePostgres(
       failedRow.terminal_facts_reason_code,
       sourceRevision,
       failedRow.last_error,
+      insertPerson.param,
     ]
   );
 }
@@ -2015,21 +2160,33 @@ function canonicalByStreamFromAccumulator(accumulator: StreamAccumulator): Map<s
   );
 }
 
-function readSqliteRepairChunk(db: Db, connectorInstanceId: string): Row | undefined {
+function readSqliteRepairChunk(db: Db, scope: PersonScope, connectorInstanceId: string): Row | undefined {
+  const person = sqlitePersonConnectionFilter(scope);
   return db
     .prepare(
-      "SELECT resume_after_id, accumulator_json, source_revision, page_size, started_at FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = ?"
+      `SELECT resume_after_id, accumulator_json, source_revision, page_size, started_at FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = ? AND ${person.sql}`
     )
-    .get(connectorInstanceId) as Row | undefined;
+    .get(connectorInstanceId, ...person.binds) as Row | undefined;
 }
 
-function deleteSqliteRepairChunk(db: Db, connectorInstanceId: string): void {
+/** Orphan path: drops a connection's scan state whoever owned it. */
+function deleteSqliteRepairChunk(db: Db, system: SystemScope, connectorInstanceId: string): void {
+  requireSystem(system);
   db.prepare("DELETE FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = ?").run(
     connectorInstanceId
   );
 }
 
+/** Repair path: drops the scan state of a connection the person owns. */
+function deleteOwnedSqliteRepairChunk(db: Db, scope: PersonScope, connectorInstanceId: string): void {
+  const person = sqlitePersonConnectionFilter(scope);
+  db.prepare(
+    `DELETE FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = ? AND ${person.sql}`
+  ).run(connectorInstanceId, ...person.binds);
+}
+
 function persistSqliteRepairChunk(
+  scope: PersonScope,
   connectorInstanceId: string,
   resumeAfterId: number,
   accumulator: StreamAccumulator,
@@ -2038,10 +2195,14 @@ function persistSqliteRepairChunk(
   pageSize: number
 ): void {
   const now = nowIso();
+  // The `?` column is the connection id bound after the row values, so the
+  // write happens only for a connection this person owns.
+  const person = sqlitePersonConnectionFilter(scope, "?");
   execDynamicSqlAcknowledged(
     `INSERT INTO connector_summary_evidence_repair_chunk(
        connector_instance_id, resume_after_id, accumulator_json, source_revision, started_at, updated_at, page_size
-     ) VALUES(?, ?, ?, ?, ?, ?, ?)
+     ) SELECT ?, ?, ?, ?, ?, ?, ?
+        WHERE ${person.sql}
      ON CONFLICT(connector_instance_id) DO UPDATE SET
        resume_after_id = excluded.resume_after_id,
        accumulator_json = excluded.accumulator_json,
@@ -2056,6 +2217,8 @@ function persistSqliteRepairChunk(
       startedAt,
       now,
       pageSize,
+      connectorInstanceId,
+      ...person.binds,
     ] as BindValue[]
   );
 }
@@ -2105,12 +2268,14 @@ function sqliteChunkScanOnePagePerCall(): boolean {
  */
 function scanSqliteCanonicalStreams(
   db: Db,
+  scope: PersonScope,
   connectorInstanceId: string,
   sourceRevision: string
 ): { readonly canonicalByStream: Map<string, Row>; readonly complete: boolean } {
   const pageSize = sqliteChunkScanPageSize();
   const onePagePerCall = sqliteChunkScanOnePagePerCall();
-  const existingChunk = readSqliteRepairChunk(db, connectorInstanceId);
+  const existingChunk = readSqliteRepairChunk(db, scope, connectorInstanceId);
+  const person = sqlitePersonConnectionFilter(scope);
   const resumable = existingChunk !== undefined;
   let resumeAfterId = resumable ? Number(existingChunk?.resume_after_id ?? 0) : 0;
   let accumulator: StreamAccumulator = resumable
@@ -2122,10 +2287,10 @@ function scanSqliteCanonicalStreams(
     const page = db
       .prepare(
         `SELECT id, stream, emitted_at FROM records
-          WHERE connector_instance_id = ? AND deleted = 0 AND id > ?
+          WHERE connector_instance_id = ? AND deleted = 0 AND id > ? AND ${person.sql}
           ORDER BY id ASC LIMIT ?`
       )
-      .all(connectorInstanceId, resumeAfterId, pageSize) as CanonicalScanPageRow[];
+      .all(connectorInstanceId, resumeAfterId, ...person.binds, pageSize) as CanonicalScanPageRow[];
     if (page.length === 0) {
       break;
     }
@@ -2136,32 +2301,45 @@ function scanSqliteCanonicalStreams(
       break;
     }
     if (onePagePerCall) {
-      persistSqliteRepairChunk(connectorInstanceId, resumeAfterId, accumulator, sourceRevision, startedAt, pageSize);
+      persistSqliteRepairChunk(
+        scope,
+        connectorInstanceId,
+        resumeAfterId,
+        accumulator,
+        sourceRevision,
+        startedAt,
+        pageSize
+      );
       return { canonicalByStream: canonicalByStreamFromAccumulator(accumulator), complete: false };
     }
   }
-  deleteSqliteRepairChunk(db, connectorInstanceId);
+  deleteOwnedSqliteRepairChunk(db, scope, connectorInstanceId);
   return { canonicalByStream: canonicalByStreamFromAccumulator(accumulator), complete: true };
 }
 
-async function repairCandidateSqlite(connectorInstanceId: string): Promise<RepairedEvidence> {
+async function repairCandidateSqlite(
+  scope: PersonScope,
+  connectorInstanceId: string
+): Promise<RepairedEvidence | typeof CONNECTION_NOT_OWNED> {
   const db: Db = getDb();
+  const person = sqlitePersonConnectionFilter(scope);
   let sourceRevisionAtRead: string | null | undefined;
   try {
     const instance = db
       .prepare(
-        "SELECT *, CAST(source_revision AS TEXT) AS source_revision_text FROM connector_instances WHERE connector_instance_id = ?"
+        "SELECT *, CAST(source_revision AS TEXT) AS source_revision_text FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?"
       )
-      .get(connectorInstanceId) as Row | undefined;
+      .get(connectorInstanceId, scope.personId) as Row | undefined;
     if (!instance) {
-      const deleted = await deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId);
-      return missingInstanceRepairResult(connectorInstanceId, deleted);
+      return CONNECTION_NOT_OWNED;
     }
     const sourceRevision = decimalText(instance.source_revision_text);
     sourceRevisionAtRead = sourceRevision;
     const activeRun = db
-      .prepare("SELECT 1 AS present FROM controller_active_runs WHERE connector_instance_id = ? LIMIT 1")
-      .get(connectorInstanceId) as Row | undefined;
+      .prepare(
+        `SELECT 1 AS present FROM controller_active_runs WHERE connector_instance_id = ? AND ${person.sql} LIMIT 1`
+      )
+      .get(connectorInstanceId, ...person.binds) as Row | undefined;
     let built: Row;
     let deferred = false;
     if (activeRun || sourceRevision === null || sourceRevisionIsExhausted(sourceRevision)) {
@@ -2187,19 +2365,19 @@ async function repairCandidateSqlite(connectorInstanceId: string): Promise<Repai
       const manifest = parseManifestDeclaration(manifestRow?.manifest);
       const generationRow = db
         .prepare(
-          "SELECT CAST(record_reset_generation AS TEXT) AS reset_generation FROM connector_instances WHERE connector_instance_id = ?"
+          "SELECT CAST(record_reset_generation AS TEXT) AS reset_generation FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?"
         )
-        .get(connectorInstanceId) as Row | undefined;
+        .get(connectorInstanceId, scope.personId) as Row | undefined;
       const streamRows = db
         .prepare(
-          "SELECT stream, CAST(max_version AS TEXT) AS max_version FROM version_counter WHERE connector_instance_id = ?"
+          `SELECT stream, CAST(max_version AS TEXT) AS max_version FROM version_counter WHERE connector_instance_id = ? AND ${person.sql}`
         )
-        .all(connectorInstanceId) as Row[];
+        .all(connectorInstanceId, ...person.binds) as Row[];
       const checkpoint = normalizeRecordSourceCheckpoint({
         resetGeneration: String(generationRow?.reset_generation ?? "0"),
         streams: streamRows.map((row) => ({ maxVersion: String(row.max_version), stream: String(row.stream) })),
       });
-      const canonicalScan = scanSqliteCanonicalStreams(db, connectorInstanceId, sourceRevision);
+      const canonicalScan = scanSqliteCanonicalStreams(db, scope, connectorInstanceId, sourceRevision);
       if (!canonicalScan.complete) {
         // Test-only path (`sqliteChunkScanOnePagePerCall`): this admission's
         // scan persisted its resume point and stopped short of the keyset —
@@ -2217,39 +2395,42 @@ async function repairCandidateSqlite(connectorInstanceId: string): Promise<Repai
       }
       const { canonicalByStream } = canonicalScan;
       const retainedByteRow = db
-        .prepare("SELECT * FROM retained_size_connection WHERE connector_instance_id = ?")
-        .get(connectorInstanceId) as Row | undefined;
+        .prepare(`SELECT * FROM retained_size_connection WHERE connector_instance_id = ? AND ${person.sql}`)
+        .get(connectorInstanceId, ...person.binds) as Row | undefined;
       const retainedStreamRows = db
-        .prepare("SELECT stream, record_count FROM retained_size_stream WHERE connector_instance_id = ?")
-        .all(connectorInstanceId) as Row[];
+        .prepare(
+          `SELECT stream, record_count FROM retained_size_stream WHERE connector_instance_id = ? AND ${person.sql}`
+        )
+        .all(connectorInstanceId, ...person.binds) as Row[];
       const retainedByStream = new Map(
         retainedStreamRows.map((row) => [String(row.stream), Number(row.record_count || 0)])
       );
       const unexpectedRows = manifest.ok
         ? (db
             .prepare(
-              "SELECT stream FROM manifest_write_violations WHERE connector_instance_id = ? AND manifest_generation = ?"
+              `SELECT stream FROM manifest_write_violations WHERE connector_instance_id = ? AND manifest_generation = ? AND ${person.sql}`
             )
-            .all(connectorInstanceId, Number(instance.manifest_generation ?? 0)) as Row[])
+            .all(connectorInstanceId, Number(instance.manifest_generation ?? 0), ...person.binds) as Row[])
         : [];
       const unexpectedStreams = new Set(unexpectedRows.map((row) => String(row.stream)));
       const terminalHighWaterRow = db
         .prepare(
           `SELECT MAX(event_seq) AS max_seq FROM spine_events
             WHERE connector_instance_id = ?
-              AND event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled')`
+              AND event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled')
+              AND ${person.sql}`
         )
-        .get(connectorInstanceId) as Row | undefined;
+        .get(connectorInstanceId, ...person.binds) as Row | undefined;
       // Terminal-gate revision (2026-07-29): repair also refreshes the
       // schedule/lifecycle repair-receipt checkpoints so a repaired row
       // records the current values it was JUST verified against, not the
       // stale ones that triggered the repair.
       const scheduleRow = db
-        .prepare("SELECT updated_at FROM connector_schedules WHERE connector_instance_id = ?")
-        .get(connectorInstanceId) as Row | undefined;
+        .prepare(`SELECT updated_at FROM connector_schedules WHERE connector_instance_id = ? AND ${person.sql}`)
+        .get(connectorInstanceId, ...person.binds) as Row | undefined;
       const lifecycleHighWaterRow = db
-        .prepare("SELECT MAX(event_seq) AS max_seq FROM spine_events WHERE connector_instance_id = ?")
-        .get(connectorInstanceId) as Row | undefined;
+        .prepare(`SELECT MAX(event_seq) AS max_seq FROM spine_events WHERE connector_instance_id = ? AND ${person.sql}`)
+        .get(connectorInstanceId, ...person.binds) as Row | undefined;
 
       // Test-only: the delay is deliberately outside the writer fence so the
       // contention oracle proves expensive summary work does not monopolize it.
@@ -2279,9 +2460,9 @@ async function repairCandidateSqlite(connectorInstanceId: string): Promise<Repai
       writeTransaction(() => {
         const current = db
           .prepare(
-            "SELECT CAST(source_revision AS TEXT) AS source_revision_text FROM connector_instances WHERE connector_instance_id = ?"
+            "SELECT CAST(source_revision AS TEXT) AS source_revision_text FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?"
           )
-          .get(connectorInstanceId) as Row | undefined;
+          .get(connectorInstanceId, scope.personId) as Row | undefined;
         if (!(current && sourceRevisionsEqual(current.source_revision_text, sourceRevision))) {
           return {
             deferred: true,
@@ -2291,15 +2472,21 @@ async function repairCandidateSqlite(connectorInstanceId: string): Promise<Repai
           };
         }
         if (deferred) {
+          const owned = sqlitePersonConnectionFilter(scope);
           execDynamicSqlAcknowledged(
-            `UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', source_revision = ?, list_summary_projection_reason_code = ?, last_error = NULL WHERE connector_instance_id = ?`,
-            [sourceRevision, sourceRevisionDeferredReason(Boolean(activeRun), sourceRevision), connectorInstanceId]
+            `UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', source_revision = ?, list_summary_projection_reason_code = ?, last_error = NULL WHERE connector_instance_id = ? AND ${owned.sql}`,
+            [
+              sourceRevision,
+              sourceRevisionDeferredReason(Boolean(activeRun), sourceRevision),
+              connectorInstanceId,
+              ...owned.binds,
+            ]
           );
         } else {
-          upsertSqliteEvidenceRow(db, built);
+          upsertSqliteEvidenceRow(db, scope, built);
         }
         return { deferred, failed: false, persisted: true, row: built };
-      })
+      }), undefined, { purpose: "other" }
     );
   } catch (err) {
     // `PostgresStatementTimeoutError` cannot occur on this branch —
@@ -2322,7 +2509,7 @@ async function repairCandidateSqlite(connectorInstanceId: string): Promise<Repai
     // it is wrapped exactly like the outer lock-failure branch — never left
     // to propagate uncaught, and `persisted: false` on failure so the
     // caller carries `failedRow` through in memory (see `ReconcileResult.failedRows`).
-    const persisted = await persistFailedEvidence(connectorInstanceId, failedRow);
+    const persisted = await persistFailedEvidence(scope, connectorInstanceId, failedRow);
     return { deferred: false, failed: true, persisted, row: failedRow };
   }
 }
@@ -2465,7 +2652,7 @@ function testOnlySlowRepairRead(sql: string): string {
     Number.isFinite(seconds) &&
     seconds > 0 &&
     LEADING_SELECT_PATTERN.test(sql) &&
-    sql.includes("FROM connector_instances")
+    sql.includes("FROM connector_instances WHERE")
   ) {
     return `WITH pdpp_test_slow_read AS MATERIALIZED (SELECT pg_sleep(${seconds}) AS slept),
                pdpp_test_original AS (${sql})
@@ -2572,6 +2759,7 @@ async function postgresRepairTransactionQuery<R extends Row = Row>(
 
 async function upsertPostgresRepairChunk(
   client: Db,
+  scope: PersonScope,
   connectorInstanceId: string,
   resumeAfterId: number,
   accumulator: StreamAccumulator,
@@ -2587,29 +2775,60 @@ async function upsertPostgresRepairChunk(
   // `withConnectorInstanceWrite`/`withPostgresTransaction`: the page fence is
   // what makes the boundary atomic with the fold, and nesting a second
   // transaction inside it would break that atomicity.
+  // The receipt is written only for a connection this person owns.
+  const person = postgresPersonConnectionFilter(scope, 8, "$1::text");
   await postgresRepairTransactionQuery(
     client,
     `INSERT INTO connector_summary_evidence_repair_chunk(
        connector_instance_id, resume_after_id, accumulator_json, source_revision, started_at, updated_at, page_size
-     ) VALUES($1, $2, $3::jsonb, $4, $5, $6, $7)
+     ) SELECT $1, $2, $3::jsonb, $4, $5, $6, $7
+        WHERE ${person.sql}
      ON CONFLICT (connector_instance_id) DO UPDATE SET
        resume_after_id = EXCLUDED.resume_after_id,
        accumulator_json = EXCLUDED.accumulator_json,
        source_revision = EXCLUDED.source_revision,
        page_size = EXCLUDED.page_size,
        updated_at = EXCLUDED.updated_at`,
-    [connectorInstanceId, resumeAfterId, JSON.stringify(accumulator), sourceRevision, startedAt, nowIso(), pageSize],
+    [
+      connectorInstanceId,
+      resumeAfterId,
+      JSON.stringify(accumulator),
+      sourceRevision,
+      startedAt,
+      nowIso(),
+      pageSize,
+      person.param,
+    ],
     deadline
   );
 }
 
-async function deletePostgresRepairChunk(connectorInstanceId: string, client?: Db): Promise<void> {
+/** Orphan path: drops a connection's scan state whoever owned it. */
+async function deletePostgresRepairChunk(
+  system: SystemScope,
+  connectorInstanceId: string,
+  client?: Db
+): Promise<void> {
+  requireSystem(system);
   const sql = "DELETE FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = $1";
   if (client) {
     await client.query(sql, [connectorInstanceId]);
     return;
   }
   await postgresQuery(sql, [connectorInstanceId]);
+}
+
+/** Repair path: drops the scan state of a connection the person owns. */
+async function deleteOwnedPostgresRepairChunk(
+  scope: PersonScope,
+  connectorInstanceId: string,
+  client: Db
+): Promise<void> {
+  const params: unknown[] = [connectorInstanceId];
+  await client.query(
+    `DELETE FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = $1 AND ${postgresOwnedConnection(scope, params)}`,
+    params
+  );
 }
 
 type PostgresCanonicalScanPageResult =
@@ -2622,29 +2841,32 @@ type PostgresCanonicalScanPageResult =
 
 async function readAndPersistPostgresCanonicalScanPage(
   client: Db,
+  scope: PersonScope,
   connectorInstanceId: string,
   deadline: number | null
 ): Promise<PostgresCanonicalScanPageResult> {
   const instanceResult = await postgresRepairTransactionQuery(
     client,
-    "SELECT source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE",
-    [connectorInstanceId],
+    "SELECT source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE",
+    [connectorInstanceId, scope.personId],
     deadline
   );
   const sourceRevision = decimalText((instanceResult.rows[0] as Row | undefined)?.source_revision_text);
   if (sourceRevision === null) {
+    const deleteParams: unknown[] = [connectorInstanceId];
     await postgresRepairTransactionQuery(
       client,
-      "DELETE FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = $1",
-      [connectorInstanceId],
+      `DELETE FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = $1 AND ${postgresOwnedConnection(scope, deleteParams)}`,
+      deleteParams,
       deadline
     );
     return { missing: true };
   }
+  const chunkParams: unknown[] = [connectorInstanceId];
   const chunkResult = await postgresRepairTransactionQuery(
     client,
-    "SELECT resume_after_id, accumulator_json, started_at, page_size FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = $1",
-    [connectorInstanceId],
+    `SELECT resume_after_id, accumulator_json, started_at, page_size FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = $1 AND ${postgresOwnedConnection(scope, chunkParams)}`,
+    chunkParams,
     deadline
   );
   const existingChunk = chunkResult.rows[0] as Row | undefined;
@@ -2661,12 +2883,13 @@ async function readAndPersistPostgresCanonicalScanPage(
   try {
     // The leading equality keys preserve the public id order while making the
     // required btree order explicit to PostgreSQL.
+    const recordParams: unknown[] = [connectorInstanceId, resumeAfterId, pageSize];
     recordsResult = await postgresRepairTransactionQuery<Row>(
       client,
       `SELECT id, stream, emitted_at FROM records
-        WHERE connector_instance_id = $1 AND deleted = FALSE AND id > $2
+        WHERE connector_instance_id = $1 AND deleted = FALSE AND id > $2 AND ${postgresOwnedConnection(scope, recordParams)}
         ORDER BY connector_instance_id ASC, deleted ASC, id ASC LIMIT $3`,
-      [connectorInstanceId, resumeAfterId, pageSize],
+      recordParams,
       deadline
     );
   } catch (err) {
@@ -2675,7 +2898,7 @@ async function readAndPersistPostgresCanonicalScanPage(
       // timeout is the case that matters: without a seeded row the scan repeats
       // the same oversized LIMIT forever. The write happens outside this
       // rolling-back transaction; nothing here raises or extends the timeout.
-      await recordReducedPostgresRepairChunkPageSize(connectorInstanceId, pageSize, sourceRevision);
+      await recordReducedPostgresRepairChunkPageSize(scope, connectorInstanceId, pageSize, sourceRevision);
     }
     throw err;
   }
@@ -2691,6 +2914,7 @@ async function readAndPersistPostgresCanonicalScanPage(
   resumeAfterId = page.at(-1)?.id ?? resumeAfterId;
   await upsertPostgresRepairChunk(
     client,
+    scope,
     connectorInstanceId,
     resumeAfterId,
     accumulator,
@@ -2725,6 +2949,7 @@ async function readAndPersistPostgresCanonicalScanPage(
  * timeout, which the caller rethrows as the deferred-not-failed signal.
  */
 async function recordReducedPostgresRepairChunkPageSize(
+  scope: PersonScope,
   connectorInstanceId: string,
   pageSize: number,
   sourceRevision: string | null
@@ -2732,14 +2957,16 @@ async function recordReducedPostgresRepairChunkPageSize(
   try {
     const reduced = reducedChunkScanPageSize(pageSize);
     const now = nowIso();
+    const person = postgresPersonConnectionFilter(scope, 5, "$1::text");
     await postgresQuery(
       `INSERT INTO connector_summary_evidence_repair_chunk(
          connector_instance_id, resume_after_id, accumulator_json, source_revision, started_at, updated_at, page_size
-       ) VALUES($1, 0, '{}'::jsonb, $2, $3, $3, $4)
+       ) SELECT $1, 0, '{}'::jsonb, $2, $3, $3, $4
+          WHERE ${person.sql}
        ON CONFLICT (connector_instance_id) DO UPDATE SET
          page_size = EXCLUDED.page_size,
          updated_at = EXCLUDED.updated_at`,
-      [connectorInstanceId, sourceRevision ?? "0", now, reduced]
+      [connectorInstanceId, sourceRevision ?? "0", now, reduced, person.param]
     );
   } catch {
     // Best effort. Failing to shrink must never mask the original timeout,
@@ -2754,6 +2981,7 @@ async function recordReducedPostgresRepairChunkPageSize(
  * change it afterwards (see `scanPostgresCanonicalStreamsChunked`).
  */
 async function scanPostgresCanonicalStreamsPage(
+  scope: PersonScope,
   connectorInstanceId: string,
   deadline: number | null
 ): Promise<{ readonly outOfAllowanceAtAdmission: boolean; readonly page: PostgresCanonicalScanPageResult }> {
@@ -2761,11 +2989,11 @@ async function scanPostgresCanonicalStreamsPage(
     return await withConnectorInstanceWrite(connectorInstanceId, async () => {
       const outOfAllowanceAtAdmission = deadline !== null && deadline <= Date.now();
       const page = await withPostgresTransaction(
-        (client: Db) => readAndPersistPostgresCanonicalScanPage(client, connectorInstanceId, deadline),
+        (client: Db) => readAndPersistPostgresCanonicalScanPage(client, scope, connectorInstanceId, deadline),
         { lockConnectorInstanceId: connectorInstanceId }
       );
       return { outOfAllowanceAtAdmission, page };
-    });
+    }, undefined, { purpose: "other" });
   } catch (err) {
     // `SET LOCAL statement_timeout` remains active for the receipt upsert
     // after the bounded page read. Translate a cancellation from any
@@ -2870,6 +3098,7 @@ async function scanPostgresCanonicalStreamsPage(
  * existing `noteRepairTimeout` pacing is correct there.
  */
 async function scanPostgresCanonicalStreamsChunked(
+  scope: PersonScope,
   connectorInstanceId: string,
   deadline: number | null
 ): Promise<
@@ -2885,6 +3114,7 @@ async function scanPostgresCanonicalStreamsChunked(
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Pages are intentionally sequential; each commits the durable boundary the next page reloads.
       ({ page: pageResult, outOfAllowanceAtAdmission } = await scanPostgresCanonicalStreamsPage(
+        scope,
         connectorInstanceId,
         scanDeadline
       ));
@@ -2933,9 +3163,15 @@ async function scanPostgresCanonicalStreamsChunked(
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One ordered repair protocol — read canonical facts, then publish under a single compare-and-set. The early exits (missing instance, deferred source revision, partial scan) are guard clauses that must stay in this scope: each decides whether publication may proceed at all, and hoisting them behind a helper would separate that decision from the fenced transaction it protects.
 async function repairCandidatePostgres(
+  scope: PersonScope,
   connectorInstanceId: string,
   deadline: number | null = null
-): Promise<RepairedEvidence> {
+): Promise<RepairedEvidence | typeof CONNECTION_NOT_OWNED> {
+  /** One bounded read of this connection's rows: `head` ends at its `WHERE`, the person filter and `tail` follow. */
+  const readOwned = (head: string, params: unknown[], tail = "") => {
+    const filter = postgresOwnedConnection(scope, params);
+    return postgresRepairReadQuery(`${head} AND ${filter}${tail}`, params, deadline);
+  };
   let sourceRevisionAtRead: string | null | undefined;
   // Set once the canonical scan itself returns a COMPLETE (non-`partial`,
   // non-`missing`) accumulator in this call. A `PostgresStatementTimeoutError`
@@ -2948,21 +3184,20 @@ async function repairCandidatePostgres(
   let canonicalScanCompletedThisAttempt = false;
   try {
     const instanceResult = await postgresRepairReadQuery(
-      "SELECT *, source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1",
-      [connectorInstanceId],
+      "SELECT *, source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2",
+      [connectorInstanceId, scope.personId],
       deadline
     );
     const instance = instanceResult.rows[0] as Row | undefined;
     if (!instance) {
-      const deleted = await deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId);
-      return missingInstanceRepairResult(connectorInstanceId, deleted);
+      return CONNECTION_NOT_OWNED;
     }
     const sourceRevision = decimalText(instance.source_revision_text);
     sourceRevisionAtRead = sourceRevision;
-    const activeRunResult = await postgresRepairReadQuery(
-      "SELECT 1 AS present FROM controller_active_runs WHERE connector_instance_id = $1 LIMIT 1",
+    const activeRunResult = await readOwned(
+      "SELECT 1 AS present FROM controller_active_runs WHERE connector_instance_id = $1",
       [connectorInstanceId],
-      deadline
+      " LIMIT 1"
     );
     let built: Row;
     const deferred =
@@ -2986,10 +3221,9 @@ async function repairCandidatePostgres(
       // odds. Deferring them until they are actually needed hands that budget
       // to the read that determines whether this attempt makes progress at
       // all, on every attempt — not only the one that finally succeeds.
-      const canonicalScan = await scanPostgresCanonicalStreamsChunked(connectorInstanceId, deadline);
+      const canonicalScan = await scanPostgresCanonicalStreamsChunked(scope, connectorInstanceId, deadline);
       if (canonicalScan.missing) {
-        const deleted = await deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId);
-        return missingInstanceRepairResult(connectorInstanceId, deleted);
+        return CONNECTION_NOT_OWNED;
       }
       if ("partial" in canonicalScan) {
         // The scan banked committed page boundaries but ran out of admission
@@ -3015,14 +3249,13 @@ async function repairCandidatePostgres(
       );
       const manifest = parseManifestDeclaration((manifestResult.rows[0] as Row | undefined)?.manifest);
       const generationResult = await postgresRepairReadQuery(
-        "SELECT record_reset_generation::text AS reset_generation FROM connector_instances WHERE connector_instance_id = $1",
-        [connectorInstanceId],
+        "SELECT record_reset_generation::text AS reset_generation FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2",
+        [connectorInstanceId, scope.personId],
         deadline
       );
-      const streamsResult = await postgresRepairReadQuery(
+      const streamsResult = await readOwned(
         "SELECT stream, max_version::text AS max_version FROM version_counter WHERE connector_instance_id = $1",
-        [connectorInstanceId],
-        deadline
+        [connectorInstanceId]
       );
       const checkpoint = normalizeRecordSourceCheckpoint({
         resetGeneration: String((generationResult.rows[0] as Row | undefined)?.reset_generation ?? "0"),
@@ -3031,50 +3264,44 @@ async function repairCandidatePostgres(
           stream: String(row.stream),
         })),
       });
-      const retainedByteResult = await postgresRepairReadQuery(
+      const retainedByteResult = await readOwned(
         "SELECT * FROM retained_size_connection WHERE connector_instance_id = $1",
-        [connectorInstanceId],
-        deadline
+        [connectorInstanceId]
       );
       const retainedByteRow = retainedByteResult.rows[0] as Row | undefined;
-      const retainedStreamResult = await postgresRepairReadQuery(
+      const retainedStreamResult = await readOwned(
         "SELECT stream, record_count FROM retained_size_stream WHERE connector_instance_id = $1",
-        [connectorInstanceId],
-        deadline
+        [connectorInstanceId]
       );
       const retainedByStream = new Map(
         (retainedStreamResult.rows as Row[]).map((row) => [String(row.stream), Number(row.record_count || 0)])
       );
       const unexpectedResult = manifest.ok
-        ? await postgresRepairReadQuery(
+        ? await readOwned(
             "SELECT stream FROM manifest_write_violations WHERE connector_instance_id = $1 AND manifest_generation = $2",
-            [connectorInstanceId, Number(instance.manifest_generation ?? 0)],
-            deadline
+            [connectorInstanceId, Number(instance.manifest_generation ?? 0)]
           )
         : { rows: [] as Row[] };
       const unexpectedStreams = new Set((unexpectedResult.rows as Row[]).map((row) => String(row.stream)));
-      const terminalHighWaterResult = await postgresRepairReadQuery(
+      const terminalHighWaterResult = await readOwned(
         `SELECT MAX(event_seq) AS max_seq FROM spine_events
           WHERE connector_instance_id = $1
             AND event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled')`,
-        [connectorInstanceId],
-        deadline
+        [connectorInstanceId]
       );
       const terminalHighWater = (terminalHighWaterResult.rows[0] as Row | undefined)?.max_seq;
       // Terminal-gate revision (2026-07-29): repair also refreshes the
       // schedule/lifecycle repair-receipt checkpoints so a repaired row
       // records the current values it was JUST verified against, not the
       // stale ones that triggered the repair.
-      const scheduleResult = await postgresRepairReadQuery(
+      const scheduleResult = await readOwned(
         "SELECT updated_at FROM connector_schedules WHERE connector_instance_id = $1",
-        [connectorInstanceId],
-        deadline
+        [connectorInstanceId]
       );
       const scheduleCheckpoint = (scheduleResult.rows[0] as Row | undefined)?.updated_at;
-      const lifecycleHighWaterResult = await postgresRepairReadQuery(
+      const lifecycleHighWaterResult = await readOwned(
         "SELECT MAX(event_seq) AS max_seq FROM spine_events WHERE connector_instance_id = $1",
-        [connectorInstanceId],
-        deadline
+        [connectorInstanceId]
       );
       const lifecycleHighWater = (lifecycleHighWaterResult.rows[0] as Row | undefined)?.max_seq;
 
@@ -3097,12 +3324,12 @@ async function repairCandidatePostgres(
       withPostgresTransaction(
         async (client: Db) => {
           const current = await client.query(
-            "SELECT source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE",
-            [connectorInstanceId]
+            "SELECT source_revision::text AS source_revision_text FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE",
+            [connectorInstanceId, scope.personId]
           );
           const currentRow = current.rows[0] as Row | undefined;
           if (!currentRow) {
-            await deletePostgresRepairChunk(connectorInstanceId, client);
+            await deleteOwnedPostgresRepairChunk(scope, connectorInstanceId, client);
             return {
               deferred: true,
               failed: false,
@@ -3124,25 +3351,26 @@ async function repairCandidatePostgres(
             };
           }
           if (deferred) {
+            const deferParams: unknown[] = [
+              sourceRevisionDeferredReason(activeRunResult.rowCount !== 0, sourceRevision),
+              sourceRevision,
+              connectorInstanceId,
+            ];
             await client.query(
-              `UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', source_revision = $2, list_summary_projection_reason_code = $1, last_error = NULL WHERE connector_instance_id = $3`,
-              [
-                sourceRevisionDeferredReason(activeRunResult.rowCount !== 0, sourceRevision),
-                sourceRevision,
-                connectorInstanceId,
-              ]
+              `UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', source_revision = $2, list_summary_projection_reason_code = $1, last_error = NULL WHERE connector_instance_id = $3 AND ${postgresOwnedConnection(scope, deferParams)}`,
+              deferParams
             );
           } else {
             // Successful publication consumes the completed scan receipt in
             // the SAME transaction. A failed CAS above deliberately retains
             // it so harmless appends can resume from its boundary.
-            await deletePostgresRepairChunk(connectorInstanceId, client);
-            await upsertPostgresEvidenceRow(client, built);
+            await deleteOwnedPostgresRepairChunk(scope, connectorInstanceId, client);
+            await upsertPostgresEvidenceRow(client, scope, built);
           }
           return { deferred, failed: false, persisted: true, row: built };
         },
         { lockConnectorInstanceId: connectorInstanceId }
-      )
+      ), undefined, { purpose: "other" }
     );
   } catch (err) {
     logRepairFailure(connectorInstanceId, reasonCodeForRepairFailure(err, REASON_CODES.RECORD_SNAPSHOT_FAILED), err);
@@ -3193,7 +3421,7 @@ async function repairCandidatePostgres(
     // fail under the same fault (Sol P1.1), so it is wrapped rather than
     // left to propagate uncaught, and `persisted: false` on failure so the
     // caller carries `failedRow` through in memory.
-    const persisted = await persistFailedEvidence(connectorInstanceId, failedRow);
+    const persisted = await persistFailedEvidence(scope, connectorInstanceId, failedRow);
     return { deferred: false, failed: true, persisted, row: failedRow };
   }
 }
@@ -3408,17 +3636,20 @@ function projectionRelevantEvidenceChanged(dialect: "postgres" | "sqlite"): stri
 const SQLITE_PROJECTION_RELEVANT_EVIDENCE_CHANGED = projectionRelevantEvidenceChanged("sqlite");
 const POSTGRES_PROJECTION_RELEVANT_EVIDENCE_CHANGED = projectionRelevantEvidenceChanged("postgres");
 
-function upsertSqliteEvidenceRow(db: Db, row: Row): void {
+function upsertSqliteEvidenceRow(db: Db, scope: PersonScope, row: Row): void {
+  const person = sqlitePersonConnectionFilter(scope);
   const existing = db
     .prepare(
-      "SELECT source_kind, manifest_generation, manifest_fingerprint, stream_latest_facts_json, stream_facts_event_seq, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = ?"
+      `SELECT source_kind, manifest_generation, manifest_fingerprint, stream_latest_facts_json, stream_facts_event_seq, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = ? AND ${person.sql}`
     )
-    .get(row.connector_instance_id) as Row | undefined;
+    .get(row.connector_instance_id, ...person.binds) as Row | undefined;
   const manifestGenerationChanged =
     existing !== undefined && Number(existing.manifest_generation ?? 0) !== Number(row.manifest_generation);
   const terminalFacts = terminalFactsForRepair(existing, row, manifestGenerationChanged);
   // REVIEWED-DYNAMIC: this fixed upsert is part of the evidence engine's
-  // transaction-local SQLite repair seam.
+  // transaction-local SQLite repair seam. The `?` column is the connection id
+  // bound after the row values, so only this person's connection is written.
+  const insertPerson = sqlitePersonConnectionFilter(scope, "?");
   execDynamicSqlAcknowledged(
     `INSERT INTO connector_summary_evidence(
        connector_instance_id, connector_id, display_name, status, source_kind,
@@ -3433,7 +3664,8 @@ function upsertSqliteEvidenceRow(db: Db, row: Row): void {
        dirty, computed_at, source_event_seq, state, last_error,
        manifest_generation, schedule_checkpoint, run_lifecycle_event_seq, source_revision
      )
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, ?, ?)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, ?, ?
+      WHERE ${insertPerson.sql}
      ON CONFLICT(connector_instance_id) DO UPDATE SET
        connector_id = excluded.connector_id,
        display_name = excluded.display_name,
@@ -3507,19 +3739,24 @@ function upsertSqliteEvidenceRow(db: Db, row: Row): void {
       row.schedule_checkpoint,
       row.run_lifecycle_event_seq,
       row.source_revision,
+      row.connector_instance_id,
+      ...insertPerson.binds,
     ] as BindValue[]
   );
 }
 
-async function upsertPostgresEvidenceRow(client: Db, row: Row): Promise<void> {
+async function upsertPostgresEvidenceRow(client: Db, scope: PersonScope, row: Row): Promise<void> {
+  const existingParams: unknown[] = [row.connector_instance_id];
   const existingResult = await client.query(
-    "SELECT source_kind, manifest_generation, manifest_fingerprint, stream_latest_facts_json, stream_facts_event_seq, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = $1",
-    [row.connector_instance_id]
+    `SELECT source_kind, manifest_generation, manifest_fingerprint, stream_latest_facts_json, stream_facts_event_seq, terminal_facts_state, terminal_facts_reason_code FROM connector_summary_evidence WHERE connector_instance_id = $1 AND ${postgresOwnedConnection(scope, existingParams)}`,
+    existingParams
   );
   const existing = existingResult.rows[0] as Row | undefined;
   const manifestGenerationChanged =
     existing !== undefined && Number(existing.manifest_generation ?? 0) !== Number(row.manifest_generation);
   const terminalFacts = terminalFactsForRepair(existing, row, manifestGenerationChanged);
+  // The row is written only for a connection this person owns ($32 is the person).
+  const insertPerson = postgresPersonConnectionFilter(scope, 32, "$1::text");
   await client.query(
     `INSERT INTO connector_summary_evidence(
        connector_instance_id, connector_id, display_name, status, source_kind,
@@ -3534,7 +3771,8 @@ async function upsertPostgresEvidenceRow(client: Db, row: Row): Promise<void> {
        dirty, computed_at, source_event_seq, state, last_error,
        manifest_generation, schedule_checkpoint, run_lifecycle_event_seq, source_revision
      )
-     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24, 0, $25, NULL, $26, $27, $28, $29, $30, $31)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24, 0, $25, NULL, $26, $27, $28, $29, $30, $31
+      WHERE ${insertPerson.sql}
      ON CONFLICT (connector_instance_id) DO UPDATE SET
        connector_id = EXCLUDED.connector_id,
        display_name = EXCLUDED.display_name,
@@ -3603,6 +3841,7 @@ async function upsertPostgresEvidenceRow(client: Db, row: Row): Promise<void> {
       row.schedule_checkpoint,
       row.run_lifecycle_event_seq,
       row.source_revision,
+      insertPerson.param,
     ]
   );
 }
@@ -3757,6 +3996,7 @@ function resolveReconcileDeadline(options: {
 }
 
 function pruneReconciledEvidence(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null,
   instanceRows: readonly Row[],
   deadline: number | null
@@ -3765,9 +4005,9 @@ function pruneReconciledEvidence(
     return Promise.resolve(0);
   }
   if (connectorInstanceIds === null) {
-    return pruneOrphanedEvidenceComplete(deadline);
+    return pruneOrphanedEvidenceComplete(system, deadline);
   }
-  return pruneOrphanedEvidenceScoped(connectorInstanceIds, instanceRows);
+  return pruneOrphanedEvidenceScoped(system, connectorInstanceIds, instanceRows);
 }
 
 /**
@@ -3852,6 +4092,7 @@ function pruneReconciledEvidence(
  * deleting a live connection's evidence.
  */
 export function reconcileConnectorSummaryEvidence(
+  system: SystemScope,
   connectorInstanceIds: readonly string[] | null = null,
   options: {
     readonly candidateReasons?: readonly RepairCandidateReason[];
@@ -3860,19 +4101,35 @@ export function reconcileConnectorSummaryEvidence(
     readonly maxDurationMs?: number;
   } = {}
 ): Promise<ReconcileResult> {
+  requireSystem(system);
+  // The owner of each connection the last discovery read named. Repair of one
+  // connection acts for that owner; an id discovery did not return (so no
+  // owner on record) is never repaired under a made-up person.
+  const discoveredByInstance = new Map<string, Row>();
+  const discover = async (ids: readonly string[] | null, deadline: number | null) => {
+    // Pages are handled one at a time, and a page is repaired and pruned before
+    // the next is discovered, so the rows of the page before are no longer
+    // needed. Keeping them would grow memory with the number of connections.
+    discoveredByInstance.clear();
+    const found = await discoverCandidates(system, ids, deadline);
+    for (const row of found.instanceRows) {
+      discoveredByInstance.set(String(row.connector_instance_id), row);
+    }
+    return found;
+  };
   if (connectorInstanceIds === null) {
     const deadline = resolveReconcileDeadline(options);
     return runBoundedConnectorReconciliation<Row, RepairCandidateReason, Row>({
       candidateReasons: options.candidateReasons,
       deadline,
-      discover: (ids) => discoverCandidates(ids, deadline),
+      discover: (ids) => discover(ids, deadline),
       maxCandidates:
         typeof options.maxCandidates === "number" && options.maxCandidates >= 0 ? options.maxCandidates : undefined,
       pageSize: RECONCILE_PAGE_SIZE,
-      prune: pruneReconciledEvidence,
-      pruneComplete: pruneOrphanedEvidenceCompleteByKeyset,
-      readPage: readConnectorInstanceIdPage,
-      repair: (id) => repairCandidate(id, deadline),
+      prune: (ids, rows, pruneDeadline) => pruneReconciledEvidence(system, ids, rows, pruneDeadline),
+      pruneComplete: (pruneDeadline) => pruneOrphanedEvidenceCompleteByKeyset(system, pruneDeadline),
+      readPage: (afterId, limit) => readConnectorInstanceIdPage(system, afterId, limit),
+      repair: (id) => repairCandidate(system, id, discoveredByInstance.get(id), deadline),
     });
   }
 
@@ -3886,11 +4143,11 @@ export function reconcileConnectorSummaryEvidence(
     candidateReasons: options.candidateReasons,
     connectorInstanceIds,
     deadline,
-    discover: (ids) => discoverCandidates(ids, deadline),
+    discover: (ids) => discover(ids, deadline),
     maxCandidates:
       typeof options.maxCandidates === "number" && options.maxCandidates >= 0 ? options.maxCandidates : undefined,
-    prune: pruneReconciledEvidence,
-    repair: (id) => repairCandidate(id, deadline),
+    prune: (ids, rows, pruneDeadline) => pruneReconciledEvidence(system, ids, rows, pruneDeadline),
+    repair: (id) => repairCandidate(system, id, discoveredByInstance.get(id), deadline),
   });
 }
 
@@ -3908,7 +4165,8 @@ export function reconcileConnectorSummaryEvidence(
  * (via `connector-summary-read-model.ts`'s `runBoundedSummaryEvidenceSweep`,
  * which also needs the fold phase this engine module does not itself run).
  */
-async function pruneOrphanedEvidenceCompleteByKeyset(deadline: number | null): Promise<number> {
+async function pruneOrphanedEvidenceCompleteByKeyset(system: SystemScope, deadline: number | null): Promise<number> {
+  requireSystem(system);
   let afterId: string | null = null;
   let dropped = 0;
   for (;;) {
@@ -3916,14 +4174,14 @@ async function pruneOrphanedEvidenceCompleteByKeyset(deadline: number | null): P
       break;
     }
     // biome-ignore lint/performance/noAwaitInLoops: Evidence pages are intentionally sequential so deletions cannot invalidate the keyset cursor.
-    const evidenceIds = await readEvidenceIdPage(afterId, RECONCILE_PAGE_SIZE);
+    const evidenceIds = await readEvidenceIdPage(system, afterId, RECONCILE_PAGE_SIZE);
     if (evidenceIds.length === 0) {
       break;
     }
-    const stillGoneIds = await batchFilterConnectorInstancesMissing(evidenceIds);
+    const stillGoneIds = await batchFilterConnectorInstancesMissing(system, evidenceIds);
     for (const id of stillGoneIds) {
       // biome-ignore lint/performance/noAwaitInLoops: each deletion must reacquire the exact connector-instance fence.
-      if (await deleteEvidenceIfConnectorInstanceMissing(id)) {
+      if (await deleteEvidenceIfConnectorInstanceMissing(system, id, "reset-scan-state")) {
         dropped += 1;
       }
     }
@@ -3941,8 +4199,8 @@ async function pruneOrphanedEvidenceCompleteByKeyset(deadline: number | null): P
  * run it after a genuinely complete sweep, using the same primitive
  * `reconcileConnectorSummaryEvidence(null)` uses internally.
  */
-export function pruneOrphanedEvidenceComplete(deadline: number | null = null): Promise<number> {
-  return pruneOrphanedEvidenceCompleteByKeyset(deadline);
+export function pruneOrphanedEvidenceComplete(system: SystemScope, deadline: number | null = null): Promise<number> {
+  return pruneOrphanedEvidenceCompleteByKeyset(system, deadline);
 }
 
 /**
@@ -3958,6 +4216,7 @@ export function pruneOrphanedEvidenceComplete(deadline: number | null = null): P
  * must not pay N point queries for it.
  */
 async function pruneOrphanedEvidenceScoped(
+  system: SystemScope,
   requestedIds: readonly string[],
   liveInstanceRows: readonly Row[]
 ): Promise<number> {
@@ -3966,11 +4225,11 @@ async function pruneOrphanedEvidenceScoped(
   if (missingIds.length === 0) {
     return 0;
   }
-  const stillGoneIds = await batchFilterConnectorInstancesMissing(missingIds);
+  const stillGoneIds = await batchFilterConnectorInstancesMissing(system, missingIds);
   let dropped = 0;
   for (const id of stillGoneIds) {
     // biome-ignore lint/performance/noAwaitInLoops: each deletion must reacquire the exact connector-instance fence.
-    if (await deleteEvidenceIfConnectorInstanceMissing(id)) {
+    if (await deleteEvidenceIfConnectorInstanceMissing(system, id, "reset-scan-state")) {
       dropped += 1;
     }
   }
@@ -3983,7 +4242,12 @@ async function pruneOrphanedEvidenceScoped(
  * must not delete evidence for a same-id instance that was recreated while
  * the deletion was waiting.
  */
-async function deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId: string): Promise<boolean> {
+async function deleteEvidenceIfConnectorInstanceMissing(
+  system: SystemScope,
+  connectorInstanceId: string,
+  whenLive: WhenConnectionIsLive
+): Promise<boolean> {
+  requireSystem(system);
   try {
     return await withConnectorInstanceWrite(connectorInstanceId, () => {
       if (isPostgresStorageBackend()) {
@@ -3998,14 +4262,16 @@ async function deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId: str
               // fence, so it may have been deleted and recreated. Preserve
               // its evidence, but never resume scan state from before that
               // possible identity change.
-              await deletePostgresRepairChunk(connectorInstanceId, client);
+              if (whenLive === "reset-scan-state") {
+                await deletePostgresRepairChunk(system, connectorInstanceId, client);
+              }
               return false;
             }
             const deleted = await client.query(
               "DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1",
               [connectorInstanceId]
             );
-            await deletePostgresRepairChunk(connectorInstanceId, client);
+            await deletePostgresRepairChunk(system, connectorInstanceId, client);
             return (deleted.rowCount ?? 0) > 0;
           },
           { lockConnectorInstanceId: connectorInstanceId }
@@ -4018,17 +4284,19 @@ async function deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId: str
             .prepare("SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = ?")
             .get(connectorInstanceId);
           if (live) {
-            deleteSqliteRepairChunk(db, connectorInstanceId);
+            if (whenLive === "reset-scan-state") {
+              deleteSqliteRepairChunk(db, system, connectorInstanceId);
+            }
             return false;
           }
           const deleted = db
             .prepare("DELETE FROM connector_summary_evidence WHERE connector_instance_id = ?")
             .run(connectorInstanceId);
-          deleteSqliteRepairChunk(db, connectorInstanceId);
+          deleteSqliteRepairChunk(db, system, connectorInstanceId);
           return deleted.changes > 0;
         })
       );
-    });
+    }, undefined, { purpose: "other" });
   } catch {
     // A failed fence acquisition leaves the disposable evidence row in place;
     // the next scoped observation will retry the exact recheck.
@@ -4043,7 +4311,11 @@ async function deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId: str
  * already proved absence from the scoped discovery pass's own read; this is
  * the confirming re-check right before delete, batched the same way.
  */
-async function batchFilterConnectorInstancesMissing(candidateIds: readonly string[]): Promise<readonly string[]> {
+async function batchFilterConnectorInstancesMissing(
+  system: SystemScope,
+  candidateIds: readonly string[]
+): Promise<readonly string[]> {
+  requireSystem(system);
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       "SELECT connector_instance_id FROM connector_instances WHERE connector_instance_id = ANY($1::text[])",

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { OwnerSessionInventory } from "./owner-sessions-data.ts";
 import type { requestReachability } from "./reachability-client.ts";
+import { libraryWayFacts } from "./approved-way-words.ts";
 import { publicError } from "./reachability-errors.ts";
 
 export const settingsPracticeNames = [
@@ -70,8 +71,9 @@ export function buildSettingsPractice(
 		},
 		facts: [],
 		prerequisites: providerId.startsWith("tailscale-") ? [{ id: "local-setup", state: "unknown", version: { known: false, reason: "not-observed" }, observedAt: null }] : [],
+		...libraryWayFacts(providerId),
 	};
-	const wayRow = (id: string, label: string, reach: string) => ({ ...provider, providerId: id, label, reach, prerequisites: [] });
+	const wayRow = (id: string, label: string, reach: string) => ({ ...provider, providerId: id, label, reach, prerequisites: [], ...libraryWayFacts(id) });
 	const catalog = name === "ways" || name === "failed-path" ? {
 		catalogRevision: "practice-1",
 		observedAt: iso(0),
@@ -92,6 +94,7 @@ export function buildSettingsPractice(
 			{
 				...provider,
 				providerId: "ngrok-tls-passthrough",
+				...libraryWayFacts("ngrok-tls-passthrough"),
 				label: "ngrok",
 				availability: {
 					session: { state: "unsupported", reason: "not-installed" },
@@ -276,7 +279,7 @@ export function buildSettingsPractice(
 						: name === "ways"
 							? /Temporary address/
 							: name === "failed-path"
-								? /path is too long/
+								? /has a path that is too long/
 								: name === "windows"
 									? /isn't available on Windows yet/
 						: name.startsWith("failed-")

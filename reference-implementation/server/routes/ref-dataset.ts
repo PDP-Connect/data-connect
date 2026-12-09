@@ -259,7 +259,7 @@ export function mountRefDatasetSummaryReconcile(app: AppLike, ctx: MountRefDatas
         let result: { reconciled: number; deferred: number; residual: number };
         if (dataset.isPostgresStorageBackend()) {
           const reconciled = await dataset.reconcileDirtyRetainedSize();
-          result = { deferred: 0, reconciled: reconciled.streams ?? 0, residual: 0 };
+          result = { deferred: 0, reconciled: reconciled.streams ?? 0, residual: Number(reconciled.residual ?? 0) };
         } else {
           result = await dataset.reconcileDirtyDatasetSummaryRecordTimeBounds({}, { signal: requestAbort.signal });
         }

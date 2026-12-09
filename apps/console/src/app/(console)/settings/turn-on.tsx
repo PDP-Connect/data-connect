@@ -1,13 +1,18 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { openResource } from "../../../../../../src/lib/open-resource";
+import { SERVICE_DETAILS } from "./reachability-errors.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
+import { Input } from "@pdpp/operator-ui/ui/input";
 import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Field } from "../components/field.tsx";
-import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
+import { TechnicalDisclosure } from "../components/page-kinds.tsx";
+import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, DisclosureDetails, PlainDisclosure, readDisclosure, setupOperationalDetails, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
-import { plain } from "./plain-text.ts";
-import { serviceName } from "./way-text.ts";
+import { plain, withoutVendorName } from "./plain-text.ts";
+import { PARTIAL_SETUP_APPROVAL_DETAILS, READER_UNSTATED, serviceName, SETUP_APPROVAL_DETAILS, SETUP_INPUT_SOURCE, stepWords, TRAFFIC_READERS_LABEL, type WayWords } from "./way-words.ts";
 import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
@@ -46,7 +51,7 @@ export function TurnOnCard({
   changed,
   onTurnOn,
   steps = [],
-  wayTitle = null,
+  words = null,
 }: {
   review: Review;
   /** Owner steps the route approval satisfies (the trial's consent). Their facts are shown here, beside the review's. */
@@ -56,8 +61,8 @@ export function TurnOnCard({
   changed: string[] | null;
   /** May return a promise; the card ignores a second click until it settles. */
   onTurnOn: (review: Review) => void;
-  /** The selected way's name, above the one line per kind. */
-  wayTitle?: string | null;
+  /** The selected way's own words: its name above the one line per kind, and its name in sentences. Null when the library gave none. */
+  words?: WayWords | null;
 }) {
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const submitting = useRef(false);
@@ -70,6 +75,7 @@ export function TurnOnCard({
       submitting.current = false;
     }
   }
+  const { language } = usePersonDate();
   const candidate = review.candidate;
   const consent = candidate.consent;
   const complete =
@@ -79,8 +85,8 @@ export function TurnOnCard({
     candidate.consentFactsDigest === consent.consentFactsDigest &&
     steps.every((step) => step.consent?.facts !== undefined && step.consent.disclosures != null);
   const { shown, unknown } = splitFacts(consent?.facts ?? []);
-  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate);
-  const reduced = shortFactLines(routeLines);
+  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate, words, language);
+  const reduced = shortFactLines(routeLines, language);
   const lines = [...routeLines.map((line) => line.text), ...steps.map((step) => step.disclosure.text), ...steps.map((step) => step.label)];
   const bound = [remaining, ...steps.map((step) => step.consent?.disclosures)];
   // An unreadable shape opens Details: the owner is never asked to approve text that is hidden.
@@ -95,7 +101,7 @@ export function TurnOnCard({
   const details = complete ? (
     <div className="grid gap-2" data-disclosure="">
       <h4 className="rr-g-text-body cursor-pointer text-muted-foreground">
-        Details · everything {serviceName(candidate.providerId)} tells us about this connection
+        Details · everything {serviceName(words)} tells us about this connection
       </h4>
       <div className="grid gap-3">
         {consent.scope?.query.target ? <p className="pdpp-caption break-words">Connects to: {consent.scope.query.target}</p> : null}
@@ -112,7 +118,7 @@ export function TurnOnCard({
         <PlainDisclosure value={bound} except={lines} providerId={candidate.providerId} />
         <ConsentDisclosures value={consent.disclosures} providerId={candidate.providerId} />
         <ConsentFacts facts={shown} providerId={candidate.providerId} />
-        <UnknownFactsCount count={unknown} service={serviceName(candidate.providerId)} />
+        <UnknownFactsCount count={unknown} service={serviceName(words)} />
         {steps.map((step) => (
           <div className="grid gap-2" key={step.id}>
             <h4 className="pdpp-label">{plain(step.label)}</h4>
@@ -134,7 +140,13 @@ export function TurnOnCard({
       ) : null}
       {complete ? (
         <>
-          {compact && wayTitle ? <p className="pdpp-caption">For {wayTitle}:</p> : null}
+          {compact && words ? <p className="pdpp-caption">For {plain(words.title)}:</p> : null}
+          {steps.map((step) => {
+            const operational = setupOperationalDetails(step.consent?.disclosures);
+            return Object.keys(operational).length
+              ? <ConsentDisclosures key={step.id} value={operational} providerId={candidate.providerId} operational />
+              : null;
+          })}
           <ul className="grid gap-2">
             {shownLines.map((line) => (
               <FactLineItem key={line.text} line={line} />
@@ -151,7 +163,7 @@ export function TurnOnCard({
         </>
       ) : (
         <p className="rr-g-text-body" role="status">
-          We couldn't load this service's details. Try again.
+          {SERVICE_DETAILS}
         </p>
       )}
       <div className="flex flex-wrap gap-3">
@@ -187,7 +199,44 @@ export function AllowCard({
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const submitting = useRef(false);
   const field = draft.configuration.inputRequirements.find((item) => item.actionId === action.id);
-  const complete = action.consent?.facts !== undefined && action.consent.disclosures != null;
+  const { consent, obtainUrl: actionObtainUrl, hasRejectedObtainUrl, ...knownAction } = action;
+  const complete = consent?.facts !== undefined && consent.disclosures != null;
+  // A step that has its own words shows them; the library's engineer text for it moves into the closed fold.
+  // A step with none (a library that does not write them yet) shows the library's text, as before.
+  const words = stepWords(action, field);
+  const own = words.title !== null;
+  const actionHelp = action.help?.trim();
+  const fieldHelp = field?.help?.trim();
+  const source = field?.obtainUrl || field?.hasRejectedObtainUrl
+    ? field
+    : { obtainUrl: actionObtainUrl, hasRejectedObtainUrl };
+  const obtainUrl = source.obtainUrl ? URL.parse(source.obtainUrl) : null;
+  const safeObtainUrl = obtainUrl?.protocol === "https:" && !obtainUrl.username && !obtainUrl.password ? obtainUrl.href : null;
+  const libraryFieldLabel = (field?.secret ? action.secretLabel : action.valueLabel) ?? field?.label;
+  const fieldLabel = (own ? words.fieldLabel : null) ?? libraryFieldLabel;
+  // The line that says where to get the value: the library's own words when it has them, else the app's generic text.
+  const hasSource = Boolean(source.obtainUrl || source.hasRejectedObtainUrl);
+  const sourceLine = own ? words.obtainHelp : hasSource ? SETUP_INPUT_SOURCE : null;
+  const libraryLines = own ? [...new Set([action.label, actionHelp, fieldHelp, libraryFieldLabel].filter((line): line is string => Boolean(line?.trim())))] : [];
+  const reader = consent?.facts?.find((fact) =>
+    fact.id === "payload-readers" && fact.known && typeof fact.value === "string" && fact.value.trim() !== ""
+  );
+  const effects = effectLines(action);
+  const declaration = withoutVendorName(action.disclosure.text);
+  const approvedDisclosure = (consent?.disclosures as { action?: Pick<Action, "disclosure"> } | null)?.action?.disclosure?.text;
+  const declarations = [...new Set([action.disclosure.text, approvedDisclosure].filter(
+    (text): text is string => typeof text === "string" && text.trim() !== "",
+  ))];
+  const otherEffects = effects.filter((line) => line !== declaration);
+  const effectList = (lines: string[]) => (
+    <ul className="grid gap-1">
+      {lines.map((line) => (
+        <li className="rr-g-text-body" key={line}>
+          {plain(line)}
+        </li>
+      ))}
+    </ul>
+  );
   // An input the library marks `required: false` may stay blank; a blank one is omitted, never sent as "".
   const blocked = field !== undefined && field.required !== false && value === "";
   async function allow() {
@@ -203,30 +252,53 @@ export function AllowCard({
   }
   return (
     <section aria-label="Allow this step" className="grid gap-3 rounded-xl border p-4">
-      <h3 className="pdpp-label">{plain(action.label)}</h3>
-      <ul className="grid gap-1">
-        {effectLines(action).map((line) => (
-          <li className="rr-g-text-body" key={line}>
-            {plain(line)}
-          </li>
-        ))}
-      </ul>
-      {action.consent && complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={action.consent} shown={[action.label, ...effectLines(action)]} /> : null}
+      <h3 className="pdpp-label">{plain(words.title ?? action.label)}</h3>
       {field ? (
-        <Field help={field.help ?? undefined} id="turn-on-field" label={plain(field.label)}>
-          <input
-            autoComplete="off"
-            id="turn-on-field"
-            onChange={(event) => setValue(event.target.value)}
-            placeholder={field.secret ? "Paste it here" : "Type it here"}
-            type={field.secret ? "password" : "text"}
-            value={value}
-          />
-        </Field>
-      ) : null}
+        <>
+          {own ? null : actionHelp || fieldHelp ? <p className="rr-g-text-body">{actionHelp || fieldHelp}</p> : null}
+          {sourceLine ? (
+            <p className="rr-g-text-body">
+              {safeObtainUrl ? (
+                <a
+                  className="underline"
+                  href={safeObtainUrl}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void openResource(safeObtainUrl, { kind: "external-url" });
+                  }}
+                >
+                  {sourceLine}
+                </a>
+              ) : (
+                sourceLine
+              )}
+            </p>
+          ) : null}
+          <Field id="turn-on-field" label={plain(fieldLabel ?? field.label)} help={!own && actionHelp && fieldHelp !== actionHelp ? fieldHelp : undefined}>
+            <Input
+              autoComplete="off"
+              id="turn-on-field"
+              onChange={(event) => setValue(event.target.value)}
+              placeholder={action.valuePlaceholder ?? (field.secret ? "Paste it here" : "Type it here")}
+              type={field.secret ? "password" : "text"}
+              value={value}
+            />
+          </Field>
+          {reader ? (
+            <p className="rr-g-text-body"><span className="pdpp-label">{TRAFFIC_READERS_LABEL}</span>{" "}{reader.value}</p>
+          ) : declarations.length ? (
+            declarations.map((text) => <p className="rr-g-text-body" key={text}>{text}</p>)
+          ) : complete ? <p className="rr-g-text-body">{READER_UNSTATED}</p> : null}
+        </>
+      ) : (
+        <>
+          {effectList(effects)}
+          {complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={consent} shown={[action.label, ...effects]} /> : null}
+        </>
+      )}
       {complete ? null : (
         <p className="rr-g-text-body" role="status">
-          We couldn't load this service's details. Try again.
+          {SERVICE_DETAILS}
         </p>
       )}
       <div className="flex flex-wrap gap-3">
@@ -248,6 +320,24 @@ export function AllowCard({
           </Button>
         ) : null}
       </div>
+      {field ? (
+        <TechnicalDisclosure label={complete ? SETUP_APPROVAL_DETAILS : PARTIAL_SETUP_APPROVAL_DETAILS}>
+          <div className="rr-g-stack">
+            {libraryLines.length > 0 ? effectList(libraryLines) : null}
+            {otherEffects.length ? effectList(otherEffects) : null}
+            {consent ? (
+              <ApprovalDisclosure
+                actionDisclosure={action.disclosure}
+                consent={consent}
+                showStructured
+              />
+            ) : null}
+            {consent?.disclosures == null ? (
+              <DisclosureDetails open value={{ action: knownAction }} providerId={consent?.scope.providerId} />
+            ) : null}
+          </div>
+        </TechnicalDisclosure>
+      ) : null}
     </section>
   );
 }

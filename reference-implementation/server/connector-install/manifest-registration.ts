@@ -4,6 +4,7 @@
 import { registerConnector } from "../auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../connector-key.ts";
 import { pinnedLocalCollectorManifest } from "../local-collector-profiles.ts";
+import { systemScope } from "../person-scope.ts";
 import { runRecordDerivedRepairRound, whenRecordDerivedRepairsSettled } from "../record-derived-repair.ts";
 import { reconcileConnectorSearchIndexScopes } from "../search-index-reconcile.ts";
 import type { InstalledManifestProvenance } from "./index.ts";
@@ -31,6 +32,9 @@ function effectiveManifest(manifest: Record<string, unknown>): Record<string, un
   return (typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null) ?? manifest;
 }
 
+// A manifest publication queues repair rows for every connection of the connector, whoever owns it.
+const RECORD_DERIVED_REPAIR_SCOPE = systemScope("repair record columns after a connector manifest publication");
+
 export const installedConnectorManifestRegistration = {
   registerManifest(
     manifest: Record<string, unknown>,
@@ -55,7 +59,7 @@ export const installedConnectorManifestRegistration = {
     const connectorId = canonicalConnectorKeyFromManifest(effective) ?? effective.connector_id;
     if (typeof connectorId !== "string") throw new Error("Connector manifest has no key for derived repair");
     try {
-      const columns = await runRecordDerivedRepairRound({
+      const columns = await runRecordDerivedRepairRound(RECORD_DERIVED_REPAIR_SCOPE, {
         connectorId,
         ...(signal ? { signal } : {}),
         ...(repairOptions?.stopGraceMs === undefined ? {} : { stopGraceMs: repairOptions.stopGraceMs }),

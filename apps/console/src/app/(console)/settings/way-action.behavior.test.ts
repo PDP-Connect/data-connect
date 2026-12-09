@@ -9,6 +9,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -44,6 +45,7 @@ const candidate = {
 const review = { id: "rev-1", kind: "route", candidate };
 const provider = {
   providerId: "localhost-run",
+  ...libraryWayFacts("localhost-run"),
   label: "Temporary address",
   reach: "internet",
   transport: "https",
@@ -171,7 +173,7 @@ test("a failed preparation is not a page-level notice above the list", async () 
     const list = container.querySelector("[aria-label='Choose a way']")!;
     const above = [...container.querySelectorAll("[role=alert]")].filter((node) => !(list.compareDocumentPosition(node) & 4));
     assert.deepEqual(above.map((node) => node.textContent), []);
-    assert.match(text(), /data folder path is too long for remote access\./);
+    assert.match(text(), /has a path that is too long\./);
   });
 });
 
@@ -339,7 +341,7 @@ test("Check and turn on belongs to the way it was pressed on: a pick that lands 
   })();
   let drafted = "";
   const handler = host({
-    "/catalog": ok({ ...catalog, providers: [provider, { ...provider, providerId: "cloudflare-named", label: "Cloudflare" }] }),
+    "/catalog": ok({ ...catalog, providers: [provider, { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") }] }),
     "/drafts": (call) => {
       drafted = String(call.body?.providerId);
       return ok(drafted === "localhost-run" ? draftWith([effectful], [originInput]) : draftWith([]));

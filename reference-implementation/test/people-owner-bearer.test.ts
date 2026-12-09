@@ -52,6 +52,28 @@ test("each person's console bearer reads that person's own connection and not th
 	assert.equal(await diagnostics(tokens.get(B.id) as string, B.connectionId), 200);
 	assert.notEqual(await diagnostics(tokens.get(B.id) as string, A.connectionId), 200, "B's bearer does not read A's connection");
 	assert.notEqual(await diagnostics(tokens.get(A.id) as string, B.connectionId), 200, "A's bearer does not read B's connection");
+
+	for (const [person, other] of [[A, B], [B, A]] as const) {
+		const token = tokens.get(person.id);
+		const browse = (connectionId: string) => fetch(
+			`${world.rsUrl}/v1/streams/messages/records?connection_id=${encodeURIComponent(connectionId)}`,
+			{ headers: { Authorization: `Bearer ${token}`, "x-dc-browse-text": "1", "x-dc-browse-placement": "1" } },
+		);
+		const own = await browse(person.connectionId);
+		assert.equal(own.status, 200);
+		const result = (await own.json()) as { data: { id: string; placement?: { at: string } }[] };
+		assert.ok(result.data.some(({ id, placement }) => id === person.recordKey && placement?.at));
+		assert.ok(result.data.every(({ id }) => id !== other.recordKey));
+		assert.equal((await browse(other.connectionId)).status, 404);
+
+		const timeline = await fetch(
+			`${world.asUrl}/_ref/explore/records?stream=messages&connection_id=${encodeURIComponent(other.connectionId)}`,
+			{ headers: { Cookie: person.sessionCookie, "x-dc-browse-text": "1" } },
+		);
+		assert.equal(timeline.status, 200);
+		const timelineRows = (await timeline.json()) as { data: unknown[] };
+		assert.deepEqual(timelineRows.data, []);
+	}
 });
 
 test("a request cannot name the person the bearer is for", async () => {

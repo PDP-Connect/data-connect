@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, countWords, formatCount } from "@pdpp/display/plain-words";
 import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
@@ -352,7 +353,7 @@ function renderSemanticBackfillProgress(index: DeploymentDiagnostics["semantic"]
 
 function IndexingWithoutProgress() {
   return (
-    <div className="mb-4 rounded border border-amber-400/50 bg-amber-50/70 px-3 py-3 text-sm dark:bg-amber-950/30">
+    <div className="mb-4 rounded border border-callout-warning-border bg-callout-warning-bg px-3 py-3 text-sm">
       <div className="font-medium">Backfill progress unavailable</div>
       <p className="mt-1 text-muted-foreground text-xs">
         The search index is being built, but no progress has been reported yet. This page refreshes on its own while the
@@ -382,7 +383,7 @@ function BackfillProgress({
   const rate = recordsPerSecond(progress);
 
   return (
-    <div className="mb-4 rounded border border-amber-400/50 bg-amber-50/70 px-3 py-3 text-sm dark:bg-amber-950/30">
+    <div className="mb-4 rounded border border-callout-warning-border bg-callout-warning-bg px-3 py-3 text-sm">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
         <div>
           <div className="font-medium">Backfill progress</div>
@@ -399,11 +400,11 @@ function BackfillProgress({
       ) : (
         <div className="mt-3">
           <div className="h-2 overflow-hidden rounded bg-background/80">
-            <div className="h-full bg-amber-500" style={{ width: `${percent}%` }} />
+            <div className="h-full bg-warning" style={{ width: `${percent}%` }} />
           </div>
           <div className="mt-1 flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground text-xs">
             <span>
-              {progress.records_scanned.toLocaleString()} / {progress.records_total?.toLocaleString()} records scanned
+              {formatCount(progress.records_scanned, COUNT_LANGUAGE)} / {progress.records_total == null ? undefined : formatCount(progress.records_total, COUNT_LANGUAGE)} records scanned
               {rate ? ` · ${rate} records/s` : ""}
             </span>
             <span>{percent}%</span>
@@ -411,8 +412,8 @@ function BackfillProgress({
         </div>
       )}
       <p className="mt-1 text-muted-foreground text-xs">
-        {indexedCount.toLocaleString()} {indexedLabel} · updated <Timestamp value={progress.updated_at} />
-        {progress.active_jobs > 1 ? ` · ${progress.active_jobs} active jobs` : ""}
+        {formatCount(indexedCount, COUNT_LANGUAGE)} {indexedLabel} · updated <Timestamp value={progress.updated_at} />
+        {progress.active_jobs > 1 && <> · {formatCount(progress.active_jobs, COUNT_LANGUAGE)} active jobs</>}
       </p>
     </div>
   );
@@ -425,7 +426,7 @@ function ParticipationSection({
 }) {
   const summary =
     participation.field_count > 0
-      ? `${participation.field_count} field${participation.field_count === 1 ? "" : "s"} across ${participation.connector_count} connector${participation.connector_count === 1 ? "" : "s"}`
+      ? `${countWords(participation.field_count, { one: "field", other: "fields" }, COUNT_LANGUAGE)} across ${countWords(participation.connector_count, { one: "connector", other: "connectors" }, COUNT_LANGUAGE)}`
       : "No participating fields";
   return (
     <Section

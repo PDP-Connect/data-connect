@@ -7,7 +7,7 @@ import { cancelRunAction } from "../../../syncs/[runId]/actions.ts";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import { WentWrong } from "../../../sources/add/connect-parts.tsx";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { Button, buttonClass } from "../../../components/button.tsx";
+import { Button } from "../../../components/button.tsx";
 export function StopCopying({
 	intent = "sync",
 	name,
@@ -59,13 +59,13 @@ export function StopCopying({
 					pending={pending}
 				/>
 			) : (
-				<button
-					className={buttonClass({ tone: "outlined" })}
+				<Button
+					tone="outlined"
 					onClick={() => setConfirming(true)}
 					type="button"
 				>
 					{intent === "copy" ? words.stopCopying : "Stop"}
-				</button>
+				</Button>
 			)}
 		</div>
 	);
