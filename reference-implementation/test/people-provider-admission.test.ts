@@ -57,6 +57,7 @@ import {
 	createPeopleStore,
 	joinThroughService,
 	PERSON_REMOVAL_RETENTION_SECONDS,
+	type PersonRecord,
 	sqlAll,
 } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
@@ -225,7 +226,7 @@ test("the preview words name who would join, who would not, and whose groups are
 // --- Store: one join path, two proofs ----------------------------------------------------------------------------------
 
 /** The service on, with the admin linked. `ready`: the owner has passed the check under People (unset on a fresh install). */
-async function serviceOn({ ready = true }: { ready?: boolean } = {}): Promise<{ adminPersonId: string }> {
+async function serviceOn({ ready = true }: { ready?: boolean } = {}): Promise<{ admin: PersonRecord }> {
 	const people = createPeopleStore();
 	const admin = await people.adoptInstallOwner(ADMIN);
 	if (ready) await markReady();
@@ -237,7 +238,7 @@ async function serviceOn({ ready = true }: { ready?: boolean } = {}): Promise<{ 
 		"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?) RETURNING person_id",
 		[ISSUER, "sub-admin", admin.personId, CLIENT],
 	);
-	return { adminPersonId: admin.personId };
+	return { admin };
 }
 
 async function markReady(): Promise<void> {
@@ -404,7 +405,7 @@ eachBackend("a rule saved for one address reads as invite-only once the service'
 // --- Preview and turned away ---------------------------------------------------------------------------------------------
 
 eachBackend("the preview and a real sign-in give the same answer for the same groups", async () => {
-	const { adminPersonId } = await serviceOn();
+	const { admin } = await serviceOn();
 	await setRule({ kind: "anyone" });
 	const people = [
 		["sub-a", "Ana", list(["family"], "id_token")],
@@ -414,7 +415,7 @@ eachBackend("the preview and a real sign-in give the same answer for the same gr
 	for (const [subject, name, groups] of people) {
 		assert.equal((await joinThroughService({ proof: { kind: "rule" }, provider: newcomer(subject, name, groups) })).kind, "joined");
 	}
-	await recordTestGroups({ issuer: ISSUER, groups: under(list(["friends"], "id_token")) }, adminPersonId, REVISION);
+	await recordTestGroups({ issuer: ISSUER, groups: under(list(["friends"], "id_token")) }, admin, REVISION);
 	const rule = { kind: "groups", groups: ["family"] } as const;
 	const preview = previewRule(rule, await previewPeople(REVISION, ADMIN, "groups"));
 	assert.deepEqual(preview, { you: "not", joins: ["Ana"], not: ["Ben", "Cy"], unknown: [] });
@@ -431,11 +432,11 @@ eachBackend("the preview and a real sign-in give the same answer for the same gr
 });
 
 eachBackend("groups read under another claim name admit nobody: at the sign-in, at the Join, and in the preview", async () => {
-	const { adminPersonId } = await serviceOn();
+	const { admin } = await serviceOn();
 	await setRule({ kind: "anyone" });
 	const ana = await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-ana", "Ana", list(["family"], "id_token")) });
 	assert.equal(ana.kind, "joined");
-	await recordTestGroups({ issuer: ISSUER, groups: under(list(["family"], "id_token")) }, adminPersonId, REVISION);
+	await recordTestGroups({ issuer: ISSUER, groups: under(list(["family"], "id_token")) }, admin, REVISION);
 	await setRule({ kind: "groups", groups: ["family"] });
 	const family = list(["family"], "id_token");
 	const arriving = (subject: string, claim: string) => ({ issuer: ISSUER, subject, groups: under(family, claim) });
@@ -462,25 +463,25 @@ eachBackend("groups read under another claim name admit nobody: at the sign-in, 
 });
 
 eachBackend("groups a test of another client sent say nothing about the active service until that client is turned on", async () => {
-	const { adminPersonId } = await serviceOn();
+	const { admin } = await serviceOn();
 	const family = { issuer: ISSUER, groups: under(list(["family"], "id_token")) };
 	// A draft at the same address with another client: the admin tests it, and that service sends groups.
 	await sqlAll(
 		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('draft', ?, ?, ?, ?) RETURNING slot",
 		["draft-revision", ISSUER, "another-client", SERVICE],
 	);
-	await recordTestGroups(family, adminPersonId, "draft-revision");
+	await recordTestGroups(family, admin, "draft-revision");
 	assert.equal(await adminSeesGroups(REVISION, ADMIN, "groups"), "unknown", "the active client has not shown it sends groups");
 	assert.deepEqual(await seenGroupNames(REVISION, "groups"), []);
 	assert.equal(previewRule({ kind: "groups", groups: ["family"] }, await previewPeople(REVISION, ADMIN, "groups")).you, "unknown");
 	// A test of the active registration itself counts.
-	await recordTestGroups(family, adminPersonId, REVISION);
+	await recordTestGroups(family, admin, REVISION);
 	assert.equal(await adminSeesGroups(REVISION, ADMIN, "groups"), "sent");
 	assert.deepEqual(await seenGroupNames(REVISION, "groups"), ["family"]);
 });
 
 eachBackend("a sign-in keeps its groups only for the person whose link it proved", async () => {
-	const { adminPersonId } = await serviceOn();
+	const { admin } = await serviceOn();
 	await setRule({ kind: "anyone" });
 	const other = await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-other", "Other") });
 	assert.ok(other.kind === "joined");
@@ -489,10 +490,10 @@ eachBackend("a sign-in keeps its groups only for the person whose link it proved
 		(await sqlAll<{ groups_json: string }>("SELECT groups_json FROM people_oidc_last_groups WHERE person_id = ?", [personId]))[0]?.groups_json ?? null;
 	const before = await kept(other.person.personId);
 	// The admin's service identity, written against someone it is not linked to: nothing changes for them.
-	await recordLastGroups(family, other.person.personId, REVISION);
+	await recordLastGroups(family, other.person, REVISION);
 	assert.equal(await kept(other.person.personId), before);
-	assert.equal(await kept(adminPersonId), null);
-	await recordLastGroups(family, adminPersonId, REVISION);
+	assert.equal(await kept(admin.personId), null);
+	await recordLastGroups(family, admin, REVISION);
 	assert.equal(await adminSeesGroups(REVISION, ADMIN, "groups"), "sent");
 });
 

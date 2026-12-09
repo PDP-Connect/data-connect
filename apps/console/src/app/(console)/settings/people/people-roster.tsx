@@ -19,6 +19,8 @@ import {
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
+import { personDate } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 import type { PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 
@@ -133,16 +135,12 @@ function PersonActions({
   );
 }
 
-const dateStyle = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-/** An instant from the server, as "Dec 8, 2026". */
-function shortDate(at: string): string {
-  const time = Date.parse(at);
-  return Number.isNaN(time) ? "" : dateStyle.format(time);
-}
 
 export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite }: Props) {
   const router = useRouter();
+  const { language, zone } = usePersonDate();
+  // An instant from the server, in the page's language and zone: "Dec 8", with the year when it is not this one.
+  const shortDate = (at: string) => personDate(at, zone, language, roster.now * 1000);
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();

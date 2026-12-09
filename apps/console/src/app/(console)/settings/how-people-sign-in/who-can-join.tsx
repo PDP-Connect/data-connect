@@ -3,22 +3,20 @@
 
 "use client";
 
+import { Input } from "@pdpp/operator-ui/ui/input";
 import { previewWords, turnedAwayWords, WHO_CAN_JOIN } from "pdpp-reference-implementation/people-admission-words";
 import { Button } from "../../components/button.tsx";
 import { Disclosure } from "../../components/disclosure.tsx";
 import { Field } from "../../components/field.tsx";
+import { Row } from "../../components/row.tsx";
+import { personDate } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 import { type Choice, typedGroups, useWhoCanJoin } from "./use-who-can-join.ts";
-
-const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-function when(at: string): string {
-  const time = Date.parse(at);
-  return Number.isNaN(time) ? "" : shortDate.format(time);
-}
 
 /** "Who can join" (R26): shown once the service is on. Three choices, one selected. */
 export function WhoCanJoin() {
   const join = useWhoCanJoin();
+  const { language, zone } = usePersonDate();
   const { admission } = join;
   if (join.problem) {
     return (
@@ -34,6 +32,7 @@ export function WhoCanJoin() {
     return <p>Loading who can join…</p>;
   }
   const service = admission.label;
+  const when = (at: string) => personDate(at, zone, language);
   // What the admin's sign-in showed holds only for the saved claim name; under a new one, groups are not known yet.
   const claimChanged = (join.claim.trim() || "groups") !== admission.groupsClaim;
   const groupsUsable = admission.groupsSent === "sent" && !claimChanged;
@@ -82,7 +81,7 @@ export function WhoCanJoin() {
           {groupsUsable || !ready ? null : <p className="rr-g-prose">{groupsWords}</p>}
           {join.choice === "groups" ? (
             <Field help={WHO_CAN_JOIN.groupNamesHelp} id="who-can-join-groups" label={WHO_CAN_JOIN.groupNames}>
-              <input
+              <Input
                 autoCapitalize="none"
                 disabled={join.busy}
                 id="who-can-join-groups"
@@ -124,7 +123,7 @@ export function WhoCanJoin() {
         <p className="rr-g-prose">{WHO_CAN_JOIN.standing}</p>
         <Disclosure label={WHO_CAN_JOIN.claimName}>
           <Field help={WHO_CAN_JOIN.claimNameHelp(service)} id="who-can-join-claim" label={WHO_CAN_JOIN.claimName}>
-            <input
+            <Input
               autoCapitalize="none"
               disabled={join.busy}
               id="who-can-join-claim"
@@ -149,13 +148,15 @@ export function WhoCanJoin() {
           <strong>{WHO_CAN_JOIN.turnedAwayHeading}</strong>
         </p>
         {admission.turnedAway.length ? (
-          <ul>
+          <div>
             {admission.turnedAway.map((row) => (
-              <li key={`${row.at}-${row.name ?? ""}`}>
-                {row.name ?? WHO_CAN_JOIN.someone} · {when(row.at)} · {turnedAwayWords(row.reason, row.groups, service)}
-              </li>
+              <Row
+                key={`${row.at}-${row.name ?? ""}`}
+                name={row.name ?? WHO_CAN_JOIN.someone}
+                second={`${when(row.at)} · ${turnedAwayWords(row.reason, row.groups, service)}`}
+              />
             ))}
-          </ul>
+          </div>
         ) : (
           <p className="rr-g-prose">{WHO_CAN_JOIN.turnedAwayEmpty}</p>
         )}
@@ -166,16 +167,20 @@ export function WhoCanJoin() {
           <p>
             <strong>{WHO_CAN_JOIN.notLetBackHeading}</strong>
           </p>
-          <ul>
+          <div>
             {admission.notLetBack.map((person) => (
-              <li key={person.id}>
-                {person.name} · {when(person.removedAt)}{" "}
-                <Button disabled={join.busy} onClick={() => join.allowAgain(person.id)} tone="outlined">
-                  {WHO_CAN_JOIN.allowAgain}
-                </Button>
-              </li>
+              <Row
+                action={
+                  <Button disabled={join.busy} onClick={() => join.allowAgain(person.id)} tone="outlined">
+                    {WHO_CAN_JOIN.allowAgain}
+                  </Button>
+                }
+                key={person.id}
+                name={person.name}
+                second={when(person.removedAt)}
+              />
             ))}
-          </ul>
+          </div>
         </section>
       ) : null}
     </section>

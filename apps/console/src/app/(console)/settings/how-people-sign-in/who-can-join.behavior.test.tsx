@@ -85,8 +85,11 @@ test("three choices, the standing sentence, who was turned away and who is not l
       assert.equal(radio(root, "Anyone Hearth lets in").checked, false);
       const text = root.textContent ?? "";
       assert.match(text, /People who already have a DataConnect here keep it\. To end someone’s access, pause or remove them in People\./u);
-      assert.match(text, /Alex Kim · Dec 8, 2026 · not in family/u);
-      assert.match(text, /Jo Rivera · Dec 7, 2026/u);
+      // Each is a row: the name, then when (the shared date words: the year only when it is not this one) and why.
+      const row = (name: string) =>
+        [...root.querySelectorAll(".rr-g-row")].find((item) => item.textContent?.includes(name))?.textContent ?? "";
+      assert.match(row("Alex Kim"), /Dec 8(, 2026)? · not in family/u);
+      assert.match(row("Jo Rivera"), /Dec 7(, 2026)?/u);
       assert.ok(button(root, "Allow again"));
     }
   );
