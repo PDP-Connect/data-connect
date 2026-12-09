@@ -285,7 +285,8 @@ test("every sentence on the step is set at one size: plain paragraphs, nothing s
   try {
     await page.press("Continue");
     const form = page.container.querySelector("form")!;
-    const sentences = [...form.querySelectorAll("p, small, [class*='help'], [class*='hint']")];
+    // A field's own help keeps the console's one field-help style (Field); every other sentence is a plain paragraph.
+    const sentences = [...form.querySelectorAll("p, small, [class*='help'], [class*='hint']")].filter((el) => !el.closest(".pdpp-field"));
     assert.ok(sentences.length >= 2, "the step's sentence and the verdict");
     for (const sentence of sentences) {
       assert.equal(sentence.tagName, "P", `"${sentence.textContent}" is a paragraph`);
@@ -333,6 +334,9 @@ test("an admin with no name yet gives it in the same step, and can then invite",
   const page = await openCheck("");
   try {
     assert.ok(page.container.querySelector("input[name='display-name']"), "the step asks for a name");
+    const hint = page.container.querySelector("#invite-display-name")?.closest(".pdpp-field")?.querySelector(".pdpp-field__hint");
+    assert.equal(hint?.textContent, "The invitation shows it.", "the field says why the name is asked, as field help");
+    assert.doesNotMatch(page.text(), /Add your name in Settings/, "the step asks here; it does not also send the admin to Settings");
     await page.type("Your name", "Ada");
     await page.type("Your sign-in name", "ada");
     await page.press("Continue");

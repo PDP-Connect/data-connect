@@ -120,7 +120,8 @@ export const peopleScenes = [
         path: "/settings/people/before-invite",
       },
       {
-        actions: [...fillCheck, { name: "Continue", role: "button" }, { name: "Make them mine", role: "button" }],
+        // The first page's Continue saved the admin's name, so the step now asks only for the sign-in name.
+        actions: [fillCheck[1], { name: "Continue", role: "button" }, { name: "Make them mine", role: "button" }],
         changesWorld: true,
         expect: "Invite someone",
         heading: "Invite someone",

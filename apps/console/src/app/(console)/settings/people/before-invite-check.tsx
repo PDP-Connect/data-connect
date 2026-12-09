@@ -176,7 +176,7 @@ export function BeforeInviteCheck({
           <h2 className={styles.heading}>Choose your sign-in name</h2>
           <p>You type it when you sign in. Your password stays the same, and people here see your name.</p>
           {heldName === "" ? (
-            <Field id="invite-display-name" label="Your name">
+            <Field help="The invitation shows it." id="invite-display-name" label="Your name">
               <Input
                 autoComplete="name"
                 id="invite-display-name"
