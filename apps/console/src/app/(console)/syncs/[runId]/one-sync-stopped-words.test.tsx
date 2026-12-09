@@ -25,8 +25,8 @@ async function stoppedPage(viewerIsRunOwner: boolean | undefined) {
 }
 
 test("typed owner-cancelled evidence uses canonical words only for a verified owner", async () => {
-  assert.match(await stoppedPage(true), /You stopped this sync\./);
-  assert.match(await stoppedPage(false), /This sync was stopped\./);
-  assert.match(await stoppedPage(undefined), /This sync was stopped\./, "unknown ownership uses neutral words");
+  assert.match(await stoppedPage(true), /You stopped it before it finished\./);
+  assert.match(await stoppedPage(false), /It was stopped before it finished\./);
+  assert.match(await stoppedPage(undefined), /It was stopped before it finished\./, "unknown ownership uses neutral words");
   assert.doesNotMatch(await stoppedPage(false), /You stopped/);
 });

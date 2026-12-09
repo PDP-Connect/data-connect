@@ -39,8 +39,10 @@
  */
 "use client";
 
-import { zoneName } from "../history/day-cut.ts";
+import { countWords } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE, zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
@@ -60,7 +62,6 @@ import {
   IcInput,
   type ConnectorIconLike,
 } from "@pdpp/brand-react";
-import { humanizeFieldLabel } from "@pdpp/display";
 import {
   type ExplorerConnectionFacet,
   type ExplorerFeedEntry,
@@ -170,8 +171,11 @@ import { useOwnerPreferencesScope } from "../components/owner-account-context.ts
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
   exploreAccountLabel,
+  exploreSourceName,
   exploreCountLine,
   exploreDataSourceRows,
+  exploreKindFacetCount,
+  exploreKindLabel,
   EXPLORE_EMPTY_MESSAGE,
   EXPLORE_FAILED_MESSAGE,
   exploreRecordRow,
@@ -179,6 +183,8 @@ import {
   exploreScopeWords,
   groupDateFallbackRuns,
   isMixedFeedRow,
+  kindLabeler,
+  type KindLabeler,
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
 import { recordTimeValue } from "./record-calendar-day.ts";
@@ -605,6 +611,7 @@ function buildFilterChips(args: {
   navigate: (opts: NavigateOpts) => void;
 }): FilterChip[] {
   const out: FilterChip[] = [];
+  const kindOf = kindLabeler(args.connections.filter((c) => !args.selectedConnectionIds.length || args.selectedConnectionIds.includes(c.connectionId)));
   for (const id of args.selectedConnectionIds) {
     const name = args.connections.find((c) => c.connectionId === id)?.displayName ?? id;
     out.push({
@@ -649,7 +656,7 @@ function buildFilterChips(args: {
       canNegate: true,
       clear: () => args.toggleStream(s),
       id: `stream:${s}`,
-      label: humanizeFieldLabel(s),
+      label: kindOf(s),
       negate: () => {
         args.toggleStream(s);
         args.toggleExcludeStream(s);
@@ -657,7 +664,7 @@ function buildFilterChips(args: {
       negated: false,
       operator: "is",
       property: "kind",
-      value: humanizeFieldLabel(s),
+      value: kindOf(s),
     });
   }
   for (const s of args.excludeStreams) {
@@ -665,7 +672,7 @@ function buildFilterChips(args: {
       canNegate: true,
       clear: () => args.toggleExcludeStream(s),
       id: `xstream:${s}`,
-      label: humanizeFieldLabel(s),
+      label: kindOf(s),
       negate: () => {
         args.toggleExcludeStream(s);
         args.toggleStream(s);
@@ -673,7 +680,7 @@ function buildFilterChips(args: {
       negated: true,
       operator: "is not",
       property: "kind",
-      value: humanizeFieldLabel(s),
+      value: kindOf(s),
     });
   }
   // NB: the active DATE window is NOT pushed here. It is rendered ONCE, by the
@@ -821,6 +828,7 @@ function QueryInput(props: QueryInputProps) {
         fragment: trailingFragment(props.draft),
         hasImageActive: parsedDraft.hasImage,
         hasLinkActive: parsedDraft.hasLink,
+        kindLabel: (stream) => kindLabeler(props.connections)(stream),
         selectedConnectionIds: new Set(props.selectedConnectionIds),
         selectedStreams: new Set(props.selectedStreams),
         streamCounts: props.streamCounts,
@@ -1115,8 +1123,9 @@ function LoadMoreSkeleton({ label }: { label: string }) {
 // count sits beside it when one is known. Nothing is drawn (no empty band) when there is neither.
 /** The kind's record total once it has arrived; nothing while it is on its way or when there is none. */
 function KindTotalCount({ total }: { total: Promise<number | null> }) {
+  const { language } = usePersonDate();
   const count = use(total);
-  return count === null ? null : <>{`${count.toLocaleString()} ${count === 1 ? "record" : "records"}`}</>;
+  return count === null ? null : <>{countWords(count, { one: "record", other: "records" }, language)}</>;
 }
 
 export function ExploreScopeLine({
@@ -1589,15 +1598,17 @@ function StreamSeeAllLink({
   link: ExplorerStreamSeeAllLink;
   recordsBasePath: string;
 }) {
+  const { kindOf } = useContext(ExploreRowContext);
+  const kind = kindOf(link.stream, link.connectionId);
   const streamHref = buildStreamRecordsHref(recordsBasePath, {
     connectionId: link.connectionId,
     connectorId: link.connectorId,
     stream: link.stream,
   });
   return (
-    <a className="rr-x-see-all" href={streamHref} title={humanizeFieldLabel(link.stream)}>
+    <a className="rr-x-see-all" href={streamHref} title={kind}>
       <ConnectorMark spacing="after" connectorId={link.connectorId} icon={connectorIcons[link.connectorId]} name={link.displayName} />
-      {link.displayName} · {humanizeFieldLabel(link.stream)} · See all
+      {link.displayName} · {kind} · See all
     </a>
   );
 }
@@ -1609,7 +1620,18 @@ function StreamSeeAllLink({
 // The count is the loaded-window count (item #8): a bare number reads as a total, so
 // it stays unqualified; when there are no loaded rows it is HIDDEN (never a "0"
 // that reads as "this source is empty"), never a loaded-window count dressed as a total.
+/**
+ * The number beside the chosen kind: the heading's own exact total once it has arrived (one read,
+ * so the two can never differ), a dot-dot-dot while it is on its way, and "N so far" when it is not known.
+ */
+export function KindFacetCount({ loaded, total }: { loaded: number; total: Promise<number | null> }) {
+  const { language } = usePersonDate();
+  const text = exploreKindFacetCount({ loaded, total: use(total), language });
+  return text === null ? null : <span className="rr-x-facet__n">{text}</span>;
+}
+
 export function FacetRow({
+  countNode,
   leading,
   label,
   mono,
@@ -1619,6 +1641,8 @@ export function FacetRow({
   onToggle,
   onToggleExclude,
 }: {
+  /** Replaces the plain number: a count that is read apart from the rows. */
+  countNode?: ReactNode;
   leading?: ReactNode;
   label: string;
   mono?: boolean;
@@ -1647,9 +1671,9 @@ export function FacetRow({
             reads plainly as an on/off toggle (explore brief decision 3). */}
         <span aria-hidden="true" className="rr-x-facet__flag rr-x-facet__check">{on ? "✓" : null}</span>
         {/* Exact-or-hidden. count===null OR 0 → hidden (item #8). */}
-        {count !== null && count > 0 ? (
+        {countNode ?? (count !== null && count > 0 ? (
           <span className="rr-x-facet__n">{count.toLocaleString()}</span>
-        ) : null}
+        ) : null)}
       </button>
       <button
         aria-label={excluded ? `Stop excluding ${label}` : `Exclude ${label} (is not)`}
@@ -1699,7 +1723,7 @@ function connectionsFacetRestartHref(explorePath: string): string {
   return qs ? `${explorePath}?${qs}` : explorePath;
 }
 
-function ConnectionFacets({
+export function ConnectionFacets({
   connectorIcons,
   connections,
   groups,
@@ -1710,9 +1734,12 @@ function ConnectionFacets({
   onToggleExclude,
   onToggleStream,
   onToggleExcludeStream,
+  kindTotal = null,
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   connections: readonly ExplorerConnectionFacet[];
+  /** The chosen kind's total, the one the heading reads; its row shows that number instead of the loaded count. */
+  kindTotal?: Promise<number | null> | null;
   groups: readonly SourceStreamGroup[];
   selected: readonly string[];
   excluded: readonly string[];
@@ -1765,6 +1792,13 @@ function ConnectionFacets({
                     {kinds.map((kind) => (
                       <FacetRow
                         count={kind.count}
+                        countNode={
+                          kindTotal && kind.selected && selected.length === 1 && selected[0] === connection.connectionId ? (
+                            <Suspense fallback={<span aria-label="Counting records" className="rr-x-facet__n">…</span>}>
+                              <KindFacetCount loaded={kind.count} total={kindTotal} />
+                            </Suspense>
+                          ) : undefined
+                        }
                         excluded={kind.excluded}
                         key={kind.stream}
                         label={kind.label}
@@ -1788,8 +1822,10 @@ function ConnectionFacets({
 // ─── Feed row ─────────────────────────────────────────────────────
 
 /** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
+const ExploreRowContext = createContext<{ kindChosen: boolean; kindOf: KindLabeler; language: string; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
   kindChosen: false,
+  kindOf: (stream) => exploreKindLabel(stream),
+  language: DEFAULT_LANGUAGE,
   singleSource: false,
   multiAccountConnectors: new Set(),
   zone: 0,
@@ -1830,7 +1866,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -1863,11 +1899,12 @@ function BurstRow({
 }) {
   const [rep] = burst.entries;
   const entryCount = burst.entries.length;
-  const kindLabel = rep?.stream ? humanizeFieldLabel(rep.stream) : "Records";
-  const sourceName = rep?.connectionDisplayName ?? "Data source";
+  const { kindOf, language } = useContext(ExploreRowContext);
   // Keep each record directly reachable while limiting the initial page to its
   // preview rows. The toggle has no count because the server does not return a
   // complete day total for this group.
+  const kindLabel = rep?.stream ? kindOf(rep.stream, rep.connectionId) : "Records";
+  const sourceName = rep ? exploreSourceName(rep) : "Data source";
   const visibleEntries = expanded ? burst.entries : burst.preview;
   const hiddenCount = entryCount - burst.preview.length;
   const hasMore = hiddenCount > 0;
@@ -1889,12 +1926,12 @@ function BurstRow({
   };
   return (
     <div className="rr-x-burst">
-      <div className="rr-x-burst__head">{kindLabel} · {sourceName}</div>
+      <ExploreBurstHeading entry={rep} kindOf={kindOf} />
       {/* Rows ALWAYS mount (preview or full) — the feed never shows zero content.
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
       <div className="rr-x-burst__rows">
-        {groupDateFallbackRuns(visibleEntries).map((item) => {
+        {groupDateFallbackRuns(visibleEntries, undefined, language, undefined, kindOf).map((item) => {
           if ("run" in item) {
             return (
               <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run} selectedPeekParam={selectedPeekParam}>
@@ -2143,7 +2180,7 @@ function FeedDays({
     };
   };
 }) {
-  const { kindChosen } = useContext(ExploreRowContext);
+  const { kindChosen, kindOf, language } = useContext(ExploreRowContext);
   if (dayGroups.length === 0) {
     const state = zeroResultsProps?.exploreState;
     const hasFilters = Boolean(
@@ -2210,7 +2247,7 @@ function FeedDays({
                 grouping layer; rendering separate bursts-then-singles arrays here is
                 what produced the live across-burst misorder (23m→19m→31m), so the
                 JSX never re-derives the order — it switches on the unit kind. */}
-            {dayItems(g.units, !kindChosen).map((dayItem) => {
+            {dayItems(g.units, !kindChosen, { kindOf, language }).map((dayItem) => {
               if (dayItem.kind === "burst") {
                 const { burst } = dayItem;
                 return (
@@ -2464,11 +2501,13 @@ function FeedBody({
     }
     return {
       kindChosen,
+      kindOf: kindLabeler(data.connections),
+      language,
       multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
       singleSource: data.selectedConnectionIds.length === 1,
       zone,
     };
-  }, [data.connections, data.selectedConnectionIds, kindChosen, zone]);
+  }, [data.connections, data.selectedConnectionIds, kindChosen, language, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);
@@ -3465,6 +3504,7 @@ export function ExploreCanvas({
             connectorIcons={connectorIcons}
             connections={data.connections}
             groups={streamGroups}
+            kindTotal={data.query.trim() === "" ? kindTotal : null}
             countFor={countForConnection}
             excluded={excludeConnectionIds}
             onToggle={toggleConnection}
@@ -3698,9 +3738,9 @@ export function ExploreCanvas({
       {/* ── Record inspector (shared) ── */}
       <RecordInspector
         record={feedStateOnly ? null : data.peek}
-        recordHref={!feedStateOnly && data.peek ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
+        recordHref={!feedStateOnly && data.peek?.readUrl ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
         relationships={peekRelationships}
-        streamRecordsHref={!feedStateOnly && data.peek ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
+        streamRecordsHref={!feedStateOnly && data.peek?.readUrl ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
       />
     </div>
   );

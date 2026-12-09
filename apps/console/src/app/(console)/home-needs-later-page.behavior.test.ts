@@ -44,7 +44,8 @@ const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`,
 async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default"]>>) {
   const home = result.props.children.props.children;
   const fragment = await home.type(home.props);
-  return fragment.props.children[1];
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return fragment.props.children.at(-1);
 }
 
 async function install(quietCount: number) {

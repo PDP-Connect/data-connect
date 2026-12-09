@@ -21,7 +21,7 @@ export class FixtureSecretBackend implements SecretBackend {
     this.records.set(handle, { bytes: input.bytes.slice(), scopeId: input.scopeId });
     return { handle };
   }
-  async withSecret<T>(input: { scopeId: string; handle: string }, use: (bytes: Uint8Array) => Promise<T>): Promise<T> {
+  async withSecret<T>(input: { scopeId: string; handle: string }, consume: (bytes: Uint8Array) => Promise<T>): Promise<T> {
     this.check();
     this.trace.push("use");
     const record = this.records.get(input.handle);
@@ -30,7 +30,7 @@ export class FixtureSecretBackend implements SecretBackend {
     }
     const bytes = record.bytes.slice();
     try {
-      return await use(bytes);
+      return await consume(bytes);
     } finally {
       bytes.fill(0);
     }

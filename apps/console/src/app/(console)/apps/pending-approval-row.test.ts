@@ -23,6 +23,7 @@ test("pending approval queue renders Review and a confirmed Don't allow action, 
   const approval: PendingApproval = {
     approval_id: "apr_queue_only",
     batch: false,
+    client: { display_name: "Concert finder", registered_at: null, return_host: "music.example", verified_domain: null },
     client_id: "https://music.example/client",
     created_at: "2026-08-11T12:00:00.000Z",
     grant_preview: { source: { id: "github", kind: "connector" }, streams: [{ name: "saved_tracks" }] },
@@ -39,7 +40,8 @@ test("pending approval queue renders Review and a confirmed Don't allow action, 
   assert.doesNotMatch(html, /<details|Saved tracks/);
   const source = readFileSync(new URL("./pending-approval-row.tsx", import.meta.url), "utf8");
   for (const field of ['name="kind" type="hidden" value={approval.kind}', 'name="approval_id" type="hidden" value={approval.approval_id}', 'name="deny_confirmation" type="hidden" value="yes"']) assert.ok(source.includes(field));
-  assert.match(source, /Don't allow \{appName\}\? It will not get access to your data/);
+  assert.match(source, /denyDialogWords\(appName, unchecked\)/);
+  assert.match(source, /\{deny\.text\}/);
   assert.match(source, /onClick=\{\(\) => setConfirming\(false\)\}/);
   assert.doesNotMatch(html, NO_APPROVAL_RE);
   const visible = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
@@ -71,9 +73,10 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
   const publicClient = { display_name: "Notebook", registered_at: "2026-08-11T11:59:00Z", return_host: "notebook.example", verified_domain: null };
   for (const [appName, client, lines] of [
     ["Notebook", publicClient, ["Says it is Notebook.", "After you approve, you go back to notebook.example."]],
-    ["Notebook", { ...publicClient, return_host: "this computer" }, ["Says it is Notebook.", "It runs on this computer."]],
+    ["Notebook", { ...publicClient, return_host: "this computer" }, ["Says it is Notebook.", "After you approve, you come back to this computer."]],
     ["Notebook", { ...publicClient, set_up_on_server: true, verified_domain: "server.example" }, ["Notebook · set up on this server"]],
-    ["An app that gave no name", null, ["An app that gave no name.", "No address given."]],
+    ["An app that gave no name", { ...publicClient, display_name: null, return_host: null }, ["An app that gave no name.", "No address given."]],
+    ["An app that gave no name", null, ["An app that gave no name.", "DataConnect can&#x27;t tell where you go after you approve."]],
   ] as const) {
     const approval: PendingApproval = {
       approval_id: "apr_words",
@@ -87,7 +90,7 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
     };
     const html = renderToStaticMarkup(React.createElement(PendingApprovalRow, { appName, approval, denyAction: noAction }));
     for (const line of lines) assert.ok(html.includes(line), line);
-    assert.equal(html.includes("Approve only if you started this yourself a moment ago."), lines.length > 1);
+    assert.equal(html.includes("Approve only if you started this yourself a moment ago."), !lines[0].includes("set up on this server"));
     assert.doesNotMatch(html, /registered|not verified/i);
   }
 });

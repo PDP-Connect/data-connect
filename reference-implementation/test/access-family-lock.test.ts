@@ -15,8 +15,10 @@
  */
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import { AsyncLocalStorage } from "node:async_hooks";
+import test, { mock } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { Client, type PoolClient } from "pg";
 
 import {
   __setAfterRefreshSuccessorForTest,
@@ -27,7 +29,7 @@ import {
   revokeGrant,
   revokeGrantPackage,
 } from "../server/auth.ts";
-import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, postgresQuery } from "../server/postgres-storage.ts";
 import {
   approveAndStageOAuthRequest,
   closeStorage,
@@ -45,24 +47,117 @@ import { scopeFor } from "./helpers/scope-for.ts";
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const OWNER = "owner_local";
 
-async function waitUntilBlockedOnAdvisoryLock(): Promise<void> {
+async function backendPid(client: Pick<PoolClient, "query">): Promise<number> {
+  const { rows: [row] } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+  assert.ok(row && Number.isInteger(row.pid) && row.pid > 0);
+  return row.pid;
+}
+
+/** Observe the connection checked out for the removal itself, not a separate pool.query session. */
+function startRemovalWithBackend(start: () => Promise<unknown>) {
+  const pool = getPostgresPool();
+  const connect = pool.connect.bind(pool) as typeof pool.connect;
+  type ConnectCallback = Parameters<typeof pool.connect>[0];
+  const inRemoval = new AsyncLocalStorage<boolean>();
+  let reportPid: (pid: number) => void = () => undefined;
+  const capturedPid = new Promise<number>((resolve) => { reportPid = resolve; });
+
+  function trackedConnect(): Promise<PoolClient>;
+  function trackedConnect(callback: ConnectCallback): void;
+  function trackedConnect(callback?: ConnectCallback): Promise<PoolClient> | void {
+    // pool.query uses callback checkouts (including the removal's initial reads); the transaction uses a promise.
+    if (callback) return connect(callback);
+    if (!inRemoval.getStore()) return connect();
+    return connect().then(async (client) => {
+      try {
+        reportPid(await backendPid(client));
+        return client;
+      } catch (error) {
+        client.release(true);
+        throw error;
+      }
+    });
+  }
+  const observer = mock.method(pool, "connect", trackedConnect);
+  const removing = inRemoval.run(true, start);
+  const pid = Promise.race([
+    capturedPid,
+    removing.then(() => assert.fail("the removal completed without checking out its transaction backend")),
+  ]);
+  return { removing, pid, restore: () => observer.mock.restore() };
+}
+
+async function waitForWaitingLockTypes(pid: number, message: string): Promise<string[]> {
   const until = Date.now() + 10_000;
   for (;;) {
-    // biome-ignore lint/performance/noAwaitInLoops: Poll until the database shows the removal waiting.
+    // biome-ignore lint/performance/noAwaitInLoops: Poll for observable lock state, not a timed ordering assumption.
     const waiting = await postgresQuery<{ locktype: string }>(
-      "SELECT locktype FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()"
+      "SELECT locktype FROM pg_locks WHERE NOT granted AND pid = $1 ORDER BY locktype",
+      [pid]
     );
-    if (waiting.rows.length) {
-      assert.deepEqual(
-        waiting.rows.map((row) => row.locktype),
-        ["advisory"],
-        "the removal must wait for the family lock, holding no refresh row, grant or package"
-      );
-      return;
-    }
-    assert.ok(Date.now() < until, "the removal never blocked behind the paused rotation");
+    if (waiting.rows.length) return waiting.rows.map((row) => row.locktype);
+    assert.ok(Date.now() < until, message);
     await setTimeout(10);
   }
+}
+
+async function waitUntilBlockedOnAdvisoryLock(pid: number): Promise<void> {
+  assert.deepEqual(
+    await waitForWaitingLockTypes(pid, "the removal never blocked behind the paused rotation"),
+    ["advisory"],
+    "the removal must wait for the family lock and no other lock of its own"
+  );
+}
+
+/** An unrelated writer and concurrent index build in this test's disposable database. */
+async function startUnrelatedVirtualXidWaiter(pgUrl: string) {
+  await postgresQuery("CREATE TABLE access_family_lock_noise (value int)");
+  // Independent clients keep the removal and its observer from contending for pool slots with the fixture.
+  const writer = new Client({ connectionString: pgUrl });
+  const indexer = new Client({ connectionString: pgUrl });
+  let indexing: Promise<unknown> | undefined;
+  const close = async () => {
+    // Closing both sessions releases the writer and abandons any index work regardless of where setup failed.
+    await Promise.allSettled([writer.end(), indexer.end()]);
+    await indexing?.catch(() => undefined);
+  };
+  try {
+    await writer.connect();
+    await indexer.connect();
+    const writerPid = await backendPid(writer);
+    const pid = await backendPid(indexer);
+    await writer.query("BEGIN");
+    // Concurrent indexing's table lock is compatible with this, but its pre-build writer drain waits on the writer's virtual transaction.
+    await writer.query("LOCK TABLE access_family_lock_noise IN ROW EXCLUSIVE MODE");
+    indexing = indexer.query("CREATE INDEX CONCURRENTLY access_family_lock_noise_idx ON access_family_lock_noise (value)");
+    void indexing.catch(() => undefined);
+    assert.deepEqual(
+      await waitForWaitingLockTypes(pid, "the unrelated indexer never waited for its fixture writer"),
+      ["virtualxid"]
+    );
+    const blockers = await postgresQuery<{ held_by_writer: boolean }>(
+      "SELECT $2::integer = ANY(pg_blocking_pids($1)) AS held_by_writer",
+      [pid, writerPid]
+    );
+    assert.equal(blockers.rows[0]?.held_by_writer, true);
+    return { pid, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function assertLegacyObserverCountedNoise(removalPid: number, unrelatedPid: number): Promise<void> {
+  assert.notEqual(removalPid, unrelatedPid);
+  const legacy = await postgresQuery<{ pid: number; locktype: string }>(
+    // The old filter, restricted to the fixture's two PIDs so this assertion never depends on other suites.
+    "SELECT pid, locktype FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid() AND pid = ANY($1::int[]) ORDER BY locktype",
+    [[removalPid, unrelatedPid]]
+  );
+  assert.deepEqual(legacy.rows, [
+    { pid: removalPid, locktype: "advisory" },
+    { pid: unrelatedPid, locktype: "virtualxid" },
+  ]);
 }
 
 for (const kind of ["grant", "package"] as const) {
@@ -114,42 +209,70 @@ for (const kind of ["grant", "package"] as const) {
               await released;
             });
             const rotating = exchangeOAuthRefreshToken({ clientId: OAUTH_CLIENT_ID, refreshToken });
-            rotating.catch(() => undefined);
-            await atSuccessor;
-            __setAfterRefreshSuccessorForTest(null);
+            void rotating.catch(() => undefined);
+            let unrelated: Awaited<ReturnType<typeof startUnrelatedVirtualXidWaiter>> | undefined;
+            let tracked: ReturnType<typeof startRemovalWithBackend> | undefined;
+            let removalPid: number | undefined;
+            let observedRemoval = false;
+            let removalPending = false;
+            try {
+              await Promise.race([
+                atSuccessor,
+                rotating.then(() => assert.fail("the rotation completed without publishing its paused successor")),
+              ]);
+              __setAfterRefreshSuccessorForTest(null);
+              if (kind === "package" && removal === "cascade") {
+                unrelated = await startUnrelatedVirtualXidWaiter(pgUrl);
+              }
 
-            const removing =
-              removal === "endAppAccess"
-                ? endAppAccess(scopeFor(OWNER), {
-                    grantIds: kind === "grant" ? [id] : [],
-                    packageIds: kind === "package" ? [id] : [],
-                  })
-                : kind === "grant"
-                  ? revokeGrant(id)
-                  : revokeGrantPackage(id);
-            removing.catch(() => undefined);
-            await waitUntilBlockedOnAdvisoryLock();
+              tracked = startRemovalWithBackend(() =>
+                removal === "endAppAccess"
+                  ? endAppAccess(scopeFor(OWNER), {
+                      grantIds: kind === "grant" ? [id] : [],
+                      packageIds: kind === "package" ? [id] : [],
+                    })
+                  : kind === "grant" ? revokeGrant(id) : revokeGrantPackage(id)
+              );
+              const removing = tracked.removing;
+              removalPending = true;
+              void removing.then(
+                () => { removalPending = false; },
+                () => { removalPending = false; }
+              );
+              removalPid = await tracked.pid;
+              await waitUntilBlockedOnAdvisoryLock(removalPid);
+              if (unrelated) await assertLegacyObserverCountedNoise(removalPid, unrelated.pid);
+              observedRemoval = true;
 
-            release();
-            const rotated = await rotating;
-            // The successor is committed. Rotating it now must wait for the removal, not hold it against the removal.
-            const rotatingSuccessor = exchangeOAuthRefreshToken({
-              clientId: OAUTH_CLIENT_ID,
-              refreshToken: rotated.refresh_token,
-            });
-            rotatingSuccessor.catch(() => undefined);
-            await removing;
-            await assert.rejects(rotatingSuccessor, (error: unknown) => {
-              assert.notEqual((error as { code?: string }).code, "40P01", "a deadlock ended it");
-              return true;
-            });
+              release();
+              const rotated = await rotating;
+              // The successor is committed. Rotating it now must wait for the removal, not hold it against the removal.
+              const rotatingSuccessor = exchangeOAuthRefreshToken({
+                clientId: OAUTH_CLIENT_ID,
+                refreshToken: rotated.refresh_token,
+              });
+              void rotatingSuccessor.catch(() => undefined);
+              await removing;
+              await assert.rejects(rotatingSuccessor, (error: unknown) => {
+                assert.notEqual((error as { code?: string }).code, "40P01", "a deadlock ended it");
+                return true;
+              });
 
-            const column = kind === "grant" ? "grant_id" : "package_id";
-            const active = await postgresQuery<{ n: number }>(
-              `SELECT count(*)::int AS n FROM oauth_refresh_tokens WHERE ${column} = $1 AND status = 'active'`,
-              [id]
-            );
-            assert.equal(active.rows[0]?.n, 0, "the successor the rotation published is ended too");
+              const column = kind === "grant" ? "grant_id" : "package_id";
+              const active = await postgresQuery<{ n: number }>(
+                `SELECT count(*)::int AS n FROM oauth_refresh_tokens WHERE ${column} = $1 AND status = 'active'`,
+                [id]
+              );
+              assert.equal(active.rows[0]?.n, 0, "the successor the rotation published is ended too");
+            } finally {
+              // A failed observation cannot leave the fixture's rotation or removal waiting during database teardown.
+              if (!observedRemoval && removalPending && removalPid !== undefined) {
+                await postgresQuery("SELECT pg_cancel_backend($1)", [removalPid]).catch(() => undefined);
+              }
+              release();
+              tracked?.restore();
+              await Promise.allSettled([rotating, tracked?.removing, unrelated?.close()]);
+            }
           } finally {
             __setAfterRefreshSuccessorForTest(null);
             await closeStorage(spec);

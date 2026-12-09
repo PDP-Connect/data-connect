@@ -23,7 +23,7 @@ import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
-import { publicOriginHeaders, withSceneBrowserContext } from "./public-origin.ts"
+import { type PublicOriginForwarding, publicOriginHeaders, simulatePublicPostOrigin, withSceneBrowserContext } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
 import type { Scene, ScenePage } from "./scene-types.ts"
@@ -57,6 +57,12 @@ export interface ShootOptions {
   readonly dialsFor?: (scene: Scene) => Dials
   /** Open at most this many revealing controls per page (reveal.ts); 0 counts them only. */
   readonly reveal?: number
+  /** Screenshot pixel density at every size. Default: double on a phone, single on a desktop. */
+  readonly deviceScaleFactor?: number
+}
+
+export function shotScale(sizeName: SizeName, asked: number | undefined): number {
+  return asked ?? (sizeName === "phone" ? 2 : 1)
 }
 
 export interface ShotRecord {
@@ -108,6 +114,10 @@ export interface ShotRecord {
   /** Verified summary response order for the held Home fixture. */
   homeSummary?: { readyBeforeResponse: true; responseStatus: number }
   codeRev: string
+  /** The scene could not reach the state its page is for, and why (Scene.notReached). */
+  notReached?: string
+  /** Who was signed in for the photograph, when not the admin: a person's invitation name, or "signed out". */
+  viewer?: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
 
@@ -175,9 +185,115 @@ async function waitForSceneText(page: Page, expected: string) {
 }
 
 /**
+ * What a scene world hands a person that works like a key: an invitation's token (in a link, after `token=`)
+ * and a recovery code (five groups of four). The worlds are made up, but a picture or a file that carries one
+ * teaches readers to share such keys, so every artifact shows a mask of the same shape instead.
+ */
+const INVITE_TOKEN = /(token(?:=|%3D))[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/gi
+const RECOVERY_CODE = /(?<![A-Za-z0-9])[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){4}(?![A-Za-z0-9])/g
+const MASKED_TOKEN = "•".repeat(43)
+const MASKED_CODE = "••••-••••-••••-••••-••••"
+
+export function maskCapabilities(text: string): string {
+  return text.replace(INVITE_TOKEN, (_, key: string) => `${key}${MASKED_TOKEN}`).replace(RECOVERY_CODE, MASKED_CODE)
+}
+
+/** The page could not be shown to carry no key, so nothing is photographed or read from it. */
+export class UnmaskedPageError extends Error {
+  override readonly name = "UnmaskedPageError"
+}
+
+/**
+ * Runs in the page: masks every key in its text, attributes and form values (or, with `change` false, only counts
+ * them), then reads them all again. Answers how many keys it masked and how many are still there.
+ */
+function maskKeysInDocument([token, code, maskedToken, maskedCode, change]: readonly [string, string, string, string, boolean]): { masked: number; left: number } {
+  const tokenPattern = new RegExp(token, "gi")
+  const codePattern = new RegExp(code, "g")
+  const mask = (value: string) => value.replace(tokenPattern, (_, key: string) => `${key}${maskedToken}`).replace(codePattern, maskedCode)
+  const carriesKey = (value: string) => mask(value) !== value
+  const sweep = (change: boolean) => {
+    let found = 0
+    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!carriesKey(node.nodeValue ?? "")) continue
+      found++
+      if (change) node.nodeValue = mask(node.nodeValue ?? "")
+    }
+    for (const element of document.querySelectorAll("*")) {
+      for (const attribute of [...element.attributes]) {
+        if (!carriesKey(attribute.value)) continue
+        found++
+        if (change) element.setAttribute(attribute.name, mask(attribute.value))
+      }
+      if ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && carriesKey(element.value)) {
+        found++
+        if (change) element.value = mask(element.value)
+      }
+    }
+    return found
+  }
+  return { masked: change ? sweep(true) : 0, left: sweep(false) }
+}
+
+const navigated = (error: unknown) => /Execution context was destroyed|navigation/i.test((error as Error).message)
+
+/**
+ * Mask the keys in the page itself (text, form values, attributes), so the picture and every reading of it carry
+ * the mask. Fails closed: a page that navigated meanwhile is masked again once it has loaded; if that fails too,
+ * or a key is still there, it throws UnmaskedPageError and the caller takes nothing from the page.
+ * Answers how many keys it masked.
+ */
+export async function maskCapabilitiesInPage(page: Page): Promise<number> {
+  return (await sweepPage(page, true)).masked
+}
+
+/** How many keys the page shows, without changing it (for a page a person is still using). Fails closed as above. */
+export async function keysInPage(page: Page): Promise<number> {
+  return (await sweepPage(page, false)).left
+}
+
+async function sweepPage(page: Page, change: boolean): Promise<{ masked: number; left: number }> {
+  const args = [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE, change] as const
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // The function is compiled with name helpers the page must have (as every scene page does from its init script).
+      await page.evaluate(NAME_SHIM)
+      const found = await page.evaluate(maskKeysInDocument, args)
+      if (change && found.left) throw new UnmaskedPageError(`${found.left} key(s) stayed in the page after masking`)
+      return found
+    } catch (error) {
+      if (error instanceof UnmaskedPageError) throw error
+      if (attempt === 1 && navigated(error)) {
+        await page.waitForLoadState("load", { timeout: 15_000 }).catch(() => null)
+        continue
+      }
+      throw new UnmaskedPageError(`the page's keys could not be read: ${(error as Error).message}`)
+    }
+  }
+}
+
+/**
+ * Take one picture and write it to `path` only if the page carried no key just before it and just after it.
+ * The picture is held in memory until then, so a run that stops or throws between the two leaves no file.
+ * `mask` masks the page first (a scene's last look at it); without it a page that shows a key has no picture
+ * (a page a person is still using must keep its real words). This reads the page, not the pixels: a key drawn
+ * only as an image or on a canvas is not seen.
+ */
+export async function writeCheckedPicture(page: Page, path: string, options: { fullPage?: boolean; mask: boolean }): Promise<void> {
+  const keys = () => (options.mask ? maskCapabilitiesInPage(page) : keysInPage(page))
+  const before = await keys()
+  if (!options.mask && before) throw new UnmaskedPageError(`the page shows ${before} key(s); its picture is not kept`)
+  const picture = await page.screenshot({ fullPage: options.fullPage ?? false })
+  const after = await keys()
+  if (after) throw new UnmaskedPageError(`${after} key(s) were on the page while the picture was taken; it is not kept`)
+  await writeFile(path, picture)
+}
+
+/**
  * Photograph a page twice: the first screen, then the whole page. The app shell scrolls
  * inside its main area, so a tall page needs the viewport grown by the inner scroller's
- * hidden height; the viewport is put back after.
+ * hidden height; the viewport is put back after. Both pictures are masked (writeCheckedPicture).
  */
 export async function captureShots(
   page: Page,
@@ -186,7 +302,7 @@ export async function captureShots(
 ): Promise<{ fold: number; pageHeight: number; fullPicture: boolean }> {
   // A heading drawn before its bold font arrived is a different picture of the same page: wait for the fonts.
   await page.evaluate("document.fonts.ready.then(() => true)").catch(() => null)
-  await page.screenshot({ fullPage: false, path: files.first })
+  await writeCheckedPicture(page, files.first, { mask: true })
   const hidden = await page.evaluate(() => {
     let extra = Math.max(0, document.documentElement.scrollHeight - innerHeight)
     for (const el of document.querySelectorAll("*")) {
@@ -198,12 +314,12 @@ export async function captureShots(
   })
   const grown = Math.min(hidden, 16_000)
   if (grown <= 0) {
-    await page.screenshot({ fullPage: false, path: files.full })
+    await writeCheckedPicture(page, files.full, { mask: true })
     return { fold: viewport.height, fullPicture: false, pageHeight: viewport.height }
   }
   await page.setViewportSize({ height: viewport.height + grown, width: viewport.width })
   await delay(200)
-  await page.screenshot({ fullPage: true, path: files.full })
+  await writeCheckedPicture(page, files.full, { fullPage: true, mask: true })
   await page.setViewportSize(viewport)
   return { fold: viewport.height, fullPicture: true, pageHeight: viewport.height + grown }
 }
@@ -224,6 +340,7 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
     .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
+    .replace(/\{invite:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.invites[as] ?? `missing-${as}`))
     .replace(/\{date\}/g, () => {
       const now = seeded.sceneNow()
       return personDay(now, -new Date(now).getTimezoneOffset())
@@ -249,7 +366,10 @@ async function checksOf(page: Page, phone: boolean): Promise<PageFacts> {
 
 /** Technical pages are the designated place for raw answers and their disclosures. */
 export function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
-  const findings = [...facts.findings, ...textChecks(text)]
+  // An invitation is opened before the person has an account here: by the design lead's ruling its product
+  // mark is not a link to Home.
+  const invitation = (path.split(/[?#]/)[0] ?? path) === "/invite"
+  const findings = [...facts.findings, ...textChecks(text)].filter(item => !(invitation && item.rule === "logo-link"))
   if (facts.technical) return findings.filter(item => item.rule !== "fold-outside-technical" && item.rule !== "raw-code")
   const technicalRoute = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
   return technicalRoute ? findings.filter(item => item.rule !== "fold-outside-technical") : findings
@@ -258,7 +378,8 @@ export function ownerChecks(facts: PageFacts, text: string, path: string): Findi
 /** The whole page as `see` reads it, written beside the picture, and the state's two hashes. */
 async function describeState(page: Page, viewport: { width: number; height: number }, seeFile: string, pictureFile: string, baseUrl: string): Promise<{ hash: { text: string; picture: string } }> {
   await page.evaluate(NAME_SHIM)
-  const whole = formatSee(await seeWhole(page, viewport), baseUrl)
+  await maskCapabilitiesInPage(page)
+  const whole = maskCapabilities(formatSee(await seeWhole(page, viewport), baseUrl))
   await writeFile(seeFile, whole)
   // The picture's signature tolerates rendering noise; compare two with `pictureDistance` (judge/changed.ts).
   const picture = await pictureSignature(pictureFile).catch(() => "")
@@ -340,7 +461,8 @@ async function captureHeldHome(
 ): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
   const hold = proxy.holdSummaryRead()
   const visible = { state: "visible", timeout: 15_000 } as const
-  const warning = page.locator("p").filter({ hasText: "Couldn’t load the Home summary." }).first()
+  // A failed summary read with totals already on screen says it could not update them; with none, that it could not load.
+  const warning = page.locator("p").filter({ hasText: /^Couldn’t (?:load the Home summary|update this)\.$/ }).first()
   let responseFinished = false
   const answered = hold.answered.then(status => { responseFinished = true; return status })
   try {
@@ -364,7 +486,8 @@ async function captureHeldHome(
     } else {
       if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
       await warning.waitFor(visible)
-      const retry = warning.getByRole("link", { name: "Try again", exact: true })
+      // The notice puts Try again under its sentence, beside the paragraph, not inside it.
+      const retry = warning.locator("xpath=..").getByRole("link", { name: "Try again", exact: true })
       await retry.waitFor(visible)
       const target = await retry.getAttribute("href")
       if (!target) throw new Error("Home summary retry link is missing its destination")
@@ -401,6 +524,10 @@ async function capture(
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const pages = scene.pages.filter(page => !options.pageFilter || options.pageFilter.test(page.path))
+  // Who looks at each page: the admin, a person who joined, or nobody signed in.
+  const viewerStates = new Map<string, Awaited<ReturnType<BrowserContext["storageState"]>>>()
+  for (const viewer of new Set(pages.flatMap(page => (page.signedInAs && !page.signedOut ? [page.signedInAs] : []))))
+    viewerStates.set(viewer, await seeded.personState(viewer))
   if (pages.some(page => page.captureFault === "loading-after-deadline")) {
     // Finish the browser's account check before delaying the page's own read.
     // Login can redirect before the browser has received its account CSRF cookie.
@@ -410,11 +537,27 @@ async function capture(
   const storageState = await owner.storageState()
   const captureViewport = async (sizeName: SizeName, theme: Theme) => {
     const viewport = SIZES[sizeName]
-    const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
-    const forwardingFailure = await withSceneBrowserContext(context, stack.baseUrl, scene.publicOrigin, async () => {
-      await context.addInitScript(NAME_SHIM)
-      await context.clock.setFixedTime(new Date(seeded.sceneNow()))
+    const openContext = (state: typeof storageState | undefined) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: shotScale(sizeName, options.deviceScaleFactor), hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
+    const adminContext = await openContext(storageState)
+    // A person who joined looks in a context of their own; each has its own public-origin forwarding report.
+    const viewerContexts = new Map<string, { context: BrowserContext; forwarding: PublicOriginForwarding }>()
+    const openViewer = async (viewer: string) => {
+      const made = await openContext(viewer ? viewerStates.get(viewer) : undefined)
+      await made.addInitScript(NAME_SHIM)
+      await made.clock.setFixedTime(new Date(seeded.sceneNow()))
+      const opened = { context: made, forwarding: await simulatePublicPostOrigin(made, stack.baseUrl, scene.publicOrigin) }
+      viewerContexts.set(viewer, opened)
+      return made
+    }
+    const forwardingFailure = await withSceneBrowserContext(adminContext, stack.baseUrl, scene.publicOrigin, async () => {
+      await adminContext.addInitScript(NAME_SHIM)
+      await adminContext.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
+        const viewer = scenePage.signedOut ? "" : scenePage.signedInAs
+        let context = adminContext
+        if (viewer !== undefined) {
+          context = viewerContexts.get(viewer)?.context ?? await openViewer(viewer)
+        }
         let path = fillPath(scenePage.path, seeded)
         if (scenePage.pickerForm) {
           const authorize = new URL(path, stack.baseUrl)
@@ -429,7 +572,9 @@ async function capture(
         const delayedRead = scenePage.delayRead ? new RegExp(scenePage.delayRead) : undefined
         const unavailableRead = scenePage.unavailableRead ? new RegExp(scenePage.unavailableRead) : undefined
         if (asProxy) asProxy.failRead = initialReadFault
-        const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
+        // What artifacts say about the address: never an invitation's token (maskCapabilities).
+        const shownPath = maskCapabilities(path)
+        const pageName = scenePage.name ?? (shownPath.split("#")[0]!.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
         const prolongedLoading = scenePage.captureFault === "loading-after-deadline"
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
         const backendProxies = stack.proxies.slice(0, 2)
@@ -456,7 +601,7 @@ async function capture(
             const code = await capturePageFailure(candidate, isLoading)
             if (!code || (code === "error_page" && (scenePage.captureFault === "error" || serverUnavailable))) return false
             const label = code === "error_page" ? "Application error page" : "Only loading placeholders"
-            const message = `${label} on ${path} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
+            const message = `${label} on ${shownPath} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
             failures.push({
               code,
               hint: `Open it: pnpm --dir e2e run scenes serve ${scene.id}`,
@@ -473,7 +618,7 @@ async function capture(
               homeSummary = observed.observations
               options.log(`${scene.id} ${pageName} ${sizeName}/${theme} readyBeforeResponse=${homeSummary.readyBeforeResponse} summaryStatus=${homeSummary.responseStatus}`)
             } catch (error) {
-              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${shownPath} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
               await page.close().catch(() => null)
               continue
             }
@@ -515,7 +660,15 @@ async function capture(
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             for (const action of scenePage.actions ?? []) {
-              const control = page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first()
+              if ("text" in action) {
+                await page.getByLabel(action.fill, { exact: true }).first().fill(action.text.replace(/\{password\}/g, stack.password), { timeout: 8_000 })
+                continue
+              }
+              if ("open" in action) {
+                await page.locator("details:not([open]) > summary", { hasText: action.open }).first().click({ timeout: 8_000 })
+                continue
+              }
+              const control = page.getByRole(action.role, { name: action.name, exact: action.exact ?? (action.role === "button" || action.role === "menuitem") }).first()
               if (action.fill === undefined) await control.click({ timeout: 8_000 })
               else await control.fill(action.fill, { timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
@@ -601,8 +754,9 @@ async function capture(
             proxy.delayMs = 0
             proxy.delayRead = undefined
           }
-          const text = await page.innerText("body").catch(() => "")
-          const aria = await page.locator("body").ariaSnapshot().catch(() => "")
+          await maskCapabilitiesInPage(page)
+          const text = maskCapabilities(await page.innerText("body").catch(() => ""))
+          const aria = maskCapabilities(await page.locator("body").ariaSnapshot().catch(() => ""))
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
           // A prolonged-loading fault expects its recovery state and has no settled shot.
@@ -639,7 +793,9 @@ async function capture(
               .slice(callsBefore)
               .reduce<Record<string, number>>((counts, call) => ({ ...counts, [call.dependency]: (counts[call.dependency] ?? 0) + 1 }), {}),
             title: scene.title,
-            url: path,
+            ...(scene.notReached ? { notReached: scene.notReached } : {}),
+            ...(viewer === undefined ? {} : { viewer: viewer || "signed out" }),
+            url: shownPath,
           }
           if (loading && !prolongedLoading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
           records.push(record)
@@ -674,11 +830,13 @@ async function capture(
                   continue
                 }
                 const childBase = `${base}--open-${String(k + 1).padStart(2, "0")}`
+                await maskCapabilitiesInPage(child)
                 const childFacts = await child.evaluate(pageChecks, sizeName === "phone")
                 const childShots = await captureShots(child, viewport, { first: join(shotsDir, `${childBase}.png`), full: join(shotsDir, `${childBase}--full.png`) })
-                const childText = await child.innerText("body").catch(() => "")
+                await maskCapabilitiesInPage(child)
+                const childText = maskCapabilities(await child.innerText("body").catch(() => ""))
                 await writeFile(join(shotsDir, `${childBase}.txt`), childText)
-                await writeFile(join(shotsDir, `${childBase}.aria.yml`), await child.locator("body").ariaSnapshot().catch(() => ""))
+                await writeFile(join(shotsDir, `${childBase}.aria.yml`), maskCapabilities(await child.locator("body").ariaSnapshot().catch(() => "")))
                 const childChecks = ownerChecks(childFacts, childText, path)
                 const childUnexpected = unexpectedConsoleErrors(childErrors, scenePage.expectedConsole, childText)
                 if (childUnexpected.length) childChecks.push({ bar: "C3", box: [0, 0, 0, 0], detail: childUnexpected.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
@@ -704,7 +862,7 @@ async function capture(
                 opened.push(candidate.name)
                 } catch (error) {
                   stale++
-                  options.log(`${scene.id} ${path}: opening "${candidate.name}" failed: ${(error as Error).message.split("\n")[0]}`)
+                  options.log(`${scene.id} ${shownPath}: opening "${candidate.name}" failed: ${(error as Error).message.split("\n")[0]}`)
                 }
                 await child.close().catch(() => null)
               }
@@ -712,7 +870,7 @@ async function capture(
             }
           } catch (error) {
             // The page went away while it was read (it navigated by itself): its shot stands, its extras do not.
-            options.log(`${scene.id} ${path}: reading the whole page failed: ${(error as Error).message.split("\n")[0]}`)
+            options.log(`${scene.id} ${shownPath}: reading the whole page failed: ${(error as Error).message.split("\n")[0]}`)
           }
           await page.close()
         }
@@ -733,9 +891,14 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
+      for (const { context: made, forwarding } of viewerContexts.values()) {
+        forwarding.closing = true
+        await made.close()
+      }
     })
-    if (forwardingFailure) {
-      failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure, scene: scene.id })
+    const viewerForwardingFailed = [...viewerContexts.values()].some(viewer => viewer.forwarding.failed)
+    if (forwardingFailure || viewerForwardingFailed) {
+      failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure ?? "A public-origin scene request could not be forwarded to its practice server.", scene: scene.id })
     }
   }
   for (const sizeName of options.sizes) {
@@ -758,7 +921,9 @@ export async function shoot(options: ShootOptions): Promise<{ records: ShotRecor
   }
 }
 
-async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
+async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
+  // A log line can quote an address or a server's answer: it carries masks, never keys.
+  const options: ShootOptions = { ...shootOptions, log: line => shootOptions.log(maskCapabilities(line)) }
   const shotsDir = join(options.out, "shots")
   await mkdir(shotsDir, { recursive: true })
   const browser = await chromium.launch({ executablePath: options.chromium })
@@ -786,7 +951,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               await signIn(owner, stack)
               const seeded = await seedScene(current, stack, owner)
               // A clock step can outlive the owner session; sign in again as the owner would.
-              await signIn(owner, stack)
+              await signIn(owner, stack, seeded.adminSignInName)
               const observedRows = await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
               const factsFile = `facts/${current.id}${suffix}.json`
               const facts = await worldFacts(stack, owner.request, seeded.connections).catch((error: Error) => ({ error: error.message }))
@@ -811,7 +976,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
                   scene: current.id,
                 })
               const missing = shot.filter(record => !record.expect.found)
-              if ((missing.length || captured.failures.length) && process.env.SCENE_DEBUG) process.stderr.write(`${stack.diagnostic()}\n`)
+              if ((missing.length || captured.failures.length) && process.env.SCENE_DEBUG) process.stderr.write(`${maskCapabilities(stack.diagnostic())}\n`)
               if (missing.length)
                 failures.push({
                   code: "expect_missing",
@@ -822,6 +987,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
                   scene: current.id,
                 })
               await releaseHolds(stack)
+              await seeded.closePeople()
               } catch (error) {
                 if (error instanceof Error && process.env.SCENE_DEBUG) error.message += `\n${stack.diagnostic()}`
                 throw error
@@ -853,8 +1019,11 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   await browser.close()
   const order = new Map(options.scenes.map((scene, index) => [scene.id, index]))
   records.sort((a, b) => (order.get(a.scene) ?? 0) - (order.get(b.scene) ?? 0) || a.picture.localeCompare(b.picture))
+  // Messages and console lines can quote an address; the manifest carries masks, never keys.
+  for (const failure of failures) failure.message = maskCapabilities(failure.message)
+  for (const record of records) record.consoleErrors = record.consoleErrors.map(maskCapabilities)
   const manifest = join(options.out, "manifest.json")
-  await writeFile(manifest, `${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`)
+  await writeFile(manifest, maskCapabilities(`${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`))
   const journeys: Record<string, { scene: string; step: number | null; shots: string[] }[]> = {}
   for (const scene of options.scenes) {
     const key = scene.journey ?? scene.id

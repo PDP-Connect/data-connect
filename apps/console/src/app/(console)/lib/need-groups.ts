@@ -31,13 +31,26 @@ export function needGroupLine(kind: NeedKind, count: number, knownStopped: boole
   return `${formatCount(count, DEFAULT_LANGUAGE)} data sources ${sentence}.`;
 }
 
-/** The first names that fit the summary, then "N more". */
-export function needGroupNames(names: readonly string[], limit = 3): string {
-  const shown = names.slice(0, limit);
+/** The names a group shows, then "N more", as parts: a data source's name (so a page can link it) or the words between. */
+export type NeedGroupNamePart = { name: string } | { text: string };
+
+const NAME_MARK = "\u0001";
+
+export function needGroupNameSegments(names: readonly string[], limit = 3): NeedGroupNamePart[] {
+  const shown = names.slice(0, limit).map((_, index) => `${NAME_MARK}${index}${NAME_MARK}`);
   if (names.length > limit) {
     shown.push(`${formatCount(names.length - limit, DEFAULT_LANGUAGE)} more`);
   }
-  return joinList(shown, DEFAULT_LANGUAGE);
+  // joinList places the commas and the "and"; the marks stand in for names until the line is split back into parts.
+  return joinList(shown, DEFAULT_LANGUAGE).split(NAME_MARK).flatMap((piece, index): NeedGroupNamePart[] => {
+    if (index % 2 === 1) return [{ name: names[Number(piece)] ?? "" }];
+    return piece ? [{ text: piece }] : [];
+  });
+}
+
+/** The first names that fit the summary, then "N more". */
+export function needGroupNames(names: readonly string[], limit = 3): string {
+  return needGroupNameSegments(names, limit).map((part) => ("name" in part ? part.name : part.text)).join("");
 }
 
 /** What the person must do is named by the owner step the server asks for, if any. */

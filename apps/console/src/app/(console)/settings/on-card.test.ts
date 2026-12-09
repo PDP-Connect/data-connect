@@ -14,7 +14,7 @@ import ts from "typescript";
 import { formatLocalTime } from "./plain-text.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { projectCatalogFixture, projectRouteFixture } from "./real-gozar-shapes.fixture.ts";
+import { projectCatalogFixture, projectRouteFixture, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -85,6 +85,7 @@ const offState = ok({ routes: [], reasons: {}, starting: false, services: [] });
 
 const provider = {
   providerId: "localhost-run",
+  ...libraryWayFacts("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -313,6 +314,21 @@ test("a public address without a public check stays unconfirmed", async (t) => {
     assert.match(visible, /Not confirmed · Your phone/);
     assert.doesNotMatch(visible, /Available · ChatGPT|Available · Your phone/);
   }, t);
+});
+
+// The tunnel is up and its row reads verified from the internet, but the server does not give apps
+// this address (it labels the route anything but Verified, so discovery and Connect still name this
+// computer). Neither "Available" nor "Works from the internet" may show: both are written only from
+// what the server gives apps (`givenToAppsFromInternet`).
+test("a tunnel that is up while apps are still given this computer's address never reads Available or Works from the internet", async (t) => {
+  for (const label of ["Unpublished", "Not verified"]) {
+    const route = { ...routeAt({ providerId: "localhost-run" }), presentation: { label } };
+    await withScreen(host({ "/state": onState(route) }), async ({ text }) => {
+      const visible = text();
+      assert.doesNotMatch(visible, /Available · ChatGPT|Available · Your phone/, `${label}: ${visible}`);
+      assert.doesNotMatch(visible, /Works from the internet/, `${label}: ${visible}`);
+    }, t);
+  }
 });
 
 test("the end time is the server's, not a fixed length: a 7-minute route shows 7 minutes from now", async (t) => {
@@ -557,7 +573,7 @@ test("a route the host lost is Needs you within one poll, with Turn on again", a
     lost = true;
     await tick(3_000);
     assert.match(text(), /Needs you/);
-    assert.match(text(), /Your address stopped working\. Temporary address closed the connection\./);
+    assert.match(text(), /Your address stopped working\. The temporary address closed the connection\./);
     assert.match(text(), /update it wherever you pasted the old one/);
     assert.doesNotMatch(text(), /Next: connect|Turns off at/);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
@@ -894,7 +910,7 @@ test("the Turn on card lists known-empty facts as None and counts only unknown o
   withFacts.candidate.consent.facts = facts;
   await withScreen(host({ "/drafts/d-1/review": ok(withFacts) }), async ({ allText }) => {
     assert.match(allText(), /Account\s*None/);
-    assert.match(allText(), /1 fact Temporary address doesn't publish\./);
+    assert.match(allText(), /1 fact the temporary address doesn't publish\./);
     assert.doesNotMatch(allText(), /Region/);
   });
 });
@@ -1202,5 +1218,41 @@ test("while the first check after turning on runs, the card says Turning on and 
     assert.match(text(), /Turning on/);
     assert.match(text(), /Checking that the address works…/);
     assert.doesNotMatch(text(), /Not confirmed yet|Needs you/);
+  }, t);
+});
+
+test("a kept route that waits for approval again says so, offers Review changes, and the approval opens with why", async (t) => {
+  const route = {
+    ...routeAt(),
+    routeState: "usable",
+    verification: { ...routeAt().verification, status: "unverified" },
+  };
+  const waiting = ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle("review", { reason: "fresh-review-required" }), operations: [] });
+  const snapshot = {
+    facts: [],
+    disclosures: { requiresPrivilege: false },
+    consentFactsDigest: "digest-1",
+    scope: { kind: "route", query: { target: "127.0.0.1:37807", expectedOrigin: "https://one.example.invalid" } },
+    expiresAt: "2999-01-01T00:00:00.000Z",
+  };
+  const handler = host({ "/state": () => waiting, "/routes/route-1/review": () => ok(snapshot) });
+  const line = "DataConnect asks you to approve this connection again. Nothing about it has changed unless it says so below.";
+  await withScreen(handler, async ({ press, text, container }) => {
+    assert.match(text(), /Needs you/);
+    assert.match(text(), /Review this connection and approve it again to keep using it\./);
+    assert.doesNotMatch(text(), /stopped working|Turn on again|Check again/, "nothing stopped, so no stopped sentence and no button that restarts it");
+    assert.doesNotMatch(text(), /DataConnect was updated/, "the reason sits above the approval, not on the card");
+    await press(/^Review changes$/);
+    const approval = container.querySelector('section[aria-label="Approval again"]');
+    assert.ok(approval, "the approval opens");
+    const first = [...approval.children].map((node) => node.textContent);
+    assert.deepEqual(first.slice(0, 2), ["Approve this connection again", line], "the line is the first thing above the approval");
+    assert.match(approval.textContent ?? "", /Connects to: 127\.0\.0\.1:37807/, "the approval still shows its facts");
+    assert.doesNotMatch(approval.textContent ?? "", /changed details|new details/, "nothing says the details changed when they may not have");
+    const box = approval.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.equal(box?.closest("label")?.textContent?.trim(), "I approve this connection again.");
+    const button = [...approval.querySelectorAll("button")].find((node) => node.textContent === "Approve again");
+    assert.ok(button, "the button says Approve again");
+    assert.equal(button.disabled, true, "it stays off until the box is ticked");
   }, t);
 });

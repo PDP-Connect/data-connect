@@ -6,6 +6,7 @@ import type { RemoveAppAccessInput } from "../lib/ref-client.ts";
 const calls: RemoveAppAccessInput[] = [];
 const paths: string[] = [];
 let failed = false;
+let exception: Error | undefined;
 mock.module("next/cache", { namedExports: { revalidatePath: (path: string) => paths.push(path) } });
 mock.module("../lib/dashboard-access.ts", {
   namedExports: { requireDashboardAccess: async (path: string) => paths.push(`owner:${path}`) },
@@ -14,6 +15,7 @@ mock.module("../lib/ref-client.ts", {
   namedExports: {
     removeAppAccess: async (input: RemoveAppAccessInput) => {
       calls.push(input);
+      if (exception) throw exception;
       return { failed_count: failed ? 1 : 0 };
     },
   },
@@ -32,5 +34,18 @@ test("whole-app and one-source removal keep the complete input and owner gate", 
 });
 test("a partial removal remains a failure beside the action", async () => {
   failed = true;
-  assert.equal((await removeAppAction({ client_ids: ["one"] })).ok, false);
+  const result = await removeAppAction({ client_ids: ["one"] });
+  assert.equal(result.ok, false);
+  assert.equal(result.failureReason, "partial");
+});
+
+test("a thrown failure never passes for a partial receipt, regardless of its words", async () => {
+  exception = new Error("Some access could not be removed. Try again.");
+  try {
+    const result = await removeAppAction({ client_ids: ["one"] });
+    assert.equal(result.ok, false);
+    assert.equal(result.failureReason, "unknown");
+  } finally {
+    exception = undefined;
+  }
 });

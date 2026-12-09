@@ -50,6 +50,8 @@ on:
       - "scripts/core-headed-patchright-runtime-oracle.*"
       - "scripts/docker-core-demo-smoke.sh"
       - "scripts/docker-core-demo-smoke-browser.mjs"
+      - "scripts/docker-core-add-source-trace.mjs"
+      - "scripts/docker-core-add-source-trace.test.mjs"
       - "scripts/fixtures/**"
       - "deploy/docker/check-image-identity.sh"
       - "deploy/docker/check-chrome-distrust-policy.sh"
@@ -140,6 +142,8 @@ jobs:
             scripts/core-headed-patchright-runtime-oracle.*
             scripts/docker-core-demo-smoke.sh
             scripts/docker-core-demo-smoke-browser.mjs
+            scripts/docker-core-add-source-trace.mjs
+            scripts/docker-core-add-source-trace.test.mjs
             scripts/fixtures/**
             deploy/docker/check-image-identity.sh
             deploy/docker/check-chrome-distrust-policy.sh
@@ -262,12 +266,28 @@ jobs:
           PDPP_CORE_ORACLE_SKIP_BUILD: "1"
         run: bash scripts/core-headed-patchright-runtime-oracle.sh
 
+      - name: Check the Core Add smoke trace
+        if: matrix.image == 'core'
+        run: |
+          node --check scripts/docker-core-demo-smoke-browser.mjs
+          node --test scripts/docker-core-add-source-trace.test.mjs
+
       - name: Smoke Kahtaf's Docker Core demo path
+        id: core_demo_smoke
         if: matrix.image == 'core'
         env:
           PDPP_CORE_SMOKE_IMAGE: pdpp:ci-core-test
           PDPP_CORE_SMOKE_SKIP_BUILD: "1"
+          PDPP_CORE_SMOKE_TRACE_OUT: ${{ runner.temp }}/pdpp-core-add-source-trace.json
         run: bash scripts/docker-core-demo-smoke.sh
+
+      - name: Save the Core Add flow trace on smoke failure
+        if: failure() && matrix.image == 'core' && steps.core_demo_smoke.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-core-add-source-trace
+          path: ${{ runner.temp }}/pdpp-core-add-source-trace.json
+          if-no-files-found: ignore
 
   validate-neko:
     name: validate docker/neko image

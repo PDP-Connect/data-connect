@@ -13,7 +13,7 @@ import { type Action, type FactLine, MAX_PREPARATION_RESTARTS, PreparationStoppe
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 import { ownAddressCompleteSetup, ownAddressDraft } from "./own-address-shapes.fixture.ts";
-import { trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { trialConsentAction, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -47,7 +47,8 @@ const candidate = (digest: string, facts = [fact("Cost", "free")], expiresAt = "
     },
     facts,
     disclosures: {
-      traffic: { providerCanReadPayload: true },
+      // The temporary address's claim, as the library makes it: the service reads the traffic, ending the secure connection.
+      traffic: { tlsTermination: "provider", providerCanReadPayload: true },
       cost: { kind: "free", summary: "Free" },
       address: { stability: "ephemeral" },
     },
@@ -60,6 +61,7 @@ const review = (id: string, digest: string, facts?: ReturnType<typeof fact>[], e
 });
 const provider = {
   providerId: "localhost-run",
+  ...libraryWayFacts("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -381,6 +383,11 @@ test("a finished operation reads as Off only when it failed before any effect", 
   // A refusal the host settled with its cleanup confirmed left nothing live.
   assert.equal(operationOutcome({ stage: "settled", failureCode: "consent_mismatch", handle: { id: "r" }, cleanupConfirmed: true }), "did-not-turn-on");
   assert.equal(operationOutcome({ stage: "settled", failureCode: "route_conflict", handle: { id: "r" }, cleanupConfirmed: true }), "needs-action");
+  // A start a newer change replaced (a port save, Off, shutdown) closed its own route: settled with
+  // that cleanup confirmed, nothing is live; possibly live, or settled without confirmation, is not.
+  assert.equal(operationOutcome({ stage: "settled", failureCode: "operation_superseded", handle: { id: "r" }, cleanupConfirmed: true }), "did-not-turn-on");
+  assert.equal(operationOutcome({ stage: "settled", failureCode: "operation_superseded", handle: { id: "r" }, cleanupConfirmed: false }), "needs-action");
+  assert.equal(operationOutcome({ stage: "unknown-possibly-live", failureCode: "operation_superseded", handle: { id: "r" } }), "needs-action");
   assert.equal(operationOutcome({ stage: "settled", failureCode: "verification_failed", handle: null }), "needs-action");
   assert.equal(operationOutcome({ stage: "settled", failureCode: "reachability_unavailable", handle: null }), "needs-action");
   assert.equal(operationOutcome({ stage: "unknown-possibly-live" }), "needs-action");
@@ -390,33 +397,38 @@ test("a finished operation reads as Off only when it failed before any effect", 
 
 // ---------- one line per kind ----------
 
-test("one line per kind: the sign-in line, the payload reading, the deal fragments joined; a missing kind fails closed", () => {
+test("one line per kind: the sign-in line, the payload reading, the deal fragments joined; a missing access or deal line fails closed", () => {
   const lines: FactLine[] = [
     { kind: "access", text: "People who open the address must sign in with your password. Apps also need your permission." },
     { kind: "access", text: "People can reach the sign-in page over the internet." },
     { kind: "traffic", text: "These can read your traffic: localhost relay." },
     { kind: "traffic", text: "Workshop can see what passes through." },
     { kind: "deal", text: "Free." },
-    { kind: "deal", text: "The address changes each time." },
-    { kind: "deal", text: "Turns off by itself." },
+    { kind: "deal", text: "The address stays the same." },
+    { kind: "deal", text: "Stays on while DataConnect runs." },
   ];
   const short = shortFactLines(lines);
   assert.ok(short, "every kind has a line");
   assert.deepEqual(short.shown.map((line) => [line.kind, line.text]), [
     ["access", "People who open the address must sign in with your password. Apps also need your permission."],
     ["traffic", "Workshop can see what passes through."],
-    ["deal", "Free. The address changes each time and turns off by itself."],
+    ["deal", "Free. The address stays the same and stays on while DataConnect runs."],
   ]);
   assert.deepEqual(short.rest.map((line) => line.text), [
     "People can reach the sign-in page over the internet.",
     "These can read your traffic: localhost relay.",
   ]);
-  // Every other line stays above the button when a kind has no line: fail closed.
-  for (const kind of ["access", "traffic", "deal"] as const) {
+  // Every other line stays above the button when access or deal has no line: fail closed.
+  for (const kind of ["access", "deal"] as const) {
     assert.equal(shortFactLines(lines.filter((line) => line.kind !== kind)), null, `no ${kind} line`);
   }
+  // A way that makes no claim about who can read has no traffic line; the short set simply has none.
+  const noClaim = shortFactLines(lines.filter((line) => line.kind !== "traffic"));
+  assert.ok(noClaim, "no traffic line");
+  assert.deepEqual(noClaim.shown.map((line) => line.kind), ["access", "deal"]);
+  assert.deepEqual(noClaim.rest.map((line) => line.text), ["People can reach the sign-in page over the internet."]);
   const withLimit = shortFactLines([...lines, { kind: "deal", text: "Has a time limit." }]);
-  assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address changes each time, turns off by itself, and has a time limit.");
+  assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address stays the same, stays on while DataConnect runs, and has a time limit.");
   // Two deal fragments stay two sentences; a lone fragment keeps its own sentence.
   const two = shortFactLines([...lines.slice(0, 4), { kind: "deal", text: "We can't tell what this costs." }]);
   assert.ok(two, "a shorter deal kind still reduces");
@@ -697,7 +709,7 @@ test("Turning on shows the three steps in place of the operation card", async ()
   await withScreen(host({ "/state": turningOn() }), async ({ text }) => {
     assert.match(text(), /Turning on/);
     assert.match(text(), /Checked this computer/);
-    assert.match(text(), /Connecting to Temporary address/);
+    assert.match(text(), /Connecting to the temporary address/);
     assert.match(text(), /Checking it works from the internet/);
     assert.doesNotMatch(text(), /Working on it|Check again|Turn on remote access/);
   });
@@ -1042,7 +1054,7 @@ test("a review that expires between the console's check and the approve is refus
 test("a hung old draft does not block preparation of a newly selected way", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const never = deferred<Result>();
-  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") };
   const nextDraft = { ...draftWith(), draftId: "d-next" };
   const nextReview = review("rev-next", "digest-next");
   nextReview.candidate.providerId = other.providerId;
@@ -1140,7 +1152,7 @@ test("an older missing-password observation cannot overwrite a newer true poll",
 
 test("a route preparation read stops applying after the selected way changes", async () => {
   const oldState = deferred<Result>();
-  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") };
   const signIn = action({ step: { actor: "owner", purpose: "authorize" } });
   const handler = host({
     "/catalog": ok({ ...catalog, providers: [provider, alternate] }),
@@ -1197,16 +1209,19 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     assert.ok(button, "the Turn on button is on screen");
     // One line per kind above the button, under the caption naming the way.
     assert.match(text(), /For Temporary address:/);
-    const factLines = [...card.querySelectorAll("ul > li")].map((node) => node.textContent ?? "");
+    // The lines above the button; the ones the short set replaced sit in Details ([data-disclosure]).
+    const above = [...card.querySelectorAll("ul > li")].filter((node) => !node.closest("[data-disclosure]"));
+    const factLines = above.map((node) => node.textContent ?? "");
     assert.equal(factLines.length, 3, `exactly one line per kind: ${factLines.join("|")}`);
+    assert.match(card.querySelector("[data-disclosure]")?.textContent ?? "", /The secure connection ends at the service, not at your device\./);
     // GRAMMAR.md 9: each line's icon is a line icon from the bundled set, not an emoji.
-    const icon = (index: number, name: string) => assert.ok(card.querySelectorAll("ul > li")[index]?.querySelector(`[data-icon="${name}"]`), `${name} icon on line ${index}`);
+    const icon = (index: number, name: string) => assert.ok(above[index]?.querySelector(`[data-icon="${name}"]`), `${name} icon on line ${index}`);
     icon(0, "lock");
     assert.match(factLines[0] ?? "", /must sign in with your password\. Apps also need your permission\./);
     icon(1, "eye");
     assert.match(factLines[1] ?? "", /The service that provides the temporary address can see what passes through\./);
     icon(2, "timer");
-    assert.match(factLines[2] ?? "", /Free\. The address changes each time and turns off by itself\./);
+    assert.equal(factLines[2], "Free. The address changes each time.", "no line about the address turning itself off");
     // The trial's own review heading and paragraph moved into the closed Details below the button.
     const details = card.querySelector("[data-disclosure]");
     assert.ok(details, "the card has one Details");

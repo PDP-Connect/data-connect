@@ -174,6 +174,44 @@ test("a declared OBSERVATION capability is a named missing capability, not a mal
   assert.equal(evaluatePlacement(observationConnector, observingRuntime).kind, "ok");
 });
 
+test("Collection Profile 0.2.0 needs runtime OBSERVATION support even when the connector does not emit it", () => {
+  const connector = {
+    collectionProfileVersion: "0.2.0",
+    connector_id: "profile-020",
+    protocol_capabilities: ["RUN_COVERAGE_V1" as const],
+  };
+  assert.throws(
+    () => assertPlacementOrThrow(connector, COLLECTOR_RUNTIME_CAPABILITIES),
+    (error: unknown) =>
+      error instanceof RuntimeCapabilityMismatchError &&
+      error.code === RUNTIME_CAPABILITY_MISMATCH_CODE &&
+      error.missing.join(",") === "OBSERVATION" &&
+      error.message.includes("Collection Profile 0.2.0 requires runtime support for OBSERVATION")
+  );
+  assert.deepEqual(
+    evaluatePlacement(
+      { ...connector, protocol_capabilities: [...connector.protocol_capabilities, "OBSERVATION" as const] },
+      COLLECTOR_RUNTIME_CAPABILITIES
+    ),
+    {
+      connectorId: "profile-020",
+      kind: "missing_capability",
+      missing: ["OBSERVATION"],
+      missingCollectionProfileSupport: "0.2.0",
+      runtime: COLLECTOR_RUNTIME_CAPABILITIES.id,
+    }
+  );
+  assert.deepEqual(
+    evaluatePlacement({ ...connector, collectionProfileVersion: "0.1.0" }, COLLECTOR_RUNTIME_CAPABILITIES),
+    { kind: "ok", satisfied: [] }
+  );
+  const observingRuntime = {
+    ...COLLECTOR_RUNTIME_CAPABILITIES,
+    protocolCapabilities: new Set([...COLLECTOR_RUNTIME_CAPABILITIES.protocolCapabilities, "OBSERVATION" as const]),
+  };
+  assert.deepEqual(evaluatePlacement(connector, observingRuntime), { kind: "ok", satisfied: [] });
+});
+
 // RUN_COVERAGE_V1 is an elective extension. The collector advertises it and
 // may request evidence; a runtime that does not advertise it still starts the
 // connector without evidence.

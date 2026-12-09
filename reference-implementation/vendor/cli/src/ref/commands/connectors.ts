@@ -5,7 +5,7 @@ import { parseArgs, requirePositional } from "../args.ts";
 import { PdppCliError, PdppUsageError } from "../errors.ts";
 import { fetchJson, ownerSessionHeaders, resolveReferenceUrl } from "../fetch.ts";
 import { validateListEnvelope } from "../list-envelope.ts";
-import { resolveFormat, writeData, writeEnvelopeWarnings } from "../output.ts";
+import { type OutputFormat, resolveFormat, writeData, writeEnvelopeWarnings } from "../output.ts";
 import type { CommandIo } from "./call.ts";
 
 interface ConditionEntry {
@@ -395,7 +395,7 @@ async function collectConnectorSummaryPages(
 function writeConnectorSummaryList(
   collected: CollectedPages,
   listFlags: ListFlags,
-  format: string,
+  format: OutputFormat,
   out: NodeJS.WritableStream,
   err: NodeJS.WritableStream
 ): void {

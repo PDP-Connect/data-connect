@@ -14,7 +14,7 @@ const held = new Promise<void>((resolve) => {
   release = resolve;
 });
 
-mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh: () => {} }) } });
+mock.module("next/navigation", { namedExports: { usePathname: () => "/settings", useRouter: () => ({ refresh: () => {} }) } });
 mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, {
   namedExports: {
     changeOwnerPasswordAction: async (current: string, next: string) => {

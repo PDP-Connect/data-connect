@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PdppUsageError } from "./errors.ts";
+import { requireOutputFormat } from "./output.ts";
 
 // A `--flag value` pair holds `value`; a bare `--flag` (no inline `=value`
 // and no following non-flag token) holds `true`. Every command reads flags
@@ -34,7 +35,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
 
-    const [rawKey, inlineValue] = arg.slice(2).split("=", 2);
+    const flag = arg.slice(2);
+    const equals = flag.indexOf("=");
+    const rawKey = equals === -1 ? flag : flag.slice(0, equals);
+    const inlineValue = equals === -1 ? undefined : flag.slice(equals + 1);
     if (!rawKey) {
       throw new PdppUsageError("Invalid empty flag");
     }
@@ -54,6 +58,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
     flags[rawKey] = true;
   }
 
+  // Validate before a command starts a request or writes local state. A
+  // present but empty or bare --format is a usage error, not the default.
+  if (flags.format !== undefined) {
+    requireOutputFormat(typeof flags.format === "string" ? flags.format : "");
+  }
   return { flags, positionals };
 }
 

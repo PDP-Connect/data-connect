@@ -54,9 +54,10 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   },
 });
 
-async function render(confirm = "") {
+async function render(confirm = "", approvalError = "") {
   const { default: Page } = await import("./page.tsx");
-  return renderToStaticMarkup(await Page({ params: Promise.resolve({ approvalId: "apr_dev" }), searchParams: Promise.resolve(confirm ? { confirm } : {}) }));
+  const search = { ...(confirm ? { confirm } : {}), ...(approvalError ? { approval_error: approvalError } : {}) };
+  return renderToStaticMarkup(await Page({ params: Promise.resolve({ approvalId: "apr_dev" }), searchParams: Promise.resolve(search) }));
 }
 const offersAllow = (html: string) => />Allow</.test(html) || /confirm=1/.test(html);
 const owner = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "owner_device", object: "approval", created_at: "2026-08-11T12:00:00.000Z", ...extra });
@@ -104,4 +105,106 @@ test("an identity listed for a different client is never displayed on device app
   const html = await render();
   assert.doesNotMatch(html, /Desk Helper|desk\.example/);
   assert.match(html, /Approve only if you started this yourself a moment ago\./);
+});
+
+// A single-source consent request: the saved review keeps the name the request gave, which is not a read of who asks now.
+const consentReview = {
+  approval_id: "apr_dev",
+  approval_review: {
+    access_mode: "continuous",
+    ai_training_consented: false,
+    client: { client_display: { name: "Concert Finder" }, client_id: "client_dev", registration_mode: "pre_registered_public" },
+    expires_at: "2026-08-11T12:10:00.000Z",
+    client_claims: {},
+    purpose_code: "https://pdpp.dev/purpose/ai_training",
+    purpose_description: "Rank concerts.",
+    resolved_streams: [{ fields: ["name"], instance_ids: ["cin_music_primary"], name: "top_artists", resources: [] }],
+    retention: { max_duration: "P30D", on_expiry: "delete" },
+    selection_preset: "music-profile",
+    source: { id: "spotify", kind: "connector" },
+    source_declaration: {
+      accepted_revision_reference: "rev-1", digest: "sha256:d", publisher_attribution: { id: "https://p.example/f", status: "unverified" },
+      resource_authority: { authority_binding: "https://spotify.example/pdpp", status: "verified" }, version: "reference.source-declaration.v1",
+    },
+    subject: { id: "owner_local" },
+    version: "reference.approval-review.v1",
+  },
+  approval_review_revision: "reference.approval-review.v1:sha256:r",
+  batch: false,
+  kind: "consent",
+  object: "approval_review",
+  request_uri: "urn:pdpp:pending-consent:dc_reviewed",
+};
+const consentRow = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "consent", object: "approval", batch: false, created_at: "2026-08-11T12:00:00.000Z", ...extra });
+const couldNotCheck = (html: string) => {
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /<h1[^>]*>An app wants to read /);
+  assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
+};
+
+test("a consent request listed with no client read says it could not check who asks", async () => {
+  const saved = review;
+  review = consentReview;
+  try {
+    listed = { data: [consentRow({ client: null })] };
+    couldNotCheck(await render());
+    listed = "fails";
+    couldNotCheck(await render());
+    // A client that was read is shown as read.
+    listed = { data: [consentRow({ client: { display_name: "Concert Finder", registered_at: null, return_host: "concert.example", verified_domain: null } })] };
+    const html = await render();
+    assert.match(html, /Says it is Concert Finder\./);
+    assert.doesNotMatch(html, /can(?:&#x27;|')t tell where you go/);
+    // Nothing vouches for the name, so what the app promises about keeping data is said of "this app".
+    assert.match(html, /This app promises to delete its copy after 30 days\./);
+    assert.doesNotMatch(html, /Concert Finder promises/);
+  } finally {
+    review = saved;
+  }
+});
+
+// Risk: a pending-list row for another app was used as the proof of who is asking, so the request showed as checked
+// while its own app had no facts. Oracle: the markup when the only list row belongs to a different app.
+test("a list row for another app is no evidence about the request, so the request says it could not check who asks", async () => {
+  const saved = review;
+  review = consentReview;
+  try {
+    listed = { data: [consentRow({ client_id: "some_other_client", client: { display_name: "Other Helper", registered_at: null, return_host: "other.example", verified_domain: "other.example" } })] };
+    const html = await render();
+    couldNotCheck(html);
+    assert.doesNotMatch(html, /Other Helper|other\.example/);
+    // Only what the request itself says, as a claim.
+    assert.match(html, /Says it is Concert Finder\./);
+  } finally {
+    review = saved;
+  }
+});
+
+// Risk: pressing Allow for an app the server has no record of ended in a page that said only "This request could not be updated",
+// with the server's own words (an error code and a client id) as the reason. Oracle: the markup of the page the person lands on.
+test("a request from an app the server has no record of says so, offers only Remove this request, and keeps the raw text under Technical details", async () => {
+  const saved = review;
+  review = consentReview;
+  try {
+    listed = { data: [consentRow({ client: null })] };
+    for (const raw of ["invalid_client: Unknown client_id", "Unknown client_id: https://app.example/id.json"]) {
+      const html = (await render("", raw)).replace(/&#x27;/g, "'").replace(/&#x2019;/g, "\u2019");
+      assert.match(html, /This server has no record of the app that sent this request\. Start again from the app\./);
+      assert.match(html, /This request can\u2019t be approved/);
+      assert.match(html, />Remove this request</);
+      assert.doesNotMatch(html, />Allow<|>Don't allow<|confirm=1|could not be updated/);
+      assert.equal((html.match(/<button/g) ?? []).length, 1);
+      // The raw text is only inside the folded Technical details.
+      const [shown = "", folded = ""] = html.split(/<details[^>]*>/);
+      assert.doesNotMatch(shown, /client_id/);
+      assert.match(folded, /Technical details/);
+      assert.ok(folded.includes(raw), `the raw text is under Technical details: ${raw}`);
+    }
+    // Any other failure keeps its own page.
+    const other = await render("", "Consent approval failed (500).");
+    assert.match(other, /could not be updated/);
+    assert.doesNotMatch(other, /no record of the app/);
+  } finally {
+    review = saved;
+  }
 });

@@ -14,7 +14,25 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coerceSemanticTimeValue, SEMANTIC_TIME_EPOCH_MS_THRESHOLD } from "../server/semantic-time-coercion.ts";
+import { coerceSemanticTimeValue, recordEventTimeForStorage, SEMANTIC_TIME_EPOCH_MS_THRESHOLD, semanticTimeForStorage } from "../server/semantic-time-coercion.ts";
+
+test("stored event placement preserves written dates and sorts instants chronologically", () => {
+  const cases = [
+    ["2026-04-21", "2026-04-21"],
+    ["2026-04-21T00:01:00", "2026-04-21T00:01:00.000"],
+    ["2026-04-21T00:01:00+02:00", "2026-04-20T22:01:00.000Z"],
+    ["2026-04-21T00:01:00-05:00", "2026-04-21T05:01:00.000Z"],
+    ["2026-11-01T01:30:00-05:00", "2026-11-01T06:30:00.000Z"],
+    ["2026-11-01T01:30:00-06:00", "2026-11-01T07:30:00.000Z"],
+    ["2026-04-21T24:00:00Z", "2026-04-22T00:00:00.000Z"],
+    ["2026-04-31T00:00:00Z", ""],
+    ["", ""],
+  ];
+  for (const [event, expected] of cases) {
+    assert.equal(recordEventTimeForStorage({ event }, "event"), expected, event);
+  }
+  assert.equal(recordEventTimeForStorage({ event: "2026-04-21" }, null), "");
+});
 
 test("the epoch ms/seconds threshold is 1e12", () => {
   assert.equal(SEMANTIC_TIME_EPOCH_MS_THRESHOLD, 1e12);
@@ -60,4 +78,13 @@ test("coerceSemanticTimeValue yields null for non-positive, non-finite, and non-
 test("coerceSemanticTimeValue yields null for a string that is not a date", () => {
   assert.equal(coerceSemanticTimeValue("not-a-date"), null);
   assert.equal(coerceSemanticTimeValue("yesterday"), null);
+});
+
+test("a record's stored date comes from the declared event field; without one, from the consent then cursor field", () => {
+  const data = { cursor: "2026-03-01", consent: "2026-02-01", event: "2026-04-21" };
+  assert.equal(semanticTimeForStorage(data, { consentTimeField: "consent", cursorField: "cursor", eventTimeField: "event" }), "2026-04-21");
+  assert.equal(semanticTimeForStorage(data, { consentTimeField: "consent", cursorField: "cursor" }), "2026-02-01");
+  assert.equal(semanticTimeForStorage(data, { cursorField: "cursor" }), "2026-03-01");
+  assert.equal(semanticTimeForStorage(data, {}), "");
+  assert.equal(semanticTimeForStorage({ cursor: "2026-03-01" }, { cursorField: "cursor", eventTimeField: "event" }), "", "a declared event that is missing is absent, not another field");
 });

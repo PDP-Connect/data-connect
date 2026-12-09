@@ -40,7 +40,7 @@ test("an approved request renders its outcome with no server error", {
         await page.goto(stack.baseUrl + path, { waitUntil: "networkidle" })
         await expect(page.getByRole("link", { name: "See what it wants to read" })).toBeVisible()
         await seeded.approveRequest("r")
-        await expect(page.getByRole("heading", { name: "ChatGPT can read your data now" })).toBeVisible()
+        await expect(page.getByRole("heading", { name: "This app can read your data now" })).toBeVisible()
         assert.deepEqual(failed, [])
       } finally {
         await owner?.unrouteAll({ behavior: "wait" })

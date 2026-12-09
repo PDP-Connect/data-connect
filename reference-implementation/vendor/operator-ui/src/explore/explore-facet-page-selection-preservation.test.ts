@@ -214,10 +214,23 @@ test("exact-selection lookup is SCOPED (connectionRouteId), not an unbounded fol
   );
 });
 
-test("no selection: the exact-selection lookup makes zero calls (it only exists to preserve explicit selections)", async () => {
+test("no selection: no exact-selection lookup; the only exact reads name shown rows whose connection is off the rail's page", async () => {
   const connectionRouteCalls: string[] = [];
-  await assembleExplorerData({}, twoPageFleetDs({ connectionRouteCalls }), "https://rs.test");
-  assert.deepEqual(connectionRouteCalls, [], "no ?connection= selection means nothing to preserve across facet pages");
+  const result = await assembleExplorerData({}, twoPageFleetDs({ connectionRouteCalls }), "https://rs.test");
+  // The two reads share one call, so tell them apart by what asked: with no selection, every exact read must be for a
+  // row the feed shows whose connection is not on the rail's page, and each such connection is read once.
+  const onRail = new Set(result.connections.map((c) => c.connectionId));
+  const shownOffRail = [...new Set(result.feed.flatMap((entry) => (entry.connectionId && !onRail.has(entry.connectionId) ? [entry.connectionId] : [])))];
+  assert.deepEqual(shownOffRail, [PAGE_2_ONLY_ID], "the fixture shows one row from a connection on facet page 2");
+  assert.deepEqual(connectionRouteCalls, shownOffRail, "no ?connection= selection is looked up; only the shown off-page row's connection is read, once");
+});
+
+test("no selection and no off-page rows: no exact read at all", async () => {
+  const connectionRouteCalls: string[] = [];
+  const ds = twoPageFleetDs({ connectionRouteCalls });
+  const result = await assembleExplorerData({}, { ...ds, listExploreTimeline: () => Promise.resolve(emptyTimelinePage([rec("acme", "c002", "records", "r1", 5)])) }, "https://rs.test");
+  assert.equal(result.feed[0]?.connectionId, "c002", "the shown row's connection is on the rail's page");
+  assert.deepEqual(connectionRouteCalls, [], "nothing selected and nothing shown off the page: nothing to read");
 });
 
 test("a selected connection that does not exist anywhere yields zero exact-selection results, not an error", async () => {
