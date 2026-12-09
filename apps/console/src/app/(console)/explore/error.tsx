@@ -5,7 +5,6 @@
 
 import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { useEffect } from "react";
-import { EXPLORE_FAILED_MESSAGE } from "./explore-presentation.ts";
 
 /**
  * Scoped Explore error boundary (App Router convention).
@@ -28,7 +27,7 @@ export default function ExploreError({ error, retry }: { error: Error & { digest
 
   return (
     <ErrorFrame>
-      <ErrorPage description={EXPLORE_FAILED_MESSAGE} error={error} onRetry={retry} pageName="Explore" />
+      <ErrorPage error={error} onRetry={retry} pageName="Explore" />
     </ErrorFrame>
   );
 }

@@ -717,9 +717,9 @@ test("a request whose identity could not be read is not named from an earlier st
   const rows = buildHomeViewModel({ ...(base({ approvals: [unread], appRegistrations: [reg] })), language: "en-US" }).needs;
   const row = rows.filter((need) => need.kind !== "group").find((need) => need.id === "approval:a4");
   assert.equal(row?.name, "An app that gave no name");
-  assert.equal(row?.identity?.title, "Could not check who is asking.");
-  assert.equal(row?.identity?.address, "");
-  assert.doesNotMatch(row?.identity?.summary ?? "", /Says it is|notes\.example/);
+  assert.equal(row?.identity?.title, "An app that gave no name.");
+  assert.equal(row?.identity?.address, "DataConnect can't tell where you go after you approve.");
+  assert.doesNotMatch(row?.identity?.summary ?? "", /Could not check|notes\.example/);
 });
 
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
@@ -1227,9 +1227,11 @@ test("Home does not claim the totals could not be checked when they came from a 
   assert.equal(complete.recordCount, "0");
   assert.equal(complete.warning, false);
   assert.equal(complete.summaryError, true);
+  assert.equal(complete.summaryShown, true, "a complete source read leaves a summary on screen");
   const paged = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } })), language: "en-US" });
   assert.equal(paged.recordCount, null);
   assert.equal(paged.warning, true);
+  assert.equal(paged.summaryShown, false, "with no total there is no summary to call stale");
 });
 
 // Round 11 (F1): an empty Data sources list never contradicts the count or the Needs you rows.

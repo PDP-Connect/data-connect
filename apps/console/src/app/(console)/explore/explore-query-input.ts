@@ -97,6 +97,8 @@ export interface TypeaheadInput {
    * provided them). Used to show counts next to stream suggestions.
    */
   streamCounts?: ReadonlyMap<string, number>;
+  /** How a kind reads to people (the manifest's label); the stream name stays the filter key. */
+  kindLabel?: (stream: string) => string;
   /** Stream names in scope. */
   streams: readonly string[];
 }
@@ -138,12 +140,13 @@ function collectStreamSuggestions(input: TypeaheadInput, frag: string): QuerySug
     if (input.selectedStreams.has(s)) {
       continue;
     }
-    if (matches(frag, s)) {
+    const words = input.kindLabel?.(s) ?? humanizeFieldLabel(s);
+    if (matches(frag, s) || matches(frag, words)) {
       out.push({
         count: input.streamCounts?.get(s),
         id: `stream:${s}`,
         kind: "stream",
-        label: `Kind: ${humanizeFieldLabel(s)}`,
+        label: `Kind: ${words}`,
         operator: `stream:${s}`,
         value: s,
       });

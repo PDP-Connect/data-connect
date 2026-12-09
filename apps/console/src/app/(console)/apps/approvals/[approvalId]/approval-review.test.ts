@@ -9,6 +9,7 @@ import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implem
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
+import { requestIdentityUnreadable } from "../../request-identity.ts";
 
 (globalThis as { React?: typeof React }).React = React;
 
@@ -89,8 +90,8 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false, canAllow = true): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, person: { language: "en-US", zone: 0 }, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, identityUnreadable = false, technical = false, canAllow = true): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, identityUnreadable, confirm, denyAction: noAction, detail, person: { language: "en-US", zone: 0 }, technical, canAllow, now: Date.parse("2026-08-11T12:00:00Z") }));
 }
 
 function visibleMarkup(html: string): string {
@@ -142,7 +143,7 @@ function withoutConfirmationTick(html: string): string {
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  assert.match(html, /Concert Finder wants to read Spotify/);
+  assert.match(html, /An app wants to read Spotify/, "an app that proved nothing is not named in the headline");
   // The confirmation is the person's own tick, unticked as drawn; no hidden field stands in for it.
   assert.match(html, TICK_RE);
   assert.doesNotMatch(html, /name="confirm_reviewed_decision"[^>]*checked|checked[^>]*name="confirm_reviewed_decision"/);
@@ -231,8 +232,9 @@ test("two owner-device requests render distinguishably, naming the app and its i
   assert.notEqual(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), text(render(other, false, named("Desk Helper"))));
   // An app that gave no name is not given one.
   assert.match(text(render(OWNER_DEVICE_REQUEST, false, named(null))), /gave no name/);
-  // A name the page could not read says so, with the id from the exact request.
-  const unread = text(render(OWNER_DEVICE_REQUEST, false, null, true));
+  // An owner-device request carries no app facts by design, so it is never "could not check", even when the list failed.
+  assert.equal(requestIdentityUnreadable({ client: null, client_id: OWNER_DEVICE_REQUEST.client_id, kind: OWNER_DEVICE_REQUEST.kind }, true), false);
+  const unread = text(render(OWNER_DEVICE_REQUEST, false, null, false));
   assert.match(unread, /An app that gave no name\./);
   assert.match(unread, /client_dev/);
 });
@@ -327,16 +329,54 @@ test("when who is asking cannot be read, the review page says so instead of gues
   const nameless = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
   });
-  assert.match(visibleMarkup(render(nameless, false, null, true)), /Could not check who is asking\./);
-  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
+  assert.match(visibleMarkup(render(nameless, false, null, true)), /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can(?:&#x27;|')t tell where you go/);
 });
 
-test("a single-source review whose client could not be read names no app and no address, only that it could not check", () => {
+test("a single-source review whose client could not be read states the name only as what the app says it is", () => {
   // The saved review still holds the name the request gave; it is not a successful read of who is asking now.
   const html = visibleMarkup(render(consent(), false, null, true));
-  assert.match(html, /Could not check who is asking\./);
-  assert.doesNotMatch(html, /Says it is|Concert Finder is asking|No address given|go back to|verified at/);
-  assert.doesNotMatch(html.replace(/Could not check who is asking\./g, ""), /Could not check who is asking/);
+  assert.match(html, /Says it is Concert Finder\./);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
+  // Nothing else on the page presents the request's own name as if it had been checked: headline, purpose, copies, retention.
+  assert.doesNotMatch(html.replace(/Says it is Concert Finder\./g, ""), /Concert Finder/, "the claimed name appears only in 'Says it is'");
+  assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the headline names no app");
+  const withApp = render(consent(), false, null, false);
+  assert.match(withApp, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "a checked request from an app that proved nothing still names no app in the headline");
+  assert.match(visibleMarkup(withApp), /Says it is Concert Finder\./, "its claimed name stays in Who is asking");
+  // The button says Allow in every state; the app's name is never on it.
+  for (const markup of [withApp, render(consent(), false, null, true)]) {
+    assert.doesNotMatch(markup, /aria-label="Allow /, "Allow carries no label of its own");
+    assert.match(markup, />Allow</, "Allow says Allow");
+  }
+});
+
+// Risk: a name an app gave about itself became the headline DataConnect states, with a smaller section under it saying the
+// name was not verified. Oracle: the headline of the review page, for an app that proved nothing and one whose identity
+// document DataConnect fetched from its own address.
+test("the review headline names an app only when DataConnect verified its address", () => {
+  const original = artifact();
+  const verified = consent({
+    approval_review: artifact({ client: { ...original.client, client_id: "https://concert.example/id.json", registration_mode: "client_id_metadata_document" } }),
+  });
+  assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/);
+  assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "no address was verified");
+  assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the request could not be checked");
+  // The purpose sentence has the same subject as the headline: the name only when it is vouched for.
+  assert.match(visibleMarkup(render(verified, false, named("Concert Finder", "concert.example"))), /Concert Finder says: “Train a concert-ranking model\.”/);
+  const unproven = visibleMarkup(render(verified, false, named("Concert Finder")));
+  assert.match(unproven, /This app says: “Train a concert-ranking model\.”/);
+  assert.doesNotMatch(unproven, /Concert Finder says/);
+});
+
+test("the reason who is asking was not checked, and the name the app gave, go in technical details", () => {
+  const unchecked = visibleMarkup(render(consent(), false, null, true, true));
+  assert.match(unchecked, /could not be read, so who is asking was not checked/);
+  assert.match(unchecked, /Concert Finder/, "the claimed name is under technical details");
+  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, false, true)), /who is asking was not checked/);
+  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, true)), /could not be read/);
 });
 
 test("the review page does not label the app website as a return destination", () => {
@@ -392,7 +432,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   assert.match(visible, /Jan 1, 2026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
-  assert.ok(visible.includes(approvalCopies("Concert Finder")));
+  assert.ok(visible.includes(approvalCopies("This app")), "an app that proved nothing is \"this app\" in the sentences, as it is \"An app\" in the headline");
   assert.ok(visible.includes(unverifiedAppWarning));
 });
 
