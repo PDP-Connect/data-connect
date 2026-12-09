@@ -22,14 +22,14 @@
  * VOICE: human label = grotesk, wire key = mono. Every field row shows BOTH —
  * a client literally receives the wire key, so it never hides.
  */
-import { formatDeclaredAmount } from "@pdpp/display";
+import { type DeclaredFieldTypes, formatDeclaredAmount } from "@pdpp/display";
 
 // ─── Declared-type map ────────────────────────────────────────────
 //
 // Maps a field's wire key → its declared presentation type (from
 // `field_capabilities[field].type`). Pass the empty object when the stream
 // declares no types — money detection then degrades to "no money".
-export type DeclaredFieldTypes = Record<string, string>;
+export type { DeclaredFieldTypes } from "@pdpp/display";
 
 // ─── Lexicon: wire key → human label ──────────────────────────────
 //
@@ -192,7 +192,7 @@ export type RecordKind = "money" | "media" | "attachment" | "body" | "agent" | "
 export function kindOf(data: Record<string, unknown>, declaredTypes: DeclaredFieldTypes = {}): RecordKind {
   const keys = new Set(Object.keys(data));
   const hasDeclaredMoney = Object.entries(declaredTypes).some(
-    ([k, t]) => keys.has(k) && formatDeclaredAmount(data[k], t) !== null
+    ([k, t]) => keys.has(k) && formatDeclaredAmount(data[k], t, data) !== null
   );
   if (findImageField(data) || keys.has("filename") || keys.has("content_type")) {
     return "attachment";
@@ -294,11 +294,16 @@ function stringifyValue(value: unknown): string {
 }
 
 /** Resolve a single record field value for display. */
-export function resolveFieldValue(value: unknown, declaredType: string | undefined): ResolvedFieldValue {
+export function resolveFieldValue(
+  value: unknown,
+  declaredType: DeclaredFieldTypes[string] | undefined,
+  data: Record<string, unknown> = {},
+  language = "en-US",
+): ResolvedFieldValue {
   if (value === null || value === undefined) {
     return { empty: true, money: false, negative: false, text: value === null ? "null" : "—" };
   }
-  const amount = formatDeclaredAmount(value, declaredType);
+  const amount = formatDeclaredAmount(value, declaredType, data, language);
   if (amount) {
     return { empty: false, money: true, negative: !amount.positive, text: amount.text };
   }
