@@ -6946,11 +6946,41 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
   }
 }
 
-/** A registered statement is written with `?` placeholders; PostgreSQL wants `$n`. */
-function postgresPlaceholders(sql: string): string {
-  let index = 0;
-  return sql.replace(/\?/gu, () => `$${++index}`);
-}
+/**
+ * PostgreSQL's hand-on of the blobs a deleted connection stored that another connection still binds (see
+ * hand-on-shared-blobs-by-instance.sql for the rule). One statement, so one heir decision serves both the credit to
+ * the heir's stored-by figure and the move of the blob's holder: a person's connection before an ownerless one, then
+ * by connector_instance_id. The blob rows are locked in blob_id order first; a new binding needs a key-share lock on
+ * its blob, so none can land on a locked file until this commits.
+ */
+const SHARED_BLOB_HAND_ON_POSTGRES_SQL = `WITH held AS (
+     SELECT bl.blob_id, bl.size_bytes
+       FROM blobs bl
+      WHERE bl.connector_instance_id = $1
+        AND EXISTS (SELECT 1 FROM blob_bindings b WHERE b.blob_id = bl.blob_id)
+      ORDER BY bl.blob_id
+      FOR UPDATE OF bl
+   ), heirs AS (
+     SELECT held.blob_id, held.size_bytes, heir.connector_instance_id, heir.connector_id
+       FROM held
+      CROSS JOIN LATERAL (
+        SELECT b.connector_instance_id, b.connector_id
+          FROM blob_bindings b
+          LEFT JOIN connector_instances ci ON ci.connector_instance_id = b.connector_instance_id
+         WHERE b.blob_id = held.blob_id
+         ORDER BY CASE WHEN ci.owner_subject_id IS NULL THEN 1 ELSE 0 END, b.connector_instance_id
+         LIMIT 1
+      ) heir
+   ), moved AS (
+     UPDATE blobs SET connector_instance_id = heirs.connector_instance_id, connector_id = heirs.connector_id
+       FROM heirs
+      WHERE blobs.blob_id = heirs.blob_id
+     RETURNING blobs.blob_id
+   )
+   UPDATE retained_size_connection r
+      SET blob_owned_bytes = r.blob_owned_bytes + credit.bytes, generation = r.generation + 1
+     FROM (SELECT connector_instance_id, SUM(size_bytes) AS bytes FROM heirs GROUP BY connector_instance_id) credit
+    WHERE r.connector_instance_id = credit.connector_instance_id`;
 
 /**
  * Phase 2 (Postgres): same as the SQLite arm, but binds against the explicit
@@ -6977,14 +7007,11 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     client,
     unbound.rows.map((row) => row.blob_id)
   );
-  // The same two statements as the SQLite arm: a shared blob this connection stored is handed on, bytes first.
-  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance.sql), [
-    connectorInstanceId,
-    connectorInstanceId,
-  ]);
-  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance.sql), [
-    connectorInstanceId,
-  ]);
+  // A shared blob this connection stored is handed on, as in the SQLite arm, but in ONE statement: its files are
+  // locked in blob_id order and each heir is chosen once, so the source credited with a file's bytes is the one that
+  // becomes its holder even if another source publishes a binding meanwhile (SQLite's single writer cannot interleave
+  // its two statements).
+  await client.query(SHARED_BLOB_HAND_ON_POSTGRES_SQL, [connectorInstanceId]);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;

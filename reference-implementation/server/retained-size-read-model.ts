@@ -1081,21 +1081,26 @@ export async function applyRetainedSizeDeltaWithin(client: PoolClient, delta: Re
   await markDeltaRowsDirtyWithin(client, delta);
 }
 
-/** Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction. */
+/**
+ * Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction.
+ * A delta with no stream (a stored-by change, such as a reclaimed file's debit) marks only its connection.
+ */
 async function markDeltaRowsDirtyWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<void> {
   const { connector_id: connectorId, connector_instance_id: id, stream } = normalizedDelta(delta);
-  if (!(id && connectorId && stream)) {
+  if (!(id && connectorId)) {
     return;
   }
   const computedAt = nowIso();
-  await client.query(
-    `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
-     SELECT $1, $2, $3, 1, 1, $4
-      WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
-     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
-       dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
-    [id, connectorId, stream, computedAt]
-  );
+  if (stream) {
+    await client.query(
+      `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
+       SELECT $1, $2, $3, 1, 1, $4
+        WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
+       ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
+         dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
+      [id, connectorId, stream, computedAt]
+    );
+  }
   await client.query(
     `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at)
      SELECT $1, $2, 1, $3

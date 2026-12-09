@@ -8,6 +8,8 @@
 -- would be stored but counted by no one. Runs after the connection's own
 -- bindings and unreferenced blobs are gone, and after
 -- add-shared-blob-bytes-to-heirs-by-instance.sql, which picks the same heir.
+-- SQLite only; PostgreSQL uses one statement (SHARED_BLOB_HAND_ON_POSTGRES_SQL
+-- in records.ts) so the credit and the move share one heir decision.
 UPDATE blobs
    SET connector_id = (
          SELECT b.connector_id
