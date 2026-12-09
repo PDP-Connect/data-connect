@@ -28,6 +28,7 @@ import { emitSpineEvent, listSpineCorrelations } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { systemScope } from "../server/person-scope.ts";
+import { __setPostgresAdmissionLockedPhaseHookForTest } from "../server/postgres-records.ts";
 import { __setIngestFaultHookForTest } from "../server/records.ts";
 import { writeSqliteRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -286,11 +287,21 @@ async function assertMutationObservation(t: TestContext, databaseUrl?: string): 
         status: "started",
       });
     }
-    __setIngestFaultHookForTest((point: string) => {
-      if (point === "after-records-mutation") {
-        throw new Error("synthetic transient store failure");
-      }
-    });
+    let postgresFaultReached = false;
+    if (databaseUrl) {
+      __setPostgresAdmissionLockedPhaseHookForTest((point: string, context: Record<string, unknown>) => {
+        if (point === "after-connector-instance-admission-lock" && context.connectorInstanceId === instanceId) {
+          postgresFaultReached = true;
+          throw new Error("synthetic transient store failure");
+        }
+      });
+    } else {
+      __setIngestFaultHookForTest((point: string) => {
+        if (point === "after-records-mutation") {
+          throw new Error("synthetic transient store failure");
+        }
+      });
+    }
     const query = new URLSearchParams({
       connector_id: connectorId,
       connector_instance_id: instanceId,
@@ -301,6 +312,9 @@ async function assertMutationObservation(t: TestContext, databaseUrl?: string): 
       headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
       method: "POST",
     });
+    if (databaseUrl) {
+      assert.ok(postgresFaultReached, "PostgreSQL must execute the fault inside the scoped writer transaction");
+    }
     assert.equal(resp.status, 503);
     const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
     const requestId = resp.headers.get("Request-Id");
@@ -345,6 +359,7 @@ async function assertMutationObservation(t: TestContext, databaseUrl?: string): 
     assert.equal(run.failure?.reason, "fixture_run_stopped");
   } finally {
     __setIngestFaultHookForTest(null);
+    __setPostgresAdmissionLockedPhaseHookForTest(null);
     await closeServer(server);
     if (databaseUrl) {
       await closePostgresStorage();
@@ -357,7 +372,8 @@ test("SQLite ingest HTTP 503 observes the requesting run, request and instance",
 });
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
-test("PostgreSQL ingest HTTP 503 observes the requesting run, request and instance", { skip: !POSTGRES_URL }, async (t) => {
+const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated";
+test("PostgreSQL ingest HTTP 503 observes the requesting run, request and instance", { skip: POSTGRES_SKIP }, async (t) => {
   assert.ok(POSTGRES_URL);
   await withTemporaryPostgresDatabase(
     {
