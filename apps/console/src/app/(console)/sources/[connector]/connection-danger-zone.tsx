@@ -46,6 +46,8 @@ interface Props {
 
 /** The radio for the safe default; the button that follows it keeps `REMOVE_KEEP_LABEL`. */
 export const REMOVE_KEEP_CHOICE = "Keep its saved records";
+/** What the Remove panel asks under its "Remove <name>" heading. */
+export const REMOVE_RECORDS_QUESTION = "What should happen to its saved records?";
 export const REMOVE_ERASE_LABEL = "Also delete its saved records";
 
 export const sourceRemovalCopy = {
@@ -146,11 +148,14 @@ function ActionRow({
 
 function ActionQuestion({
 	label,
+	question = `${label}?`,
 	sentence,
 	onCancel,
 	children,
 }: {
 	label: string;
+	/** What the panel asks. The row above it already carries `label` as its heading, so a panel can ask something else. */
+	question?: string;
 	sentence: string;
 	onCancel: () => void;
 	children: ReactNode;
@@ -168,7 +173,7 @@ function ActionQuestion({
 			tabIndex={-1}
 		>
 			<p className="rr-g-value" id={`${id}-title`}>
-				{label}?
+				{question}
 			</p>
 			<p className="rr-g-second" id={`${id}-sentence`}>
 				{sentence}
@@ -318,7 +323,7 @@ function RemoveForm({
 	return (
 		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)}>
 			{open ? (
-				<ActionQuestion label={label} sentence={sentence} onCancel={close}>
+				<ActionQuestion label={label} question={keepOffered ? REMOVE_RECORDS_QUESTION : undefined} sentence={sentence} onCancel={close}>
 					{removalError ? <p role="alert">{removalError}</p> : null}
 					{erasing ? (
 						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>

@@ -4,7 +4,7 @@
 
 import Link from "next/link";
 import { createContext, useContext, useState, type ReactNode } from "react";
-import type { NeedKind } from "../lib/need-groups.ts";
+import { needGroupNameSegments, type NeedKind } from "../lib/need-groups.ts";
 import { Button, buttonClass } from "./button.tsx";
 import { Row, RowGroup } from "./row.tsx";
 
@@ -15,6 +15,10 @@ export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
   name: string;
   names: string;
   note?: string | null;
+  /** The data sources the group names, each with its page: a name on the card is always a way to its page. */
+  links?: readonly { name: string; href: string }[];
+  /** How many names the card shows before "N more" (default three). */
+  nameLimit?: number;
   items: readonly NeedItem[];
 };
 
@@ -69,7 +73,7 @@ export function NeedsYou({ entries, label, id, children }: {
                     expanded={expanded}
                     name={entry.name}
                     onClick={toggle}
-                    second={<>{entry.names}{entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null}</>}
+                    second={<>{entry.links ? null : entry.names}{entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null}</>}
                   >
                     {expanded ? (
                       <ul className="rr-g-needs-list">
@@ -77,6 +81,7 @@ export function NeedsYou({ entries, label, id, children }: {
                       </ul>
                     ) : null}
                   </Row>
+                  {entry.links && !expanded ? <NeedNames links={entry.links} limit={entry.nameLimit} /> : null}
                 </li>
               );
             })}
@@ -85,5 +90,20 @@ export function NeedsYou({ entries, label, id, children }: {
         {children}
       </RowGroup>
     </div>
+  );
+}
+
+/** The names a group shows, each a link to its page. They sit beside the pressable row, not inside it, so a name stays a real link. */
+function NeedNames({ links, limit }: { links: readonly { name: string; href: string }[]; limit?: number }) {
+  const parts = needGroupNameSegments(links.map((link) => link.name), limit);
+  let at = 0;
+  return (
+    <p className="rr-g-second rr-g-need-names">
+      {parts.map((part, index) => {
+        if ("text" in part) return <span key={index}>{part.text}</span>;
+        const link = links[at++];
+        return <Link href={link?.href ?? "#"} key={index}>{part.name}</Link>;
+      })}
+    </p>
   );
 }

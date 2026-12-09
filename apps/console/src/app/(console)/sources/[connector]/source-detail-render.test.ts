@@ -1232,9 +1232,8 @@ test("the remove panel is headed Remove <name> and asks what happens to the save
   const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
   const panel = doc.querySelector('[role="alertdialog"]:has(input[name="remove_choice"])');
   assert.ok(panel, "the remove panel is open");
-  const text = panel.textContent ?? "";
-  assert.match(text, /What should happen to its saved records\?/);
+  assert.equal(panel.querySelector(".rr-g-value")?.textContent, "What should happen to its saved records?");
   const heading = panel.closest('[data-testid="danger-zone"]')?.querySelector('[data-row="action"]')?.textContent ?? "";
-  assert.match(heading, /^Remove /);
-  assert.doesNotMatch(text, /Remove [^?]*\?/, "the heading is not asked again as a question");
+  assert.match(heading, /^Remove \S/);
+  assert.notEqual(panel.querySelector(".rr-g-value")?.textContent, `${heading}?`, "the heading is not asked again as a question");
 });
