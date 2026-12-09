@@ -41,5 +41,6 @@
   "devDependencies": {
     "@yao-pkg/pkg": "^6.24.0",
     "esbuild": "^0.28.2"
-  }
+  },
+  "packageManager": "pnpm@12.26.0"
 }

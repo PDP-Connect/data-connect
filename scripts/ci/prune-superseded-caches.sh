@@ -4,7 +4,7 @@
 #
 # Print the Actions cache entries on refs/heads/integration that newer entries replaced, as
 # "ID<TAB>KEY" lines. Delete by ID: one key can hold several versions (a version is the key
-# plus the cached paths, and the Windows release job caches npm downloads from a Dev Drive
+# plus the cached paths, and the Windows release job caches package downloads from a Dev Drive
 # path under the same key as other jobs), and deleting by key would remove all of them.
 #
 # Entries are grouped by family and version. Each group keeps two entries: the newest saved,
@@ -16,8 +16,8 @@
 #     entry is deleted once no build has used it for an hour, so a build that restored it
 #     moments before the list keeps it. Entries for other lockfiles are their own family, so a pull request based on
 #     an older lockfile keeps its cache.
-#   - npm download and installed-package caches (node-cache-..., node-modules-vN-...,
-#     scene-node-modules-vN-...): the lockfile hash changes. Any other entry is deleted only
+#   - package download and installed-package caches (pnpm-store-vN-..., node-cache-... from
+#     before the move to pnpm, node-modules-vN-..., scene-node-modules-vN-...): the lockfile hash changes. Any other entry is deleted only
 #     after 24 hours unused. Pull requests read the
 #     current lockfile's entries all day, so a late save of an older lockfile cannot outlast
 #     them, and a pull request still on the previous lockfile keeps its cache meanwhile.
@@ -60,7 +60,7 @@ jq -r --arg now "$now" '
      | "\(.id)\t\(.key)"),
     ($all
   | map(select(.ref == "refs/heads/integration"))
-  | map(select(.key | test("^(next-build-cache-v[0-9]+|node-cache|node-modules-v[0-9]+|scene-node-modules-v[0-9]+)-")))
+  | map(select(.key | test("^(next-build-cache-v[0-9]+|pnpm-store-v[0-9]+|node-cache|node-modules-v[0-9]+|scene-node-modules-v[0-9]+)-")))
   | map(. + {group: ((.key | family) + " " + (.version // "")),
              created: (.created_at | epoch),
              used: ([.created_at, (.last_accessed_at // .created_at)] | map(epoch) | max)})

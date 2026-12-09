@@ -23,8 +23,8 @@ name: package-verify
 #   cli tests also spawn local-collector, so cli follows its inputs too.
 #   mcp-server packs cli and read-core from source as its siblings.
 #
-# Every package also depends on the root package.json, package-lock.json,
-# and .npmrc (install and toolchain versions) and on this workflow file.
+# Every package also depends on the root package.json, pnpm-lock.yaml and
+# pnpm-workspace.yaml (install and toolchain versions) and on this workflow file.
 #
 # Skips: `gate` is the single context to make required. It accepts a
 # skipped `verify` ONLY when `classify` succeeded and selected no package. If
@@ -34,7 +34,7 @@ name: package-verify
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -91,7 +91,7 @@ jobs:
           mcp=false
           while IFS= read -r path; do
             case "$path" in
-              package.json|package-lock.json|.npmrc|.releaserc.yaml|.github/workflows/package-verify.yml|\
+              package.json|pnpm-lock.yaml|pnpm-workspace.yaml|.releaserc.yaml|.github/workflows/package-verify.yml|\
               packages/connector-protocol/*)
                 protocol=true; runtime=true; collector=true; readcore=true; cli=true; mcp=true ;;
               packages/collector-runtime/*)
@@ -140,11 +140,11 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Verify packages
         env:
@@ -153,7 +153,7 @@ jobs:
           set -euo pipefail
           for package in ${PACKAGES}; do
             echo "::group::verify ${package}"
-            npm run --workspace "${package}" verify
+            pnpm --dir "${package}" run verify
             echo "::endgroup::"
           done
 
@@ -180,11 +180,11 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       # The CLI gate's harness hosts the reference server, which needs this
       # newer Node; only the installed CLI runs on 22.14.
@@ -195,6 +195,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.14.0"
+          package-manager-cache: false
 
       - name: Run the floor gates
         env:
@@ -203,10 +204,10 @@ jobs:
           set -euo pipefail
           node --version
           if [[ " ${PACKAGES} " == *" reference-implementation/vendor/read-core "* ]]; then
-            npm run --workspace reference-implementation/vendor/read-core verify:node-22.14
+            pnpm --dir reference-implementation/vendor/read-core run verify:node-22.14
           fi
           if [[ " ${PACKAGES} " == *" reference-implementation/vendor/cli "* ]]; then
-            npm run --workspace reference-implementation/vendor/cli pack-install-run:node-22.14
+            pnpm --dir reference-implementation/vendor/cli run pack-install-run:node-22.14
           fi
 
   gate:
