@@ -9,7 +9,8 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { WAY_IDS, lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
-import { stableAddressNeeded } from "./way-text.ts";
+import { offRemoteAccessConfig, validateRemoteAccessConfig } from "pdpp-reference-implementation/remote-access-config";
+import { WAY_TEXT, stableAddressNeeded } from "./way-text.ts";
 import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
 import { projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
@@ -100,6 +101,22 @@ test("the console skips a session lifetime the server cannot run", () => {
 
 test("without Tailscale the temporary address is recommended", () => {
   assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "localhost-run");
+});
+
+// The two reasons the server refuses a saved "Same Wi-Fi only" setting name the way exactly as the picker does, and say
+// nothing about a "LAN", a "private range" or an address "detected".
+test("the Same Wi-Fi only refusals use the way's title from the picker", () => {
+  const name = WAY_TEXT.lan!.title;
+  assert.equal(name, "Same Wi-Fi only");
+  const attempt = (lanHost: string | null) =>
+    validateRemoteAccessConfig({ ...offRemoteAccessConfig(), posture: "my_devices_only", my_devices_only: lanHost === null ? null : { lan_host: lanHost } });
+  const missing = attempt(null);
+  const publicAddress = attempt("203.0.113.9");
+  assert.ok(!missing.ok && !publicAddress.ok);
+  assert.equal(missing.message, `“${name}” needs this computer's address on your network, and DataConnect could not find one.`);
+  assert.equal(publicAddress.message, `“${name}” works only with an address on your own network. The address DataConnect found is a public one.`);
+  for (const result of [missing, publicAddress]) assert.doesNotMatch(result.message, /LAN|private range|detected|my devices/i);
+  assert.ok(attempt("192.168.1.20").ok, "an address on the person's own network is still accepted");
 });
 
 test("the private Tailscale way names its network and says who can connect, never \"my devices only\"", () => {
