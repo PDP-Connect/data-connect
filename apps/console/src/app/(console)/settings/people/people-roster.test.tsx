@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { personStoredBytes } from "pdpp-reference-implementation/people-storage";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PeopleRosterModel } from "./people-model.ts";
 
@@ -83,14 +82,13 @@ test("people roster renders identity, sign-in method, space and separate invitat
 
 test("a size never worked out says so in words, and no line is a dash", async () => {
   const { PeopleRoster } = await import("./people-roster.tsx");
-  // The server's own rule: one person's data sources were never all measured, the other has none.
-  const totals = new Map<string, number | null>([["subject-measuring", null]]);
+  // As the server sends them: one person's data sources were never all measured (null), the other has none (0).
   const person = { current: false, canRestore: false, signInContact: null, signInMethod: "Password", role: "person", state: "active" } as const;
   const roster: PeopleRosterModel = {
     now: 1_000_000,
     people: [
-      { ...person, id: "measuring", name: "Maya Rivera", signInName: "maya", storageBytes: personStoredBytes(totals, "subject-measuring") },
-      { ...person, id: "empty", name: "Jo Rivera", signInName: null, state: "paused", storageBytes: personStoredBytes(totals, "subject-empty") },
+      { ...person, id: "measuring", name: "Maya Rivera", signInName: "maya", storageBytes: null },
+      { ...person, id: "empty", name: "Jo Rivera", signInName: null, state: "paused", storageBytes: 0 },
     ],
     invites: [],
   };

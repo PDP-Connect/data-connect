@@ -225,7 +225,9 @@ export function personalDatasetReads(
       return total;
     },
     reconcileDirtyDatasetSummaryRecordTimeBounds: async () => {
-      // The same per-person job as every other refresh: a second pass beside it could publish old sums.
+      // The same per-person job as every other refresh: a second pass beside it could publish old sums. A call that
+      // arrives while an automatic run is going joins that run instead of starting its own bounded step, so it waits
+      // for the run's own bound (REFRESH_RUN_MILLISECONDS and REFRESH_RUN_UNITS) and reports that run's counts.
       const result = await refreshStoredFigures({ limit: 256 });
       return { deferred: 0, reconciled: result.streams, residual: result.residual ?? 0 };
     },

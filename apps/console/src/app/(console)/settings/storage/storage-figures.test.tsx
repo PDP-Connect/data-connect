@@ -4,15 +4,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { personStoredBytes } from "pdpp-reference-implementation/people-storage";
 import { renderToStaticMarkup } from "react-dom/server";
 import { peopleStorage } from "../people/people-model.ts";
 import { SHARED_STORAGE_LINE, StorageFigures } from "./storage-figures.tsx";
 
 const NO_CAPACITY_OR_DASH = / of |—/u;
 
-// The admin's /owner/people body, a person's figure made by the server's own rule, read through the page's
-// own schema. The server total is its own figure (what is stored, each thing once), so each test names it.
+// The admin's /owner/people body as the server sends it (a person's size, null while never measured, 0 for a
+// person with no data source), read through the page's own schema. The server total is its own figure (what is
+// stored, each thing once), so each test names it.
 function storageFrom(
   totals: Map<string, number | null>,
   subjects: Record<string, string>,
@@ -30,7 +30,7 @@ function storageFrom(
       signInMethod: "Password",
       role: "person",
       state: "active",
-      storageBytes: personStoredBytes(totals, subject),
+      storageBytes: totals.get(subject) ?? null,
     })),
     invites: [],
   });
@@ -51,6 +51,7 @@ test("Storage shows the server's total and each person's size, with no capacity"
       new Map([
         ["sam", 6_400_000_000],
         ["maya", 1_200_000_000],
+        ["jo", 0],
       ]),
       { sam: "Sam Rivera", maya: "Maya Rivera", jo: "Jo Rivera" },
       7_100_000_000
