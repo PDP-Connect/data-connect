@@ -28,6 +28,10 @@ export function accountPartOfName(displayName: string, serviceName: string): str
   return rest && rest.toLowerCase() !== service.toLowerCase() ? rest : null;
 }
 
-export function sourceHeaderLines({ displayName, serviceName, sameSourceConnections }: { displayName: string; serviceName: string; sameSourceConnections: number }): SourceHeaderLines {
+export function sourceHeaderLines({ displayName, serviceName, sameSourceConnections, savedTitle }: {
+  displayName: string; serviceName: string; sameSourceConnections?: number; savedTitle?: string;
+}): SourceHeaderLines {
+  // Device membership and a missing or partial read do not prove a singleton.
+  if (sameSourceConnections === undefined) return { account: null, title: savedTitle ?? displayName };
   return { account: sameSourceConnections >= 2 ? accountPartOfName(displayName, serviceName) : null, title: serviceName };
 }

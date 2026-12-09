@@ -599,7 +599,7 @@ function ReviewSourceRow({
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
-            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
+            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><bdi className="rr-source-name">{shownAccount}</bdi></span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>

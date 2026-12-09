@@ -34,3 +34,11 @@ test("the service's name is dropped only after an explicit separator, never from
   assert.equal(accountPartOfName("Slack – Work", "Slack"), "Work");
   assert.deepEqual(sourceHeaderLines({ displayName: "Slackware", serviceName: "Slack", sameSourceConnections: 2 }), { account: "Slackware", title: "Slack" });
 });
+
+test("an incomplete inventory keeps the saved heading without inventing a separate account line", () => {
+  assert.deepEqual(sourceHeaderLines({
+    displayName: "Work laptop",
+    serviceName: "ChatGPT",
+    savedTitle: "ChatGPT · Work laptop",
+  }), { title: "ChatGPT · Work laptop", account: null });
+});

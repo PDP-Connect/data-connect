@@ -145,6 +145,7 @@ import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-sectio
 import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
+import { sourceHeaderLines } from "./source-header-lines.ts";
 import { connectionDisplayName, connectionPresentationName, sourceAccountLabels } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
@@ -989,14 +990,15 @@ export function ConnectorPageView({
           />
   );
 
-  // Device instances do not establish how many accounts this service has. Keep the saved source name.
-  // Archived entries keep their own account line exactly as before.
-  const sourceTitle = archived ? serviceName : connectionPresentationName({ ...source, connector_display_name: serviceName }).line;
-  const archiveAccount = archived ? sourceAccountLabels([source]).get(source.connection_id) || null : null;
+  // The detail read does not prove the complete inventory; device instances are not accounts.
+  const header = archived
+    ? { account: sourceAccountLabels([source]).get(source.connection_id) || null, title: serviceName }
+    : sourceHeaderLines({ displayName, serviceName,
+        savedTitle: connectionPresentationName({ ...source, connector_display_name: serviceName }).line });
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
-        sourceHeading={archived ? { under: archiveAccount } : true}
+        sourceHeading={{ under: header.account }}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
         state={
           <>
@@ -1006,8 +1008,8 @@ export function ConnectorPageView({
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
-        title={sourceTitle}
-        trail={navTrail("/data-sources", { label: sourceTitle })}
+        title={header.title}
+        trail={navTrail("/data-sources", { label: header.title })}
       >
       {!neverConnected ? otherAccounts : null}
 
