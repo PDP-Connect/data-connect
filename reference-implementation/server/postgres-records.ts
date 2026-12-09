@@ -116,6 +116,8 @@ async function postgresQuery(
 interface ManifestStream {
   consent_time_field?: string;
   cursor_field?: string;
+  /** Set when the stream was reduced to facts, which drop the schema the declared event field is read from. */
+  event_time_field?: string;
   name?: string;
   primary_key?: string | string[];
   schema?: { required?: string[]; properties?: Record<string, FieldSchema> };
@@ -679,7 +681,7 @@ function semanticTimeValue(data: unknown, manifestStream: ManifestStream | null)
   return semanticTimeForStorage(data, {
     consentTimeField: manifestStream?.consent_time_field,
     cursorField: manifestStream?.cursor_field,
-    eventTimeField: declaredRecordEventTimeField(manifestStream),
+    eventTimeField: manifestStream?.event_time_field ?? declaredRecordEventTimeField(manifestStream),
   });
 }
 
@@ -688,11 +690,13 @@ const manifestStreamCache = new Map<string, ManifestStream | null>();
 function manifestStreamFromFacts(facts: {
   consentTimeField?: string | null;
   cursorField?: string | null;
+  eventTimeField?: string | null;
   primaryKey?: string | string[] | null;
 }): ManifestStream {
   return {
     ...(facts.consentTimeField ? { consent_time_field: facts.consentTimeField } : {}),
     ...(facts.cursorField ? { cursor_field: facts.cursorField } : {}),
+    ...(facts.eventTimeField ? { event_time_field: facts.eventTimeField } : {}),
     ...(facts.primaryKey ? { primary_key: facts.primaryKey } : {}),
   };
 }
@@ -808,6 +812,7 @@ export function recordDerivedColumnsStream(manifestStream: unknown): ManifestStr
   return manifestStreamFromFacts({
     consentTimeField: nonEmptyJsonField(candidate.consent_time_field),
     cursorField: nonEmptyJsonField(candidate.cursor_field),
+    eventTimeField: declaredRecordEventTimeField(candidate),
     primaryKey: primaryKeyFieldsFor(candidate),
   });
 }
@@ -931,6 +936,7 @@ export async function postgresBackfillRecordSortPositionsForManifest(
     .map((manifestStream) => ({
       consentTimeField: nonEmptyJsonField(manifestStream?.consent_time_field),
       cursorField: nonEmptyJsonField(manifestStream?.cursor_field),
+      eventTimeField: declaredRecordEventTimeField(manifestStream),
       primaryKey: primaryKeyFieldsFor(manifestStream),
       stream: typeof manifestStream?.name === "string" ? manifestStream.name : null,
     }))
