@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { BucketSeries } from "@pdpp/operator-ui/explore/over-time-chart";
 import { Button } from "../components/button.tsx";
 
@@ -10,19 +10,20 @@ type Result = { ok: true; series: BucketSeries | null } | { ok: false };
 type Band = { key: string; status: "slow" | "error" } | { key: string; status: "loaded"; series: BucketSeries | null };
 
 export function useChartLoadState<Request>(key: string | null, request: Request | null, load: (request: Request) => Promise<Result>) {
-  const requestRef = useRef(request);
-  requestRef.current = request;
+  // The key, not request object identity, determines when to reload.
+  const readRequest = useEffectEvent(() => request);
   const [band, setBand] = useState<Band | null>(null);
   const [retryToken, setRetryToken] = useState({});
   useEffect(() => {
-    if (key === null || requestRef.current === null) {
+    const currentRequest = readRequest();
+    if (key === null || currentRequest === null) {
       setBand(null);
       return;
     }
     let cancelled = false;
     setBand(null);
     const timer = setTimeout(() => setBand({ key, status: "slow" }), CHART_SLOW_DEADLINE_MS);
-    load(requestRef.current).then((result) => {
+    load(currentRequest).then((result) => {
       if (!cancelled) setBand(result.ok ? { key, status: "loaded", series: result.series } : { key, status: "error" });
     }).catch(() => {
       if (!cancelled) setBand({ key, status: "error" });
