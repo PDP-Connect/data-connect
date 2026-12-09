@@ -61,6 +61,7 @@ import {
   approvalEndDayPrefill,
   approvalEndOfDay,
   approvalPickerNote,
+  approvalServerPlace,
   approvalZoneChanged,
   approvalIdentity,
   approvalReviewNote,
@@ -716,7 +717,8 @@ export interface ConsentReviewProps {
 }
 
 type ConsentScreenProps = {
-  dataConnectHost?: string;
+  /** This DataConnect's public origin; the header says where it is in people's words. */
+  dataConnectAddress?: string;
   demoOnly?: boolean;
   model: ConsentScreenModel;
   openKinds?: boolean;
@@ -747,7 +749,7 @@ function purposeLine(model: ConsentScreenModel, vouchedName: string | null): str
   return approvalPurpose(approvalSentenceName(vouchedName), purpose.description, purpose.code) || undefined;
 }
 
-export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
+export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectAddress, rejectAction, review }: ConsentScreenProps) {
   const { language } = usePersonDate();
   const vouchedName = vouchedAppName(inputModel.client, review?.facts.identityChecked !== false);
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
@@ -1356,7 +1358,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   return (
     <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
-      {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
+      {review?.technicalHref ? null : <DataConnectMark address={dataConnectAddress} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
         stickySubmit
@@ -1460,14 +1462,16 @@ export function ConsentFinished({ appName, allowed, reopened }: {
   );
 }
 
-function DataConnectMark({ host }: { host?: string }) {
+function DataConnectMark({ address }: { address?: string }) {
+  // An address that cannot be read is left out, not shown as given.
+  const place = address ? approvalServerPlace(address) : "";
   return (
     <header className={styles.railFooter}>
       <a className={styles.railFooter} href="/">
         <BrandMark />
         <span>DataConnect</span>
       </a>
-      {host ? <span className="pdpp-caption">{host}</span> : null}
+      {place ? <span className="pdpp-caption">{place}</span> : null}
     </header>
   );
 }
