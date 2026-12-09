@@ -21,7 +21,6 @@ import { sceneGrantReturnUri, setupFormDestination } from "./fixture-navigation.
 import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
-import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
 import { artifactDigest, publish, readShippedManifests, registryKey } from "./world/registry.ts"
 
 export interface Seeded {
@@ -158,8 +157,6 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   const db = () => new DatabaseSync(stack.dbPath)
   // A checkout with world seams runs the real install service against the world's registry.
   const worldSeams = (existsSync(join(stack.codeRoot, "reference-implementation/test/helpers/world-seams.ts")) || existsSync(join(stack.codeRoot, "reference-implementation/server/world-seams.ts")))
-  let api: OwnerApi | null = null
-  const owner = async () => (api ??= ownerApi(stack.rsUrl, await mintOwnerToken(request, stack.asUrl)))
   // Live dials describe the world when it is looked at. Its past (the steps) ran with every
   // dependency answering, unless a `dial` step says otherwise; boot dials hold from the start.
   const liveDialsAtEnd = readDials(stack.worldDir)
