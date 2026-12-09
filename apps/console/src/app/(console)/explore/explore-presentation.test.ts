@@ -12,6 +12,8 @@ import {
   exploreDataSourceRows,
   exploreKindLabel,
   exploreRecordRow,
+  exploreSourceName,
+  groupDateFallbackRuns,
   exploreResultsLine,
   exploreScopeWords,
   exploreRecordCalendarDate,
@@ -179,4 +181,27 @@ test("exploreResultsLine never invents a total", () => {
   assert.equal(exploreResultsLine({ kind: "filtered_exact", total: 1 } as never, 1), "1 result");
   assert.equal(exploreResultsLine({ kind: "relevance_bounded", total: 40 } as never, 10), "Top 10 of 40 results");
   assert.equal(exploreResultsLine({ kind: "keyword_pageable", has_more: true } as never, 20), "20 or more results");
+});
+
+test("a row, a run of rows and a heading name their source as its source page does: the service when connected once, 'Service - Account' when connected more than once", () => {
+  const now = Date.UTC(2026, 10, 25, 18);
+  const row = (connectionDisplayName: string, connectionId: string) => ({
+    ...entry(undefined),
+    connectionDisplayName,
+    connectionId,
+    connectorId: "steam",
+    displayAt: "2026-11-25T15:00:00.000Z",
+    sourceName: "Steam",
+  }) as ExplorerFeedEntry;
+  // One account: the name the server worked out is the service name.
+  assert.equal(exploreRecordRow(row("Steam", "cin_room"), now, 0, "en-US").source, "Steam");
+  // Two accounts: the full name, not the service name that would leave the two rows looking alike.
+  assert.equal(exploreRecordRow(row("Steam - Game room", "cin_room"), now, 0, "en-US").source, "Steam - Game room");
+  assert.equal(exploreRecordRow(row("Steam - Lounge", "cin_lounge"), now, 0, "en-US").source, "Steam - Lounge");
+  assert.equal(exploreSourceName({ connectionDisplayName: "Steam - Game room", sourceName: "Steam" }), "Steam - Game room");
+  // No name worked out for the connection: the service's own name still reads, never an identifier.
+  assert.equal(exploreSourceName({ connectionDisplayName: null, sourceName: "Steam" }), "Steam");
+  assert.equal(exploreSourceName({ connectionDisplayName: null }), "Data source");
+  const run = groupDateFallbackRuns([row("Steam - Game room", "cin_room"), row("Steam - Game room", "cin_room")].map((item) => ({ ...item, displayAt: undefined })));
+  assert.deepEqual(run.map((item) => ("label" in item ? item.label : "")), ["2 top artists from Steam - Game room"]);
 });
