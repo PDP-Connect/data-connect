@@ -218,37 +218,56 @@ export function InviteFlow() {
   const providerRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const { hash, pathname, search } = window.location;
-    if (tokenFromAddress.current === null) {
-      if (hash) {
-        tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
-        window.history.replaceState(window.history.state, "", pathname + search);
-        // The link that was opened is the invite now: any other saved one ends, even if this one can't be used.
-        if (rememberedToken() !== tokenFromAddress.current) forgetToken();
-      } else {
-        tokenFromAddress.current = rememberedToken();
-      }
+    let request = new AbortController();
+    /** The token of a link opened in this tab, taken out of the address; null when the address has none. */
+    function openedLink(): string | null {
+      const { hash, pathname, search } = window.location;
+      if (!hash) return null;
+      const opened = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+      window.history.replaceState(window.history.state, "", pathname + search);
+      // The link that was opened is the invite now: any other saved one ends, even if this one can't be used.
+      if (rememberedToken() !== opened) forgetToken();
+      return opened;
     }
-    const inviteToken = tokenFromAddress.current;
-    setToken(inviteToken);
-    const request = new AbortController();
-    previewAndRemember(inviteToken, request.signal).then(
-      (next) => {
-        if (!request.signal.aborted) {
-          if (!next.keepToken) {
-            tokenFromAddress.current = "";
-            setToken("");
+    function show(inviteToken: string) {
+      request.abort();
+      const current = new AbortController();
+      request = current;
+      setToken(inviteToken);
+      previewAndRemember(inviteToken, current.signal).then(
+        (next) => {
+          if (!current.signal.aborted) {
+            if (!next.keepToken) {
+              tokenFromAddress.current = "";
+              setToken("");
+            }
+            setScreen(next.screen);
           }
-          setScreen(next.screen);
+        },
+        () => {
+          if (!current.signal.aborted) {
+            setScreen({ kind: "preview-failed" });
+          }
         }
-      },
-      () => {
-        if (!request.signal.aborted) {
-          setScreen({ kind: "preview-failed" });
-        }
-      }
-    );
+      );
+    }
+    if (tokenFromAddress.current === null) tokenFromAddress.current = openedLink() ?? rememberedToken();
+    show(tokenFromAddress.current);
+    // A link opened while this page is open changes only the address fragment, so the page is not loaded again:
+    // the link that was opened replaces whatever the page showed, as on a first load.
+    function onLinkOpened() {
+      const opened = openedLink();
+      if (opened === null) return;
+      tokenFromAddress.current = opened;
+      providerRequest.current?.abort();
+      setProvider({ kind: "unavailable" });
+      setProblem("");
+      setScreen({ kind: "loading" });
+      show(opened);
+    }
+    window.addEventListener("hashchange", onLinkOpened);
     return () => {
+      window.removeEventListener("hashchange", onLinkOpened);
       request.abort();
       providerRequest.current?.abort();
     };
@@ -404,17 +423,22 @@ export function InviteFlow() {
         <TaskPage submit={<Button onClick={retryPreview}>Try again</Button>} title="Couldn’t check this invitation" />
       );
     case "signed-in":
+      // An invite that has ended can't be used by anyone, so signing out would lead nowhere: the way on is DataConnect.
       return (
         <TaskPage
-          intro="This invite is for someone else. Send them the link, or sign out to use it yourself."
+          intro={screen.inviteEnded === true
+            ? "This invite can’t be used any more."
+            : "This invite is for someone else. Send them the link, or sign out to use it yourself."}
           submit={
             <div className="rr-g-buttons">
               <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
                 Back to DataConnect
               </Link>
-              <Button disabled={busy} onClick={signOut} tone="outlined">
-                {busy ? "Signing out…" : "Sign out"}
-              </Button>
+              {screen.inviteEnded === true ? null : (
+                <Button disabled={busy} onClick={signOut} tone="outlined">
+                  {busy ? "Signing out…" : "Sign out"}
+                </Button>
+              )}
             </div>
           }
           title={screen.name ? `You’re signed in as ${screen.name}` : "You’re already signed in"}

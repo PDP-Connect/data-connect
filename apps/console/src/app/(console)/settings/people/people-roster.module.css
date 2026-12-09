@@ -194,6 +194,11 @@
   .space {
     color: var(--muted-foreground);
   }
+  /* A long sign-in method, such as one waiting for the next sign-in, wraps; the size stays whole beside it. */
+  .space {
+    flex: none;
+    white-space: nowrap;
+  }
   .space::before {
     content: "· ";
   }

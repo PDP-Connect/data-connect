@@ -1345,23 +1345,46 @@ peopleTest("settings-says-an-unproven-link-waits-for-the-next-sign-in-through-th
 	assert.deepEqual(
 		{ linked: (await state()).linked, waiting: (await state()).waiting }, { linked: false, waiting: false }, "no link at all",
 	);
-	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
+	// The link's stored email is what People shows while it waits: it sits on the same row that sign-in matches,
+	// by the service's subject and never by email.
+	await sql(
+		"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact) VALUES (?, ?, ?, ?)",
+		[fixture.issuer, "household-maya", maya.personId, "maya-stored@household.invalid"],
+	);
 	const unproven = await state();
 	assert.equal(unproven.linked, false, "an unproven link is not shown as linked");
 	assert.equal(unproven.waiting, true, "it waits for her next sign-in through the service");
+	// The same fact in People, read the way the page reads it on each load.
+	const roster = async () => {
+		const list = await (await world.get("/owner/people?view=management", world.admin)).json() as {
+			people: Array<{ id: string; signInContact: string | null; signInMethod: string }>;
+		};
+		const entry = list.people.find((person) => person.id === maya.personId);
+		return { contact: entry?.signInContact, method: String(entry?.signInMethod) };
+	};
+	const waits = async (because: string) => {
+		const row = await roster();
+		assert.equal(row.contact, "maya-stored@household.invalid", `${because}: the email shown is the waiting link's own`);
+		assert.match(row.method, /^Password and .*Household.* \(waiting for their next sign-in\)$/u, `${because}: still waiting`);
+	};
+	await waits("before any sign-in");
+	// Nothing but her own sign-in through the service proves it: not her password, and not another account at the
+	// service that has her email but another subject.
+	await signInAs(world.origin, "maya", password);
+	await waits("after a sign-in with her password");
+	await world.providerSignIn("maya-other");
+	await waits("after a sign-in by another account with the same email");
 	assert.equal((await world.providerSignIn("maya")).status, 303);
 	const proven = await state();
 	assert.equal(proven.linked, true);
 	assert.equal(proven.waiting, false);
-	// The same fact in People: the admin sees the service only once it is proven.
-	const methodOf = async () => {
-		const list = await (await world.get("/owner/people?view=management", world.admin)).json() as { people: Array<{ name: string; signInMethod: string }> };
-		return list.people.find((person) => person.name === "Maya")?.signInMethod;
-	};
-	assert.match(String(await methodOf()), /Household/u);
+	// The very next read of People names the service with no mark, and shows what the service said this time.
+	const after = await roster();
+	assert.match(after.method, /Household/u);
+	assert.doesNotMatch(after.method, /waiting/u);
+	assert.equal(after.contact, "maya@household.invalid");
 	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
-	const waitingMethod = String(await methodOf());
-	assert.match(waitingMethod, /waiting/iu);
+	assert.match((await roster()).method, /\(waiting for their next sign-in\)$/u);
 })));
 
 peopleTest("a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
