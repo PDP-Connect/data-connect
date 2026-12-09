@@ -58,8 +58,8 @@ const MICROSOFT_TOKEN_RE = /shared-microsoft-oauth-app/;
 const GOOGLE_TOKEN_RE = /shared-google-oauth-app/;
 
 function field(
-  overrides: Partial<ProviderAppConfigGroup["fields"][number]> = {}
-): ProviderAppConfigGroup["fields"][number] {
+  overrides: Partial<ProviderAppConfigGroup["logical_keys"][number]> = {}
+): ProviderAppConfigGroup["logical_keys"][number] {
   return {
     configured: false,
     label: "Client ID",
@@ -95,7 +95,7 @@ function markupOutsideHiddenInput(html: string): { hiddenValue: string | null; r
 
 test("identity_group is present exactly once, as the hidden form input's value", () => {
   const group: ProviderAppConfigGroup = {
-    fields: [field()],
+    logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
     provider_identity_label: "Google account access",
   };
@@ -106,7 +106,7 @@ test("identity_group is present exactly once, as the hidden form input's value",
 
 test("identity_group never appears as free-standing visible text outside the hidden input", () => {
   const group: ProviderAppConfigGroup = {
-    fields: [field()],
+    logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
     provider_identity_label: "Google account access",
   };
@@ -117,7 +117,7 @@ test("identity_group never appears as free-standing visible text outside the hid
 
 test("provider_identity_label IS rendered as visible text", () => {
   const group: ProviderAppConfigGroup = {
-    fields: [field()],
+    logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
     provider_identity_label: "Google account access",
   };
@@ -132,7 +132,7 @@ test("counterweight: a label that CONTAINS the identity_group token as a substri
   // renders the label (containing the substring) and nothing else bearing
   // the raw token as its own text node.
   const group: ProviderAppConfigGroup = {
-    fields: [field()],
+    logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
     provider_identity_label: "shared-google-oauth-app (Google account access)",
   };
@@ -160,7 +160,7 @@ test("counterweight: a label built by aliasing/concatenating identity_group does
   const identityGroup = "shared-google-oauth-app";
   const aliasedLabel = `Provider: ${identityGroup}`;
   const group: ProviderAppConfigGroup = {
-    fields: [field()],
+    logical_keys: [field()],
     identity_group: identityGroup,
     provider_identity_label: aliasedLabel,
   };
@@ -178,12 +178,12 @@ test("counterweight: a label built by aliasing/concatenating identity_group does
 
 test("multiple groups each carry their own distinct identity_group only in their own hidden input", () => {
   const groupA: ProviderAppConfigGroup = {
-    fields: [field({ logical_key: "client_id_a" })],
+    logical_keys: [field({ logical_key: "client_id_a" })],
     identity_group: "shared-google-oauth-app",
     provider_identity_label: "Google account access",
   };
   const groupB: ProviderAppConfigGroup = {
-    fields: [field({ logical_key: "client_id_b" })],
+    logical_keys: [field({ logical_key: "client_id_b" })],
     identity_group: "shared-microsoft-oauth-app",
     provider_identity_label: "Microsoft account access",
   };
