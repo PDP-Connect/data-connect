@@ -125,7 +125,18 @@ export async function memberAsks(
 	return { asked, askedReply: await replyOf(asked.clone()), unknownPath, unknownReply: await replyOf(unknown) };
 }
 
-export async function withProviderWorld(run: (world: ProviderWorld) => Promise<void>): Promise<void> {
+export interface ProviderWorldOptions {
+	/**
+	 * After the sign-in service is on, the server restarts without the owner's environment password, as an owner who
+	 * signs in only through the service runs it: the owner has no password of any kind, the admin session stays valid.
+	 */
+	readonly ownerHasNoPassword?: boolean;
+}
+
+export async function withProviderWorld(
+	run: (world: ProviderWorld) => Promise<void>,
+	options: ProviderWorldOptions = {},
+): Promise<void> {
 	const directory = await mkdtemp(join(tmpdir(), "pdpp-provider-isolation-"));
 	const previous = { required: process.env.PDPP_OWNER_AUTH_REQUIRED, dataDir: process.env.PDPP_DATA_DIR };
 	process.env.PDPP_OWNER_AUTH_REQUIRED = "1";
@@ -204,6 +215,21 @@ export async function withProviderWorld(run: (world: ProviderWorld) => Promise<v
 		const testedRevision = ((await tested.json()) as { revision: string }).revision;
 		assert.equal((await post("/owner/provider/enable", { revision: testedRevision }, admin)).status, 204);
 		assert.equal((await post("/owner/people/first-invite", { name: "Sam", signInName: "sam" }, admin)).status, 200);
+
+		if (options.ownerHasNoPassword) {
+			const port = Number(new URL(origin).port);
+			await app.fastify.close();
+			app = undefined;
+			const restarted = buildAsApp({
+				asPublicUrl: origin,
+				hasActiveHouseholdProvider: true,
+				ownerAuthSubjectId: ADMIN_SUBJECT,
+				ownerPasswordVerifierStore: createOwnerPasswordVerifierStore(),
+				...TEST_INTROSPECTION_SERVER_OPTS,
+			});
+			await restarted.listen(port, "127.0.0.1");
+			app = restarted;
+		}
 
 		const world: ProviderWorld = {
 			admin,

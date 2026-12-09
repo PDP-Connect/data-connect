@@ -1095,24 +1095,35 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	| { readonly provider: ProviderInviteIdentity }
 )): Promise<RedeemInviteResult> {
 	if (!INVITE_TOKEN_PATTERN.test(input.token)) return { kind: "invalid" };
-	if (!(await installHasSeveralPeople()) && (await previewPeopleInvite(input.token))) {
-		// Before a second person can exist, the one person gets what is provably theirs (server/people-upgrade.ts).
-		// Loaded here, not at the top: people-upgrade.ts reads this module.
-		const { settleBeforeFirstMember } = await import("../people-upgrade.ts");
-		await settleBeforeFirstMember(createPeopleStore());
-	}
-	if ("provider" in input) return joinThroughService({ proof: { kind: "invite", token: input.token }, provider: input.provider });
-	return joinPerson({ ...input, proof: { kind: "invite", token: input.token }, provider: null });
+	const proof: ServiceJoinProof = { kind: "invite", token: input.token };
+	if ("provider" in input) return joinThroughService({ proof, provider: input.provider });
+	await settleBeforeFirstMemberOf(proof);
+	return joinPerson({ ...input, proof, provider: null });
+}
+
+/**
+ * Before a second person can exist, the one person gets what is provably theirs (server/people-upgrade.ts). Every way
+ * to join runs this first: the password invitation (redeemPeopleInvite) and both service joins (joinThroughService).
+ * An invitation proof counts only while the invitation is live, as it did before the service joins existed; a rule
+ * join has no invitation to check. Loaded here, not at the top: people-upgrade.ts reads this module.
+ */
+async function settleBeforeFirstMemberOf(proof: ServiceJoinProof): Promise<void> {
+	if (await installHasSeveralPeople()) return;
+	if (proof.kind === "invite" && !(await previewPeopleInvite(proof.token))) return;
+	const { settleBeforeFirstMember } = await import("../people-upgrade.ts");
+	await settleBeforeFirstMember(createPeopleStore());
 }
 
 /**
  * THE join through the sign-in service, for both proofs. The proof is checked and spent, the person made and the
- * service identity linked in one transaction; an invitation is never spent by a join that fails.
+ * service identity linked in one transaction; an invitation is never spent by a join that fails. The first person's
+ * records are settled before it, as for a password invitation.
  */
 export async function joinThroughService(input: {
 	readonly proof: ServiceJoinProof;
 	readonly provider: ProviderInviteIdentity;
 }): Promise<RedeemInviteResult> {
+	await settleBeforeFirstMemberOf(input.proof);
 	return joinPerson({ proof: input.proof, provider: input.provider });
 }
 

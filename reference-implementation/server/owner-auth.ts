@@ -2294,7 +2294,7 @@ export function createOwnerAuthPlaceholder({
             verifier, person.subjectId, replacing === null ? sessionIdHash : null, replacing ?? undefined, replacing === null, signInName,
             providerPasswordFence(person, { ...proof, sessionHash: sessionIdHash }),
           );
-          if (written && subjectId === resolvedSubjectId) activePasswordVerifier = verifier;
+          if (written && person.subjectId === resolvedSubjectId) activePasswordVerifier = verifier;
           return written;
         },
       });
