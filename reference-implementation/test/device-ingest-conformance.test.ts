@@ -2412,7 +2412,8 @@ async function runStrandedDiagnosticsOracle(driver: Driver): Promise<void> {
 
 /** M2 re-declares which field is the event date; a record's stored date follows the declared role. */
 function moveEventTimeRole(properties: Record<string, unknown>, from: string, to: string): void {
-  const { x_pdpp_role: _role, ...rest } = properties[from] as Record<string, unknown>;
+  const rest = { ...(properties[from] as Record<string, unknown>) };
+  Reflect.deleteProperty(rest, "x_pdpp_role");
   properties[from] = rest;
   properties[to] = { ...(properties[to] as Record<string, unknown>), x_pdpp_role: "event-time" };
 }

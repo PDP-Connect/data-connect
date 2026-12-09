@@ -722,7 +722,8 @@ test("device ingest preflight rejects before reservation while an accepted repla
     // The declared event date moves with the cursor and consent fields, so the repair has a new date to write.
     {
       const properties = driftedMessages.schema.properties as Record<string, unknown>;
-      const { x_pdpp_role: _role, ...timestamp } = properties.timestamp as Record<string, unknown>;
+      const timestamp = { ...(properties.timestamp as Record<string, unknown>) };
+      Reflect.deleteProperty(timestamp, "x_pdpp_role");
       properties.timestamp = timestamp;
       properties.updated_at = { ...(properties.updated_at as Record<string, unknown>), x_pdpp_role: "event-time" };
     }
