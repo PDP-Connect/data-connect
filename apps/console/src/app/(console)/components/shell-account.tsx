@@ -177,6 +177,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
         setAccount(null);
         setUnavailable(true);
         setChecking(false);
+        // A recheck asked for while this read was out (a name was saved meanwhile) still gets its own read.
+        if (recheckAfterCurrent && document.visibilityState !== "hidden") refreshAccount();
       }, SESSION_CHECK_DEADLINE_MS);
       const stopDeadline = () => clearTimeout(deadline);
       nextController.signal.addEventListener("abort", stopDeadline, { once: true });
