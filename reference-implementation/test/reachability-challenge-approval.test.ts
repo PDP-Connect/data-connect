@@ -841,6 +841,79 @@ test("a stale page's runtime review of an earlier route that cannot be re-proven
   intact("after the earlier route's runtime review")
 })
 
+// A held answer the test releases.
+function heldAnswer<T>() {
+  let reached = () => {}
+  const asked = new Promise<void>(resolve => { reached = resolve })
+  let release: (value: T) => void = () => {}
+  const answer = new Promise<T>(resolve => { release = resolve })
+  return { answer, asked, reached, release }
+}
+
+// Two listener reads overlap: a check of an earlier route (A) reads the listener first and its read
+// answers last, naming the listener as it was; the current route's (B) check reads it after and
+// answers first. The older reading must not replace the newer one, or B's proof stops matching the
+// listener and its address drops out of discovery.
+test("a listener reading that began earlier and answers later does not replace a newer one", async (t) => {
+  const { earlier, held, intact, service, start } = await currentAndEarlier(t, true)
+  const old = heldAnswer<string>()
+  let reads = 0
+  start.controls.routeStatus = async (handle) => (handle.id === earlier.handle.id ? earlier : held)
+  start.controls.targetRead = async () => {
+    reads += 1
+    if (reads > 1) return "127.0.0.1:18765"
+    old.reached()
+    return old.answer
+  }
+  const stale = service.check(earlier.handle.id, earlier.handle.generation)
+  await old.asked
+  await service.check(held.handle.id, held.handle.generation)
+  intact("after the current route's check")
+  old.release("127.0.0.1:1")
+  await stale
+  intact("after the earlier route's older reading answers")
+})
+
+// Turn off completes while the provider is still answering a runtime consent review or approval of
+// the same route. The answer arrives for a route that is stopped: the confirmed stopped row stays,
+// and no review or approval is kept for it.
+for (const step of ["review", "approval", "review refused as unsupported"] as const) {
+  test(`a runtime consent ${step} answered after Stop completed leaves the route stopped`, async (t) => {
+    const start = await stubbedStart(t)
+    await start.exposeCalled
+    start.answer()
+    assert.equal((await start.recorded()).failureCode, null)
+    const { service } = start
+    const route = service.state().routes[0]!
+    const review = { approvalToken: "token-1", consentFactsDigest: "consent-v2:def" }
+    const pending = heldAnswer<void>()
+    let call: Promise<unknown>
+    if (step === "approval") {
+      start.controls.reviewConsent = async () => review
+      await service.reviewRuntime(route.handle.id, route.handle.generation)
+      start.controls.approveConsent = async () => { pending.reached(); await pending.answer; return { ...route, consentFactsDigest: review.consentFactsDigest } as never }
+      call = service.approveRuntime(route.handle.id, route.handle.generation, review.consentFactsDigest)
+    } else {
+      start.controls.reviewConsent = async () => {
+        pending.reached()
+        await pending.answer
+        if (step === "review") return review
+        throw Object.assign(new Error("no re-proof"), { code: "proof_refresh_unsupported" })
+      }
+      call = service.reviewRuntime(route.handle.id, route.handle.generation)
+    }
+    await pending.asked
+    const stopped = await service.stop(route.handle.id, route.handle.generation, true)
+    assert.equal(stopped.cleanup.state, "confirmed")
+    pending.release()
+    await assert.rejects(call)
+    const row = service.state().routes.find(item => item.handle.id === route.handle.id)!
+    assert.equal(row.cleanup.state, "confirmed", "the stopped row stays stopped")
+    assert.deepEqual(service.publishedOrigins(), [])
+    await assert.rejects(service.approveRuntime(route.handle.id, route.handle.generation, review.consentFactsDigest), { code: "consent_changed" }, "no review is kept for a stopped route")
+  })
+}
+
 // After an earlier settings save the host's query names the old listener. If the live read then
 // fails or returns nothing, the start's proof is judged against no target, not that cached one.
 for (const [what, targetRead] of [

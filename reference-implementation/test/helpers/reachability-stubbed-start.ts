@@ -48,6 +48,9 @@ export async function stubbedStart(t: TestContext, input: {
     targetRead: null as (() => Promise<string>) | null,
     // `watch`, when set, is the change feed for each watched handle; by default a feed never yields.
     watch: null as ((handle: { id: string }) => AsyncIterable<unknown> | null) | null,
+    // `reviewConsent` and `approveConsent`, when set, answer the runtime consent review and approval.
+    reviewConsent: null as ((call: { handle: { id: string } }) => Promise<unknown>) | null,
+    approveConsent: null as ((call: { handle: { id: string } }) => Promise<FakeRoute>) | null,
   }
   let closeBegan = () => {}
   const closeStarted = new Promise<void>(resolve => { closeBegan = resolve })
@@ -65,7 +68,14 @@ export async function stubbedStart(t: TestContext, input: {
       if (controls.closeGate) await controls.closeGate
       return { ...allocated, handle: call.handle, state: "released", published: null, cleanup: { nextAction: null, state: "confirmed" } }
     },
-    reviewRouteConsent: async () => { throw Object.assign(new Error("no re-proof"), { code: "proof_refresh_unsupported" }) },
+    reviewRouteConsent: async (call: { handle: { id: string } }) => {
+      if (controls.reviewConsent) return controls.reviewConsent(call)
+      throw Object.assign(new Error("no re-proof"), { code: "proof_refresh_unsupported" })
+    },
+    approveRouteConsent: async (call: { handle: { id: string } }) => {
+      if (controls.approveConsent) return controls.approveConsent(call)
+      throw new Error("no approval answer set")
+    },
     listProviders: async () => ({ providers: [] }),
     routeStatus: async (call: { handle: { id: string } }) => (statusReads++, controls.routeStatus ? controls.routeStatus(call.handle) : started),
     watchRoutes: ({ handle, signal }: { handle: { id: string }; signal: AbortSignal }) => controls.watch?.(handle) ?? (async function* () {

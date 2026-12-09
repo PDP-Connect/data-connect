@@ -1056,11 +1056,22 @@ export class ReachabilityService {
   // query.target. Null until observed, and after a read that failed or returned nothing: `proofSubject` then
   // names no target for a host with a live observer. Only a host with no currentTarget uses query.target.
   private servedTarget: string | null = null;
+  // Listener reads may overlap (a start and checks of several routes). Each read takes a generation
+  // when it begins, and only a read begun after the one that last set the served target may replace
+  // it, so an older observation that answers late never overwrites a newer one.
+  private listenerReads = 0;
+  private servedTargetRead = 0;
   private async observeServedTarget(): Promise<void> {
+    const read = ++this.listenerReads;
+    let target: string | null;
     try {
-      this.servedTarget = (await this.host.currentTarget?.()) ?? null;
+      target = (await this.host.currentTarget?.()) ?? null;
     } catch {
-      this.servedTarget = null;
+      target = null;
+    }
+    if (read > this.servedTargetRead) {
+      this.servedTargetRead = read;
+      this.servedTarget = target;
     }
   }
   presentation(route: Route) {
@@ -1525,14 +1536,38 @@ export class ReachabilityService {
     }
     return closed;
   }
+  // Where a provider call about one held route began, so its answer can be checked against the
+  // route as it is when the answer arrives (`stillCurrent`).
+  private routeMark(route: Route) {
+    const followed = this.follows(route.handle);
+    return { epoch: this.lifecycle.epoch, followed, proof: this.proofGeneration(route.handle), route };
+  }
+  // A runtime consent answer applies only to the route it was asked about, as it still is: the same
+  // handle is held, its cleanup is not confirmed (a stopped route stays stopped), its proof record
+  // did not move (a stop, loss or failed check withdraws it), and the lifecycle, if it followed the
+  // route, neither moved on nor moved to another route.
+  private stillCurrent(mark: ReturnType<ReachabilityService["routeMark"]>): boolean {
+    const { handle } = mark.route;
+    const held = this.routes.get(handle.id);
+    return (
+      held !== undefined &&
+      sameHandle(held.handle, handle) &&
+      held.cleanup.state !== "confirmed" &&
+      this.proofGeneration(handle) === mark.proof &&
+      this.follows(handle) === mark.followed &&
+      (!mark.followed || this.lifecycle.epoch === mark.epoch)
+    );
+  }
   async reviewRuntime(id: string, generation: number): Promise<RuntimeConsentReview> {
     const route = this.route(id, generation);
+    const mark = this.routeMark(route);
     try {
       const review = await this.api.reviewRouteConsent({ handle: route.handle, home: this.host.query.home });
+      if (!this.stillCurrent(mark)) throw new ReachabilityError("route_generation_mismatch");
       this.runtimeReviews.set(id, review);
       return review;
     } catch (error) {
-      if ((error as { code?: string }).code === "proof_refresh_unsupported") {
+      if ((error as { code?: string }).code === "proof_refresh_unsupported" && this.stillCurrent(mark)) {
         this.reasons.set(id, "proof_refresh_unsupported");
         if (this.follows(route.handle)) this.transition({ type: "proof-refresh-unsupported" });
         this.withdrawProof(route.handle);
@@ -1548,12 +1583,15 @@ export class ReachabilityService {
       throw new ReachabilityError("consent_changed");
     }
     this.runtimeReviews.delete(id);
+    const mark = this.routeMark(route);
     const current = await this.api.approveRouteConsent({
       approvalToken: review.approvalToken,
       consentFactsDigest: digest,
       handle: route.handle,
       home: this.host.query.home,
     });
+    // A route stopped, lost or replaced while the approval was out keeps the row it has now.
+    if (!this.stillCurrent(mark)) throw new ReachabilityError("route_generation_mismatch");
     this.routes.set(id, current);
     return current;
   }
