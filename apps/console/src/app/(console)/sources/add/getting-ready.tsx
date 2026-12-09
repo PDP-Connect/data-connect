@@ -5,6 +5,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { addSourceHref } from "./add-source-list-model.ts";
 import { gettingReadyCopy, installFailureCopy } from "./connect-copy.ts";
@@ -23,13 +24,14 @@ export function GettingReadyBody({ name, onRetry, view }: {
   view: GettingReadyView;
 }) {
   if (view.kind === "installing" || view.kind === "checking") {
-    return (
+    const progress = (
       <div data-testid="getting-ready" role="status">
         <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
         <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
         {view.kind === "installing" ? <p>{gettingReadyCopy.installingNext}</p> : null}
       </div>
     );
+    return view.kind === "checking" ? <BoundedLoading>{progress}</BoundedLoading> : progress;
   }
   // One action at a time: Add before the press, then Try again or Check again after a failure. A refusal by role
   // offers nothing: the same press would be refused again.

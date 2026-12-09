@@ -1,3 +1,4 @@
+import { BoundedLoading } from "./components/bounded-loading.tsx";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
@@ -261,28 +262,31 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
 }
 
 function HomePending() {
-  return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
-    <div className="rr-g-split">
-      <div className="rr-g-split__lead">
-        <RowGroup label={NEEDS_YOU}><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
-        <RowGroup label="New in your data"><p aria-busy="true" className="rr-g-group__note">Checking recent records…</p></RowGroup>
+  return <ListPage id="home-pending" title="Today">
+    <BoundedLoading>
+      <p className="rr-g-second" role="status">Checking today’s overview…</p>
+      <div className="rr-g-split">
+        <div className="rr-g-split__lead">
+          <RowGroup label={NEEDS_YOU}><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
+          <RowGroup label="New in your data"><p aria-busy="true" className="rr-g-group__note">Checking recent records…</p></RowGroup>
+        </div>
+        <div className="rr-g-split__aside">
+          <RowGroup label="Apps that can read your data"><p aria-busy="true" className="rr-g-group__note">Checking app access…</p></RowGroup>
+        </div>
+        <div className="rr-g-split__rest">
+          <RowGroup label="Data sources"><p aria-busy="true" className="rr-g-group__note">Checking data sources…</p></RowGroup>
+        </div>
       </div>
-      <div className="rr-g-split__aside">
-        <RowGroup label="Apps that can read your data"><p aria-busy="true" className="rr-g-group__note">Checking app access…</p></RowGroup>
-      </div>
-      <div className="rr-g-split__rest">
-        <RowGroup label="Data sources"><p aria-busy="true" className="rr-g-group__note">Checking data sources…</p></RowGroup>
-      </div>
-    </div>
+    </BoundedLoading>
   </ListPage>;
 }
 
 function RecordsPending({ rows }: { rows: number }) {
-  return <div aria-busy="true" className={rows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": rows } as CSSProperties}>
+  return <BoundedLoading><div aria-busy="true" className={rows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": rows } as CSSProperties}>
     <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
-      {rows === 0 ? <p className="rr-g-second">Loading recent records…</p> : null}
+      {rows === 0 ? <p className="rr-g-second" role="status">Loading recent records…</p> : null}
     </RowGroup>
-  </div>;
+  </div></BoundedLoading>;
 }
 
 async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZone }: {
@@ -368,7 +372,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     </div>
   );
   const activitySlot = setup || notice ? undefined : (
-    <Suspense fallback={<span aria-busy="true">{data.subtitle ?? "Checking recent activity…"}</span>}>
+    <Suspense fallback={data.subtitle ?? <BoundedLoading inline><span aria-busy="true">Checking recent activity…</span></BoundedLoading>}>
       <HomeActivityLine apps={appsRead} records={recordsRead} counts={data.subtitle} now={inputs.now.getTime()} offset={offset} clock={clock} />
     </Suspense>
   );

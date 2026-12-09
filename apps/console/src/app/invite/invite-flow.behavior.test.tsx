@@ -6,6 +6,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { STILL_LOADING_DELAY_MS } from "../(console)/components/bounded-loading.tsx";
 import { InviteFlow, suggestSignInName } from "./invite-flow.tsx";
 
 const preview = {
@@ -28,7 +29,7 @@ const accountPath = "/owner/sessions?view=account";
 const account: { name: string | null } = { name: "Sam" };
 
 async function withInvite(
-  respond: (path: string, body: unknown) => Response,
+  respond: (path: string, body: unknown, signal: AbortSignal | null | undefined) => Response | Promise<Response>,
   check: (container: HTMLElement, dom: JSDOM) => Promise<void> | void,
   hash = `#token=${token}`,
   provider:
@@ -69,7 +70,7 @@ async function withInvite(
         Accept: "application/json",
         "Content-Type": "application/json",
       });
-      return Promise.resolve(respond(input, JSON.parse(String(init.body))));
+      return Promise.resolve(respond(input, JSON.parse(String(init.body)), init.signal));
     },
   });
   const container = dom.window.document.querySelector<HTMLElement>("#root");
@@ -161,6 +162,34 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       await act(async () => acknowledgement.click());
       assert.equal(container.querySelector('a[href="/"]')?.textContent?.trim(), "Continue");
       assert.deepEqual(calls, [previewPath, acceptPath]);
+    }
+  );
+});
+
+test("a stalled preview can be retried after the invite fragment has been cleared", async (t) => {
+  const deadline = new AbortController();
+  let calls = 0;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, STILL_LOADING_DELAY_MS);
+    return calls === 0 ? deadline.signal : new AbortController().signal;
+  });
+  await withInvite(
+    (path, body, signal) => {
+      assert.equal(path, previewPath);
+      assert.deepEqual(body, { token });
+      if (++calls > 1) return Response.json(preview);
+      assert.ok(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+    async (container, dom) => {
+      assert.equal(dom.window.location.hash, "");
+      await act(async () => deadline.abort());
+      assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy6);
+      await act(async () => button(container, "Try again").click());
+      assert.match(container.textContent ?? "", expectedCopy1);
+      assert.equal(calls, 2);
     }
   );
 });

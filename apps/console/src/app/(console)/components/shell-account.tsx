@@ -10,6 +10,7 @@ import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPre
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
 import { OWNER_ACCOUNT_RECHECK_EVENT, requestOwnerAccountRecheck } from "./owner-account-recheck.ts";
 import styles from "./shell-account.module.css";
+import { BoundedLoading } from "./bounded-loading.tsx";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
@@ -54,7 +55,7 @@ export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; o
     return <section aria-live="polite" role="status"><p>Your session could not be verified.</p><button onClick={onRetry} type="button">Try again</button></section>;
   }
   if (status.checking || !scopeConfirmed) {
-    return <section aria-busy="true" aria-live="polite" role="status"><p>Checking your session…</p><button onClick={onRetry} type="button">Try again</button></section>;
+    return <BoundedLoading><p role="status">Checking your session…</p></BoundedLoading>;
   }
   return children;
 }

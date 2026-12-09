@@ -121,9 +121,16 @@ export const importantViewScenes = [
   }),
   defineScene({
     id: "explore-still-loading",
-    title: "Explore is still waiting for the server after eight seconds",
+    title: "Explore offers to reload after the initial read stalls",
     steps: [],
-    pages: [{ path: "/explore", captureFault: "loading-after-eight-seconds", expect: "Loading records." }],
+    pages: [{
+      path: "/explore",
+      beforeRecovery: "Loading records.",
+      captureFault: "loading-after-eight-seconds",
+      delayRead: "^/_ref/connector-manifests(?:[?]|$)",
+      expect: "This page didn’t finish loading.",
+      also: ["Reload"],
+    }],
   }),
   defineScene({
     id: "explore-reads-failed",

@@ -5,6 +5,7 @@
 
 import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
 import { type FormEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
@@ -48,7 +49,7 @@ export function ProviderSettings({
     if (element && element.open !== fold.open) element.open = fold.open;
   }, [fold]);
   if (!load) {
-    return <p role="status">Loading sign-in settings…</p>;
+    return <BoundedLoading><p role="status">Loading sign-in settings…</p></BoundedLoading>;
   }
   if ("problem" in load) {
     return (
