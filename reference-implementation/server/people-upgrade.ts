@@ -197,12 +197,29 @@ function rootCount(root: Root, owned: boolean): string {
 	return `SELECT ${what} AS n FROM ${root.table} WHERE ${who}${root.live ? ` AND ${root.live}` : ""}`;
 }
 
-/** Tables the check reads, for the fence to lock. */
+/**
+ * Tables the check reads, for the fence to lock.
+ *
+ * `records` is left out on purpose. A lock that stops record writers also
+ * conflicts with the `CREATE INDEX CONCURRENTLY` builds the server runs on
+ * `records` after an update, which last minutes, so the check could not run
+ * while one was going. The check reads `records` only to learn which sources
+ * have rows, and the fence gets the same exclusion from `connector_instances`
+ * (the first root): every write to `records` fires the source-revision
+ * trigger (`pdpp_touch_connector_summary_source_row`, postgres-storage.ts),
+ * which updates that source's `connector_instances` row, and so waits for the
+ * fence's lock on that table and, once the fence holds it, cannot interleave.
+ * That exclusion depends on the trigger staying on `records` and firing for
+ * every row; the "a record write that inserts / updates / deletes waits for the
+ * fence" tests in test/people-fence-index-build.test.ts fail if the trigger is
+ * dropped or made conditional. The trigger skips an empty source id; product
+ * writes never carry one (resolveStorageConnectorInstanceId rejects it), and
+ * the check counts such a row as a source that is not theirs.
+ */
 export const OWNERSHIP_TABLES: readonly string[] = [
 	...new Set([
 		...ROOTS.map((root) => root.table),
 		"connector_schedules",
-		"records",
 		"people",
 		"people_install_state",
 	]),

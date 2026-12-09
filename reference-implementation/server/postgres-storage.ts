@@ -1163,6 +1163,9 @@ async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_at TEXT;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_bytes BIGINT;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_generation BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
@@ -4145,6 +4148,9 @@ async function bootstrapPostgresSchemaOnce({
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
+        measured_at               TEXT,
+        measured_bytes            BIGINT,
+        measured_generation       BIGINT NOT NULL DEFAULT 0,
         blob_owned_bytes          BIGINT NOT NULL DEFAULT 0,
         generation                BIGINT NOT NULL DEFAULT 0,
         initialised               INTEGER NOT NULL DEFAULT 0
@@ -4192,6 +4198,13 @@ async function bootstrapPostgresSchemaOnce({
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
         PRIMARY KEY(connector_instance_id, stream, record_family)
+      );
+
+      -- One row. A full rebuild replaces every row it measures, so the row generations restart; this counter does
+      -- not. A refresh pass reads it before it reads anything and publishes only if it is unchanged.
+      CREATE TABLE IF NOT EXISTS retained_size_epoch (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        epoch BIGINT NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS retained_size_top_rows (

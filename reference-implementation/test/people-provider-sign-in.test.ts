@@ -18,10 +18,11 @@ import { purgeExpiredPeople } from "../server/people-purge.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { parseReachabilityContract } from "../server/reachability-contract.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { enableOidc, isOidcIdentityLinked, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
+import { enableOidc, hasActiveOidcLink, isOidcIdentityLinked, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { changePersonAccess, createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, previewPeopleInvite, setPersonAdmin, sqlAll } from "../server/stores/people-store.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { whileFenceCommit, whileFenceIsBlocked } from "./helpers/people/fence-faults.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -164,6 +165,21 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 
 		const revision = (await body<{ draft: { revision: string } }>(await get("/owner/provider/config", admin))).draft.revision;
 		assert.equal((await post("/owner/provider/enable", { revision }, admin)).status, 409);
+		if (databaseUrl) {
+			// The fence giving up answers 503 with Retry-After: busy when it never reached COMMIT, unknown when the
+			// COMMIT was sent and its answer never came (the page shows its own "try again" words for both).
+			const code = async (response: Response) => {
+				assert.equal(response.status, 503);
+				assert.ok(Number(response.headers.get("retry-after")) > 0);
+				return (await body<{ error: { code: string } }>(response)).error.code;
+			};
+			assert.equal(await code(await whileFenceIsBlocked(databaseUrl, () => post("/owner/provider/enable", { revision }, admin))), "people_busy");
+			assert.equal(
+				await code(await whileFenceCommit("reset before it arrives", () => post("/owner/provider/enable", { revision }, admin))),
+				"people_outcome_unknown",
+			);
+			assert.equal((await post("/owner/provider/enable", { revision }, admin)).status, 409);
+		}
 		const browserConfig = await get("/owner/provider/config", admin);
 		const { csrfToken: setupCsrfToken, canConfirmWithProvider } = await body<{
 			csrfToken?: string;
@@ -230,7 +246,9 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		);
 		assert.equal(adminMethods.active.revision, currentDraft.draft.revision, "another tab now reads the active settings");
 		assert.equal(adminMethods.draft, null, "the tested draft has moved out of setup");
-		const repeatEnable = await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, admin);
+		// A repeat from the session that enabled it (its answer was lost) finds it on; another session is stale.
+		assert.equal((await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, admin)).status, 204);
+		const repeatEnable = await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, secondAdminSession);
 		assert.equal(repeatEnable.status, 409);
 		assert.deepEqual(await repeatEnable.json(), { error: { code: "stale" } });
 		assert.equal(adminMethods.canConfirmWithProvider, true, "the currently linked provider can confirm this admin");
@@ -565,6 +583,32 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			"changing the tested subject replaces the old hidden sign-in");
 		assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-sam-replaced" }), true);
 		assert.equal(await tryReplacement(fixture.clientId), "enabled");
+		// An Enable that committed but whose answer was lost: the repeat finds this admin's revision active.
+		const repeated = await saveOidcDraft(ownerSubject, {
+			issuer: fixture.issuer, clientId: fixture.clientId, clientSecret: "", label: "Updated household label",
+		});
+		assert.ok(repeated);
+		assert.ok(await recordOidcTest({
+			...testedBy, revision: repeated, identity: { issuer: fixture.issuer, subject: "household-sam", email: null, name: null, contact: null },
+			testedUntil: Date.now() + 60_000,
+		}));
+		const enableRepeated = { ...testedBy, revision: repeated, passwordBackedInstallOwner: ownerSubject };
+		assert.equal(await enableOidc(people, enableRepeated), "enabled");
+		assert.equal(await enableOidc(people, enableRepeated), "enabled", "a repeat after a lost answer is done, not stale");
+		assert.equal(await enableOidc(people, { ...enableRepeated, revision: "not-the-active-revision" }), "stale");
+		// Another admin, already linked to the active service, does not find it enabled by someone else.
+		assert.equal((await setPersonAdmin(ownerSubject, memberPerson.personId, true)).kind, "changed");
+		try {
+			assert.equal(await hasActiveOidcLink(repeated, memberPerson.subjectId), true, "the other admin is linked to it");
+			assert.equal(
+				await enableOidc(people, { ...enableRepeated, personId: memberPerson.personId, sessionHash: sessionHash(returningMember) }),
+				"stale",
+				"only the admin and session that enabled it find it enabled",
+			);
+			assert.equal(await enableOidc(people, { ...enableRepeated, personId: memberPerson.personId }), "stale");
+		} finally {
+			assert.equal((await setPersonAdmin(ownerSubject, memberPerson.personId, false)).kind, "changed");
+		}
 
 		await app.fastify.close();
 		await closePostgresStorage();

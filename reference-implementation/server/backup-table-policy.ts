@@ -445,6 +445,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Retained-size rows are rebuildable projections.",
   },
+  retained_size_epoch: {
+    classification: "backup_required",
+    reason: "Retained-size rows are rebuildable projections.",
+  },
   retained_size_global: {
     classification: "backup_required",
     reason: "Retained-size rows are rebuildable projections.",

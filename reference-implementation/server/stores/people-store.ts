@@ -13,12 +13,15 @@
 
 import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, randomBytes } from "node:crypto";
-import type { QueryResultRow } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
+import { type FenceBudget, FenceDeadlineReached, runFenceAttempts } from "../people-fence-retry.ts";
+import { runFenceOnClient } from "../people-fence-transaction.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { decideArrival, type GroupsEvidence, groupsUnder } from "../people-admission.ts";
 import {
+	getPostgresPool,
 	isPostgresStorageBackend,
 	postgresQuery,
 	withPostgresTransaction,
@@ -328,6 +331,10 @@ export interface PeopleStore {
 	 * Runs `body` in one transaction that excludes every other writer of the
 	 * tables the operation reads (PostgreSQL: table locks; SQLite: the database
 	 * write lock). Its reads and writes cannot be changed in between.
+	 * `body` must be safe to run again: on PostgreSQL the whole transaction runs
+	 * again, rolled back first, after a deadlock or a lock wait that ran out.
+	 * When the locks stay out of reach for the whole retry deadline it throws
+	 * `PeopleFenceBusyError` (people-fence-retry.ts).
 	 */
 	withPeopleWriteFence: <T>(
 		lockTables: readonly string[],
@@ -390,8 +397,20 @@ const LET_BACK_INTO_RULE = `DELETE FROM people_oidc_not_let_back WHERE EXISTS (
 
 export type PersonAccessAction = "pause" | "remove" | "restore";
 type AccessChange =
-	| { readonly kind: "changed"; readonly subjectId: string }
+	| { readonly kind: "changed" | "already"; readonly subjectId: string }
 	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" };
+
+/**
+ * Whether `action` already holds for this person. When a change committed but its answer was lost, the request
+ * got "try again" (outcome unknown) and the route never ran its follow-up (cancelling the person's runs, or
+ * resuming their schedules). The repeat finds the change here and answers "already", and the route runs the same
+ * follow-up, which is safe to run twice.
+ */
+function accessAlreadyApplied(person: PersonRecord, action: PersonAccessAction): boolean {
+	if (action === "restore") return person.removedAt === null && person.pausedAt === null;
+	if (action === "pause") return person.removedAt === null && person.pausedAt !== null;
+	return person.removedAt !== null;
+}
 
 function accessEndOperations(person: PersonRecord, now: number): Array<[string, readonly unknown[]]> {
 	const operations: Array<[string, readonly unknown[]]> = [];
@@ -483,6 +502,7 @@ export async function changePersonAccess(input: {
 			if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
 
 			const person = toPerson(targetRow);
+			if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 			const now = nowSeconds();
 			const active = person.removedAt === null && person.pausedAt === null;
 			if (input.action === "restore") {
@@ -518,6 +538,7 @@ export async function changePersonAccess(input: {
 		if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
 
 		const person = toPerson(targetRow);
+		if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 		const now = nowSeconds();
 		const active = person.removedAt === null && person.pausedAt === null;
 		if (input.action === "restore") {
@@ -850,6 +871,43 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 /** Fences on SQLite run one at a time in this process. */
 let sqliteFenceQueue: Promise<void> = Promise.resolve();
 
+/** One fence attempt on PostgreSQL, inside the budget it is given (people-fence-transaction.ts). */
+async function runFenceTransaction<T>(
+	budget: FenceBudget,
+	lockTables: readonly string[],
+	body: (tx: FenceTransaction) => Promise<T>,
+): Promise<T> {
+	// The connection comes from the pool within the time left; nothing has been written yet,
+	// and a connection that arrives late goes straight back.
+	const client = await connectWithin(getPostgresPool(), budget.remainingMs());
+	return runFenceOnClient(client, budget, lockTables, body, forPostgres);
+}
+
+/** A pooled connection, or `PeopleFenceBusyError`'s cause when none arrives in time. A late connection goes back unused. */
+async function connectWithin(
+	pool: ReturnType<typeof getPostgresPool>,
+	ms: number,
+): Promise<PoolClient> {
+	const connecting = pool.connect();
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			connecting,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new FenceDeadlineReached()), Math.max(1, ms));
+			}),
+		]);
+	} catch (error) {
+		connecting.then(
+			(late) => late.release(),
+			() => undefined,
+		);
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export function createPeopleStore(): PeopleStore {
 	async function findOne(
 		where: string,
@@ -1096,19 +1154,9 @@ export function createPeopleStore(): PeopleStore {
 		},
 		async withPeopleWriteFence(lockTables, body) {
 			if (isPostgresStorageBackend()) {
-				return await withPostgresTransaction(async (client) => {
-					await client.query(
-						`LOCK TABLE ${[...lockTables].join(", ")} IN SHARE ROW EXCLUSIVE MODE`,
-					);
-					return await body({
-						exec: async (sql, params = []) =>
-							(await client.query(forPostgres(sql), [...params])).rowCount ?? 0,
-						query: async <T extends QueryResultRow>(
-							sql: string,
-							params: readonly unknown[] = [],
-						) => (await client.query<T>(forPostgres(sql), [...params])).rows,
-					});
-				});
+				return await runFenceAttempts((budget) =>
+					runFenceTransaction(budget, lockTables, body),
+				);
 			}
 			// SQLite: one connection, so BEGIN IMMEDIATE holds the write lock and
 			// nothing else runs on it until COMMIT or ROLLBACK. Two fences in this
