@@ -42,7 +42,7 @@ test("Home uses the existing reads, limits, and soft-failure boundary", async ()
 
 test("Home renders Needs you, Data sources, then Apps that can read your data", async () => {
   const overview = await readFile(OVERVIEW_FILE, "utf8");
-  const needs = overview.indexOf("Needs you");
+  const needs = overview.indexOf("label={NEEDS_YOU}");
   const sources = overview.indexOf("Data sources");
   const apps = overview.indexOf('label="Apps that can read your data"');
 
@@ -74,8 +74,6 @@ test("first run uses bundled marks and copy that does not guess the installation
   assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose."));
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
   assert.match(overview, FIRST_RUN_LOGOS);
-  // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.
-  assert.match(overview, /Add a data source[\s\S]*href=\{data\.addSourceHref\}/);
 });
 
 test("the page keeps the seeded demos and route-level loading skeleton", async () => {

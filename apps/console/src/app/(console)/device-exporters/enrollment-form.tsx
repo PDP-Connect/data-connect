@@ -188,13 +188,13 @@ export function EnrollmentForm({
           </div>
 
           <div>
-            <button
+            <Button tone="link"
               className="pdpp-caption text-foreground underline underline-offset-2"
               onClick={() => setShowOtherConnectors((prev) => !prev)}
               type="button"
             >
               {showOtherConnectors ? "Hide" : "Show"} run commands for other data sources
-            </button>
+            </Button>
             {showOtherConnectors ? (
               <div className="mt-3 space-y-2">
                 {collectorConnectorIds.filter((connectorId) => connectorId !== state.code.connector_id).map(

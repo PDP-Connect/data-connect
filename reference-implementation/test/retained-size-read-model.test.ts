@@ -21,7 +21,7 @@ import {
   rebuildRetainedSize,
   reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
@@ -423,9 +423,10 @@ test("listRetainedSizeStreamsByInstanceIds: exact-id page grouping dedupes ids a
     });
     await rebuildRetainedSize();
 
-    assert.deepEqual(await listRetainedSizeStreamsByInstanceIds([]), new Map());
+    const scope = personScopeFromCheckedSubject("test-owner", "owner_session");
+    assert.deepEqual(await listRetainedSizeStreamsByInstanceIds(scope, []), new Map());
 
-    const grouped = await listRetainedSizeStreamsByInstanceIds([
+    const grouped = await listRetainedSizeStreamsByInstanceIds(scope, [
       alpha.connector_instance_id,
       alpha.connector_instance_id,
       "",

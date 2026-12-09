@@ -34,6 +34,8 @@ test("first-answer: empty first-run keeps Add a data source current", async () =
   assert.equal(data.noSources, false);
   const html = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
   assert.match(html, /data-state="current" aria-current="step"[^>]*>[\s\S]*?Add a data source/);
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
   assert.match(html, /keeps a copy of your own data/);
   assert.doesNotMatch(html, /href="\/connect\?app=/);
   assert.doesNotMatch(html, /It reads only what you allow/);
@@ -60,6 +62,7 @@ test("skipping setup with no sources keeps the add-source action and hides the r
   for (const todayChoicesUnavailable of [false, true]) {
     const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data, todayChoicesUnavailable }));
     const { document } = new JSDOM(html).window;
+    assert.equal(document.querySelector("h1")?.textContent, "Today");
     assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
     assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
     assert.equal(document.body.textContent?.includes("Couldn't load your Today choices."), todayChoicesUnavailable);
@@ -99,10 +102,10 @@ test("the setup page is only for a person with no data source: add a source now,
   assert.doesNotMatch(html, /href="\/connect\?app=/);
 });
 
-test("Home hides catalog package suffixes in source rows", () => {
+test("Home shows the name the source supplies in source rows", () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
   const original = inputs.sourcePage.sources[0]!;
-  inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example (Live Session)", display_name: "example" }];
+  inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example", display_name: "example" }];
   const result = buildHomeViewModel({ ...(inputs), language: "en-US" });
   assert.ok(result.dataSources.some(row => row.name === "Example"));
 });

@@ -1,6 +1,9 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { Input } from "@pdpp/operator-ui/ui/input";
+import { OpenExternalLink } from "../components/open-external-link.tsx";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import type { DataHome } from "../sources/add/data-home.ts";
 import { Text } from "@pdpp/brand-react";
 import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
@@ -69,6 +72,7 @@ import {
 } from "./choose-way.ts";
 import { AllowCard, TurnOnCard, TurningOnChecklist, checklistStep } from "./turn-on.tsx";
 import { Button } from "../components/button.tsx";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
 import { restartDataConnect } from "./failure-recovery.ts";
 import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
@@ -157,9 +161,9 @@ function BlockedWay({ title, reason, link }: { title: string; reason?: string; l
       <p className="rr-g-second">
         {reason ?? "This computer no longer offers it."}{" "}
         {link ? (
-          <a className="underline underline-offset-4" href={link.href} rel="noreferrer" target="_blank">
+          <OpenExternalLink className="underline underline-offset-4" href={link.href} rel="noreferrer" target="_blank">
             {link.label} ↗
-          </a>
+          </OpenExternalLink>
         ) : null}
       </p>
     </div>
@@ -1358,6 +1362,8 @@ export function RemoteAccessSetting({
     void checkEarlierAddresses();
   });
   const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
+  const checkingInventory = !inventory && !error && !stale;
+  const checkingComputer = <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p>;
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId && wayUsage !== null ? prep.result : null;
   const content = (
@@ -1468,9 +1474,11 @@ export function RemoteAccessSetting({
       {cleanupUnconfirmed && visibleRoutes.length === 0 ? (
         <p className="rr-g-text-body text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
       ) : null}
-      {inventory || error ? null : (
-        <p className="rr-g-text-body text-muted-foreground" role="status">{stale ? "Remote access can't start on this computer." : "Checking this computer…"}</p>
-      )}
+      {checkingInventory ? (
+        <BoundedLoading>{checkingComputer}</BoundedLoading>
+      ) : !inventory && !error && stale ? (
+        <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start on this computer.</p>
+      ) : null}
       {inventory?.providers.map(provider => provider.configuration.known === false ? (
         <EarlierSetupCard key={provider.providerId} provider={provider} migration={provider.configuration.migration} request={request} disabled={mutationBlocked} onChange={refresh} />
       ) : null)}
@@ -1500,7 +1508,10 @@ export function RemoteAccessSetting({
                   </Button>
                 </section>
               ) : null}
-              {(readyToPrepare || !capabilitiesRead) && !done && !prepError ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
+              {!done && !prepError ? (
+                readyToPrepare ? checkingComputer
+                  : !checkingInventory && !capabilitiesRead ? <BoundedLoading>{checkingComputer}</BoundedLoading> : null
+              ) : null}
               <RecoveryContext.Provider value={recover}>
                 {prepError && !error ? <ErrorNotice action="prepare" error={prepError} /> : null}
               </RecoveryContext.Provider>
@@ -1594,9 +1605,9 @@ export function RemoteAccessSetting({
         />
       ) : null}
       {operation && (cancel === "unconfirmed" || (cancel === null && outcome === "needs-action")) ? (
-        <section aria-label="Needs your action" className="grid gap-3 border-y border-border/70 py-3">
+        <section aria-label={NEEDS_YOU} className="grid gap-3 border-y border-border/70 py-3">
           <h3 className="pdpp-label text-attention">
-            Needs your action
+            {NEEDS_YOU}
           </h3>
           <p className="rr-g-text-body" role="status">
             {cancel === "unconfirmed"
@@ -1730,7 +1741,7 @@ export function RemoteAccessSetting({
             );
           }
           const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic", ...dates });
-          const needsOwner = headline === "Needs your action";
+          const needsOwner = headline === NEEDS_YOU;
           const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
           const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
           // The sentence already says to turn it on again: a check of the same address cannot help.
@@ -1816,7 +1827,7 @@ export function RemoteAccessSetting({
             </p>
             <div className="grid gap-2">
               <Field id="remote-access-port" label="Port">
-                <input
+                <Input
                   id="remote-access-port"
                   inputMode="numeric"
                   onChange={(event) => setPort(event.target.value)}

@@ -30,6 +30,7 @@
 
 import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
+import { systemScope } from "./person-scope.ts";
 import { runRecordDerivedRepairRound } from "./record-derived-repair.ts";
 import { runRecordLiveCountSeedRound } from "./record-live-count-seeding.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
@@ -150,6 +151,9 @@ interface ResumableEvidenceSweepResult {
   readonly prunedComplete?: boolean;
   readonly resumeAfterId: string | null;
 }
+
+// The repair queue spans every connection on the install: a sweep resumes whatever a manifest publication left.
+const RECORD_DERIVED_REPAIR_SCOPE = systemScope("resume queued record-column repairs");
 
 const DEFAULT_CURSOR_LEASE_DURATION_MS = 30_000;
 
@@ -544,7 +548,9 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     }),
     // Resumes record-column repairs a manifest publication queued (for
     // example after the server stopped mid-repair), one bounded slice a tick.
-    runRecordDerivedRepairRound({ maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000 }).catch((err) => {
+    runRecordDerivedRepairRound(RECORD_DERIVED_REPAIR_SCOPE, {
+      maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000,
+    }).catch((err) => {
       onPhaseError?.("record_derived_repair", err);
     }),
     // Seeds live record counts for connections that have none trusted yet.

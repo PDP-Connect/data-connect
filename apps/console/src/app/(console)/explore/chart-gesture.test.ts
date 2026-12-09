@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { dateChipLabel } from "./explore-date.ts";
 import { chartHeading, OverTimeChart } from "./over-time-chart.tsx";
 
@@ -114,16 +115,20 @@ test("the chart says how many records have no usable date, and says nothing when
     endMs: start + (index + 1) * day,
     count: 1,
   }));
-  const render = (unplaced: number | undefined) =>
-    renderToStaticMarkup(
-      React.createElement(OverTimeChart, {
-        descriptorKind: "complete_chronological",
-        series: { buckets, granularity: "day", partial: false, total: 14 + (unplaced ?? 0), ...(unplaced ? { unplaced } : {}) },
-        since: "",
-        until: "",
-        onSelectRange: () => undefined,
-      })
-    );
+  const render = (unplaced: number | undefined, language = "en-US") => {
+    const chart = React.createElement(OverTimeChart, {
+      descriptorKind: "complete_chronological",
+      series: { buckets, granularity: "day", partial: false, total: 14 + (unplaced ?? 0), ...(unplaced ? { unplaced } : {}) },
+      since: "",
+      until: "",
+      onSelectRange: () => undefined,
+    });
+    return renderToStaticMarkup(React.createElement(PersonDateProvider, {
+      children: chart,
+      settings: { language, zone: "UTC" },
+    }));
+  };
+  assert.ok(render(1_205, "de-DE").includes("1.205 records without a usable date"));
   assert.ok(render(3).includes("3 records without a usable date"));
   assert.ok(render(1).includes("1 record without a usable date"));
   assert.equal(render(undefined).includes("without a usable date"), false);

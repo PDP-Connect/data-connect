@@ -3,9 +3,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
+
+Object.assign(globalThis, { React });
 
 const BOUNDARY_GAP = {
   boundary_claim: "provider_history_boundary",

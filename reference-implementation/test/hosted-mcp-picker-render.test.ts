@@ -665,9 +665,12 @@ test("picker copy carries no instructions for its own checkbox, and no revoke pr
 
 test("no owner-facing sentence appears twice on the page", async () => {
   const html = await renderPicker(makeCaps(), { client: CIMD_CLIENT_SELF_DESCRIBED });
+  // Each connected account can offer the same data types. A list of names
+  // belongs on each of those rows and is not a duplicated sentence.
+  const withoutPreviews = html.replace(/<span class="hosted-ui-option-preview">[\s\S]*?<\/span>/gu, "");
   // Rendered text only — the connector id legitimately repeats inside opaque
   // machine carriers (`data-source-key`, base64url form values).
-  const sentences = [...html.matchAll(/>([^<]+)</g)]
+  const sentences = [...withoutPreviews.matchAll(/>([^<]+)</g)]
     .map((m) => mustExist(m[1], "capture group must exist").trim())
     // Long enough to be prose rather than a label, number, or stream name.
     .filter((text) => text.length > 40);

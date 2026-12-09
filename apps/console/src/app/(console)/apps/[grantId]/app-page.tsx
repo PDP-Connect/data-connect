@@ -10,8 +10,9 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
-import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
+import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
 import { appConnectionsLine, appIdentityDescription, appNameSharedLine, approvalEnd, localAppName } from "@pdpp/display";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
@@ -43,11 +44,13 @@ export function AppPage({
 }) {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
-  const [shownAt] = useState(() => Date.now());
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const zone = recent?.timeZone ?? offset;
   const { language } = usePersonDate();
+  const [shownAt] = useState(() => Date.now());
+  const now = recent?.now ?? shownAt;
+  const relativeOptions = { language, now, zone };
   // The loader's clock, not the render's: with no clock every date shows its year, so the server and the browser agree.
   const date = (value: string) => recent?.now === undefined ? personDateWithYear(personDay(value, zone), language, true) : personDate(value, zone, language, recent.now);
   const removal = useAppRemoval(
@@ -132,9 +135,9 @@ export function AppPage({
       <span>
         No longer has access.
         {justRemoved
-          ? ` You removed it ${relativeTime(shownAt, { now: shownAt, language, zone })}.`
+          ? ` You removed it ${relativeTime(now, relativeOptions)}.`
           : app.stoppedAt
-            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${formatAppLastRead(app.stoppedAt, shownAt, { language, zone })}.`
+            ? ` ${app.stoppedReason === "expired" ? "It ended" : "You removed it"} ${relativeTime(app.stoppedAt, relativeOptions)}.`
             : ""}
       </span>
     );
@@ -166,7 +169,7 @@ export function AppPage({
   }) : "";
   const approvals = appApprovals(app, offset);
   const approvalLabel = (day: string, count: number) =>
-    `Allowed ${date(day)}, ${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+    `Allowed ${date(day)}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
   return (
     <ThingPage
       state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
@@ -210,8 +213,8 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
-                second={[appAccessKindLine(source), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · ")}
+                name={sourceHref ? <Link href={sourceHref}>{joinList(source.accountNames ?? [], language) || name}</Link> : joinList(source.accountNames ?? [], language) || name}
+                second={[appAccessKindLine(source, language), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
@@ -247,7 +250,7 @@ export function AppPage({
                 key={key}
                 label="connection"
                 name={name}
-                second={[connection.sources.join(", "), connection.lastRead ? `${local ? "Last used" : "Read"} ${formatAppLastRead(connection.lastRead, shownAt, { language, zone })}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
+                second={[joinList(connection.sources, language), connection.lastRead ? `${local ? "Last used" : "Read"} ${relativeTime(connection.lastRead, relativeOptions)}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
@@ -263,7 +266,7 @@ export function AppPage({
           {connections.length > CONNECTIONS_SHOWN ? (
             <Row
               expanded={connectionsOpen}
-              name={connectionsOpen ? "Show fewer" : `Show all ${connections.length.toLocaleString("en-US")}`}
+              name={connectionsOpen ? "Show fewer" : `Show all ${formatCount(connections.length, language)}`}
               onClick={() => setConnectionsOpen(!connectionsOpen)}
             />
           ) : null}
@@ -277,7 +280,7 @@ export function AppPage({
           {approvals.length > 1 ? (
             <Row
               expanded={approvalsOpen}
-              name={approvalsOpen ? "Hide earlier approvals" : `${approvals.length - 1} earlier approval${approvals.length === 2 ? "" : "s"}`}
+              name={approvalsOpen ? "Hide earlier approvals" : countWords(approvals.length - 1, { one: "earlier approval", other: "earlier approvals" }, language)}
               onClick={() => setApprovalsOpen(!approvalsOpen)}
             />
           ) : null}

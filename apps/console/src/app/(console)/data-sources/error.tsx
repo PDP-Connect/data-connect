@@ -3,23 +3,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { relativeTime } from "@pdpp/display/relative-time";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { useEffect, useState } from "react";
 import { createReadErrorBoundary, type ReadErrorProps } from "../components/read-error-boundary.tsx";
 import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { ListLoadingSkeleton } from "../components/route-loading.tsx";
-import { relativeTime } from "@pdpp/display/relative-time";
-import { usePersonDate } from "../history/person-date-context.tsx";
-import type { PersonZone } from "../history/day-cut.ts";
 import { readLastRecordsReadAt } from "../sources/last-known-read.ts";
 import { shouldRetrySourcesReadError } from "../sources/read-error-classification.ts";
-
-/** The page polls every few seconds, so the caption is the one relative phrase from the shared writer. */
-function formatUpdatedAgo(at: number | null, nowMs: number, language: string, zone: PersonZone): string | null {
-  if (at === null || !Number.isFinite(nowMs - at) || nowMs < at) {
-    return null;
-  }
-  return `Updated ${relativeTime(at, { now: nowMs, language, zone })}`;
-}
 
 function SourcesRecovering() {
   const { language, zone } = usePersonDate();
@@ -31,7 +22,12 @@ function SourcesRecovering() {
     if (lastKnownAt === null) {
       return;
     }
-    const tick = () => setUpdatedAgoLabel(formatUpdatedAgo(lastKnownAt, Date.now(), language, zone));
+    const tick = () => {
+      const now = Date.now();
+      if (Number.isFinite(lastKnownAt) && lastKnownAt <= now) {
+        setUpdatedAgoLabel(`Updated ${relativeTime(lastKnownAt, { now, language, zone })}`);
+      }
+    };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);

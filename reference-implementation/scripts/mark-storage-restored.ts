@@ -24,6 +24,7 @@
  */
 
 import { closeDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
 
@@ -41,7 +42,7 @@ async function main(argv: readonly string[]): Promise<void> {
     initDb(dbPath);
   }
   try {
-    const { connections } = await beginStorageEpochAfterRestore();
+    const { connections } = await beginStorageEpochAfterRestore(systemScope("begin a new storage epoch after a restore"));
     process.stdout.write(`storage epoch advanced for ${connections} connection(s)\n`);
   } finally {
     if (databaseUrl) {

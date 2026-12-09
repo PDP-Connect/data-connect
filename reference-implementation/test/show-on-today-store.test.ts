@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto"
 import test, { after, before } from "node:test"
 import { closeDb, getDb, initDb } from "../server/db.ts"
 import { createOwnerShowOnTodayStore } from "../server/stores/owner-show-on-today-store.ts"
+import { scopeFor } from "./helpers/scope-for.ts"
 import { mountOwnerShowOnToday } from "../server/routes/owner-show-on-today.ts"
 import { mintReadAuthority } from "./helpers/people/read-authority.ts"
 
@@ -17,17 +18,17 @@ test("Today choices are isolated by owner, connection, and stream", async () => 
   const ownerA = `show-today-a-${randomUUID()}`
   const ownerB = `show-today-b-${randomUUID()}`
   try {
-    await store.set(ownerA, "connection-a", "mail", false)
-    await store.set(ownerA, "connection-b", "mail", false)
-    assert.deepEqual(await store.listHidden(ownerA), [
+    await store.set(scopeFor(ownerA), "connection-a", "mail", false)
+    await store.set(scopeFor(ownerA), "connection-b", "mail", false)
+    assert.deepEqual(await store.listHidden(scopeFor(ownerA)), [
       { connectionId: "connection-a", stream: "mail" },
       { connectionId: "connection-b", stream: "mail" },
     ])
-    assert.deepEqual(await store.listHidden(ownerB), [])
-    await store.set(ownerB, "connection-a", "mail", false)
-    await store.set(ownerA, "connection-a", "mail", true)
-    assert.deepEqual(await store.listHidden(ownerA), [{ connectionId: "connection-b", stream: "mail" }])
-    assert.deepEqual(await store.listHidden(ownerB), [{ connectionId: "connection-a", stream: "mail" }])
+    assert.deepEqual(await store.listHidden(scopeFor(ownerB)), [])
+    await store.set(scopeFor(ownerB), "connection-a", "mail", false)
+    await store.set(scopeFor(ownerA), "connection-a", "mail", true)
+    assert.deepEqual(await store.listHidden(scopeFor(ownerA)), [{ connectionId: "connection-b", stream: "mail" }])
+    assert.deepEqual(await store.listHidden(scopeFor(ownerB)), [{ connectionId: "connection-a", stream: "mail" }])
   } finally {
     getDb().prepare("DELETE FROM owner_show_on_today_preferences WHERE owner_subject_id IN (?, ?)").run(ownerA, ownerB)
   }

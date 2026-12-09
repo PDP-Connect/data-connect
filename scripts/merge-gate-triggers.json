@@ -1,0 +1,239 @@
+[
+  {
+    "name": "Browser stack bump",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "client-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "Consumer drift signal",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "deploy-tooling",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "Automatic desktop release",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "docker-images",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "Encrypted SQLite and sqlite-vec matrix",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "large-upload-proof",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "lint changed lines",
+    "pullRequest": {},
+    "mergeGroup": {}
+  },
+  {
+    "name": "local-collector pack-install-run",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "local-collector windows",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "managed-connector OCI end-to-end (local registry; NOT GHCR, NOT Sigstore)",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "mutation",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "npm-release",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "package-verify",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "People known gaps",
+    "pullRequest": {},
+    "mergeGroup": {}
+  },
+  {
+    "name": "personal-server-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "prune superseded caches",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "Remote access socket path",
+    "pullRequest": {},
+    "mergeGroup": {}
+  },
+  {
+    "name": "Reference affected feedback",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "Warm reference dependency caches",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "reference-implementation postgres",
+    "pullRequest": {
+      "types": [
+        "opened",
+        "synchronize",
+        "reopened"
+      ],
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "reference-implementation",
+    "pullRequest": {
+      "types": [
+        "opened",
+        "synchronize",
+        "reopened"
+      ],
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "reference full run before main",
+    "pullRequest": {
+      "types": [
+        "opened",
+        "synchronize",
+        "reopened",
+        "edited"
+      ],
+      "branches": [
+        "main"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "Release manual-install artifacts",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "rust-unit-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "scene-checks",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "SPDX headers",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "test-scratch-lifecycle",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  }
+]
