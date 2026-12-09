@@ -201,6 +201,11 @@ export function routePortNote(route: RouteDisplayInput): string | null | undefin
 export const CHECKING_LINE = "Checking that the address works…";
 
 /** The only sentences a person reads when an address stopped, whatever the relay library said. */
+/** Above the approval a kept route asks for again, for instance after an update: why it asks, and that nothing else moved. */
+export const REAPPROVE_LINE =
+  "DataConnect was updated, so it asks you to approve this connection again. Nothing about it has changed unless it says so below.";
+/** Under "Needs your action" on a route that waits for that approval. */
+export const REAPPROVE_SENTENCE = "Review this connection and approve it again to keep using it.";
 export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.";
 export const TEMPORARY_STOPPED_SENTENCE =
   "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.";
@@ -221,10 +226,12 @@ export function stoppedSentence(route: RouteDisplayInput): string {
  */
 export function needsActionSentence(
   route: RouteDisplayInput,
-  context: { headline: string; attention: Attention | null; proofRefreshUnsupported: boolean }
+  context: { headline: string; attention: Attention | null; proofRefreshUnsupported: boolean; lifecyclePhase?: string | null }
 ): string | null {
   if (context.headline !== "Needs your action" || context.attention || context.proofRefreshUnsupported) return null;
   if (route.cleanup.state === "unconfirmed") return null;
+  // The host waits for the owner to approve again: nothing stopped, so the stopped-address sentence would be false.
+  if (context.lifecyclePhase === "review") return REAPPROVE_SENTENCE;
   return stoppedSentence(route);
 }
 

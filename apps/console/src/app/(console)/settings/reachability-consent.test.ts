@@ -404,7 +404,7 @@ test("a step the library words for a person shows those words, and keeps its own
   }
 });
 
-test("the library's where-to-get-it line is the link to the step's https address, and a non-https address is only text", () => {
+test("the library's where-to-get-it line is the link to the step's https address, and a non-https address gives only the line", () => {
   const person = { title: "Paste your ngrok authtoken", obtainHelp: "Sign in at ngrok and copy the token under \"Your Authtoken\".", fieldLabel: "Your ngrok authtoken" };
   const step = {
     id: "auth", kind: "provide-secret" as const, digest: "auth-digest", label: "Provide your ngrok agent authtoken",
@@ -428,7 +428,8 @@ test("the library's where-to-get-it line is the link to the step's https address
   const plainAddress = render("http://dashboard.ngrok.com/token");
   try {
     assert.equal(plainAddress.window.document.querySelector("section a"), null, "no link for a non-https address");
-    assert.match(plainAddress.window.document.querySelector("section")?.textContent ?? "", /copy the token under "Your Authtoken"\. — http:\/\/dashboard\.ngrok\.com\/token/);
+    assert.match(plainAddress.window.document.querySelector("section")?.textContent ?? "", /copy the token under "Your Authtoken"\./);
+    assert.doesNotMatch(plainAddress.window.document.querySelector("section")?.textContent ?? "", /http:\/\/dashboard/, "an unsafe address is not shown");
   } finally {
     plainAddress.window.close();
   }

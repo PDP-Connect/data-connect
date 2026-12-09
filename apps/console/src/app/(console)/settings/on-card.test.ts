@@ -1205,3 +1205,33 @@ test("while the first check after turning on runs, the card says Turning on and 
     assert.doesNotMatch(text(), /Not confirmed yet|Needs your action/);
   }, t);
 });
+
+test("a kept route that waits for approval again says so, offers Review changes, and the approval opens with why", async (t) => {
+  const route = {
+    ...routeAt(),
+    routeState: "usable",
+    verification: { ...routeAt().verification, status: "unverified" },
+  };
+  const waiting = ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle("review", { reason: "fresh-review-required" }), operations: [] });
+  const snapshot = {
+    facts: [],
+    disclosures: { requiresPrivilege: false },
+    consentFactsDigest: "digest-1",
+    scope: { kind: "route", query: { target: "127.0.0.1:37807", expectedOrigin: "https://one.example.invalid" } },
+    expiresAt: "2999-01-01T00:00:00.000Z",
+  };
+  const handler = host({ "/state": () => waiting, "/routes/route-1/review": () => ok(snapshot) });
+  const line = "DataConnect was updated, so it asks you to approve this connection again. Nothing about it has changed unless it says so below.";
+  await withScreen(handler, async ({ press, text, container }) => {
+    assert.match(text(), /Needs your action/);
+    assert.match(text(), /Review this connection and approve it again to keep using it\./);
+    assert.doesNotMatch(text(), /stopped working|Turn on again|Check again/, "nothing stopped, so no stopped sentence and no button that restarts it");
+    assert.doesNotMatch(text(), /DataConnect was updated/, "the reason sits above the approval, not on the card");
+    await press(/^Review changes$/);
+    const approval = container.querySelector('section[aria-label="Changed details approval"]');
+    assert.ok(approval, "the approval opens");
+    const first = [...approval.children].map((node) => node.textContent);
+    assert.deepEqual(first.slice(0, 2), ["Approve this connection again", line], "the line is the first thing above the approval");
+    assert.match(approval.textContent ?? "", /Connects to: 127\.0\.0\.1:37807/, "the approval still shows its facts");
+  }, t);
+});

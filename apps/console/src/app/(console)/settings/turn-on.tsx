@@ -48,7 +48,7 @@ export function TurnOnCard({
   changed,
   onTurnOn,
   steps = [],
-  wayTitle = null,
+  words = null,
 }: {
   review: Review;
   /** Owner steps the route approval satisfies (the trial's consent). Their facts are shown here, beside the review's. */
@@ -58,8 +58,8 @@ export function TurnOnCard({
   changed: string[] | null;
   /** May return a promise; the card ignores a second click until it settles. */
   onTurnOn: (review: Review) => void;
-  /** The selected way's name, above the one line per kind. */
-  wayTitle?: string | null;
+  /** The selected way's own words: its name above the one line per kind, and its name in sentences. Null when the library gave none. */
+  words?: WayWords | null;
 }) {
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const submitting = useRef(false);
@@ -81,7 +81,7 @@ export function TurnOnCard({
     candidate.consentFactsDigest === consent.consentFactsDigest &&
     steps.every((step) => step.consent?.facts !== undefined && step.consent.disclosures != null);
   const { shown, unknown } = splitFacts(consent?.facts ?? []);
-  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate);
+  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate, words);
   const reduced = shortFactLines(routeLines);
   const lines = [...routeLines.map((line) => line.text), ...steps.map((step) => step.disclosure.text), ...steps.map((step) => step.label)];
   const bound = [remaining, ...steps.map((step) => step.consent?.disclosures)];
@@ -97,7 +97,7 @@ export function TurnOnCard({
   const details = complete ? (
     <div className="grid gap-2" data-disclosure="">
       <h4 className="rr-g-text-body cursor-pointer text-muted-foreground">
-        Details · everything {serviceName(candidate.providerId)} tells us about this connection
+        Details · everything {serviceName(words)} tells us about this connection
       </h4>
       <div className="grid gap-3">
         {consent.scope?.query.target ? <p className="pdpp-caption break-words">Connects to: {consent.scope.query.target}</p> : null}
@@ -114,7 +114,7 @@ export function TurnOnCard({
         <PlainDisclosure value={bound} except={lines} providerId={candidate.providerId} />
         <ConsentDisclosures value={consent.disclosures} providerId={candidate.providerId} />
         <ConsentFacts facts={shown} providerId={candidate.providerId} />
-        <UnknownFactsCount count={unknown} service={serviceName(candidate.providerId)} />
+        <UnknownFactsCount count={unknown} service={serviceName(words)} />
         {steps.map((step) => (
           <div className="grid gap-2" key={step.id}>
             <h4 className="pdpp-label">{plain(step.label)}</h4>
@@ -136,7 +136,7 @@ export function TurnOnCard({
       ) : null}
       {complete ? (
         <>
-          {compact && wayTitle ? <p className="pdpp-caption">For {wayTitle}:</p> : null}
+          {compact && words ? <p className="pdpp-caption">For {plain(words.title)}:</p> : null}
           <ul className="grid gap-2">
             {shownLines.map((line) => (
               <FactLineItem key={line.text} line={line} />

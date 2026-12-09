@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Diagnostics } from "./diagnostics.tsx";
 import { isKnownFalseCondition } from "./known-false-conditions.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { REAPPROVE_LINE } from "./route-display.ts";
 import { formatLocalTime, humanizeKey, plain, verbatimValue, type LocalTimeOptions } from "./plain-text.ts";
 import { Button } from "../components/button.tsx";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
@@ -316,7 +317,8 @@ export function RuntimeRouteConsentCard({
     Date.parse(review.expiresAt) > now;
   return (
     <section aria-label="Changed details approval" className="grid gap-4 rounded-lg border p-4">
-      <h3 className="pdpp-label">Details of this connection changed</h3>
+      <h3 className="pdpp-label">Approve this connection again</h3>
+      <p className="rr-g-text-body">{REAPPROVE_LINE}</p>
       {valid ? (
         <>
           {review.scope?.query.target ? <p className="pdpp-caption break-words">Connects to: {review.scope.query.target}</p> : null}

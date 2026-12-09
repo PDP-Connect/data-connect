@@ -1727,9 +1727,10 @@ export function RemoteAccessSetting({
           const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic" });
           const needsOwner = headline === "Needs your action";
           const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
-          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
+          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh, lifecyclePhase: phase });
           // The sentence already says to turn it on again: a check of the same address cannot help.
-          const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed";
+          // A route waiting for approval has neither button: Review changes is its one step.
+          const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed" && phase !== "review";
           return (
           <div className="grid gap-2 border-y border-border/70 py-3" key={route.handle.id}>
             <h3 className={`rr-g-text-body font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
@@ -1765,7 +1766,7 @@ export function RemoteAccessSetting({
                   Review changes
                 </Button>
               ) : null}
-              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention && !turnOnAgainShown ? (
+              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention && !turnOnAgainShown && phase !== "review" ? (
                 <Button tone="outlined"
                   disabled={busy}
                   onClick={() =>
