@@ -11,14 +11,13 @@ import { CLEANUP_UNCONFIRMED_SENTENCE, TEMPORARY_STOPPED_SENTENCE } from "./rout
 /** What /v1/owner/reachability/state reports as `stayOn`. Null where the host keeps nothing on across restarts. */
 export type StayOnState =
   | { state: "off"; routeId: string | null }
+  /** The server is checking an address left on (a check in progress, never a failed one). */
+  | { state: "checking"; routeId: string | null }
   | { state: "returning"; since: string | null; routeId: string | null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: string | null }
   | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: string | null }
   | { state: "off-since"; since: string; cause: string; oldAddress: string | null; routeId: string | null }
   | { state: "cleanup-unconfirmed"; routeId: string | null };
-
-/** Console-only status for the first check, distinct from any later attempt to turn an address on again. */
-export type StayOnDisplayState = StayOnState | { state: "checking-left-on" };
 
 export const CHECKING_WHAT_WAS_LEFT_ON = "Checking what was left on…";
 export const TURNING_ON_AGAIN = "Turning on again…";
@@ -59,12 +58,12 @@ export type StayOnWords = {
 };
 
 /** The words for one status. Null when there is nothing to say beyond the page's own Off. */
-export function stayOnWords(status: StayOnDisplayState | null | undefined, options: LocalTimeOptions): StayOnWords | null {
+export function stayOnWords(status: StayOnState | null | undefined, options: LocalTimeOptions): StayOnWords | null {
   if (!status) return null;
   switch (status.state) {
     case "off":
       return null;
-    case "checking-left-on":
+    case "checking":
       return { headline: CHECKING_WHAT_WAS_LEFT_ON, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "returning":
       return { headline: TURNING_ON_AGAIN, sentence: null, action: null, newAddress: null, oldAddress: null };
@@ -103,7 +102,7 @@ export function stayOnWords(status: StayOnDisplayState | null | undefined, optio
 }
 
 /** The Settings row's one line: the same words, shortest form. */
-export function stayOnRowWords(status: StayOnDisplayState | null | undefined, options: LocalTimeOptions): string | null {
+export function stayOnRowWords(status: StayOnState | null | undefined, options: LocalTimeOptions): string | null {
   const words = stayOnWords(status, options);
   if (!words || words.headline === "On") return null;
   return words.headline === "Off" && words.sentence ? words.sentence.split(". ")[0] ?? "Off" : words.headline;
@@ -116,15 +115,11 @@ export function stayOnOf(data: unknown): StayOnState | null {
 }
 
 /**
- * The status every place shows, from one /state answer. While what may be reachable is unknown, it never says
- * Off since: an address left on whose first check has not answered is being checked, and any other is one that
- * may still work.
+ * The status every place shows, from one /state answer. The server says when it is checking an address left on;
+ * this adds no guess of its own. While what may be reachable is unknown, it never says Off since.
  */
-export function stayOnForDisplay(data: unknown): StayOnDisplayState | null {
-  const answer = data as { route?: unknown; exposure?: unknown } | null;
+export function stayOnForDisplay(data: unknown): StayOnState | null {
   const status = stayOnOf(data);
-  if (answer?.exposure !== "unknown") return status;
-  if (answer.route === null && status?.state === "returning") return { state: "checking-left-on" };
-  if (status?.state === "off-since") return { routeId: null, state: "cleanup-unconfirmed" };
+  if ((data as { exposure?: unknown } | null)?.exposure === "unknown" && status?.state === "off-since") return { routeId: null, state: "cleanup-unconfirmed" };
   return status;
 }

@@ -291,7 +291,7 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
     default: {
       const rows = wayRows(input.ways, input.assistant);
       const assistant = input.assistant;
-      const checking = stayOnForDisplay(state)?.state === "checking-left-on";
+      const checking = stayOnForDisplay(state)?.state === "checking";
       // Keep Turn off whenever the server cannot yet rule out a reachable address.
       const possiblyLive = (state.exposure ?? route?.exposure ?? "none") !== "none";
       return {

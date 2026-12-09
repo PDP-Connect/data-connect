@@ -246,7 +246,8 @@ export class RemoteAccessRoute {
   /** The one status Home, Settings and Connect show for an address that stays on. */
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
-    if (!snapshot && !this.booted && this.leftOn) return { routeId: null, since: null, state: "returning" };
+    // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
+    if (this.leftOn && !this.released && (this.recovering || !this.booted)) return { routeId: null, state: "checking" };
     const status: StayOnStatus = this.held && !this.route ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
     return offOnlyWhenKnown(status, this.exposure());
   }
