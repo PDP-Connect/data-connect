@@ -19,6 +19,7 @@ import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, with
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
+import type { SameWifiPauseReason } from "./same-wifi-paused.ts";
 import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
 export type {
   AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
@@ -1953,6 +1954,8 @@ export interface RefConnectorRetainedCountSummary {
   connector_instance_id: string;
   display_name: string;
   revoked_at: string | null;
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  source_visibility?: "active" | "archived" | "setup_failed";
   status: string;
   total_records: number;
   total_records_state: RefCountState;
@@ -2462,14 +2465,19 @@ export interface DeploymentDiagnostics {
 /** How long the optional server-address read may take, headers and body together, before the page stops waiting. */
 export const SERVER_ADDRESS_READ_MS = 5000;
 
+export type ServerAddressResponse = { you_run_this_server?: boolean } & (
+  | { mcp_resource: string | null; same_wifi_paused?: never }
+  | { mcp_resource?: never; same_wifi_paused: SameWifiPauseReason }
+);
+
 /**
  * The address an assistant uses to reach this server. Any signed-in person may read it (the deployment
  * report that also holds it is an admin's page), so the Connect page uses this one. The read is optional
  * (the page shows a neutral retry when it fails), so a request or a body that never settles is cut off at
  * `timeoutMs`: the abort signal covers the wait for the answer and the reading of its body.
  */
-export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean }> {
-  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as Pick<DeploymentDiagnostics, "mcp_resource"> & { you_run_this_server?: boolean };
+export async function getServerAddress(timeoutMs = SERVER_ADDRESS_READ_MS): Promise<ServerAddressResponse> {
+  return (await refFetch("/_ref/server-address", undefined, { signal: AbortSignal.timeout(timeoutMs) })) as ServerAddressResponse;
 }
 
 export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics> {

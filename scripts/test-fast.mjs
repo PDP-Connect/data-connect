@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// `npm run test:fast`: run only the unit tests the working tree can affect.
+// `pnpm run test:fast`: run only the unit tests the working tree can affect.
 // Changed files = committed diff from the merge-base with origin/main (or
 // TEST_FAST_BASE) + staged + unstaged + untracked. Each lane is the same
 // sandboxed command its package already uses. This is a first signal, not a
@@ -25,7 +25,8 @@ const ROOT_TIER_TRIGGERS = new Set([
   "vite.config.ts",
   "src/test/setup.ts",
   "package.json",
-  "package-lock.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
 ])
 const CONSOLE_CONFIG =
   /^apps\/console\/(package\.json|tsconfig[^/]*\.json|next\.config\.[^/]+|biome\.jsonc|postcss\.config\.[^/]+|tailwind\.config\.[^/]+|components\.json)$/
@@ -126,17 +127,16 @@ export function planLanes(changed, { base, consoleTests, testedPackages }) {
     lanes.push({
       name: "root",
       why: `whole unit tier: ${rootTier}`,
-      argv: ["npm", "run", "test:unit"],
+      argv: ["pnpm", "run", "test:unit"],
     })
   } else if (rootWhy.length > 0) {
     lanes.push({
       name: "root",
       why: `vitest --changed ${base.slice(0, 10)} (${rootWhy.length} changed file(s))`,
       argv: [
-        "npm",
+        "pnpm",
         "run",
         "test:unit",
-        "--",
         "--changed",
         base,
         "--passWithNoTests",
@@ -150,19 +150,18 @@ export function planLanes(changed, { base, consoleTests, testedPackages }) {
       lanes.push({
         name: "console",
         why: "whole suite: console config changed or a changed source file matches no test",
-        argv: ["npm", "test", "--workspace", "apps/console"],
+        argv: ["pnpm", "--dir", "apps/console", "test"],
       })
     } else if (selection.length > 0) {
       lanes.push({
         name: "console",
         why: `${selection.length} test file(s) by name, directory or import match`,
         argv: [
-          "npm",
+          "pnpm",
+          "--dir",
+          "apps/console",
           "run",
           "test:files",
-          "--workspace",
-          "apps/console",
-          "--",
           ...selection.map(file => globLiteral(file.slice(CONSOLE.length))),
         ],
       })
@@ -178,10 +177,10 @@ export function planLanes(changed, { base, consoleTests, testedPackages }) {
       argv: [
         "scripts/test-sandbox/test-sandbox",
         "--",
-        "npm",
-        "test",
-        "--workspace",
+        "pnpm",
+        "--dir",
         `packages/${name}`,
+        "test",
       ],
     })
   }
@@ -189,7 +188,7 @@ export function planLanes(changed, { base, consoleTests, testedPackages }) {
   if (referenceChanged) {
     notes.push(
       "reference-implementation changed: not run here (about 40 min). " +
-        "Run `npm test --workspace reference-implementation` when you need it."
+        "Run `pnpm --dir reference-implementation test` when you need it."
     )
   }
   return { lanes, notes }

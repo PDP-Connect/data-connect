@@ -105,6 +105,8 @@ export interface ConnectorInstallSnapshot {
   readonly skippedEntries?: number;
   readonly setupAvailability?: ConnectorSetupAvailability;
   readonly status: readonly ConnectorInstallStatus[];
+  /** The status leg could not be read. An empty status array is not evidence of absence. */
+  readonly statusUnavailable?: true;
 }
 
 export class ConnectorInstallContractError extends Error {

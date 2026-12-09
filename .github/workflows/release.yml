@@ -36,9 +36,11 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/actions/dependency-download-cache/action.yml
+      - .github/actions/setup-pnpm/action.yml
       - .github/workflows/desktop-release.yml
       - package.json
-      - package-lock.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - index.html
       - public/**
       - tsconfig*.json
@@ -85,7 +87,7 @@ env:
   CARGO_TERM_COLOR: always
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -121,9 +123,11 @@ jobs:
           paths: |
             .github/workflows/release.yml
             .github/actions/dependency-download-cache/action.yml
+            .github/actions/setup-pnpm/action.yml
             .github/workflows/desktop-release.yml
             package.json
-            package-lock.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
             index.html
             public/**
             tsconfig*.json
@@ -151,6 +155,7 @@ jobs:
             scripts/lockstep-packages.ts
             scripts/package-macos-node-helper.mjs
             scripts/parent-lifeline.mjs
+            scripts/pnpm-command.js
             scripts/resolve-connectors.js
             scripts/reference-stack-smoke.test.mjs
             scripts/reference-stack-smoke.mjs
@@ -212,7 +217,7 @@ jobs:
           # bundled-with-npm version can't parse ("unknown version \"undefined\"" when
           # building better-sqlite3). npm_config_node_gyp does not work around this: npm's
           # run-script hardcodes its own bundled node-gyp for automatic native rebuilds
-          # during `npm ci`, ignoring that config (npm/cli#2839).
+          # during `pnpm install`, ignoring that config (npm/cli#2839).
           #
           # That blocker is gone. This workflow runs Node 24.22.1, which bundles npm
           # 11.19.1 and node-gyp 12.4.0 — past the node-gyp 12.1.0 that added VS2026
@@ -221,7 +226,9 @@ jobs:
           # npm bump mid-life and npm 11 shipped with Node 24.) The runner is therefore
           # windows-latest, and the build job compiles better-sqlite3 natively there.
           # Not yet exercised on this runner: a signed-installer run and publication —
-          # see PDP-Connect/data-connect#47.
+          # see PDP-Connect/data-connect#47. The install now runs through pnpm, which
+          # picks its own node-gyp for the better-sqlite3 build; the first Windows run
+          # after the npm-to-pnpm move has to show that it finds Visual Studio too.
           - platform: windows-latest
             os_family: windows
             target: x86_64-pc-windows-msvc
@@ -274,7 +281,6 @@ jobs:
             CARGO_HOME,{{ DEV_DRIVE }}\cargo
             CARGO_TARGET_DIR,{{ DEV_DRIVE }}\target
             CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\t
-            NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\npm-cache
 
       - name: Link Windows Cargo target to Dev Drive
         if: matrix.os_family == 'windows'
@@ -292,11 +298,15 @@ jobs:
         with:
           node-version: "24.22.1"
           architecture: ${{ matrix.node_arch }}
+          package-manager-cache: false
+
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
 
       # Installed dependency trees, restored on pull requests and integration
       # pushes only and saved by integration pushes only (see "Save installed
       # dependencies"). The key names every input the trees depend on. A miss,
-      # or a restore the next step cannot confirm, runs the same `npm ci`
+      # or a restore the next step cannot confirm, runs the same `pnpm install`
       # commands as before. Releases and manual runs always install.
       - name: Name the installed dependency cache
         id: installed-inputs
@@ -309,7 +319,7 @@ jobs:
 
       # A restore that errors (for example a tar failure on Windows links) must
       # not fail the job: it leaves cache-hit unset, the verify step is skipped
-      # and the full `npm ci` path runs, which starts from a clean tree.
+      # and the full `pnpm install` path runs, which starts from a clean tree.
       - name: Restore installed dependencies
         id: installed-dependencies
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
@@ -317,7 +327,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}
-          key: installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+          key: installer-dependencies-v3-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'playwright-runner/package.json', 'playwright-runner/pnpm-lock.yaml', 'personal-server/package.json', 'personal-server/pnpm-lock.yaml', 'pdpp-runtime/package.json', 'pdpp-runtime/pnpm-lock.yaml', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
 
       # A restore that errored part-way can leave files behind without a hit.
       # Remove them, so no install step (ensure-pdpp-runtime.js trusts its
@@ -334,10 +344,10 @@ jobs:
         shell: bash
         run: node scripts/verify-installed-dependencies.mjs
 
-      # A restored tree skips `npm ci`, so do what `npm ci` does besides
+      # A restored tree skips `pnpm install`, so do what `pnpm install` does besides
       # unpacking: build the workspace packages and run the root postinstall
       # (connector check and platform registry). It runs before anything else
-      # uses the tree. If it fails, `ready` stays unset and every `npm ci`
+      # uses the tree. If it fails, `ready` stays unset and every `pnpm install`
       # below runs, as on a miss, which replaces the restored tree.
       - name: Finish restored frontend dependencies
         id: installed-dependencies-ready
@@ -345,14 +355,14 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          npm run prepare --workspaces --if-present
-          npm run postinstall
+          pnpm --recursive --if-present run prepare
+          pnpm run postinstall
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Restore dependency download caches
         uses: ./.github/actions/dependency-download-cache
         with:
-          npm-downloads: ${{ steps.installed-dependencies-ready.outputs.ready != 'true' }}
+          store-downloads: ${{ steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -402,17 +412,17 @@ jobs:
 
       - name: Install frontend dependencies
         if: steps.installed-dependencies-ready.outputs.ready != 'true'
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install playwright-runner dependencies
         if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: playwright-runner
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install personal-server dependencies
         if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: personal-server
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install PDPP runtime dependencies
         run: node scripts/ensure-pdpp-runtime.js
@@ -439,13 +449,13 @@ jobs:
 
       - name: Build playwright-runner
         working-directory: playwright-runner
-        run: npm run build -- --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
+        run: pnpm run build --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
 
       - name: Test and build personal-server
         working-directory: personal-server
         run: |
-          npm run test:security
-          npm run build
+          pnpm run test:security
+          pnpm run build
 
       # Boot the artifact where it has never been. Building it and running it in
       # place proves nothing about the sidecar we ship: in its own tree it can
@@ -471,7 +481,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/native-rebuild
-          key: native-rebuild-v1-${{ matrix.artifact_key }}-${{ hashFiles('package-lock.json', 'scripts/stage-pdpp-node.mjs') }}
+          key: native-rebuild-v2-${{ matrix.artifact_key }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/stage-pdpp-node.mjs') }}
           restore-keys: native-rebuild-v1-${{ matrix.artifact_key }}-
 
       - name: Stage reference-stack roots
@@ -519,11 +529,11 @@ jobs:
         uses: ./.github/actions/dependency-download-cache
         with:
           save: 'true'
-          # The installed tree replaces the npm downloads on macOS and Windows.
+          # The installed tree replaces the pnpm store downloads on macOS and Windows.
           # On Linux they stay: the reference test lanes share that cache key.
           # A run that restored the tree installed nothing, so it has no
           # downloads to save.
-          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-ready.outputs.ready != 'true' }}
+          store-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Verify staged reference implementation
         shell: bash
@@ -698,6 +708,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Download branch-built Windows installer
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1083,6 +1094,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Download release installer
         shell: bash

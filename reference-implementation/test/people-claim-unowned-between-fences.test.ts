@@ -66,9 +66,14 @@ function storeWithSecondPage(between: () => Promise<void>): PeopleStore {
 
 test("a second page that saves other names right after the claim's locked step is never overwritten with the first page's old sign-in name", async () => {
 	const subject = solo.people.A.subject;
-	await addDocument("doc_between_free", null);
-	// Something here belongs to nobody the server can give it to, so the check stays failed after the claim.
-	await addDocument("doc_between_stranger", "a_subject_nobody_knows");
+	await addDocument("doc_between_free", "owner_before_sign_in");
+	// Something here no claim can take, so the check stays failed after the claim: an app registration in use
+	// whose document is not an object, so it has nowhere to hold an owner.
+	const [grant] = await rows<{ client_id: string }>("SELECT client_id FROM grants LIMIT 1");
+	assert.ok(grant, "set-up: the install has an app");
+	const [{ doc: original } = { doc: "" }] = await rows<{ doc: string }>(`SELECT CAST(metadata_json AS TEXT) AS doc FROM oauth_clients WHERE client_id = '${grant.client_id}'`);
+	const json = (text: string) => (isPostgresStorageBackend() ? `'${text.replace(/'/g, "''")}'::jsonb` : `'${text.replace(/'/g, "''")}'`);
+	await change(`UPDATE oauth_clients SET registration_mode = 'dynamic', metadata_json = ${json('["not", "an", "object"]')} WHERE client_id = '${grant.client_id}'`);
 	try {
 		const first = await runFirstInviteCheck(createPeopleStore(), { subjectId: subject }, "sam", { displayName: "Sam A" });
 		assert.equal(first.kind, "ok");
@@ -82,16 +87,18 @@ test("a second page that saves other names right after the claim's locked step i
 		if (claim.kind === "claimed") {
 			// The answer describes the claim's own locked step, which ran under the names this page checked.
 			assert.deepEqual({ name: claim.displayName, signIn: claim.signInName }, { name: "Sam A", signIn: "sam" });
-			assert.equal(claim.invitingAllowed, false, "the stranger's document still keeps inviting off");
+			assert.equal(claim.invitingAllowed, false, "the registration no claim can take still keeps inviting off");
+			assert.equal(claim.claimOffered, false, "what the press could not take is not offered again");
 		}
 	} finally {
-		await change("DELETE FROM cimd_client_documents WHERE document_id IN ('doc_between_free', 'doc_between_stranger')");
+		await change(`UPDATE oauth_clients SET metadata_json = ${json(original)} WHERE client_id = '${grant.client_id}'`);
+		await change("DELETE FROM cimd_client_documents WHERE document_id = 'doc_between_free'");
 	}
 });
 
 test("a second page that checks right after the claim's locked step does not turn the claim into a refusal", async () => {
 	const subject = solo.people.A.subject;
-	await addDocument("doc_between_late", null);
+	await addDocument("doc_between_late", "owner_before_sign_in");
 	try {
 		const first = await runFirstInviteCheck(createPeopleStore(), { subjectId: subject }, "sam3", { displayName: "Sam C" });
 		assert.equal(first.kind, "ok");

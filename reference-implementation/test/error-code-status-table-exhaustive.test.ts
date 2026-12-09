@@ -64,6 +64,8 @@ const EXPECTED_CODE_TO_STATUS = {
   // well-formed requests the world moved underneath, so they join the other
   // 409s (approval_conflict, static_secret_identity_conflict) rather than
   // becoming 400s. `revision_not_found` is a plain missing resource.
+  // A recovered fragment never collects again (server/recovered-fragment.ts).
+  connector_instance_archived: 409,
   connector_instance_config_not_proposed: 409,
   connector_instance_config_revision_not_found: 404,
   connector_instance_config_stale_write: 409,

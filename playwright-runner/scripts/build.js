@@ -264,13 +264,13 @@ async function build(options) {
       )
     }
     log("Provisioning the Playwright browser required by release artifacts...")
-    exec("npx playwright install chromium")
+    exec("pnpm exec playwright install chromium")
   }
 
   // Build with pkg
   log(`Building for target: ${target}`)
   exec(
-    `npx pkg index.cjs -t ${target} -o "${outputPath}" --no-bytecode --public-packages '*' --public`
+    `pnpm exec pkg index.cjs -t ${target} -o "${outputPath}" --no-bytecode --public-packages '*' --public`
   )
 
   // Copy Playwright browser (only for non-lean builds)

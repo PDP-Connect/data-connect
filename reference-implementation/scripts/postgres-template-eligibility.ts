@@ -209,6 +209,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
+  // EXPLAIN-plan index use of the removed-source probe, and the store refusing to activate a recovered fragment.
+  "test/people-first-invite-removed-source-probe.test.ts",
+  "test/recovered-fragment-never-collects.test.ts",
   "test/record-field-window-substrate.test.ts",
   "test/record-first-copied-time.test.ts",
   "test/record-live-counts.test.ts",
@@ -251,6 +254,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/explore-undated-count-cap.test.ts",
   // Drops one column from a booted schema to model an older database; the boot it checks starts from that.
   "test/records-placement-columns-boot-lock.test.ts",
+  // Uses PostgreSQL as a fixture for a forced ingest 503 and its event identity, not schema bootstrap.
+  "test/rs-ingest-systemic-failure-server-log.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",
   "test/rs-explore-record-buckets.test.ts",
   "test/rs-explore-record-buckets-zone.test.ts",

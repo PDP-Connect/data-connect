@@ -7,7 +7,7 @@ import type { OidcIdentity } from "../people-oidc.ts";
 import { requireStorageScope, type StorageScope } from "../person-scope.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
-import { ACTIVE_ADMIN, type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
+import { ACTIVE_ADMIN, activePersonWhere, type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
 import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
@@ -247,7 +247,7 @@ export async function findOidcPersonSubject(identity: Pick<OidcIdentity, "issuer
 		`SELECT p.subject_id FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id JOIN people p ON p.person_id = i.person_id
 		WHERE c.slot = 'active' AND c.revision = ? AND i.issuer = ? AND i.oidc_subject = ?
-			AND p.removed_at IS NULL AND p.paused_at IS NULL`,
+			AND ${activePersonWhere("p")}`,
 		[revision, identity.issuer, identity.subject],
 	);
 	return person?.subject_id ?? null;

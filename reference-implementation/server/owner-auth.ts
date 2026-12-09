@@ -91,6 +91,7 @@ import { readPersonVerifierRevision, type OwnerPasswordVerifierStore } from "./s
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import {
   createPeopleStore,
+  isActivePerson,
   isLiveAdmin,
   foundAtPasswordSignIn,
   type PeopleStore,
@@ -1773,7 +1774,7 @@ export function createOwnerAuthPlaceholder({
           ? await people.findBySignInName(signInName)
           : null;
     // A removed person cannot sign in, whatever the password.
-    return found && found.removedAt === null && found.pausedAt === null && foundAtPasswordSignIn(found, everyone.length) ? found : null;
+    return found && isActivePerson(found) && foundAtPasswordSignIn(found, everyone.length) ? found : null;
   }
 
   // Every failed attempt costs one password verification, whatever went wrong:
@@ -2118,7 +2119,7 @@ export function createOwnerAuthPlaceholder({
       if (!current) return;
       if (accountView) {
         const person = await people.findBySubject(current.sub);
-        if (!person || person.removedAt !== null || person.pausedAt !== null) {
+        if (!person || !isActivePerson(person)) {
           denyOwnerAccess(req, res);
           return;
         }

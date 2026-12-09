@@ -22,7 +22,7 @@
  *   POST /owner/people/:personId/sign-in-help   admin: make a one-use link for that person
  *   POST /owner/sign-in-help/preview            is this link still usable?
  *   POST /owner/sign-in-help/use                link + new password; ends that person's sessions and tokens
- *   POST /owner/people/claim-unowned       "Make them mine": give the only person the rows that have no owner, then check again
+ *   POST /owner/people/claim-unowned       "Make them mine": give the only person ever here what names no person, then check again
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
@@ -926,7 +926,12 @@ ${elsewhere}
 			.status(200)
 			.setHeader("Content-Type", "application/json")
 			.json({
-				claimOffered: !outcome.invitingAllowed && (await onlyPerson()),
+				claimOffered: outcome.claimOffered,
+				// What "Make them mine" would move, counted by kind; null when it is not offered.
+				claimPlan: outcome.claimPlan,
+				// What the check made the admin's on its own (a server that has only ever had them): rows with no
+				// owner, and a recovered fragment for each removed data source whose records remain.
+				claimed: outcome.claimed,
 				displayName: outcome.displayName,
 				invitingAllowed: outcome.invitingAllowed,
 				object: "first_invite_check",
@@ -1105,14 +1110,6 @@ ${elsewhere}
 		res.status(200).json({ object: "sign_in_help_used", signInName: used.signInName });
 	});
 
-	/**
-	 * True on a server that has only ever had one person (removed and purged ones count) and has not yet
-	 * allowed inviting: the only case where rows with no owner can only be the admin's.
-	 */
-	async function onlyPerson(): Promise<boolean> {
-		return (await deps.people.list()).length === 1 && (await deps.people.readInvitingAllowedAt()) == null;
-	}
-
 	// "Make them mine": give the admin the rows that have no owner, then run the check again.
 	post("/owner/people/claim-unowned", requireAdmin, async (req, res: S) => {
 		if (!deps.csrfAuthorized(req, res)) return;
@@ -1155,7 +1152,8 @@ ${elsewhere}
 			.setHeader("Content-Type", "application/json")
 			.json({
 				claimed: claim.claimed,
-				claimOffered: false,
+				claimOffered: claim.claimOffered,
+				claimPlan: claim.claimPlan,
 				displayName: claim.displayName,
 				invitingAllowed: claim.invitingAllowed,
 				object: "first_invite_check",

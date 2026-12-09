@@ -8,25 +8,27 @@ import * as React from "react";
 
 /**
  * The account menu beside the before-invite page, as the shell mounts them: the same provider, the same
- * header, and the page's own Check button. Risk: the page saves "Casey Lee" but the menu keeps showing the
+ * header, and the page's own Continue button. Risk: the page saves "Casey Lee" but the menu keeps showing the
  * old name until a reload. Oracle: what the menu's summary says before and after the check. The fake
  * session read answers with the name the fake check saved, as `GET /owner/sessions?view=account` reads
  * `people.name` (proven on both stores in people-first-invite-account-menu.test.ts).
  */
-let savedName = "Admin";
+// The admin has no name yet: the before-invite step asks for one only then (an empty name here; null in the account read).
+let savedName = "";
 const sessionReads: string[] = [];
-mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
+mock.module("next/navigation", { exports: { usePathname: () => "/settings/people/before-invite", useRouter: () => ({ push: () => undefined, refresh: () => undefined }) } });
 mock.module("./people-actions.ts", {
   exports: {
-    checkFirstInvite: async (signInName: string, displayName: string) => {
-      savedName = displayName.trim();
+    checkFirstInvite: async (signInName: string, displayName: string, onlyIfUnnamed?: boolean) => {
+      // `onlyIfUnnamed` keeps a name already saved, as the route does (people-first-invite-kept-name.test.ts).
+      if (!onlyIfUnnamed || savedName === "") savedName = displayName.trim();
       return {
         ok: true,
         claimOffered: false,
         displayName: savedName,
         invitingAllowed: false,
         signInName: signInName.trim().toLowerCase(),
-        ownership: { claimable: 0, counts: {}, summary: "Some things here have no owner: 1 apps.", unowned: { apps: 1 } },
+        ownership: { summary: "Some things here have no owner: 1 apps.", unowned: { apps: 1 } },
       };
     },
     claimUnassigned: async () => ({ ok: false, message: "unused" }),
@@ -36,14 +38,14 @@ mock.module("../owner-password-first-setup-actions.ts", { exports: { requestOwne
 
 const account = () => ({
   object: "owner_account",
-  name: savedName,
+  name: savedName || null,
   csrfToken: "token-1",
   preferencesScope: "scope-sam",
   sessionRef: "session-sam",
 });
 
 test("after a successful check the account menu shows the saved name without a reload", async () => {
-  savedName = "Admin";
+  savedName = "";
   sessionReads.length = 0;
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: "http://localhost/settings/people/before-invite" });
   const previousFetch = globalThis.fetch;
@@ -71,7 +73,8 @@ test("after a successful check the account menu shows the saved name without a r
             </aside>
             <BeforeInviteCheck
               passwordSet
-              state={{ displayName: "Admin", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              state={{ displayName: "", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              title="Before you invite someone"
             />
           </OwnerAccountProvider>
         </OwnerAccountScopeBoundary>
@@ -81,7 +84,7 @@ test("after a successful check the account menu shows the saved name without a r
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     const menu = () => container.querySelector("summary")?.textContent ?? "";
-    assert.match(menu(), /Admin/, "the menu starts with the name it read at page load");
+    assert.doesNotMatch(menu(), /Casey Lee/, "the menu starts with what it read at page load: no name yet");
     const readsBefore = sessionReads.length;
 
     const nameInput = container.querySelector<HTMLInputElement>("input[name='display-name']")!;
@@ -89,8 +92,8 @@ test("after a successful check the account menu shows the saved name without a r
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(nameInput, "Casey Lee");
       nameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
-    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Check");
-    assert.ok(check, "a button named Check");
+    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Continue");
+    assert.ok(check, "a button named Continue");
     await React.act(async () => check.click());
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -99,7 +102,6 @@ test("after a successful check the account menu shows the saved name without a r
     assert.ok(sessionReads.length > readsBefore, "the menu read the account again");
     assert.equal(sessionReads.at(-1), "/owner/sessions?view=account", "from the same source it reads at page load");
     assert.match(menu(), /Casey Lee/, "and shows the saved name");
-    assert.doesNotMatch(menu(), /Admin/);
   } finally {
     await React.act(async () => root.unmount());
     globalThis.fetch = previousFetch;
@@ -107,8 +109,8 @@ test("after a successful check the account menu shows the saved name without a r
   }
 });
 
-test("a Check that answers while the menu's earlier read is still out gets a fresh read once that read finishes", async () => {
-  savedName = "Admin";
+test("a Continue that answers while the menu's earlier read is still out gets a fresh read once that read finishes", async () => {
+  savedName = "";
   sessionReads.length = 0;
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: "http://localhost/settings/people/before-invite" });
   const previousFetch = globalThis.fetch;
@@ -143,7 +145,8 @@ test("a Check that answers while the menu's earlier read is still out gets a fre
             </aside>
             <BeforeInviteCheck
               passwordSet
-              state={{ displayName: "Admin", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              state={{ displayName: "", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              title="Before you invite someone"
             />
           </OwnerAccountProvider>
         </OwnerAccountScopeBoundary>
@@ -157,16 +160,16 @@ test("a Check that answers while the menu's earlier read is still out gets a fre
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(nameInput, "Casey Lee");
       nameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
-    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Check");
-    assert.ok(check, "a button named Check");
+    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Continue");
+    assert.ok(check, "a button named Continue");
     await React.act(async () => check.click());
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     assert.equal(savedName, "Casey Lee", "set-up: the check saved the name while the first read was out");
 
-    // The read that left before the save answers now, with the old name.
-    await React.act(async () => answerFirstRead(Response.json({ ...account(), name: "Admin" })));
+    // The read that left before the save answers now, with no name.
+    await React.act(async () => answerFirstRead(Response.json({ ...account(), name: null })));
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
