@@ -14,7 +14,7 @@ export const approvedWayWords = {
   "cloudflare-named": { title: "Cloudflare", line: "Needs a domain you own, set up with Cloudflare.", sentenceName: "Cloudflare", reader: "Cloudflare" },
   "ngrok-https-edge": { title: "ngrok", line: "Free. Needs an ngrok account. ngrok shows its own warning page before your sign-in page.", sentenceName: "ngrok", reader: "ngrok" },
   "tunnl-gg": { title: "tunnl.gg", line: "Free. Needs a free tunnl.gg account. Keeps the same address.", sentenceName: "tunnl.gg", reader: "tunnl.gg" },
-  "tailscale-private": { title: "Tailscale · my devices only", line: "Free. Needs the Tailscale app on your phone and computer.", sentenceName: "Tailscale", reader: "Tailscale" },
+  "tailscale-private": { title: "Tailscale · your Tailscale network", line: "Free. Needs the Tailscale app on your phone and computer.", sentenceName: "Tailscale", reader: "Tailscale" },
   lan: { title: "Same Wi-Fi only", line: "Free. Your phone and computer need the same Wi-Fi.", sentenceName: "your Wi-Fi", reader: "Anyone on your Wi-Fi" },
   "ngrok-tls-passthrough": { title: "ngrok encrypted web address", line: "Needs an ngrok account. Check your plan for cost. The connection stays encrypted until it reaches this computer.", sentenceName: "ngrok", reader: "ngrok" },
   "ngrok-tcp-passthrough": { title: "ngrok network address", line: "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. The connection stays encrypted until it reaches this computer.", sentenceName: "ngrok", reader: "ngrok" },
