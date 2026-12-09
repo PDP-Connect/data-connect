@@ -1,0 +1,59 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { focusedProofFaults } from "./helpers/people/focused-proofs.ts";
+
+// The real registry is empty, so these tests give the guard a non-empty one: real child runs of small proof files.
+const dir = mkdtempSync(join(tmpdir(), "pdpp-focused-proofs-"));
+after(() => rmSync(dir, { force: true, recursive: true }));
+// Outside the package, a .ts file loads as CommonJS unless its folder says otherwise.
+writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+const backends = pathToFileURL(new URL("./helpers/people/both-backends.ts", import.meta.url).pathname).href;
+const KEY = "AS POST /example/route";
+
+function proofFile(name: string, body: string): string {
+  writeFileSync(join(dir, name), `import { test } from "node:test";\nimport { eachBackend } from ${JSON.stringify(backends)};\n// sameRefusal\n${body}\n`);
+  return name;
+}
+
+function faults(file: string, extra: { unproven?: Record<string, string>[]; key?: string; postgres?: boolean } = {}): string[] {
+  return focusedProofFaults({
+    registry: { [extra.key ?? KEY]: file },
+    routeKeys: [KEY],
+    unproven: extra.unproven ?? [{}],
+    testDir: pathToFileURL(`${dir}/`),
+    postgresConfigured: extra.postgres ?? false,
+  });
+}
+
+test("a proof that runs the route through eachBackend and passes is accepted", () => {
+  const file = proofFile("good.test.ts", `eachBackend(${JSON.stringify(KEY)}, async () => {});`);
+  assert.deepEqual(faults(file), []);
+});
+
+test("a proof whose leaf is skipped, or titled for another route, is refused", () => {
+  const skipped = proofFile("skipped.test.ts", `test(${JSON.stringify(`${KEY} (SQLite)`)}, { skip: "later" }, async () => {});`);
+  assert.match(faults(skipped).join("\n"), /no passed, unskipped test titled "AS POST \/example\/route \(SQLite\)"/);
+  const other = proofFile("other.test.ts", `eachBackend("AS GET /another/route", async () => {});`);
+  assert.match(faults(other).join("\n"), /no passed, unskipped test titled/);
+});
+
+test("a proof that fails, or whose PostgreSQL leaf is missing when PostgreSQL is configured, is refused", () => {
+  const failing = proofFile("failing.test.ts", `eachBackend(${JSON.stringify(KEY)}, async () => { throw new Error("leaks"); });`);
+  assert.match(faults(failing).join("\n"), /must pass/);
+  const sqliteOnly = proofFile("sqlite-only.test.ts", `test(${JSON.stringify(`${KEY} (SQLite)`)}, async () => {});`);
+  assert.match(faults(sqliteOnly, { postgres: true }).join("\n"), /\(PostgreSQL\)/);
+});
+
+test("a registered route must exist, leave the unproven lists, and not pin a backend", () => {
+  const file = proofFile("pinned.test.ts", `const backend = "sqlite";\neachBackend(${JSON.stringify(KEY)}, async () => {});`);
+  assert.match(faults(file).join("\n"), /do not pin one backend/);
+  assert.match(faults(file, { key: "AS GET /gone" }).join("\n"), /no longer lists/);
+  assert.match(faults(file, { unproven: [{ [KEY]: "reason" }] }).join("\n"), /leaves every unproven list/);
+});

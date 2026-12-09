@@ -23,6 +23,7 @@ import { createConsentChallengeStore } from "../../../server/stores/consent-chal
 import { createOwnerShowOnTodayStore } from "../../../server/stores/owner-show-on-today-store.ts";
 import { createSchedulerStore } from "../../../server/stores/scheduler-store.ts";
 import { type ActorRequest, type ActorResponse, actAs, credentialActor, personActor, sendActorRequest } from "./actors.ts";
+import { proveGroupControl } from "./group-proofs/index.ts";
 import { containsTarget, normalizeReply, sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
   gmailManifest,
@@ -987,6 +988,28 @@ export async function runIsolationRow(
   const controlProof = await proveOwnControl(key, mine, absent, own, other, ownRequest, ownPerson);
   if (controlProof) {
     return { family, key, reason: `${CONTROL_EVIDENCE[controlProof]}; ${target}`, result: "green", statuses };
+  }
+  const groupProof = await proveGroupControl({
+    key,
+    template,
+    method,
+    listener: listener as "AS" | "RS",
+    world,
+    caller: ownPerson,
+    callerId: ownPersonId,
+    other: world.people[otherPersonId],
+    otherId: otherPersonId,
+    ownIds: own.ids,
+    otherIds: other.ids,
+    ownNeedles: own.needles,
+    otherNeedles: other.needles,
+    mine,
+    foreign,
+    absent,
+    foreignInit: foreignRequest.init,
+  });
+  if (groupProof) {
+    return { family, key, reason: `${groupProof}; ${target}`, result: "green", statuses };
   }
   if (typeof ownRecordCount === "number" && ownRecordCount > 0 && recordCount === ownRecordCount) {
     return { family, key, reason: "A's positive record count stayed the same after seeding B", result: "green", statuses };
