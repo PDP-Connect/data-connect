@@ -28,6 +28,8 @@ import type {
 	FenceTransaction,
 } from "./stores/people-store.ts";
 import {
+	activeAdminWhere,
+	activePersonWhere,
 	createPeopleStore,
 	LIVE_HELP_LINK,
 	passwordResetEndStatements,
@@ -38,8 +40,12 @@ export const SIGN_IN_HELP_LINK_SECONDS = 60 * 60;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const LOCKED_TABLES = ["people", "people_sign_in_help_links"] as const;
 /** A person whose own choice and standing allow a link: active, with their own password, and help on. */
-const CAN_BE_HELPED = "p.removed_at IS NULL AND p.paused_at IS NULL AND p.verifier_json IS NOT NULL AND p.sign_in_help_on = 1";
-const ACTIVE_ADMIN = "h.is_admin = 1 AND h.removed_at IS NULL AND h.paused_at IS NULL";
+/** A person who may have help on: active, with a password of their own here. `table` is the alias in a join. */
+function mayHaveHelp(table = ""): string {
+	return `${table ? `${table}.` : ""}verifier_json IS NOT NULL AND ${activePersonWhere(table)}`;
+}
+const CAN_BE_HELPED = `${mayHaveHelp("p")} AND p.sign_in_help_on = 1`;
+const ACTIVE_ADMIN = activeAdminWhere("h");
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -69,7 +75,7 @@ interface StateRow {
 /** The signed-in person's own choice and notice. Reads only their row and the link their notice names. */
 export async function readSignInHelp(subjectId: string): Promise<SignInHelpState | null> {
 	const [row] = await sqlAll<StateRow>(
-		`SELECT (p.verifier_json IS NOT NULL AND p.removed_at IS NULL AND p.paused_at IS NULL) AS available,
+		`SELECT (${mayHaveHelp("p")}) AS available,
 		   p.sign_in_help_on AS "on", h.name AS helper_name, l.used_at
 		 FROM people p
 		 LEFT JOIN people_sign_in_help_links l ON l.link_id = p.sign_in_help_notice_link_id AND l.person_id = p.person_id
@@ -95,7 +101,7 @@ export async function setSignInHelp(subjectId: string, on: boolean): Promise<Set
 	return await fence(async (tx) => {
 		const [person] = await tx.query<{ person_id: string; on: number | string; available: number | boolean }>(
 			`SELECT person_id, sign_in_help_on AS "on",
-			   (verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL) AS available
+			   (${mayHaveHelp()}) AS available
 			 FROM people WHERE subject_id = ?`,
 			[subjectId],
 		);

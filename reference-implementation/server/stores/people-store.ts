@@ -322,8 +322,17 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 export const PERSON_REMOVAL_RETENTION_SECONDS = 7 * 24 * 60 * 60;
-const ACTIVE_PERSON = "removed_at IS NULL AND paused_at IS NULL";
-const ACTIVE_ADMIN = `is_admin = 1 AND ${ACTIVE_PERSON}`;
+/** A person who can act now: neither removed nor paused. `table` names the alias in a join ("p" gives "p.removed_at ..."). */
+export function activePersonWhere(table = ""): string {
+	const column = table ? `${table}.` : "";
+	return `${column}removed_at IS NULL AND ${column}paused_at IS NULL`;
+}
+/** An admin who can act now (the SQL form of `isLiveAdmin`). */
+export function activeAdminWhere(table = ""): string {
+	return `${table ? `${table}.` : ""}is_admin = 1 AND ${activePersonWhere(table)}`;
+}
+const ACTIVE_PERSON = activePersonWhere();
+const ACTIVE_ADMIN = activeAdminWhere();
 const LIVE_INVITE = "token_hash = ? AND expires_at > ?";
 
 async function hasOtherActiveAdmin(tx: FenceTransaction, personId: string): Promise<boolean> {
