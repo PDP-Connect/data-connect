@@ -1148,7 +1148,7 @@ fn ri_process_spec(
     mut env: BTreeMap<OsString, OsString>,
     remote_access: &RemoteAccessConfig,
 ) -> ProcessSpec {
-    env.extend(remote_access.fields.environment());
+    env.extend(remote_access.fields.reference_server_environment());
     add_browser_host_environment(app, &mut env);
     // The server may build its record lookups once before it listens (see startup_wait.rs). The wait grows with the
     // database file, so a large store keeps showing "Starting" instead of being killed mid-build and started again.

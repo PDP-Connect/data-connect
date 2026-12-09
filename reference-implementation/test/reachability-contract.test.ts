@@ -4,11 +4,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { resolvePublicUrl } from "../server/metadata.ts"
+import { isLocalOrPrivateRequestOrigin, resolvePublicUrl } from "../server/metadata.ts"
 import {
   ReachabilityContractError,
   defaultAsPublicUrl,
   evaluateReachabilityRequest,
+  getReachabilityRequestContext,
   isRemoteOriginRequest,
   parseReachabilityContract,
   selfCallUrlHostForBindHost,
@@ -472,4 +473,40 @@ test("a configured reference origin outranks every held route", () => {
   })
   assert.equal(decision?.status, 400)
   assert.equal(decision?.code, "invalid_host")
+})
+
+// The desktop app leaves PDPP_TRUSTED_PROXIES unset while remote access is Off, so the server keeps
+// the bundled console's forwarded host and protocol. That may decide only which address the server
+// names. It must not make a request count as this computer that did not count before. With an address
+// published, each request is judged under the environment the app passes now and the one it passed
+// before (PDPP_TRUSTED_PROXIES set and empty). "This computer" here is the server's one host-based
+// locality answer on this branch, `isLocalOrPrivateRequestOrigin`.
+test("the console's forwarded host names an address only; it makes no request count as this computer", () => {
+  const desktop = (extra: Record<string, string>) => parseReachabilityContract({
+    env: { PDPP_BIND_HOST: "127.0.0.1", PDPP_REFERENCE_ORIGIN: "", PDPP_TRUSTED_HOSTS: "", ...extra },
+  })
+  const now = desktop({})
+  const before = desktop({ PDPP_TRUSTED_PROXIES: "" })
+  const published = ["https://fixture.app.lhr.life"]
+  const judge = (contract: ReachabilityContract, headers: Record<string, string>) => {
+    // Every request reaches this listener from loopback: it binds 127.0.0.1 only.
+    const req = request({ host: "127.0.0.1:7663", ...headers }, "127.0.0.1")
+    evaluateReachabilityRequest(req, contract, { hosted: false, publishedOrigins: () => published })
+    return { local: isLocalOrPrivateRequestOrigin(req), route: getReachabilityRequestContext(req)?.publishedOrigin ?? null }
+  }
+  for (const forwarded of ["127.0.0.1", "127.0.0.1:7664", "localhost", "localhost:7664", "[::1]:7664"]) {
+    for (const proto of ["http", "https"]) {
+      const headers = { "x-forwarded-host": forwarded, "x-forwarded-proto": proto }
+      const shown = judge(now, headers)
+      assert.equal(shown.route, null, `${forwarded} is not the published address`)
+      assert.ok(!shown.local || judge(before, headers).local, `${forwarded} counts as this computer only if it did before`)
+    }
+  }
+  // A direct call with no forwarded headers is judged as before.
+  assert.deepEqual(judge(now, {}), judge(before, {}))
+  // A request through the route is named as the route and is not this computer. Before, the
+  // forwarded host was dropped, so the same request counted as this computer.
+  const viaRoute = { "x-forwarded-host": "fixture.app.lhr.life", "x-forwarded-proto": "http" }
+  assert.deepEqual(judge(now, viaRoute), { local: false, route: published[0] })
+  assert.deepEqual(judge(before, viaRoute), { local: true, route: null })
 })

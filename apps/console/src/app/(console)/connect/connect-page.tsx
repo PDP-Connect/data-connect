@@ -345,6 +345,7 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
+        {assistant.note ? <p className="rr-g-second">{assistant.note}</p> : null}
         {assistant.commandForAddress
           ? <CopyField value={assistant.commandForAddress(mcpUrl)} label="Command" />
           : <CopyField value={mcpUrl} label="Server address" />}
