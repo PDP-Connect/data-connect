@@ -512,7 +512,7 @@ export function RemoteAccessSetting({
         );
       case "off":
         return (
-          <section aria-label={stayOn?.state === "checking-left-on" ? "Remote access" : "Turn on remote access"} className="grid gap-4">
+          <section aria-label={stayOn?.state === "checking" ? "Remote access" : "Turn on remote access"} className="grid gap-4">
             {lanPaused ? (
               <div className="rr-g-stack">
                 <SameWifiPausedNotice reason={lanPauseReason} />
@@ -628,7 +628,7 @@ export function RemoteAccessSetting({
                 {ERROR_MESSAGES.host_supervisor_unavailable}
               </p>
             ) : null}
-            {stayOn && stayOn.state !== "checking-left-on" && view.screen !== "on" && view.screen !== "closing" ? (
+            {stayOn && stayOn.state !== "checking" && view.screen !== "on" && view.screen !== "closing" ? (
               <StayOnNoticeView showAction={false} status={stayOn} />
             ) : null}
             {screen()}

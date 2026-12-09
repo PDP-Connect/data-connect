@@ -14,6 +14,9 @@ import type { RouteSnapshot } from "@tnunamak/gozar";
  */
 export type StayOnStatus =
   | { state: "off"; routeId: null }
+  /** The startup check of an address left on is running, in any phase: settling, reading the saved way, waiting
+   * for this computer's window, opening. Not a failed check: that one rules nothing out and says so. */
+  | { state: "checking"; routeId: null }
   | { state: "returning"; since: string | null; routeId: null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: null }
   | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: null }

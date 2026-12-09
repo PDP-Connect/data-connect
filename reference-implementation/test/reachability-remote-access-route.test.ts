@@ -116,7 +116,7 @@ test("a restart brings back only what the owner left on, through the way they ch
   leftOn.last()!.set(onAt("https://first.example"));
   await leftOn.route.release(3000);
   const again = new RemoteAccessRoute(leftOn.library, leftOn.options);
-  assert.equal(again.stayOn().state, "returning", "before the library answers, the owner reads Turning on again");
+  assert.equal(again.stayOn().state, "checking", "before the library answers, the owner reads that what was left on is being checked");
   await again.boot();
   assert.equal(leftOn.last()!.request.way, WAY);
   assert.deepEqual(leftOn.last()!.request.needs, { reach: "internet" });
@@ -178,7 +178,7 @@ const notYet = () => {
 test("a restart waits for this computer's window to answer, then brings the route back through the saved way", async (t) => {
   let tries = 0;
   const world = leftOnWith(t, async () => (++tries < 4 ? notYet() : "127.0.0.1:8765"));
-  assert.equal(world.route.stayOn().state, "returning");
+  assert.equal(world.route.stayOn().state, "checking");
   await world.route.boot();
   assert.ok(tries >= 4, "the window was asked again until it answered");
   assert.equal(world.routes.length, 1, "the route comes back once the window answers");

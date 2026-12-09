@@ -126,7 +126,7 @@ test(
     await until(second.service, (snapshot) => snapshot.status === "on");
     const status = second.service.stayOn();
     assert.equal(status.state, "on");
-    assert.equal(second.seen[0], "returning", "from the first read the owner sees Turning on again");
+    assert.equal(second.seen[0], "checking", "from the first read the owner sees that what was left on is being checked");
     assert.ok(!second.seen.includes("needs-you"), "the unchanged approval is reused");
     if (status.state === "on" && status.address !== new URL(on.address!.url).origin) {
       assert.equal(status.changedFrom, new URL(on.address!.url).origin, "a changed address is never silent");

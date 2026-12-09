@@ -190,12 +190,15 @@ test("withIcon + truncate moves the ellipsis onto an inner span", () => {
  * size in `components.css` or `shell.css` is a ninth rung nobody named. A size
  * is on the scale when it is one of the eight `--text-*` rungs, `inherit`, or
  * relative to the parent (`em`, `%`). `font:` shorthand may not set an absolute
- * length either.
+ * length either. One named size is ruled outside the ladder: the phone header
+ * label, 15px, set once as `--rr-phone-header-label-size` in `shell.css` and
+ * pinned by `shell-frame-design.test.ts`.
  */
 const SHARED_SHEETS = ["components.css", "shell.css"] as const;
 const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const FONT_DECLARATION_RE = /(?:^|[;{\s])(font-size|font)\s*:\s*([^;}]+)/g;
 const RUNG_VAR_RE = /^var\(--text-([a-z]+)\)$/;
+const RULED_PHONE_HEADER_SIZE = "var(--rr-phone-header-label-size)";
 const PARENT_RELATIVE_RE = /^\d*\.?\d+(?:em|%)$/;
 const ABSOLUTE_LENGTH_RE = /\d(?:px|rem|pt|pc|cm|mm|in|q)\b/i;
 
@@ -206,7 +209,7 @@ function offScaleFontSizes(css: string, rungs: ReadonlySet<string>): string[] {
     const rung = RUNG_VAR_RE.exec(value)?.[1];
     const onScale =
       prop === "font-size"
-        ? (rung !== undefined && rungs.has(rung)) || value === "inherit" || PARENT_RELATIVE_RE.test(value)
+        ? (rung !== undefined && rungs.has(rung)) || value === "inherit" || value === RULED_PHONE_HEADER_SIZE || PARENT_RELATIVE_RE.test(value)
         : !ABSOLUTE_LENGTH_RE.test(value);
     if (!onScale) {
       offenders.push(`${prop}: ${value}`);
