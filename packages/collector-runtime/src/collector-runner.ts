@@ -239,6 +239,19 @@ export interface CollectorOutboxPolicy {
   retryBackoffMs: number;
 }
 
+function resolveCollectorOutboxPolicy(overrides: Partial<CollectorOutboxPolicy> = {}): CollectorOutboxPolicy {
+  const policy = { ...DEFAULT_COLLECTOR_OUTBOX_POLICY };
+  const configured = process.env.PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN;
+  if (configured !== undefined) {
+    const cap = parseNonNegativeInt(configured);
+    if (cap === null || cap === 0) {
+      throw new RangeError("PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN must be a positive integer");
+    }
+    policy.maxEnqueuedBatchesPerRun = cap;
+  }
+  return { ...policy, ...overrides };
+}
+
 export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = Object.freeze({
   drainBatchSize: 4,
   leaseMs: 300_000,
@@ -254,30 +267,11 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
 /**
  * Run-time bound on retained acknowledged (`succeeded`) outbox rows.
  *
- * A `succeeded` row is an acknowledged outbox work item — a delivered record
- * batch, checkpoint, gap, or blob upload. Nothing reads it again: the server
- * already holds the durable copy, and the local row only survives as a
- * forensic tail. Without a bound it accumulates one row per acknowledged batch
- * forever, which is the root cause behind the 35 GB local outbox the
- * memory-pressure investigation found. The drain path is the natural place to
- * bound it: after a clean drain the outbox is at its quietest, and pruning only
- * `succeeded` rows can never race or drop undelivered work.
- *
- * The bound is **count only**: keep the most-recent `keepRecentCount`
- * `succeeded` rows per source instance and prune every older one, *regardless
- * of how recently it was acknowledged*. This is a true upper bound on retained
- * rows — the tail can never exceed `keepRecentCount` no matter how fast the
- * source emits. The v1 implementation ANDed a 30-day age floor with the count
- * cap, which silently defeated the cap for the exact incident shape it was
- * meant to fix: a 170k-row outbox whose `succeeded` rows were *all*
- * acknowledged within the last ~15 days has nothing older than 30 days, so the
- * ANDed age clause matched zero rows and the file never shrank. Count-only
- * makes the cap load-bearing on its first post-deploy run.
- *
- * This mirrors the manual `prune-sent` CLI, which already drops the age filter
- * when `--keep-count` is the operator's sole policy "so the count cap works
- * independently of row age" — the automatic path now uses that same count-only
- * mechanism.
+ * Retain the newest acknowledged payloads inside both the count and byte caps
+ * for one source instance, without an age floor. The server holds the durable
+ * copy of these batches, checkpoints, and uploads. Never prune undelivered work
+ * or an open gap, even if the server acknowledged the gap. The byte bound is
+ * on retained payloads, not on the database file or any pending work.
  *
  * `keepRecentCount` (10,000) is the runner's own per-run / per-source bound:
  * {@link CollectorOutboxPolicy.maxEnqueuedBatchesPerRun} and
@@ -292,22 +286,21 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
  * multi-GB backup every 15 minutes is exactly the disk pressure this bound is
  * meant to relieve. The manual CLI keeps its backup-before-`--apply` behavior
  * and its optional `--older-than-days` age window for one-shot operator
- * compaction; the run-time prune relies on the count bound and the same
+ * compaction; the run-time prune uses both bounds with the same
  * single-transaction, `succeeded`-only delete.
  */
 export interface CollectorAutoPrunePolicy {
   /** When false, the run-time prune is skipped entirely. */
   enabled: boolean;
-  /**
-   * Keep the most-recent N succeeded rows per source instance and prune every
-   * older one regardless of age. This is the sole retained-row bound, so it is
-   * a true upper limit on the acknowledged tail.
-   */
+  /** Also cap the retained acknowledged payload bytes per source instance. */
+  keepRecentBytes: number;
+  /** Bound the prunable acknowledged tail by row count, regardless of age. */
   keepRecentCount: number;
 }
 
 export const DEFAULT_COLLECTOR_AUTO_PRUNE_POLICY: Readonly<CollectorAutoPrunePolicy> = Object.freeze({
   enabled: true,
+  keepRecentBytes: 256 * 1024 * 1024,
   keepRecentCount: 10_000,
 });
 
@@ -317,6 +310,7 @@ export const DEFAULT_COLLECTOR_AUTO_PRUNE_POLICY: Readonly<CollectorAutoPrunePol
  * Operators get a no-rebuild override path:
  *
  * - `PDPP_COLLECTOR_AUTO_PRUNE=0|false|off|no` disables the run-time prune.
+ * - `PDPP_COLLECTOR_AUTO_PRUNE_KEEP_BYTES=<int>` overrides the payload byte bound.
  * - `PDPP_COLLECTOR_AUTO_PRUNE_KEEP_COUNT=<int>` overrides the count bound.
  *
  * Invalid or absent env values fall through to the lower-precedence value
@@ -336,6 +330,10 @@ export function resolveCollectorAutoPrunePolicy(
     policy.enabled = !DISABLED_ENV_VALUES.has(enabledRaw.trim().toLowerCase());
   }
 
+  const keepBytes = parseNonNegativeInt(env.PDPP_COLLECTOR_AUTO_PRUNE_KEEP_BYTES);
+  if (keepBytes !== null) {
+    policy.keepRecentBytes = keepBytes;
+  }
   const keepCount = parseNonNegativeInt(env.PDPP_COLLECTOR_AUTO_PRUNE_KEEP_COUNT);
   if (keepCount !== null) {
     policy.keepRecentCount = keepCount;
@@ -358,14 +356,8 @@ function parseNonNegativeInt(raw: string | undefined): number | null {
  * Run the bounded auto-prune for one source instance after a clean drain.
  *
  * Returns the prune outcome so the run result can surface it for diagnostics.
- * Supplies `keepCount` as the *sole* bound — never an `olderThanIso` age floor
- * — so the count cap is a true upper limit on retained rows regardless of how
- * recently they were acknowledged. `keepCount` is always present (never a
- * "prune all succeeded" call) and the prune is scoped to the source instance so
- * one connection never prunes another's retained tail. Only `succeeded` rows
- * are eligible inside {@link LocalDeviceOutbox.pruneSent}; the
- * ready/leased/retrying/dead-letter rows this run may have left behind are
- * structurally untouchable here.
+ * Retention is scoped to the source instance and has no age floor.
+ * {@link LocalDeviceOutbox.pruneSent} only prunes acknowledged non-gap rows.
  */
 export function autoPruneSucceededOutbox(input: {
   outbox: Pick<LocalDeviceOutbox, "pruneSent">;
@@ -377,6 +369,7 @@ export function autoPruneSucceededOutbox(input: {
   }
   const result = input.outbox.pruneSent({
     dryRun: false,
+    keepBytes: input.policy.keepRecentBytes,
     keepCount: input.policy.keepRecentCount,
     sourceInstanceId: input.sourceInstanceId,
   });
@@ -862,10 +855,7 @@ export class CollectorStateReadError extends Error {
  */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: ordered durable-run lifecycle; splitting it would hide checkpoint and heartbeat ordering.
 export async function runCollectorConnector(config: CollectorRunConfig): Promise<CollectorRunResult> {
-  const policy: CollectorOutboxPolicy = {
-    ...DEFAULT_COLLECTOR_OUTBOX_POLICY,
-    ...(config.outboxPolicy ?? {}),
-  };
+  const policy = resolveCollectorOutboxPolicy(config.outboxPolicy);
   const autoPrunePolicy = resolveCollectorAutoPrunePolicy(config.autoPrune);
   const autoCompactPolicy = resolveCollectorAutoCompactPolicy(config.autoCompact);
   const holderId = config.collectorHolderId ?? randomUUID();
@@ -980,6 +970,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       sourceInstanceId: config.sourceInstanceId,
     });
     const skipResult = await maybeSkipScanForBacklog({
+      autoCompactPolicy,
       autoPrunePolicy,
       autoRecoveredTransientDeadLetters,
       client,
@@ -1259,6 +1250,7 @@ async function emitCorrectiveHeartbeatFromOutbox(input: {
 }
 
 interface MaybeSkipScanInput {
+  autoCompactPolicy: CollectorAutoCompactPolicy;
   autoPrunePolicy: CollectorAutoPrunePolicy;
   autoRecoveredTransientDeadLetters: number;
   client: Pick<LocalDeviceClient, "heartbeat">;
@@ -1306,6 +1298,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     policy: input.autoPrunePolicy,
     sourceInstanceId: input.config.sourceInstanceId,
   });
+  autoCompactOutboxIfBloated({ outbox: input.outbox, policy: input.autoCompactPolicy });
   const summaryAfterGap = input.outbox.summary({
     sourceInstanceId: input.config.sourceInstanceId,
   });
