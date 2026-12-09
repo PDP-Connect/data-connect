@@ -41,6 +41,8 @@ export const approvalReviewNote = "This request cannot be changed here. Allow it
 export const approvalConfirmation = "This is what I want to share.";
 /** Beside a greyed Allow while the confirmation above it is not ticked. */
 export const approvalConfirmFirst = "Tick the box above first.";
+/** Why Allow is greyed while a date limit is not a real range: a start after its end, or not a whole date. */
+export const approvalCheckDates = "Check the dates you limited.";
 /** The server's answer to an approval sent without the person's confirmation: nothing was approved. */
 export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
 
@@ -164,14 +166,16 @@ const purposePhrases = new Map([
 ]);
 
 /**
- * The app's stated purpose, as its own claim. Its own words are quoted as they came; a known purpose code is
- * told in DataConnect's words, still as what the app says. An unfamiliar code has no readable claim.
+ * The app's stated purpose, as its own claim. Its own words are quoted exactly as they came, punctuation included:
+ * every page that shows the quote gets it from here and changes no word of it. A known purpose code is told in
+ * DataConnect's words, still as what the app says. An unfamiliar code has no readable claim.
  */
 export function approvalPurpose(app: string, description?: string | null, code?: string | null): string {
-  const text = description?.trim().replace(/[.!?]$/u, "") || "";
+  const quoted = description?.trim() || "";
+  const text = quoted.replace(/[.!?]$/u, "");
   const known = purposePhrases.get(text);
   if (!known && text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)) {
-    return `${app} says: “${text}.”`;
+    return `${app} says: “${quoted}”`;
   }
   const phrase = known ?? purposePhrases.get(code?.trim() || text);
   return phrase ? `${app} says it wants your data ${phrase}.` : "";

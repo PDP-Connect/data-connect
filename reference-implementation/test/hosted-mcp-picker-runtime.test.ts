@@ -847,6 +847,74 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
   }
 });
 
+/** The saved_tracks stream of the first source, with the scope controls beside it. */
+function savedTracks(p: Awaited<ReturnType<typeof openPickerDom>>) {
+  const stream = mustExist(
+    p.streamBoxes().find((candidate) => candidate.dataset.streamName === "saved_tracks"),
+    "the fixture must render the saved_tracks stream"
+  );
+  const scope = mustExist(stream.closest(".hosted-ui-stream-option")?.nextElementSibling, "the stream's scope controls");
+  return {
+    scope,
+    since: mustExist(scope.querySelector('input[name^="narrow_since_"]'), "a start date"),
+    stream,
+    until: mustExist(scope.querySelector('input[name^="narrow_until_"]'), "an end date"),
+  };
+}
+
+test("picker runtime: a start date after the end date greys Allow with its reason and holds the submit", async () => {
+  const p = await openPickerDom();
+  try {
+    tickConfirmation(p);
+    const { scope, since, stream, until } = savedTracks(p);
+    stream.checked = true;
+    p.fire(stream, "change");
+    since.value = "2025-02-01";
+    until.value = "2025-01-01";
+    p.fire(scope, "change");
+    const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "the line above the buttons");
+    assert.equal(allow.disabled, true, "Allow is greyed while the server would refuse these dates");
+    assert.equal(summary.textContent, "Check the dates you limited.", "the line above the buttons says why");
+    assert.equal(p.submit(), true, "the submit is held");
+    assert.equal(mustExist(p.errorEl(), "the error").textContent?.trim(), "Check the dates you limited.");
+
+    until.value = "2025-02-28";
+    p.fire(scope, "change");
+    assert.equal(allow.disabled, false, "Allow comes back once the range is real");
+    assert.notEqual(summary.textContent, "Check the dates you limited.");
+  } finally {
+    await p.close();
+  }
+});
+
+test("picker runtime: a choice changed while its digest is computed never sends the earlier choice's digest", async () => {
+  const p = await openPickerDom();
+  try {
+    tickConfirmation(p);
+    const { scope, stream } = savedTracks(p);
+    stream.checked = true;
+    p.fire(stream, "change");
+    const first = mustExist(await p.awaitDecisionDigest(), "the first choice's digest");
+
+    const field = mustExist(scope.querySelector('input[name^="narrow_fields_"][value="artist_names"]'), "an optional field");
+    field.checked = false;
+    p.fire(field, "change");
+    assert.equal(p.decisionDigestField()?.value, "", "the earlier digest is gone the moment the choice changes");
+    const second = mustExist(await p.awaitDecisionDigest(), "the changed choice's digest");
+    assert.notEqual(second, first);
+
+    // Two quick changes: only the last choice's digest may land.
+    field.checked = true;
+    p.fire(field, "change");
+    stream.checked = true;
+    p.fire(stream, "change");
+    assert.equal(await p.awaitDecisionDigest(), first, "the digest follows the latest choice");
+  } finally {
+    await p.close();
+  }
+});
+
 test("picker runtime: bulk selection selects and clears without a separate disclosure toolbar", async () => {
   const p = await openPickerDom();
   try {
