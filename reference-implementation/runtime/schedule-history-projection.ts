@@ -105,6 +105,11 @@ function ensureScheduleHistoryFacts(
   return entry;
 }
 
+// Legacy rows with no exact connection provide no attributable evidence.
+function exactScheduleConnectionId(value: string | null | undefined): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
 // Hydrate `latestFinishedAt` from the `scheduler_last_run_times` table first
 // so a connector that has rolled out of the bounded history window still has
 // a non-null `last_finished_at`. History rows will overwrite with a more
@@ -114,10 +119,11 @@ function hydrateScheduleHistoryFromLastRunTimes(
   ensure: EnsureScheduleFacts
 ): void {
   for (const row of lastRunTimes) {
-    if (!Number.isFinite(row.last_run_time_ms)) {
+    const connectionId = exactScheduleConnectionId(row.connector_instance_id);
+    if (!connectionId || !Number.isFinite(row.last_run_time_ms)) {
       continue;
     }
-    const entry = ensure(row.connector_instance_id || row.connector_id);
+    const entry = ensure(connectionId);
     if (!entry.latestFinishedAt) {
       entry.latestFinishedAt = new Date(row.last_run_time_ms).toISOString();
     }
@@ -128,10 +134,10 @@ function hydrateScheduleHistoryFromLastRunTimes(
 
 function bucketRecentRunsByConnector(history: readonly SchedulerRunHistoryRecord[], ensure: EnsureScheduleFacts): void {
   for (const row of history) {
-    if (!row || typeof row.connectorId !== "string") {
-      continue;
+    const connectionId = exactScheduleConnectionId(row?.connectorInstanceId);
+    if (connectionId) {
+      ensure(connectionId).recentRuns.push(row);
     }
-    ensure(row.connectorInstanceId || row.connectorId).recentRuns.push(row);
   }
 }
 
@@ -143,10 +149,13 @@ function deriveLatestScheduleFacts(history: readonly SchedulerRunHistoryRecord[]
   // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
   for (let i = history.length - 1; i >= 0; i--) {
     const row = history[i];
-    if (!row || typeof row.connectorId !== "string") {
+    if (!row) {
       continue;
     }
-    applyHistoryRowToScheduleFacts(ensure(row.connectorInstanceId || row.connectorId), row);
+    const connectionId = exactScheduleConnectionId(row.connectorInstanceId);
+    if (connectionId) {
+      applyHistoryRowToScheduleFacts(ensure(connectionId), row);
+    }
   }
 }
 

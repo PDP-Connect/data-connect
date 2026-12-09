@@ -147,7 +147,7 @@ export default async function ConsentPage({
   return (
     <>
       <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
-      <ConsentScreen acceptAction={acceptAction} model={presentedModel} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />
+      <ConsentScreen acceptAction={acceptAction} model={presentedModel} rejectAction={rejectAction} dataConnectAddress={origin ?? undefined} />
     </>
   );
 }

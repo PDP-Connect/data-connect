@@ -185,11 +185,15 @@ export function ConnectView({
     : undefined;
   // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
   const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  // A name DataConnect checked, or none: an app nobody verified only says its name, and a stand-in made from its
+  // address is not even that. The page never states either as a fact.
+  const readAppName = readApp?.verified && readApp.nameGiven !== false ? readApp.name : null;
   const inlineName = inlineAssistantName(assistant);
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
-    { title: `Add DataConnect in ${inlineName}`, state: "done" },
-    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link className={buttonClass({ tone: "outlined" })} href="/apps">See it in Apps</Link></> },
+    // Once an app has answered, the page names it one way: by its checked name, else as "this app".
+    { title: `Add DataConnect in ${readAppName ?? "this app"}`, state: "done" },
+    { title: `Choose what ${readAppName ?? "this app"} may read`, state: "done", content: <><p>{readAppName ?? "This app"} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link className={buttonClass({ tone: "outlined" })} href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   const questionRows = questions.length ? (
     <RowGroup label="Try asking">
@@ -206,7 +210,7 @@ export function ConnectView({
     }
     const from = names.length ? ` from ${joinList(names, language)}` : "";
     const countLine = `It read ${countWords(latestRead.count, { one: "record", other: "records" }, language)}${from}.`;
-    const title = `${readApp.name} just read your data`;
+    const title = `${readAppName ?? "This app"} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
       return <TaskPage title={title} intro={countLine}>{connectedSteps}{questionRows}</TaskPage>;
@@ -241,8 +245,8 @@ export function ConnectView({
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
-    // An approved outcome carries only the name the request gave, which nothing here checked.
-    const approvedName = outcome?.state === "approved" ? "This app" : approvedApp?.name || "This app";
+    // One rule for the headline, the steps and the read title: a checked name, else "this app".
+    const approvedName = readAppName ?? "This app";
     return (
       <TaskPage
         title={`${approvedName} can read your data now`}
@@ -405,7 +409,7 @@ export function ConnectView({
         </>
       ) : <Steps steps={steps} />}
       {namedApps.length ? (
-        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps that say they are ${assistant.name}`}>
           {namedApps.map(accessRow)}
         </RowGroup>
       ) : null}

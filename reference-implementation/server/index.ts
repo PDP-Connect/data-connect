@@ -64,6 +64,7 @@ import type {
 import { SourceWebhookError } from "../operations/ref-source-webhook-ingest/index.ts";
 import { deriveClientEventsFromRecordChange } from "../operations/rs-client-event-derive/index.ts";
 import { isHealthRelevant as isAttentionHealthRelevant } from "../runtime/attention.ts";
+import { attentionIdFor } from "../runtime/attention-writer.ts";
 import { checkBrowserExecutableAtBoot } from "../runtime/browser-executable.ts";
 import { createAllocatorReadinessCheck } from "../runtime/browser-surface/allocator-readiness.ts";
 import { createOptionalBrowserSurfaceLeaseManager } from "../runtime/browser-surface/remote-surface-optional.ts";
@@ -11789,16 +11790,16 @@ export function createReferenceSchedulerManager({
               ownerSubjectId,
               // Record the durable notification outcome on the structured
               // attention row the runtime writer just upserted. The attention
-              // id is the runtime writer's default `att_<runId>_<requestId>`
-              // — kept deterministic so the scheduler seam (which does not
-              // own the per-run writer instance) can address it. A non-default
-              // factory is only used by tests, which do not flow through this
-              // production push path.
+              // id is the runtime writer's default id for this connection, run
+              // and request (`attentionIdFor`) — kept deterministic so the
+              // scheduler seam (which does not own the per-run writer
+              // instance) can address it. An interaction that names no
+              // connection records no outcome: the row's id needs one.
               recordOutcome: instanceOwner ? async ({ state, reason }) => {
                 const requestId =
                   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
                   typeof interaction?.request_id === "string" ? (interaction.request_id as string) : null;
-                if (!requestId) {
+                if (!(requestId && typeof instanceId === "string" && instanceId)) {
                   return;
                 }
                 const attentionStore = getDefaultConnectorAttentionStore();
@@ -11806,7 +11807,7 @@ export function createReferenceSchedulerManager({
                   return;
                 }
                 await attentionStore.recordNotificationOutcomeById({
-                  attentionId: `att_${runId}_${requestId}`,
+                  attentionId: attentionIdFor(instanceId, runId, requestId),
                   now: new Date().toISOString(),
                   outcome: state,
                   reason: reason || null,
