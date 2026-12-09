@@ -276,7 +276,7 @@ test("every lens names a removed data source's records once, whole: the timeline
       has_more: false,
       object: "list",
     }),
-  }, { get: (target, name) => name in target ? target[name as keyof typeof target] : () => Promise.reject(new Error(`${String(name)} not stubbed`)) }) as never;
+  }, { get: (target, name) => target[name as keyof typeof target] }) as never; // optional capabilities stay absent
   // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
   const lines = (feed: readonly ExplorerFeedEntry[]) => Object.fromEntries(feed.map(entry => [entry.connectionId, {
     home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
