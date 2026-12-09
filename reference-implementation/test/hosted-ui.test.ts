@@ -340,7 +340,7 @@ test("hosted-ui: /consent/approve result page uses the shared hosted-UI layer", 
     const resp = await fetch(`${asUrl}/consent/approve`, {
       body: new URLSearchParams({
         approval_review_revision: reviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }).toString(),
       headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",

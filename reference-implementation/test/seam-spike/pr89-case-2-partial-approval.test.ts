@@ -216,7 +216,7 @@ test("real authorization-code PKCE flow preserves narrowed approval and policy t
     const approval = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.body.approval_review_revision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: { "Content-Type": "application/json" },
       method: "POST",

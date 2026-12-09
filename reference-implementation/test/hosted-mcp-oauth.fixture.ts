@@ -447,7 +447,7 @@ export async function prepareOauthCodeFlow({
   const requestUri = mustExist(consentUrl.searchParams.get("request_uri"), "consent redirect must carry request_uri");
   const reviewRevision = await reviewConsent(asUrl, requestUri);
   const approveResp = await fetch(`${asUrl}/consent/approve`, {
-    body: new URLSearchParams({ approval_review_revision: reviewRevision, request_uri: requestUri }).toString(),
+    body: new URLSearchParams({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
     headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
     redirect: "manual",
@@ -895,6 +895,8 @@ export function pickerConsentAcceptBody({
 }): Record<string, unknown> {
   return {
     access_mode: accessMode,
+    // The console sends the person's Allow as this confirmation.
+    confirm_reviewed_decision: true,
     decision_digest: computeHostedMcpDecisionDigest({
       accessMode,
       clientId,
@@ -1025,6 +1027,7 @@ export async function exchangePackageCode({
   params: URLSearchParams;
 }): Promise<Response> {
   await bindHostedMcpConsentChallenge(asUrl, params);
+  params.set("confirm_reviewed_decision", "1");
   const approveResp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
     body: params.toString(),
     headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },

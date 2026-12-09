@@ -2904,8 +2904,12 @@ export function renderHostedMcpDecisionReview(
 ): string {
   const { client, duration, hidden, keep, returnTo, sources } = input;
   const title = approvalHeadline(client.displayName, sources.map(source => source.service || source.name));
-  const actions = ui.renderActionRow([
-    { action: "/oauth/authorize/mcp-package/confirm", hidden, label: approvalLabels.allow, method: "POST", variant: "primary" },
+  // Allow is the final review form, so the person's tick goes with it and greys it until ticked (as on /consent).
+  const allow = `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
+${hiddenInputs(hidden, ui)}
+<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
+</form>`;
+  const deny = ui.renderActionRow([
     { action: "/oauth/authorize/mcp-package/cancel", hidden, label: approvalLabels.deny, method: "POST", variant: "ghost" },
   ]);
   return ui.renderHostedDocument({
@@ -2917,7 +2921,7 @@ export function renderHostedMcpDecisionReview(
         after: renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
         read: renderConsentKinds(sources, ui),
       }),
-      renderConsentActionPair(actions),
+      renderConsentActionPair([allow, deny].join("\n"), renderReviewedConfirmation()),
     ].join("\n"),
     consoleStyle: true,
     providerName,
@@ -3681,6 +3685,7 @@ export async function renderHostedMcpSourceSelection(
   ).join("")}.</noscript>`;
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
+          <label class="hosted-ui-source-toggle" data-hosted-mcp-picker-confirm hidden><input type="checkbox" name="confirm_reviewed_decision" value="1" /> ${approvalConfirmation}</label>
           <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
@@ -4052,6 +4057,14 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const reviewScope = form.querySelector("[data-hosted-mcp-review-scope]");
   const allow = form.querySelector('button[name="decision"][value="allow"]');
   const summary = form.querySelector("[data-hosted-mcp-picker-selection-note]");
+  // With scripts, Allow here approves at once, so it carries the person's tick. Without them the tick stays hidden
+  // and the review page that follows asks for it.
+  const confirmBox = form.querySelector("[data-hosted-mcp-picker-confirm] input");
+  if (confirmBox) {
+    confirmBox.closest("[data-hosted-mcp-picker-confirm]").hidden = false;
+    confirmBox.required = true;
+  }
+  const confirmFirst = ${JSON.stringify(approvalConfirmFirst)};
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
@@ -4070,7 +4083,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   };
 
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
-  let currentSelection = { count: 0, hasSelection: false };
+  let currentSelection = { confirmed: false, count: 0, hasSelection: false };
 
 
   const durationSentenceFor = (chosen) => {
@@ -4097,7 +4110,9 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
       // While Allow is greyed this line is its reason, as plain words directly above the two buttons;
       // it follows the same selection that greys Allow.
-      if (currentSelection.hasSelection) {
+      if (currentSelection.hasSelection && !currentSelection.confirmed) {
+        summary.textContent = confirmFirst;
+      } else if (currentSelection.hasSelection) {
         summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + (sentence ? words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase()) : "");
       } else {
         summary.textContent = needsSource;
@@ -4188,8 +4203,9 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     const decision = readDecision();
     const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
     const hasSelection = total > 0;
-    if (allow) allow.disabled = !hasSelection;
-    currentSelection = { count: decision.sources.length, hasSelection };
+    const confirmed = !confirmBox || confirmBox.checked;
+    if (allow) allow.disabled = !(hasSelection && confirmed);
+    currentSelection = { confirmed, count: decision.sources.length, hasSelection };
     refreshDurationPreview();
     if (reviewScope) {
       reviewScope.replaceChildren();

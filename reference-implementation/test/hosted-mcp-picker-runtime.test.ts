@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -318,6 +318,13 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
   }
 }
 
+/** Ticks the picker's "This is what I want to share." as a person does; with scripts it gates Allow. */
+function tickConfirmation(p: { form: MinimalElement; fire: (element: MinimalElement, type: string) => void }) {
+  const box = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the confirmation tick");
+  box.checked = true;
+  p.fire(box, "change");
+}
+
 test("picker runtime: all sources render collapsed by default (no auto-expand)", async () => {
   const p = await openPickerDom();
   try {
@@ -374,7 +381,14 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const confirm = mustExist(confirmation.document.querySelector('form[action="/oauth/authorize/mcp-package/confirm"]'), "confirm form");
     const confirmationText = confirmation.document.querySelector("body")?.textContent ?? "";
     assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+    const unticked = formBody(confirmation, confirm);
+    assert.equal(unticked.has("confirm_reviewed_decision"), false, "the review page's tick starts unticked");
+    const refused = await post(unticked, `${url}/confirm`);
+    assert.equal(refused.status, 400, "an unticked review approves nothing");
+    assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+    mustExist(confirmation.document.querySelector('input[name="confirm_reviewed_decision"]'), "the review page's tick").checked = true;
     const confirmed = formBody(confirmation, confirm);
+    assert.equal(confirmed.get("confirm_reviewed_decision"), "1", "the tick belongs to the Allow form");
     assert.ok(confirmed.get("confirmation_nonce"));
     assert.equal(confirmed.has("selection"), false);
     assert.equal(confirmed.has("grant_expiry"), false);
@@ -416,7 +430,18 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
       p.fire(box, "change");
       const digest = mustExist(await p.awaitDecisionDigest(), "the page computes a digest for the choice");
       digests.add(digest);
+      // With scripts the picker's Allow approves at once, so it waits for the person's tick, with the reason above it.
+      const allowButton = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
+      const tick = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the confirmation tick");
+      assert.equal(tick.closest("[data-hosted-mcp-picker-confirm]")?.hidden, false, "the script shows the tick");
+      assert.equal(allowButton.disabled, true, "Allow is greyed until the tick");
+      assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalConfirmFirst);
+      tick.checked = true;
+      p.fire(tick, "change");
+      await p.awaitDecisionDigest();
+      assert.equal(allowButton.disabled, false, "the tick enables Allow");
       const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+      assert.equal(body.get("confirm_reviewed_decision"), "1", "the tick is posted with the decision");
       body.set("decision", "allow");
       assert.deepEqual(body.getAll("grant_duration"), [choice], "one field carries the length");
       assert.equal(body.has("access_mode") || body.has("grant_expiry"), false, "the older two fields are not posted");
@@ -438,6 +463,7 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
         const sbox = mustExist(second.sourceBoxIn(mustExist(second.sources()[0], "source")), "source checkbox");
         mustExist(second.form.querySelector(`input[name="grant_duration"][value="${choice}"]`), "radio").checked = true;
         sbox.checked = true;
+        mustExist(second.form.querySelector('input[name="confirm_reviewed_decision"]'), "tick").checked = true;
         second.fire(sbox, "change");
         await second.awaitDecisionDigest();
         const stale = new URLSearchParams(Array.from(new (second.dom.window as MinimalWindow).FormData(second.form)));
@@ -461,6 +487,7 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
   let refreshClock: (() => void) | undefined;
   const p = await openPickerDom(1, true, undefined, { now: () => now, onInterval: (callback) => { refreshClock = callback; } });
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const source = mustExist(p.sources()[0], "source");
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
     sourceBox.checked = true;
@@ -498,6 +525,7 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
 test("the hosted picker falls back to the chosen length when the browser has no time zone", async () => {
   const p = await openPickerDom(1, true, undefined, { now: () => Date.parse("2026-12-03T12:34:00.000Z"), timeZone: null });
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the length.
     const source = mustExist(p.sources()[0], "source");
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
     sourceBox.checked = true;
@@ -520,6 +548,7 @@ test("a challenge on the two-step path cannot be approved with a digest the clie
     const source = mustExist(p.sources()[0], "source");
     const box = mustExist(p.sourceBoxIn(source), "source checkbox");
     box.checked = true;
+    mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "tick").checked = true;
     p.fire(box, "change");
     await p.awaitDecisionDigest();
     const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
@@ -658,6 +687,7 @@ test("picker runtime: nothing is selected on load (no phantom all-streams-select
 test("picker runtime: a single stream can be selected without selecting the whole source", async () => {
   const p = await openPickerDom();
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const source = mustExist(p.sources()[0], "at least one source must render");
     const streams = p.streamsIn(source);
     assert.ok(streams.length >= 2, "need a multi-stream source for this assertion");
@@ -729,6 +759,7 @@ test("picker runtime: an empty submit is blocked in-browser with an inline error
 test("picker runtime: a valid single-stream selection submits (not prevented)", async () => {
   const p = await openPickerDom();
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const stream = mustExist(
       mustExist(p.sources()[0], "at least one source must render").querySelector("[data-hosted-mcp-stream-checkbox]"),
       "the source must render a stream checkbox"
@@ -916,6 +947,7 @@ test("picker runtime: Enter in a field never answers the request", async () => {
 test("server picker keeps the five visible facts after closing and filtering two accounts on one service", async () => {
   const p = await openPickerDom(8);
   try {
+    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
     const accounts = p.sources().filter(source => source.dataset.reviewName?.startsWith("Spotify")).slice(0, 2);
     assert.equal(accounts.length, 2);
     const names: string[] = [];

@@ -445,7 +445,7 @@ async function assertConsentRoutesDenyButNeverApprove(damagedPayloads: string[])
     const requestUri = buildPendingConsentRequestUri(`dev_bad${String(index)}`);
     const refused = respond();
     await assert.rejects(
-      routeHandler("/consent/approve")({ body: { approval_id: approvalId, approval_review_revision: "r1", request_uri: requestUri }, query: {}, readAuthority: SIGNED_IN }, refused),
+      routeHandler("/consent/approve")({ body: { confirm_reviewed_decision: "1", approval_id: approvalId, approval_review_revision: "r1", request_uri: requestUri }, query: {}, readAuthority: SIGNED_IN }, refused),
       { code: "invalid_request" }
     );
     const denied = respond();

@@ -14,6 +14,7 @@ import {
   parsePendingConsentRequestUri,
   revokeGrantPackage,
 } from "../server/auth.ts";
+import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -30,7 +31,6 @@ const REGEXP_5 = /I confirm allowing all/;
 const REGEXP_6 = /Approve-all is not available/;
 const REGEXP_7 = /sensitive_no_time_bound/;
 const REGEXP_8 = /three_or_more_sensitive_sources/;
-const REGEXP_9 = /requires (?:a re-asserting )?confirmation/;
 const REGEXP_10 = /out-of-range/;
 const REGEXP_11 = /Broad setup/;
 const REGEXP_12 = /reference warning threshold/;
@@ -771,7 +771,8 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
       { confirmReviewedDecision: false }
     );
     assert.equal(missingConfirmation.status, 400);
-    assert.match(unwrapBody(missingConfirmation).error?.message ?? "", REGEXP_9);
+    // The same refusal every approval path gives without the person's confirmation.
+    assert.deepEqual([unwrapBody(missingConfirmation).error?.code, unwrapBody(missingConfirmation).error?.message], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
 
     const second = await par(asUrl, entries);
     const approved = await approve(asUrl, {

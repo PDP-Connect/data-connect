@@ -25,6 +25,7 @@
 
 import { randomBytes } from "node:crypto";
 import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
@@ -1248,7 +1249,11 @@ async function issueHostedMcpDecision(
   grant: HostedMcpGrant,
   approval: HostedMcpApprovalLifecycle
 ): Promise<unknown> {
-  // Validate first, then atomically claim the owner-bound transaction before minting.
+  // Validate first, then atomically claim the owner-bound transaction before minting. Every hosted approval
+  // (the review page's confirm, the picker, the console's accept) needs the person's confirmation.
+  if (!isApprovalConfirmed(req.body)) {
+    return ctx.oauthError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
+  }
   if (!(await approval.consumeChallenge())) {
     return;
   }
@@ -1584,6 +1589,8 @@ async function buildChallengeApprovalBody(
     ...scopeInputs,
     access_mode: submitted.access_mode,
     decision_digest: submitted.decision_digest,
+    // The person's confirmation, read by the shared issuer like every other approval's.
+    [APPROVAL_CONFIRMATION_FIELD]: submitted[APPROVAL_CONFIRMATION_FIELD],
     // Carried through so the shared expansion in the approval handler sees it
     // (and refuses it beside either older field) exactly as on the form route.
     grant_duration: submitted.grant_duration,

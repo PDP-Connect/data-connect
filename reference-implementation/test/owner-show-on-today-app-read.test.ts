@@ -135,7 +135,7 @@ async function readAfterHiding(backend: Backend): Promise<void> {
     })
     assert.equal(review.status, 200, JSON.stringify(review.body))
     const approved = await fetchJson(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: review.body.approval_review_revision, request_uri: initiated.body.request_uri }),
+      body: JSON.stringify({ approval_review_revision: review.body.approval_review_revision, confirm_reviewed_decision: "1", request_uri: initiated.body.request_uri }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     })

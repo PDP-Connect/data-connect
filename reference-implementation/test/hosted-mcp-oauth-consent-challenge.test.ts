@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { countGrantPackagesForOwner, getGrantPackageAccess } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { hostedMcpSourceKey } from "../server/hosted-mcp-selection.ts";
@@ -145,6 +146,8 @@ function consentChallengeAcceptBody({
 }): Record<string, unknown> {
   return {
     access_mode: accessMode,
+    // The console sends the person's Allow as this confirmation.
+    confirm_reviewed_decision: true,
     decision_digest: computeHostedMcpDecisionDigest({
       accessMode,
       clientId: client.client_id,
@@ -453,6 +456,66 @@ test("a consent challenge is single-use: the second accept 404s and mints nothin
       packageCountAfterFirst,
       "the replay mints nothing"
     );
+  } finally {
+    await closeServer(server);
+  }
+});
+
+// Every hosted approval needs the person's confirmation, decided once by the shared issuer: the console's accept
+// and the picker page's own post are refused with the same answer, mint nothing and leave the request open.
+test("a hosted approval without the person's confirmation is refused with one answer and mints nothing", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const refusedAlike = (response: { status: number; body: unknown }) => {
+    const body = response.body as { error?: string; error_description?: string };
+    assert.equal(response.status, approvalNotConfirmed.status, JSON.stringify(body));
+    assert.deepEqual([body.error, body.error_description], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
+  };
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+
+    // The console's accept.
+    const challenge = await startConsentChallenge(asUrl, client, "confirm-state");
+    const model = await fetchConsentChallengeModel(asUrl, challenge);
+    const source = mustExist(model.sources[0], "a source to approve");
+    const stream = mustExist(source.streams[0], "a stream to approve");
+    const unticked = Object.fromEntries(
+      Object.entries(consentChallengeAcceptBody({ chosen: [{ source, streams: [stream] }], client, model }))
+        .filter(([field]) => field !== "confirm_reviewed_decision")
+    );
+    const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+    refusedAlike(await postConsentChallenge(asUrl, challenge, "accept", unticked));
+    refusedAlike(await postConsentChallenge(asUrl, challenge, "accept", { ...unticked, confirm_reviewed_decision: "0" }));
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before, "an unconfirmed accept mints nothing");
+    assert.equal((await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${challenge}`)).status, 200, "the request stays open");
+    const accepted = await postConsentChallenge(asUrl, challenge, "accept", { ...unticked, confirm_reviewed_decision: true });
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before + 1, "the confirmed accept mints once");
+
+    // The picker page's own post.
+    const params = buildHostedMcpPickerForm({
+      challenge: pkceChallenge(consentChallengeVerifier),
+      client,
+      sourceSelections: [{ connectorId: spotify.connector_id, streamNames: ["saved_tracks"] }],
+      state: "picker-confirm-state",
+    });
+    await bindHostedMcpConsentChallenge(asUrl, params);
+    const post = async (form: URLSearchParams) => {
+      const response = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
+        body: form.toString(),
+        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        redirect: "manual",
+      });
+      return { body: await response.json().catch(() => null), status: response.status };
+    };
+    const afterAccept = await countGrantPackagesForOwner(scopeFor("owner_local"));
+    refusedAlike(await post(params));
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), afterAccept, "an unconfirmed picker post mints nothing");
+    params.set("confirm_reviewed_decision", "on");
+    assert.equal((await post(params)).status, 302, "the ticked picker post approves");
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), afterAccept + 1);
   } finally {
     await closeServer(server);
   }
@@ -1181,7 +1244,7 @@ test("consent security regression: authenticated legacy approval cannot bypass r
     for (const consentChallenge of [undefined, challenge, challenge]) {
       // biome-ignore lint/performance/noAwaitInLoops: each replay must observe the preceding decision's terminal state.
       const approval = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
-        body: JSON.stringify({ ...body, consent_challenge: consentChallenge }),
+        body: JSON.stringify({ confirm_reviewed_decision: true, ...body, consent_challenge: consentChallenge }),
         headers: { Accept: "application/json", "Content-Type": "application/json", cookie },
         method: "POST",
         redirect: "manual",
@@ -1213,6 +1276,7 @@ test("consent security regression: legacy approval binds owner, OAuth parameters
     });
     await bindHostedMcpConsentChallenge(asUrl, params);
     const challenge = mustExist(params.get("consent_challenge"), "bound challenge");
+    params.set("confirm_reviewed_decision", "1");
     const submit = () =>
       fetch(`${asUrl}/oauth/authorize/mcp-package`, {
         body: params.toString(),
@@ -1284,6 +1348,7 @@ test("consent security regression: competing API and legacy decisions have exact
       "stream"
     );
     const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+    params.set("confirm_reviewed_decision", "1");
     const results = await Promise.all([
       fetch(`${asUrl}/oauth/authorize/mcp-package`, {
         body: params.toString(),
@@ -1341,7 +1406,7 @@ for (const [name, inputName, value] of [
       const sourceKey = hostedMcpSourceKey({ connectionId: null, connectorId: spotify.connector_id });
       const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
       const approval = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
-        body: JSON.stringify({
+        body: JSON.stringify({ confirm_reviewed_decision: true,
           ...Object.fromEntries(params),
           [inputName(sourceKey, "saved_tracks")]: Array.isArray(value) ? [declaredField, 1] : value,
           selection: params.getAll("selection"),

@@ -123,12 +123,13 @@ async function approveReviewed(asUrl: string, client: RegisteredClient, spotify:
   params.set("decision", "allow");
   params.set("review_digest", model.reviewDigest);
   const approvedAt = Date.now();
+  params.set("confirm_reviewed_decision", "1");
   const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
   assert.equal(review.status, 200, "the first step shows the decision and issues nothing");
   const page = await review.text();
   const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
   const confirmed = await fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
-    body: new URLSearchParams({ confirmation_nonce: nonce, consent_challenge: challenge }).toString(),
+    body: new URLSearchParams({ confirm_reviewed_decision: "1", confirmation_nonce: nonce, consent_challenge: challenge }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
     redirect: "manual",
@@ -318,12 +319,13 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       params.delete("decision_digest");
       params.set("decision", "allow");
       params.set("review_digest", model.reviewDigest);
+      params.set("confirm_reviewed_decision", "1");
       const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
       const page = await review.text();
       const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
       const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
       const confirm = (extra: Array<[string, string]>) => fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
-        body: new URLSearchParams([["confirmation_nonce", nonce], ["consent_challenge", challenge], ...extra]).toString(),
+        body: new URLSearchParams([["confirm_reviewed_decision", "1"], ["confirmation_nonce", nonce], ["consent_challenge", challenge], ...extra]).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
         redirect: "manual",
@@ -1266,6 +1268,7 @@ test("POST /oauth/authorize/mcp-package rejects an unsupported access_mode value
       state,
     });
 
+    params.set("confirm_reviewed_decision", "1");
     const approveResp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
