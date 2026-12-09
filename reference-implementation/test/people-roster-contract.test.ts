@@ -126,7 +126,7 @@ test("People roster contract", async (t) => {
     const date = new Intl.DateTimeFormat("en-GB", {
       day: "numeric", month: "short", timeZone,
       ...(year.format(deleteDay) === year.format(now * 1000) ? {} : { year: "numeric" }),
-    }).format(deleteDay);
+    }).format(deleteDay).replaceAll(" ", "\u00a0"); // People words keep a day and month on one line with a no-break space.
     const page = await fetch(new URL(peoplePath, world.asUrl), {
       headers: { Accept: "text/html", "Accept-Language": "en-GB", Cookie: `${A.sessionCookie}; dc-time-zone=America%2FLos_Angeles` },
       redirect: "manual",
