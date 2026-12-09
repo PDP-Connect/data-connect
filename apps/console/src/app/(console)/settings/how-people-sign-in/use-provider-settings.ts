@@ -30,7 +30,9 @@ type Fields = Pick<z.infer<typeof slot>, "issuer" | "clientId" | "label">;
 export type ProviderProblemMessage = { message: string; configuredOrigin: string | null };
 /** `unconfirmed`: a change may have been saved, so what is offered is "Check", which reads the saved state again. */
 type Load = { config: Config } | { problem: ProviderProblemMessage; unconfirmed: boolean } | null;
-const base = "/owner/provider";
+const configPath = "/owner/provider/config";
+const enablePath = "/owner/provider/enable";
+type WritePath = typeof configPath | typeof enablePath;
 const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved.";
 
 const testProblems: ReadonlyMap<string, string> = new Map([
@@ -77,8 +79,8 @@ function difference(left: Fields, right: Fields): boolean {
   return left.issuer !== right.issuer || left.clientId !== right.clientId || left.label !== right.label;
 }
 
-function request(path: string, payload?: object, signal?: AbortSignal) {
-  return fetch(`${base}${path}`, {
+function request(path: WritePath, payload?: object, signal?: AbortSignal) {
+  return fetch(path, {
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
@@ -138,7 +140,7 @@ function providerProblem({ code, configured_origin }: z.infer<typeof errorSchema
 }
 
 async function readConfig(signal?: AbortSignal): Promise<Config> {
-  const response = await request("/config", undefined, signal);
+  const response = await request(configPath, undefined, signal);
   const fallback = "Couldn’t load the sign-in settings. Try again.";
   if (!response.ok) {
     throw await problem(response, fallback);
@@ -150,7 +152,6 @@ async function readConfig(signal?: AbortSignal): Promise<Config> {
   return config.data;
 }
 
-type WritePath = "/config" | "/enable";
 type WriteReply = { status: number; body: unknown };
 type WriteAcknowledgement = { kind: "confirmed"; revision?: string };
 type WriteFailure = { kind: "refused"; issue: ProviderSettingsError } | { kind: "unconfirmed" };
@@ -170,24 +171,24 @@ const sharedRefusals = new Set([
   "404 provider_origin_unconfigured",
 ]);
 const writeRefusals = {
-  "/config": new Set([
+  [configPath]: new Set([
     "400 invalid_provider_config",
     "409 credential_encryption_key_file_unreadable",
     "409 credential_encryption_key_invalid",
     "409 credential_encryption_key_missing",
     "409 credential_plaintext_invalid",
   ]),
-  "/enable": new Set(["409 identity_taken", "409 provider_only_people", "409 stale"]),
+  [enablePath]: new Set(["409 identity_taken", "409 provider_only_people", "409 stale"]),
 };
 const writeFallback = {
-  "/config": "Couldn’t save the sign-in settings. Try again.",
-  "/enable": "Couldn’t turn on the sign-in service. Try again.",
+  [configPath]: "Couldn’t save the sign-in settings. Try again.",
+  [enablePath]: "Couldn’t turn on the sign-in service. Try again.",
 };
 
 function classifyWrite(path: WritePath, reply: WriteReply | null): WriteAcknowledgement | WriteFailure {
   if (!reply || reply.status >= 500) return { kind: "unconfirmed" };
-  if (path === "/enable" && reply.status === 204) return { kind: "confirmed" };
-  if (path === "/config" && reply.status === 201) {
+  if (path === enablePath && reply.status === 204) return { kind: "confirmed" };
+  if (path === configPath && reply.status === 201) {
     const revision = revisionSchema.safeParse(reply.body);
     if (revision.success) return { kind: "confirmed", revision: revision.data.revision };
   }
@@ -379,7 +380,7 @@ export function useProviderSettings(testResult?: string) {
       let revision = config.draft?.revision;
       let current: Config;
       if (mustSave) {
-        const outcome = await writeSettings("/config", {
+        const outcome = await writeSettings(configPath, {
           issuer: fields.issuer.trim(),
           clientId: fields.clientId.trim(),
           label: fields.label.trim(),
@@ -418,7 +419,7 @@ export function useProviderSettings(testResult?: string) {
     clearFeedback();
     setBusy(true);
     try {
-      const outcome = await writeSettings("/enable", { revision: config.draft.revision }, () => setLoad(null));
+      const outcome = await writeSettings(enablePath, { revision: config.draft.revision }, () => setLoad(null));
       if (outcome.kind === "unconfirmed") {
         uncertain();
       } else if (outcome.kind === "refused") {
