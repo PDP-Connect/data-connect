@@ -450,6 +450,7 @@
     "server/index.ts#buildRsApp.callerSeesAdminTopics": 1,
     "server/index.ts#getVisibleStreamFreshness": 2,
     "server/index.ts#startServerOwned": 2,
+    "server/owner-people-routes.ts#attachPeopleRoutes.get(callback)": 2,
     "server/postgres-storage.ts#bootstrapPostgresSchemaOnce": 1,
     "server/record-live-count-seeding.ts#runRecordLiveCountSeedRound": 1,
     "server/ref-control.ts#readSummaryPageLiveCounts": 1,

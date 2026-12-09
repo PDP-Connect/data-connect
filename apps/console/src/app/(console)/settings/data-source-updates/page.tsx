@@ -3,7 +3,7 @@
 
 import { buttonClass } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../../components/state-mark.tsx";
 import { SupportCopy } from "../../components/support-copy.tsx";
 import type { Metadata } from "next";
@@ -12,7 +12,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.ts";
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
-import { loadOwnerSessionInventory } from "../owner-sessions-data.ts";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { settingsTrail } from "../settings-trail.ts"
 
 export const metadata: Metadata = { title: packagesCopy.heading };
@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 
 export default async function DataSourcePackagesPage() {
   // Updates apply to the whole install, so only an admin has this page.
-  if (!(await loadOwnerSessionInventory()).isAdmin) notFound();
+  await requireAdminConsolePage("/settings/data-source-updates");
   let rows: ReturnType<typeof buildPackageRows> = [];
   let error: string | null = null;
   let catalogNotice: string | null = null;

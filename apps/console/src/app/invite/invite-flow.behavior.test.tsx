@@ -311,6 +311,23 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
   );
 });
 
+test("names the person who invited them, and reads plainly when that person has no name yet", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect.");
+    }
+  );
+  await withInvite(
+    () => Response.json({ ...preview, invitedBy: null }),
+    async (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "You are invited to DataConnect.");
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+    }
+  );
+});
+
 test("allows preview retry after a temporary server failure", async () => {
   let attempts = 0;
   await withInvite(
@@ -514,6 +531,19 @@ test("admin help is not offered when joining did not sign her in", async () => {
     async (container) => {
       await reachRecoveryStep(container, "a synthetic password for the invite");
       assert.ok(!(container.textContent ?? "").includes("Also let Sam help"));
+    }
+  );
+});
+
+test("admin help is not offered when the invitation no longer names who sent it", async () => {
+  await withInvite(
+    (path) => {
+      if (path === previewPath) return Response.json({ ...preview, invitedBy: null });
+      return Response.json({ recoveryCode: "CODE", signedIn: true, signInName: "maya" }, { status: 201 });
+    },
+    async (container) => {
+      await reachRecoveryStep(container, "a synthetic password for the invite");
+      assert.ok(!(container.textContent ?? "").includes("help if I lose this code"));
     }
   );
 });

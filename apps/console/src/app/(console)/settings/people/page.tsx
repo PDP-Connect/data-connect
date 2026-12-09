@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { loadOwnerPasswordSet } from "../owner-password-data.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { cancelInvite, changePerson, helpSignIn } from "./people-actions.ts";
@@ -16,6 +17,7 @@ import { PeopleRoster } from "./people-roster.tsx";
 export const metadata: Metadata = { title: "People" };
 
 export default async function PeoplePage() {
+  const { enabled } = await requireAdminConsolePage(PEOPLE_PATH);
   const data = await loadPeople();
   if (!data) {
     return (
@@ -29,25 +31,27 @@ export default async function PeoplePage() {
     );
   }
 
-  const [passwordSet, inviteTarget] = await Promise.all([
-    data.firstInvite.invitingAllowed || loadOwnerPasswordSet(),
-    peopleInviteTarget(),
-  ]);
+  const [passwordSet, inviteTarget] = enabled
+    ? await Promise.all([
+        data.firstInvite.invitingAllowed || loadOwnerPasswordSet(),
+        peopleInviteTarget(),
+      ])
+    : [false, null] as const;
   return (
     <RecordroomShellWithPalette>
       <PeopleRoster
         cancelInvite={cancelInvite}
         changePerson={changePerson}
         helpSignIn={helpSignIn}
-        inviteAction={
-          <PeopleInvite
-            canInvite={inviteTarget.kind !== "unavailable"}
-            desktop={isManagedDesktopHost(null)}
-            outside={inviteTarget.kind === "desktop" ? inviteTarget.outside : data.firstInvite.hasOutsideAddress}
-            passwordSet={passwordSet}
-            state={data.firstInvite}
-          />
-        }
+        inviteAction={inviteTarget
+          ? <PeopleInvite
+              canInvite={inviteTarget.kind !== "unavailable"}
+              desktop={isManagedDesktopHost(null)}
+              outside={inviteTarget.kind !== "unavailable" && inviteTarget.outside}
+              passwordSet={passwordSet}
+              state={data.firstInvite}
+            />
+          : <p>To invite other people, turn on sign-in. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings.</p>}
         roster={data.roster}
       />
     </RecordroomShellWithPalette>

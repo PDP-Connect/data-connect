@@ -18,7 +18,8 @@ import {
 
 interface Invite {
   expiresAt: number | null;
-  invitedBy: string;
+  /** Null when the person who invited them has not set a name yet. */
+  invitedBy: string | null;
   name: string;
 }
 type PreviewScreen =
@@ -30,7 +31,7 @@ type Screen =
   | { kind: "loading" }
   | { kind: "method"; invite: Invite }
   | { kind: "password"; invite: Invite }
-  | { kind: "recovery"; code: string; signedIn: boolean; invitedBy: string; hasPassword: boolean };
+  | { kind: "recovery"; code: string; signedIn: boolean; invitedBy: string | null; hasPassword: boolean };
 
 type ProviderChoice =
   | { kind: "loading" }
@@ -97,7 +98,7 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
     return { kind: "preview-failed" };
   }
   const { name, invitedBy, expiresAt } = await response.json();
-  if (typeof name !== "string" || typeof invitedBy !== "string") {
+  if (typeof name !== "string" || !(typeof invitedBy === "string" || invitedBy === null)) {
     return { kind: "preview-failed" };
   }
   const expiry = typeof expiresAt === "number" && Number.isFinite(new Date(expiresAt * 1000).getTime())
@@ -201,7 +202,7 @@ export function InviteFlow() {
     setBusy(true);
     setProblem("");
     const fields = new FormData(event.currentTarget);
-    const invitedBy = screen.kind === "password" ? screen.invite.invitedBy : "";
+    const invitedBy = screen.kind === "password" ? screen.invite.invitedBy : null;
     try {
       const response = await postOwner("/owner/invite/accept", {
         token,
@@ -296,7 +297,13 @@ export function InviteFlow() {
         <TaskPage
           intro="Your own private copy of your data from the services you use."
           submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
-          title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
+          title={
+            screen.invite.invitedBy === null ? (
+              "You are invited to DataConnect."
+            ) : (
+              <>{screen.invite.invitedBy} invited you to DataConnect.</>
+            )
+          }
         >
           {screen.invite.expiresAt === null ? null : (
             <p>This invite expires on {new Date(screen.invite.expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.</p>
@@ -390,7 +397,8 @@ function SaveRecoveryCode({
 }: {
   code: string;
   hasPassword: boolean;
-  invitedBy: string;
+  /** Null when the inviter is no longer known: help is not offered then, since it would name nobody. */
+  invitedBy: string | null;
   passwordRef: { current: string };
   signedIn: boolean;
 }) {
@@ -399,7 +407,8 @@ function SaveRecoveryCode({
   const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const offerHelp = signedIn && Boolean(invitedBy) && hasPassword;
+  const helper = signedIn && hasPassword ? invitedBy : null;
+  const offerHelp = helper !== null && helper !== "";
 
   async function continueWithHelp() {
     setBusy(true);
@@ -457,8 +466,8 @@ function SaveRecoveryCode({
         {offerHelp ? (
           <label>
             <input checked={help} onChange={(event) => setHelp(event.currentTarget.checked)} type="checkbox" />{" "}
-            {joinHelpLabel(invitedBy)}
-            <span className="rr-g-second"> {joinHelpDetail(invitedBy)}</span>
+            {joinHelpLabel(helper ?? "")}
+            <span className="rr-g-second"> {joinHelpDetail(helper ?? "")}</span>
           </label>
         ) : null}
         {problem ? <p role="alert">{problem}</p> : null}
