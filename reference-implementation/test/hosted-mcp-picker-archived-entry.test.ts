@@ -260,11 +260,8 @@ onBothStores("after recovery, two archived entries of one service that read alik
     );
     assert.equal(track.status, 200);
     // The three data source rows are lost with their records kept; recovery, before the first person joins, gives each
-    // back as an archived entry.
+    // back as an archived entry. The test server's owner is its one person, an admin.
     await write(`DELETE FROM connector_instances WHERE connector_instance_id IN (?, ?, ?)`, [...twins, different]);
-    await write(`INSERT INTO people (person_id, subject_id, name, is_admin, created_at) VALUES (?, ?, ?, 1, ?)`, [
-      "person_owner_local", "owner_local", "Sam", Math.floor(Date.now() / 1000),
-    ]);
     assert.equal(await settleBeforeFirstMember(createPeopleStore()), 3, "recovery gave the three removed data sources back");
 
     const client = await registerAuthCodeClient(asUrl);
