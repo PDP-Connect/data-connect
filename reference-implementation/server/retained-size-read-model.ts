@@ -27,7 +27,6 @@ import {
   postgresPersonConnectionFilter,
   requirePersonScope,
   requireStorageScope,
-  requireSystemScope,
   sqlitePersonConnectionFilter,
   type StorageScope,
   type SystemScope,
