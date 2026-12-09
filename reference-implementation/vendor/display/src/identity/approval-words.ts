@@ -231,7 +231,7 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
 }
 
 export function appConnectionsLine(count: number): string {
-  return `${count.toLocaleString("en-US")} connection${count === 1 ? "" : "s"}`;
+  return countWords(count, { one: "connection", other: "connections" }, "en-US");
 }
 
 export function localAppName(name: string): string {

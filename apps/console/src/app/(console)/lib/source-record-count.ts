@@ -34,5 +34,5 @@ export function sourceRecordCountLabel(source: Parameters<typeof sourceRecordCou
 /** The last measured count while its recount is pending, zero included: the shared words say it is being recounted. */
 export function sourceStaleRecordCountLabel(source: Parameters<typeof sourceRecordCount>[0]): string | undefined {
   const last = source.total_records_state === "stale" && Number.isFinite(source.total_records) ? source.total_records : null;
-  return last === null ? undefined : formatTotalRecordsLabel(last, source.total_records_state, last === 1 ? "record" : "records");
+  return last === null ? undefined : formatTotalRecordsLabel(last, source.total_records_state, { one: "record", other: "records" });
 }

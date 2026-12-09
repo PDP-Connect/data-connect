@@ -42,7 +42,7 @@ export function PendingApprovalRow({
       <div className="min-w-0">
         <p className="rr-g-text-body text-foreground">
           <bdi>{identity.title}</bdi>
-          {requests.length > 1 ? ` · ${formatCount(requests.length, language)} requests` : ""}
+          {requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}
         </p>
         {identity.address ? <p className="rr-g-text-small text-muted-foreground"><bdi>{identity.address}</bdi></p> : null}
         {identity.warning ? <p className="rr-g-text-small text-muted-foreground">{identity.warning}</p> : null}
