@@ -2025,6 +2025,74 @@ test("a time zone that changed after the day was chosen holds Allow, heard or no
   }
 });
 
+// The tick is the person's word for the choice on screen. Each kind of edit moves the choice, so each needs its own proof
+// that the old tick is gone and Allow greys again: one field, a date that limits the data, the day access ends, and the
+// zone that day was chosen in.
+test("one field edit, one date edit and one zone edit each clear the tick and grey Allow until it is given again", async () => {
+  const savedZone = process.env.TZ;
+  const tickOf = (view) => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  const limitOneStream = (view) => {
+    fireEvent.click(view.getByRole("checkbox", { name: /Your saved tracks/ }));
+    fireEvent.click(view.getByRole("button", { name: "Limit fields or dates" }));
+  };
+  const pickDay = (view, day) => {
+    fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+    fireEvent.change(view.getByLabelText("End date"), { target: { value: day } });
+  };
+  // Each case sets up a choice, then returns the one edit to make after the tick.
+  const cases = [
+    ["a field", (accept) => {
+      const view = pickerRegressionView(undefined, accept);
+      limitOneStream(view);
+      return [view, () => fireEvent.click(view.getByRole("checkbox", { name: /Optional id/ }))];
+    }],
+    ["a date that limits the data", (accept) => {
+      const view = pickerRegressionView(undefined, accept);
+      limitOneStream(view);
+      return [view, () => fireEvent.change(view.getByLabelText("Last updated since"), { target: { value: "2026-11-20" } })];
+    }],
+    ["the day access ends", (accept) => {
+      const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
+      pickDay(view, "2027-03-02");
+      return [view, () => fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } })];
+    }],
+    ["the time zone the end day was chosen in", (accept) => {
+      const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
+      pickDay(view, "2027-03-03");
+      return [view, () => {
+        process.env.TZ = "Pacific/Auckland";
+        act(() => window.dispatchEvent(new window.Event("focus")));
+      }];
+    }],
+  ];
+  try {
+    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 2 and 3 Mar are days in both.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    for (const [what, setUp] of cases) {
+      process.env.TZ = "America/Los_Angeles";
+      const decisions = [];
+      const [view, edit] = setUp(async (decision) => { decisions.push(decision); return { ok: false, message: "Captured." }; });
+      await act(async () => {});
+      const allow = () => view.getByRole("button", { name: "Allow" });
+      assert.equal(tickOf(view).checked, false, `${what}: it starts unticked`);
+      fireEvent.click(tickOf(view));
+      assert.equal(tickOf(view).checked, true, `${what}: ticked for the choice on screen`);
+      assert.equal(allow().disabled, false, `${what}: Allow is ready once ticked`);
+      edit();
+      assert.equal(tickOf(view).checked, false, `after editing ${what} the tick is gone`);
+      assert.equal(allow().disabled, true, `after editing ${what} Allow is greyed again`);
+      fireEvent.click(allow());
+      assert.equal(decisions.length, 0, `after editing ${what} pressing the greyed Allow sends nothing`);
+      cleanup();
+    }
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
 test("an approval review uses the same date style for the data limit and the access end", async () => {
   const savedZone = process.env.TZ;
   try {

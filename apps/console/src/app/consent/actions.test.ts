@@ -139,3 +139,41 @@ for (const [label, description] of [
     }
   });
 }
+
+// The AS refuses an accept the person did not confirm. The console says so on the wire too: only a tick makes the field
+// true, so a decision with no tick, or a false one, sends `false` and the server's answer reaches the screen.
+test("an accept without the person's tick sends a false confirmation and shows the server's refusal", async () => {
+  const { acceptConsentChallenge } = await loadActions();
+  const { approvalNeedsConfirmation } = await import("@pdpp/display");
+  const decision = {
+    accessMode: "continuous",
+    confirmed: false,
+    grantExpiry: "90d",
+    reviewDigest: "review-digest",
+    sources: [{ sourceId: "spotify:account-1", streamIds: ["spotify:account-1:top_artists"], streamNames: ["top_artists"] }],
+    streamFields: {},
+    streamRanges: {},
+  };
+  for (const unticked of [decision, { ...decision, confirmed: undefined as unknown as boolean }]) {
+    const sent: Array<Record<string, unknown>> = [];
+    const fetchMock = mock.method(globalThis, "fetch", async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      sent.push(body);
+      return body.confirm_reviewed_decision === true
+        ? new Response(JSON.stringify({ redirect_url: "https://app.example/return" }), { status: 200 })
+        : apiResponse({ error: "invalid_request", error_description: approvalNeedsConfirmation });
+    });
+    try {
+      assert.deepEqual(await acceptConsentChallenge("challenge", "client", unticked), { ok: false, message: approvalNeedsConfirmation });
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0]?.confirm_reviewed_decision, false, "no tick is a false on the wire, never a missing or true field");
+      assert.deepEqual(await acceptConsentChallenge("challenge", "client", { ...decision, confirmed: true }), {
+        ok: true,
+        redirectUrl: "https://app.example/return",
+      });
+      assert.equal(sent[1]?.confirm_reviewed_decision, true, "only the ticked decision sends true");
+    } finally {
+      fetchMock.mock.restore();
+    }
+  }
+});
