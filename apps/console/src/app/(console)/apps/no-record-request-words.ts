@@ -3,7 +3,7 @@
 
 /** The page for a request from an app this server has no record of: what is wrong, and what to do. */
 export const NO_RECORD_REQUEST_LINE =
-  "This server has no record of the app that sent this request, so it can’t be approved. Start again from the app.";
+  "This server has no record of the app that sent this request. Start again from the app.";
 
 /** The only choice that page offers. */
 export const NO_RECORD_REQUEST_REMOVE = "Remove this request";

@@ -169,7 +169,8 @@ test("a request from an app the server has no record of says so, offers only Rem
     listed = { data: [consentRow({ client: null })] };
     for (const raw of ["invalid_client: Unknown client_id", "Unknown client_id: https://app.example/id.json"]) {
       const html = (await render("", raw)).replace(/&#x27;/g, "'").replace(/&#x2019;/g, "\u2019");
-      assert.match(html, /This server has no record of the app that sent this request, so it can[\u2019']t be approved\. Start again from the app\./);
+      assert.match(html, /This server has no record of the app that sent this request\. Start again from the app\./);
+      assert.match(html, /This request can\u2019t be approved/);
       assert.match(html, />Remove this request</);
       assert.doesNotMatch(html, />Allow<|>Don't allow<|confirm=1|could not be updated/);
       assert.equal((html.match(/<button/g) ?? []).length, 1);
