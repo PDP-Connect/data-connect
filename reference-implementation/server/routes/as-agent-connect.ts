@@ -26,6 +26,8 @@ import { exec, getMany, getOne, referenceQueries } from "../../lib/db.ts";
 import { parsePendingConsentRequestUri, pendingRowNamesPerson } from "../auth.ts";
 import { normalizeAbsentOnlyExpiry } from "../core-source-authorization.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
+import { getDb } from "../db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -59,7 +61,7 @@ export interface AgentConnectAttemptStore {
   complete: (
     requestUri: string | null | undefined,
     outcome:
-      | { status: "approved"; token: string; grant: Record<string, unknown>; grantId?: string | null }
+      | { status: "approved"; token: string; grant: Record<string, unknown>; grantId?: string | null; scope: PersonScope }
       | { status: "denied" | "expired" }
   ) => Promise<void>;
   /** Create and register a new pending attempt, if consent remains pending. */
@@ -336,6 +338,54 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
     }
     exec(referenceQueries.authAgentConnectAttemptsRevokeTokenIfNoLiveSibling, [tokenId, requestUri, excludingId, now]);
   };
+  const revokeTokenIfNoLiveSiblingForOwner = async (
+    scope: PersonScope,
+    tokenId: string | undefined,
+    requestUri: string,
+    excludingId: string,
+    now: number
+  ): Promise<void> => {
+    const { personId } = requirePersonScope(scope);
+    if (!tokenId) {
+      return;
+    }
+    if (isPostgresStorageBackend()) {
+      await postgresQuery(
+        `UPDATE tokens
+            SET revoked = TRUE
+          WHERE token_id = $1
+            AND subject_id = $5
+            AND revoked = FALSE
+            AND NOT EXISTS (
+              SELECT 1
+                FROM agent_connect_attempts
+               WHERE request_uri = $2
+                 AND id != $3
+                 AND status IN ('pending', 'approved')
+                 AND expires_at_ms > $4
+            )`,
+        [tokenId, requestUri, excludingId, now, personId]
+      );
+      return;
+    }
+    getDb()
+      .prepare(
+        `UPDATE tokens
+            SET revoked = 1
+          WHERE token_id = ?
+            AND subject_id = ?
+            AND revoked = 0
+            AND NOT EXISTS (
+              SELECT 1
+              FROM agent_connect_attempts
+              WHERE request_uri = ?
+                AND id != ?
+                AND status IN ('pending', 'approved')
+                AND expires_at_ms > ?
+            )`
+      )
+      .run(tokenId, personId, requestUri, excludingId, now);
+  };
   const deleteAttempt = async (id: string): Promise<void> => {
     if (isPostgresStorageBackend()) {
       await postgresQuery("DELETE FROM agent_connect_attempts WHERE id = $1", [id]);
@@ -386,6 +436,54 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       ]);
       if (expired) {
         await revokeTokenIfNoLiveSibling(token, requestUri, expired.id, Date.now());
+      }
+    }
+  };
+  const markAttemptApprovedForOwner = async (
+    scope: PersonScope,
+    requestUri: string,
+    token: string,
+    grant: Record<string, unknown>,
+    grantId: string | null
+  ): Promise<void> => {
+    requirePersonScope(scope);
+    if (completeBeforeMarkForTest) {
+      await completeBeforeMarkForTest();
+    }
+    const completedAt = new Date().toISOString();
+    const storedGrantId = (grant.grant_id as string | null | undefined) ?? grantId;
+    if (isPostgresStorageBackend()) {
+      const result = await postgresQuery(
+        `UPDATE agent_connect_attempts
+            SET status = 'approved', completed_at = $2, token = $3, grant_json = $4::jsonb, grant_id = $5
+          WHERE request_uri = $1 AND status = 'pending'`,
+        [requestUri, completedAt, token, JSON.stringify(grant), storedGrantId]
+      );
+      if (result.rowCount === 0) {
+        const expired = await postgresQuery<{ id: string }>(
+          "SELECT id FROM agent_connect_attempts WHERE request_uri = $1 AND status = 'expired' LIMIT 1",
+          [requestUri]
+        );
+        const expiredId = expired.rows[0]?.id;
+        if (expiredId) {
+          await revokeTokenIfNoLiveSiblingForOwner(scope, token, requestUri, expiredId, Date.now());
+        }
+      }
+      return;
+    }
+    const result = exec(referenceQueries.authAgentConnectAttemptsMarkApproved, [
+      completedAt,
+      token,
+      JSON.stringify(grant),
+      storedGrantId,
+      requestUri,
+    ]);
+    if (result.changes === 0) {
+      const expired = getOne<{ id: string }>(referenceQueries.authAgentConnectAttemptsGetExpiredByRequestUri, [
+        requestUri,
+      ]);
+      if (expired) {
+        await revokeTokenIfNoLiveSiblingForOwner(scope, token, requestUri, expired.id, Date.now());
       }
     }
   };
@@ -682,7 +780,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       const completedAt = new Date().toISOString();
       if (isPostgresStorageBackend()) {
         if (outcome.status === "approved") {
-          await markAttemptApproved(requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
+          await markAttemptApprovedForOwner(outcome.scope, requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
           return;
         }
         await postgresQuery(
@@ -694,7 +792,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         return;
       }
       if (outcome.status === "approved") {
-        await markAttemptApproved(requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
+        await markAttemptApprovedForOwner(outcome.scope, requestUri, outcome.token, outcome.grant, outcome.grantId ?? null);
         return;
       }
       exec(referenceQueries.authAgentConnectAttemptsMarkFailed, [outcome.status, completedAt, requestUri]);
