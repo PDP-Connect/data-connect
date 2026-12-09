@@ -12,6 +12,7 @@ import {
   exploreDataSourceRows,
   exploreKindLabel,
   exploreRecordRow,
+  exploreRowAccount,
   exploreSourceName,
   groupDateFallbackRuns,
   exploreResultsLine,
@@ -202,6 +203,10 @@ test("a row, a run of rows and a heading name their source as its source page do
   // No name worked out for the connection: the service's own name still reads, never an identifier.
   assert.equal(exploreSourceName({ connectionDisplayName: null, sourceName: "Steam" }), "Steam");
   assert.equal(exploreSourceName({ connectionDisplayName: null }), "Data source");
+  // A row's second line names the connection only when its name tells it apart from its service.
+  assert.equal(exploreRowAccount({ connectionDisplayName: "Steam", sourceName: "Steam" }), null);
+  assert.equal(exploreRowAccount({ connectionDisplayName: "Steam - Game room", sourceName: "Steam" }), "Steam - Game room");
+  assert.equal(exploreRowAccount({ connectionDisplayName: "Steam", sourceName: undefined }), null, "a record with no known connection shows no account");
   const run = groupDateFallbackRuns([row("Steam - Game room", "cin_room"), row("Steam - Game room", "cin_room")].map((item) => ({ ...item, displayAt: undefined })));
   assert.deepEqual(run.map((item) => ("label" in item ? item.label : "")), ["2 top artists from Steam - Game room"]);
 });

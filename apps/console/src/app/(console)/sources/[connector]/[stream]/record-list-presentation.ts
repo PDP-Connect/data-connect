@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { CanonicalReadWarning } from "../../../lib/read-envelope.ts";
-import { connectionDisplayName } from "../../../lib/connection-display-name.ts";
+import { type ConnectionNameRow, connectionPresentationName } from "../../../lib/connection-display-name.ts";
 
 export function partialReadSentence(warnings: readonly CanonicalReadWarning[]): string | null {
   return warnings.some((warning) => warning.code === "partial_results") ? "Some records could not be read." : null;
@@ -17,14 +17,15 @@ export function emptyListNote(warnings: readonly CanonicalReadWarning[]): string
 }
 
 /**
- * The data source's display name, by the same rule Explore uses for a
- * connection: the owner's label when it means something, else the connector's
- * presentation name. Never the lowercase connector key.
+ * The data source's name on its record list, the one its source page shows: the service's name when the person has one
+ * connection of it, "Service - Account" when they have more. `others` is their other connections of the service, read as the
+ * source page reads them; left out (could not be read), the name keeps the account it was saved with. Never the lowercase
+ * connector key.
  */
-export function sourceDisplayName(summary: {
-  connector_display_name?: string | null;
-  connector_id: string;
-  display_name?: string | null;
-}): string {
-  return connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
+export function sourceDisplayName(
+  connection: ConnectionNameRow,
+  others?: readonly ConnectionNameRow[],
+  formatDate?: (date: string) => string,
+): string {
+  return connectionPresentationName(connection, others, formatDate).line;
 }

@@ -227,6 +227,39 @@ function connectorSummaryDisplayName(summary: TimelineSource): string {
   return sourceConnectionDisplayName(summary);
 }
 
+/** A row carries the name its connection is shown under; a row with no known connection keeps the name it was built with. */
+function withSourceLine(entry: ExplorerFeedEntry, sourceLines: ReadonlyMap<string, string>): ExplorerFeedEntry {
+  const line = entry.connectionId === null ? undefined : sourceLines.get(entry.connectionId);
+  return line === undefined ? entry : { ...entry, connectionDisplayName: line };
+}
+
+/**
+ * The one name each connection is shown under on Explore's facets, rows and record inspector: the name its source page
+ * shows. A service connected once is the service's name; connected more than once it is "Service - Account", the account
+ * being the explicit label the server worked out for that connection.
+ *
+ * `summaries` is the connection inventory the page holds, not the records on the page, so a short page of records never
+ * decides how many accounts there are. The inventory itself can be one page of a longer one (`inventoryComplete` false):
+ * then two connections seen of one service are already two, but a service seen once may have more connections unread, so
+ * that one keeps the name it was saved under rather than a claim of "one account".
+ */
+export function exploreSourceLines(
+  summaries: readonly RefConnectorIdentitySummary[],
+  inventoryComplete: boolean
+): Map<string, string> {
+  const names = connectionPresentationNames(summaries);
+  const perService = new Map<string, number>();
+  for (const summary of summaries) {
+    perService.set(summary.connector_id, (perService.get(summary.connector_id) ?? 0) + 1);
+  }
+  return new Map(
+    summaries.map((summary) => {
+      const known = inventoryComplete || (perService.get(summary.connector_id) ?? 0) > 1;
+      return [summary.connection_id, (known ? names.get(summary.connection_id)?.line : undefined) ?? connectorSummaryDisplayName(summary)] as const;
+    })
+  );
+}
+
 /** The account a connection is for, without the source's name in front: "me@example.com", not "ChatGPT - me@example.com". */
 function connectorAccountLabel(summary: TimelineSource, sourceName: string, connectionDisplayName: string): string | undefined {
   const own = summary.connection_account_label?.trim();
@@ -3067,7 +3100,8 @@ export async function buildPeek(
   raw: string | undefined,
   byConnectionId: ReadonlyMap<string, RefConnectorIdentitySummary>,
   dataSource: DashboardDataSource,
-  rsBaseUrl: string
+  rsBaseUrl: string,
+  inventoryComplete = true
 ): Promise<ExplorerPeekData | null> {
   const parsed = parseExplorerPeekParam(raw);
   if (!parsed) {
@@ -3075,7 +3109,7 @@ export async function buildPeek(
   }
   const connection = resolvePeekConnection(parsed, byConnectionId);
   // The one name the lists and source pages show this connection under: the service when connected once, the full name otherwise.
-  const connectionSourceName = connection ? connectionPresentationNames([...byConnectionId.values()]).get(connection.connection_id)?.line ?? null : null;
+  const connectionSourceName = connection ? exploreSourceLines([...byConnectionId.values()], inventoryComplete).get(connection.connection_id) ?? null : null;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
   const connectorInstanceId = connection?.connector_instance_id ?? connection?.connection_id ?? null;
 
@@ -3444,6 +3478,10 @@ interface ExploreConnectionsFacetResult {
   connectionsPageHasMore: boolean;
   connectionsPageIsPaged: boolean;
   connectionsPageNextCursor: string | undefined;
+  /** Whether the connection inventory is the person's whole inventory, so a service seen once is connected once. */
+  inventoryComplete: boolean;
+  /** The one name each connection is shown under, by connection id. */
+  sourceLines: ReadonlyMap<string, string>;
   /** Facet page summaries merged with the exact-selection lookup — the authoritative set for filtering. */
   summaries: RefConnectorIdentitySummary[];
 }
@@ -3505,12 +3543,18 @@ async function loadExploreConnectionsFacet(
     summariesById.set(s.connection_id, s);
   }
 
+  const inventoryComplete = !facetPageResult.error && !facetPageResult.hasMore && requestedFacetCursor === undefined;
+  const sourceLines = exploreSourceLines([...summariesById.values()], inventoryComplete);
   return {
-    connections: labelledPage.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    connections: labelledPage
+      .map((summary) => ({ ...toConnectionFacet(summary), displayName: sourceLines.get(summary.connection_id) ?? connectorSummaryDisplayName(summary) }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,
     connectionsPageNextCursor: facetPageResult.error ? undefined : facetPageResult.nextCursor,
+    inventoryComplete,
+    sourceLines,
     summaries: [...summariesById.values()],
   };
 }
@@ -3545,6 +3589,8 @@ export async function assembleExplorerData(
       connectionsPageHasMore,
       connectionsPageIsPaged,
       connectionsPageNextCursor,
+      inventoryComplete,
+      sourceLines,
       summaries,
     },
     manifestMetadata,
@@ -3611,7 +3657,7 @@ export async function assembleExplorerData(
       until,
       upcomingTrail,
     }),
-    buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
+    buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl, inventoryComplete),
   ]);
   const { feed: feedResult, lens } = feedDispatch;
   // Search snapshots carry excerpts, not bodies. Read only this bounded page's
@@ -3725,7 +3771,7 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: await nameEntriesFromFirstChild(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource),
+    feed: (await nameEntriesFromFirstChild(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource)).map(entry => withSourceLine(entry, sourceLines)),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,
@@ -3753,7 +3799,7 @@ export async function assembleExplorerData(
     // Server's separate Upcoming (future-dated) projection + true count. Empty for
     // non-recent lenses. The canvas renders the collapsed "Upcoming" section from
     // this; it does NOT re-derive the past/future boundary.
-    upcoming: feedResult.upcoming ?? [],
+    upcoming: (feedResult.upcoming ?? []).map(entry => withSourceLine(entry, sourceLines)),
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
     upcomingTotal: feedResult.upcomingTotal ?? 0,

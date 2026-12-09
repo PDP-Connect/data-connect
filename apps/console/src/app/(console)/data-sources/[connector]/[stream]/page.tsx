@@ -35,9 +35,11 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
+import { personDate } from "../../../history/day-cut.ts";
 import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
+import { readOtherConnections } from "../../../lib/other-connections.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
 import { pickSemanticTimestamp, primaryTimestamp } from "../../../lib/record-timestamps.ts";
 import type { RefCollectionReportEntry, RefConnectorRunSummary } from "../../../lib/ref-client.ts";
@@ -183,13 +185,15 @@ export default async function StreamPage({
     }
     connectorId = connection.connector_id;
     connectionId = connection.connection_id;
-    sourceLabel = sourceDisplayName(connection);
+    // Until the person's other connections are read, the name keeps the account it was saved with (the page that says a kind is unavailable uses it).
+    const formatDate = (at: string) => personDate(at, zone, language);
+    sourceLabel = sourceDisplayName(connection, undefined, formatDate);
     connectorInstanceId = connectorInstanceIdForConnection(connection);
     latestSourceRun = connection.last_run;
     streamCollectionFacts = collectionFactsForStream(connection.collection_report, streamName);
     const sourceStreamRecordTotal =
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
-    const [pageResult, manifestRead, streamMetadata] = await Promise.all([
+    const [pageResult, manifestRead, streamMetadata, otherConnections] = await Promise.all([
       queryRecords(connectorId, streamName, {
         browseText: true,
         connectionId,
@@ -208,7 +212,10 @@ export default async function StreamPage({
       // minor-unit cells render as money (chase `amount` → `$30.00`). Soft:
       // a metadata read failure leaves cells on plain stringification.
       optionalServerData(getStreamMetadata(connectorId, streamName, { connectionId, connectorInstanceId })),
+      // The person's other connections of this service decide the one name shown for this source, as on its source page.
+      readOtherConnections(connection, [connectionId, connectorInstanceId]),
     ]);
+    sourceLabel = sourceDisplayName(connection, otherConnections, formatDate);
     page = pageResult;
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);
     attachments = declaredAttachmentsFromMetadata(streamMetadata);

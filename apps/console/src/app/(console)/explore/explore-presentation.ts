@@ -154,11 +154,29 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
   return entry.hasOwnContent === false ? { muted: true, text: "No text" } : undefined;
 }
 
+/**
+ * The name a row, a run of rows or a heading gives its source: the one the server worked out for the connection, which is
+ * the name its source page shows ("Steam" when connected once, "Steam - Game room" when connected more than once). Only a
+ * row with no such name falls back to the service's own name.
+ */
+export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>, fallback = "Data source"): string {
+  return entry.connectionDisplayName?.trim() || entry.sourceName?.trim() || fallback;
+}
+
+/**
+ * What a row's second line says about whose record it is: the connection's full name, only when that name tells the
+ * connection apart from its service ("Steam - Game room"). A service connected once is told by its icon and needs no line.
+ */
+export function exploreRowAccount(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>): string | null {
+  const name = exploreSourceName(entry);
+  return entry.sourceName !== undefined && name !== entry.sourceName.trim() ? name : null;
+}
+
 /** The one row's visible text, kept free of wire names and technical identifiers. */
 export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt">, now: number, zone: ViewerTimeZone, language: string) {
   return {
     kind: exploreKindLabel(entry.stream),
-    source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
+    source: exploreSourceName(entry),
     time: exploreRecordTime(entry.displayAt, now, zone, language),
     title: exploreRecordTitle({ ...entry, language, now, zone }),
   };
@@ -260,7 +278,7 @@ export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonl
   const flush = () => {
     const first = open[0];
     if (first && open.length > 1) {
-      const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
+      const source = exploreSourceName(first, "this data source");
       items.push({
         label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
         run: open,
