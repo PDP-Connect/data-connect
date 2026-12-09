@@ -11,3 +11,5 @@ export const VIEW_SYNC_LABEL = "View sync";
 export const CONTINUE_SETUP_LABEL = "Continue";
 
 export const REMOVE_KEEP_LABEL = "Remove and keep records";
+
+export const LAST_SYNCED_LABEL = "Last synced";
