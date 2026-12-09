@@ -20,7 +20,7 @@ import { publicOriginHeaders, simulatePublicPostOrigin } from "../public-origin.
 import type { Scene } from "../scene-types.ts"
 import { scenes } from "../scenes/index.ts"
 import { autoScript, seedScene, signIn } from "../seed.ts"
-import { fillPath, findChromium, SIZES, type SizeName } from "../shoot.ts"
+import { fillPath, findChromium, maskCapabilities, SIZES, type SizeName, UnmaskedPageError, writeCheckedPicture } from "../shoot.ts"
 import { releasePorts, SceneError, startStack } from "../stack.ts"
 import { readCalls } from "../world/call-log.ts"
 import { DIAL_APPLIES, type Dials, parseDial, readDials, withDials, writeDials } from "../world/dials.ts"
@@ -111,11 +111,20 @@ try {
           return settledSee(page)
         }
         const text = (result: SeeResult) => formatSee(result, stack.baseUrl)
-        const picture = async (wanted: boolean) => {
+        /**
+         * A picture kept for this run's evidence. The page stays as the person sees it (never masked), so a page that
+         * shows an invitation's token or a recovery code has no picture (writeCheckedPicture).
+         */
+        const picture = async (wanted: boolean, named?: string) => {
           if (!wanted || dialog) return null
-          const file = join(runDir, "pictures", `${String(++pictures).padStart(3, "0")}.png`)
-          await page.screenshot({ path: file })
-          return file
+          const file = named ?? join(runDir, "pictures", `${String(++pictures).padStart(3, "0")}.png`)
+          try {
+            await writeCheckedPicture(page, file, { mask: false })
+            return file
+          } catch (error) {
+            if (error instanceof UnmaskedPageError) return null
+            throw error
+          }
         }
         /**
          * The picture with each control of the last `see` marked by its number (Set-of-Mark), and
@@ -124,7 +133,8 @@ try {
         const markedPicture = async () => {
           if (dialog) return null
           const plain = await picture(true)
-          const marked = (plain as string).replace(/\.png$/, "-marked.png")
+          if (!plain) return null
+          const marked = plain.replace(/\.png$/, "-marked.png")
           await page.evaluate(() => {
             const list = (window as unknown as { __handsDelivered?: Element[] }).__handsDelivered ?? []
             const layer = document.createElement("div")
@@ -141,9 +151,8 @@ try {
             })
             document.body.append(layer)
           })
-          await page.screenshot({ path: marked })
-          await page.evaluate(() => document.getElementById("__hands_marks")?.remove())
-          return { marked, plain }
+          const kept = await picture(true, marked).finally(() => page.evaluate(() => document.getElementById("__hands_marks")?.remove()))
+          return kept ? { marked, plain } : null
         }
         /** Run one step and append it to the trace: time, command, the screen before and after, picture, stand-in calls. */
         const traced = async <T extends { see: SeeResult; change?: string; picture?: string | null }>(command: string, run: () => Promise<T>) => {
@@ -156,7 +165,8 @@ try {
           const write = (entry: Record<string, unknown>) =>
             appendFileSync(
               join(runDir, "trace.jsonl"),
-              `${JSON.stringify({ at, before: before && text(before), calls: readCalls(stack.worldDir).slice(callsBefore), command, delivered: shown, route, step: ++step, ...entry })}\n`
+              // The trace is evidence kept after the world stops: never an invitation's token or a recovery code.
+              `${maskCapabilities(JSON.stringify({ at, before: before && text(before), calls: readCalls(stack.worldDir).slice(callsBefore), command, delivered: shown, route, step: ++step, ...entry }))}\n`
             )
           try {
             const result = await run()

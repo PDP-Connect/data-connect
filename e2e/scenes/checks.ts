@@ -430,10 +430,10 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       getComputedStyle(details, "::details-content").contentVisibility !== "hidden" &&
       [...details.children].some(child => child !== summaryElement && visible(child))) continue
     const summary = text(summaryElement ?? details)
-    // Exempt, by the design lead's ruling: the account menu itself (the person's name, opening to Sign out), found by the
-    // marker its component sets on its own element. A fold that merely contains the menu, or holds a logout form, is not it.
-    if (details.matches("[data-account-menu]")) continue
     if (details.closest(".rr-g-page__foot") || /^technical details/i.test(summary)) continue
+    // The shell's account menu (the signed-in person's name, opening onto Sign out) is a fold by the design lead's
+    // ruling. Only that component is exempt: it marks itself (shell-account.tsx), and a fold around it is not.
+    if (details.matches("[data-account-menu]")) continue
     add("fold-outside-technical", "medium", "G4", details, `a fold outside "Technical details": "${summary.slice(0, 60)}"`)
   }
 
