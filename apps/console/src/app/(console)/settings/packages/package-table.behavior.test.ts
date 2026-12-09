@@ -13,6 +13,8 @@ const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost" 
 Object.assign(globalThis, { React, document: dom.window.document, window: dom.window, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
 const asked: Array<[string, string]> = [];
+/** Connectors whose queued row ends failed, with the reason the server gave. */
+const failing = new Map<string, string>();
 mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => ({ refresh() {}, replace() {}, push() {} }) } });
 mock.module(new URL("../../sources/add/connector-install-actions.ts", import.meta.url).href, {
@@ -25,7 +27,9 @@ mock.module(new URL("../../sources/add/connector-install-actions.ts", import.met
     // Update all runs on the server: the table sends each row with the release it shows, the server runs them.
     startConnectorUpdateBatchAction: async (targets: readonly { connector_id: string; digest?: string }[]) => {
       for (const { connector_id, digest } of targets) asked.push([connector_id, digest ?? ""]);
-      return { ok: true, batch: { id: "batch", rows: targets.map(({ connector_id, digest }) => ({ connector_id, digest, status: "done" })) } };
+      return { ok: true, batch: { id: "batch", rows: targets.map(({ connector_id, digest }) => failing.has(connector_id)
+        ? { connector_id, digest, reason: failing.get(connector_id), status: "failed" }
+        : { connector_id, digest, status: "done" }) } };
     },
     readConnectorUpdateBatchAction: async () => ({ ok: true, batch: null }),
   },
@@ -77,4 +81,18 @@ test("Update all asks for each row's own release", async () => {
     await press(container, "Update all");
     assert.deepEqual(asked, [["chase", "sha256:bbbb"], ["ynab", "sha256:cccc"]]);
   });
+});
+
+test("a row that Update all skipped for a running sync says so and offers another try", async () => {
+  asked.length = 0;
+  failing.set("chase", "sync_running");
+  try {
+    await mounted(async (container) => {
+      await press(container, "Update all");
+      assert.match(container.textContent ?? "", /A sync of CHASE was running, so nothing was updated\. Try again when it ends\./u);
+      assert.doesNotMatch(container.textContent ?? "", /Check the installed version/u, "not the unknown-failure advice");
+    });
+  } finally {
+    failing.clear();
+  }
 });
