@@ -231,6 +231,15 @@ test("record previews omit page code from generic fields and declared text slots
   assert.equal(rich?.title, markup);
 });
 
+test("record previews show fields declared as plain text but keep declared HTML out", () => {
+  const data = { note: "<div>hello</div>", page: "<div>hello</div>" };
+  const preview = buildRecordPreview("generic", data, undefined, undefined, [], undefined, {
+    note: { contentMediaType: "text/plain; charset=utf-8" },
+    page: { contentMediaType: "text/html" },
+  });
+  assert.deepEqual(preview?.fields?.map(field => field.name), ["note"]);
+});
+
 test("record previews keep messages that mention tags or code in ordinary text", () => {
   for (const comment of [
     "<Alice> hi there",
