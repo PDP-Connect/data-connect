@@ -271,7 +271,7 @@ test("a paused archive sentence mentions sign-in only when repair is available",
     /^Paused\. Your records are kept\. The saved key stays available\./,
   );
 });
-test("row 11 words an active sync", () => assertRow(11, "Syncing now", "accent"));
+test("row 11 words an active sync", () => assertRow(11, "Syncing now", "plain"));
 test("a queued retry outranks an earlier maintainer verdict", () => {
   const lastRun = fixture(11).last_run;
   assert.ok(lastRun);
