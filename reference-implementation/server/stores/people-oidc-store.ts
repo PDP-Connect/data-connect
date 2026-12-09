@@ -139,7 +139,15 @@ export async function enableOidc(people: PeopleStore, input: {
 			WHERE c.slot = 'draft' AND c.revision = ? AND c.tested_person_id = ? AND c.tested_session_id_hash = ?
 				AND ${activeAdmin}`, [input.revision, input.personId, input.sessionHash],
 		);
-		if (!draft?.tested_oidc_subject) return "stale";
+		if (!draft?.tested_oidc_subject) {
+			// A repeat of an Enable whose answer was lost: this admin's tested revision is already the active one.
+			const [enabled] = await tx.query(
+				`SELECT 1 FROM people_oidc_config c JOIN people p ON p.person_id = ?
+				JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.person_id = p.person_id
+				WHERE c.slot = 'active' AND c.revision = ? AND ${activeAdmin}`, [input.personId, input.revision],
+			);
+			return enabled ? "enabled" : "stale";
+		}
 		// Lock the exact session after config and People. Check both lifetimes
 		// after acquiring the lock so a wait cannot extend either one.
 		const sessionLock = isPostgresStorageBackend() ? "FOR UPDATE OF s" : "";

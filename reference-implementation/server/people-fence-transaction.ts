@@ -20,7 +20,10 @@
  * (`PeopleFenceOutcomeUnknownError`): no answer in time, or a connection that
  * closes or resets before it answers. An error the server itself sends for the
  * COMMIT (a `DatabaseError`, such as a deadlock) means the server ended the
- * transaction, so it keeps its own error and a retry stays possible.
+ * transaction, so it keeps its own error and a retry stays possible, except the
+ * errors PostgreSQL itself sends when it cannot say how a statement ended (a
+ * lost connection, a shutdown, "statement completion unknown", a system or
+ * internal error): those are unknown too.
  */
 
 import { DatabaseError, type QueryResultRow } from "pg";
@@ -96,8 +99,8 @@ export async function runFenceOnClient<T>(
 		try {
 			await send("COMMIT", "COMMIT", [], Math.max(left(), graceMs));
 		} catch (error) {
-			if (error instanceof DatabaseError) throw error;
-			// No answer from the server: the transaction may have committed. Never reuse this connection.
+			if (serverEndedTransaction(error)) throw error;
+			// No settled answer from the server: the transaction may have committed. Never reuse this connection.
 			destroy = true;
 			throw new PeopleFenceOutcomeUnknownError({ cause: error });
 		}
@@ -117,4 +120,12 @@ export async function runFenceOnClient<T>(
 		}
 		throw error;
 	}
+}
+
+/** SQLSTATEs that do not settle how a COMMIT ended: connection exceptions, completion unknown, shutdowns, system and internal errors. */
+const UNSETTLED_SQLSTATE = /^(08|58|XX)|^(40003|57P01|57P02|57P03)$/u;
+
+/** Whether `error` is the server's own answer that it ended the transaction without committing it. */
+function serverEndedTransaction(error: unknown): boolean {
+	return error instanceof DatabaseError && !UNSETTLED_SQLSTATE.test(error.code ?? "");
 }

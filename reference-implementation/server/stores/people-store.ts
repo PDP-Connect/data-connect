@@ -324,8 +324,20 @@ async function hasOtherActiveAdmin(tx: FenceTransaction, personId: string): Prom
 
 export type PersonAccessAction = "pause" | "remove" | "restore";
 type AccessChange =
-	| { readonly kind: "changed"; readonly subjectId: string }
+	| { readonly kind: "changed" | "already"; readonly subjectId: string }
 	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" };
+
+/**
+ * Whether `action` already holds for this person. When a change committed but its answer was lost, the request
+ * got "try again" (outcome unknown) and the route never ran its follow-up (cancelling the person's runs, or
+ * resuming their schedules). The repeat finds the change here and answers "already", and the route runs the same
+ * follow-up, which is safe to run twice.
+ */
+function accessAlreadyApplied(person: PersonRecord, action: PersonAccessAction): boolean {
+	if (action === "restore") return person.removedAt === null && person.pausedAt === null;
+	if (action === "pause") return person.removedAt === null && person.pausedAt !== null;
+	return person.removedAt !== null;
+}
 
 function accessEndOperations(person: PersonRecord, now: number): Array<[string, readonly unknown[]]> {
 	const operations: Array<[string, readonly unknown[]]> = [];
@@ -417,6 +429,7 @@ export async function changePersonAccess(input: {
 			if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
 
 			const person = toPerson(targetRow);
+			if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 			const now = nowSeconds();
 			const active = person.removedAt === null && person.pausedAt === null;
 			if (input.action === "restore") {
@@ -450,6 +463,7 @@ export async function changePersonAccess(input: {
 		if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
 
 		const person = toPerson(targetRow);
+		if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 		const now = nowSeconds();
 		const active = person.removedAt === null && person.pausedAt === null;
 		if (input.action === "restore") {

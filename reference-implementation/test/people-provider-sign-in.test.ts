@@ -535,6 +535,21 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			"changing the tested subject replaces the old hidden sign-in");
 		assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-sam-replaced", email: null }), true);
 		assert.equal(await tryReplacement(fixture.clientId), "enabled");
+		// An Enable that committed but whose answer was lost: the repeat finds this admin's revision active.
+		const repeated = await saveOidcDraft(ownerSubject, {
+			issuer: fixture.issuer, clientId: fixture.clientId, clientSecret: "", label: "Updated household label",
+		});
+		assert.ok(repeated);
+		assert.ok(await recordOidcTest({
+			...testedBy, revision: repeated, identity: { issuer: fixture.issuer, subject: "household-sam", email: null },
+			testedUntil: Date.now() + 60_000,
+		}));
+		const enableRepeated = { ...testedBy, revision: repeated, passwordBackedInstallOwner: ownerSubject };
+		assert.equal(await enableOidc(people, enableRepeated), "enabled");
+		assert.equal(await enableOidc(people, enableRepeated), "enabled", "a repeat after a lost answer is done, not stale");
+		assert.equal(await enableOidc(people, { ...enableRepeated, personId: memberPerson.personId }), "stale",
+			"only the admin who tested it finds it enabled");
+		assert.equal(await enableOidc(people, { ...enableRepeated, revision: "not-the-active-revision" }), "stale");
 
 		await app.fastify.close();
 		await closePostgresStorage();

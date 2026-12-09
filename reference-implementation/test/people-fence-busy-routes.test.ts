@@ -11,11 +11,13 @@
  * The unknown-outcome answer is reached through the same routes by a pooled
  * connection that resets when COMMIT is sent: the first invite and the sign-in
  * service enable answer 503 `people_outcome_unknown` with the same words, and
- * every busy answer is `people_busy`.
+ * every busy answer is `people_busy`. When a pause or restore did commit and
+ * only its answer was lost, the repeat answers 204 and runs the follow-up the
+ * lost answer skipped: the person's runs are cancelled, or schedules resume.
  */
 
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
@@ -107,23 +109,45 @@ test("pausing a person answers 503 with its own words when the fence cannot fini
 	assert.equal(retried.status, 204);
 });
 
-/** Runs `run` while every pooled connection resets as soon as COMMIT is sent, as a dropped network would. */
-async function whileCommitResets<T>(run: () => Promise<T>): Promise<T> {
-	const pool = getPostgresPool();
-	const connect = pool.connect.bind(pool) as () => Promise<pg.PoolClient>;
-	(pool as unknown as { connect: () => Promise<pg.PoolClient> }).connect = async () => {
-		const client = await connect();
-		const query = client.query.bind(client) as (...args: unknown[]) => unknown;
-		(client as unknown as { query: (...args: unknown[]) => unknown }).query = (...args: unknown[]) =>
-			args[0] === "COMMIT"
-				? Promise.reject(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }))
-				: query(...args);
-		return client;
+type CommitFault = "reset before it arrives" | "answer lost";
+let commitFault: CommitFault | null = null;
+const faultable = new WeakSet<object>();
+
+/**
+ * Lets the next fence COMMITs fail on the way: "reset before it arrives" never reaches the database (nothing is
+ * kept); "answer lost" reaches it and applies, then the answer is lost. Only a fence transaction (one that took
+ * the fence's SHARE ROW EXCLUSIVE lock) is touched, and every other query, including `pool.query`, passes through.
+ */
+function makeFaultable(client: pg.PoolClient): void {
+	if (faultable.has(client)) return;
+	faultable.add(client);
+	const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+	let inFence = false;
+	(client as unknown as { query: (...args: unknown[]) => unknown }).query = (...args: unknown[]) => {
+		const text = typeof args[0] === "string" ? args[0] : "";
+		if (/^LOCK TABLE .* IN SHARE ROW EXCLUSIVE MODE$/u.test(text)) inFence = true;
+		if (text !== "COMMIT" || !inFence || commitFault === null) {
+			if (text === "COMMIT" || text === "ROLLBACK") inFence = false;
+			return query(...args);
+		}
+		inFence = false;
+		const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+		if (commitFault === "reset before it arrives") return Promise.reject(reset);
+		return query(...args).then(() => {
+			throw reset;
+		});
 	};
+}
+
+async function whileFenceCommit<T>(fault: CommitFault, run: () => Promise<T>): Promise<T> {
+	const pool = getPostgresPool();
+	pool.on("acquire", makeFaultable);
+	commitFault = fault;
 	try {
 		return await run();
 	} finally {
-		(pool as unknown as { connect: () => Promise<pg.PoolClient> }).connect = connect;
+		commitFault = null;
+		pool.off("acquire", makeFaultable);
 	}
 }
 
@@ -134,7 +158,7 @@ async function errorCode(response: Response): Promise<string> {
 test("allowing invitations answers people_outcome_unknown, with the same words, when COMMIT never gets an answer", { skip }, async () => {
 	assert.ok(world);
 	const { A } = world.people;
-	const unknown = await whileCommitResets(() =>
+	const unknown = await whileFenceCommit("reset before it arrives", () =>
 		post("/owner/people/first-invite", A.sessionCookie, { signInName: "ada" }),
 	);
 	const body = (await unknown.clone().json()) as { error: { code: string } };
@@ -152,11 +176,42 @@ test("turning on the sign-in service answers people_busy when the fence cannot f
 	assert.ok(Number(busy.headers.get("retry-after")) > 0);
 	assert.equal(await errorCode(busy), "people_busy");
 
-	const unknown = await whileCommitResets(() => post("/owner/provider/enable", A.sessionCookie, { revision: "r" }));
+	const unknown = await whileFenceCommit("reset before it arrives", () => post("/owner/provider/enable", A.sessionCookie, { revision: "r" }));
 	assert.equal(unknown.status, 503);
 	assert.ok(Number(unknown.headers.get("retry-after")) > 0);
 	assert.equal(await errorCode(unknown), "people_outcome_unknown");
 
 	const settled = await post("/owner/provider/enable", A.sessionCookie, { revision: "r" });
 	assert.equal(settled.status, 409, "with the fence free the request reaches its own answer");
+});
+
+test("a pause or restore that committed but lost its answer: the repeat answers 204 and runs the skipped follow-up", { skip }, async () => {
+	assert.ok(world);
+	const { A, B } = world.people;
+	const { controller, schedulerManager } = world.server;
+	assert.ok(controller && schedulerManager);
+	const target = await createPeopleStore().findBySubject(B.subject);
+	assert.ok(target);
+	const path = `/owner/people/${target.personId}/access`;
+	if (target.pausedAt === null) assert.equal((await post(path, A.sessionCookie, { action: "pause" })).status, 204);
+	const cancelled = mock.method(controller, "cancelRunsForPerson");
+	const refreshed = mock.method(schedulerManager, "refresh");
+	try {
+		const lostRestore = await whileFenceCommit("answer lost", () => post(path, A.sessionCookie, { action: "restore" }));
+		assert.equal(await errorCode(lostRestore), "people_outcome_unknown");
+		assert.equal((await createPeopleStore().findBySubject(B.subject))?.pausedAt, null, "the restore did commit");
+		assert.equal(refreshed.mock.callCount(), 0, "the lost answer skipped resuming schedules");
+		assert.equal((await post(path, A.sessionCookie, { action: "restore" })).status, 204, "the repeat is done, not refused");
+		assert.equal(refreshed.mock.callCount(), 1, "the repeat resumed schedules");
+
+		const lostPause = await whileFenceCommit("answer lost", () => post(path, A.sessionCookie, { action: "pause" }));
+		assert.equal(await errorCode(lostPause), "people_outcome_unknown");
+		assert.notEqual((await createPeopleStore().findBySubject(B.subject))?.pausedAt, null, "the pause did commit");
+		assert.equal(cancelled.mock.calls.filter((call) => call.arguments[0] === B.subject).length, 0);
+		assert.equal((await post(path, A.sessionCookie, { action: "pause" })).status, 204, "the repeat is done, not refused");
+		assert.deepEqual(cancelled.mock.calls.map((call) => call.arguments[0]), [B.subject], "the repeat cancelled B's runs only");
+	} finally {
+		cancelled.mock.restore();
+		refreshed.mock.restore();
+	}
 });

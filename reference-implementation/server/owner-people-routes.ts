@@ -529,6 +529,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			case "invalid_state":
 				error(res, 409, "invalid_person_state", "This action is unavailable for this person.");
 				return;
+			// "already": a repeat of a change whose answer was lost. Its follow-up runs again; that is safe.
+			case "already":
 			case "changed":
 				deps.onPersonAccessChanged?.(result.subjectId, input.action);
 				if (input.action !== "restore") await deps.onPersonAdminAccessLost?.(result.subjectId);

@@ -219,3 +219,16 @@ test("one function maps the fence giving up to its code and Retry-After; other e
 	assert.equal(fenceGaveUp(new Error("other")), null);
 	assert.equal(fenceGaveUp(serverError("40P01")), null);
 });
+
+test("a COMMIT error from PostgreSQL that cannot say how the COMMIT ended is unknown too", async () => {
+	for (const code of ["08006", "08003", "40003", "57P01", "57P02", "57P03", "58030", "XX000"]) {
+		const { connection, sent, released } = fakeConnection(undefined, { error: serverError(code), pattern: /^COMMIT$/u });
+		await assert.rejects(
+			runFenceAttempts((budget) => runFenceOnClient(connection, budget, ["people"], async () => "done", toPostgres, GRACE_MS)),
+			(error: unknown) => fenceGaveUp(error)?.code === "people_outcome_unknown",
+			code,
+		);
+		assert.deepEqual(released, [true], code);
+		assert.equal(sent.includes("ROLLBACK"), false, code);
+	}
+});
