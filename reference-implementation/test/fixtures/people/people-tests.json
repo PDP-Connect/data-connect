@@ -488,7 +488,7 @@
 		},
 		"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "A sign-in link with no client, or from an older client, does not show as linked, does not stop someone else joining or linking the same subject, and is replaced when its person links again with their password.",
+			"reason": "A sign-in link from an older client does not show as linked, signs no one in and is replaced when its person links again with their password. One with no client does not show as linked either; its own person's next sign-in through the service proves it, and linking again replaces it. Neither stops someone else joining or linking the same subject.",
 			"slice": "S5",
 			"status": "green_guard"
 		},

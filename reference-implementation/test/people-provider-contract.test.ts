@@ -34,7 +34,7 @@ import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, po
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { disableOidc, findOidcLoginSubject, findOidcPersonSubject, hasActiveOidcLink, isOidcIdentityLinked, isPersonLinkedToActiveOidc, isPersonWaitingOnActiveOidc, linkOidcIdentity, listActiveOidcSubjects, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
+import { disableOidc, findOidcLoginSubject, hasActiveOidcLink, isOidcIdentityLinked, isPersonLinkedToActiveOidc, isPersonWaitingOnActiveOidc, linkOidcIdentity, listActiveOidcSubjects, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { changePersonAccess, createPeopleStore, type PeopleStore, type PersonRecord, setPersonAdmin } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
@@ -1363,10 +1363,13 @@ peopleTest("a-link-from-an-older-client-is-replaced-when-the-person-links-again-
 	assert.deepEqual(await holderOf("household-maya-old-client"), [], "the older subject is gone");
 	assert.equal((await world.providerSignIn("maya")).status, 303);
 
-	// A link with no client at all, to the very subject she proves now, is no obstacle either.
+	// A link with no client at all, to the very subject she proves now, waits for her next sign-in through the service,
+	// which proves it. Linking again over such a link is no obstacle either.
 	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
 	assert.equal(await linked(), false);
-	assert.notEqual((await world.providerSignIn("maya")).status, 303, "the old link signs no one in");
+	assert.equal((await world.providerSignIn("maya")).status, 303, "her own sign-in through the service proves the link");
+	assert.equal(await linked(), true);
+	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
 	const again = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
 	assert.equal((await world.get(again.callback, `${mayaSession}; ${again.browser}`)).status, 200);
 	assert.equal(await linked(), true);
