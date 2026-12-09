@@ -85,7 +85,7 @@ test("a setting a shipped definition uses is refused for a definition that signs
   const aliases = shippedAliases();
   assert.ok(aliases.length > 0, "shipped definitions declare settings");
   for (const { alias } of aliases) {
-    const refusal = providerSignInRefusal(storedDefinition({ aliases: ["EXAMPLE_CLIENT_ID", alias] }), {
+    const refusal = providerSignInRefusal(storedDefinition({ aliases: [alias] }), {
       registered: [],
       shipped,
     });
