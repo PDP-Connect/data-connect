@@ -837,7 +837,7 @@ test("one question at a time", async () => {
 	const pending = first.next();
 	await assert.rejects(() => harness.ask("two").next(), /already running/);
 	await pending;
-	for await (const _ of first) {
+	while (!(await first.next()).done) {
 		// drain
 	}
 });

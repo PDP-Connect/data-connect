@@ -1,6 +1,5 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { countWords } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { historySourceDetailHref } from "../../history/source-names.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
