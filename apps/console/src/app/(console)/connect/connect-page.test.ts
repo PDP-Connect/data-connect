@@ -317,6 +317,17 @@ test("a request approved from this page's wait finishes the setup", () => {
   assert.ok(!html.includes('aria-label="Server address"'));
 });
 
+test("a request approved from this page's wait names an app only when it is verified: one rule for the headline, steps and read title", () => {
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
+  const named = (verified: boolean) => ({ ...base, name: "ChatGPT", nameGiven: true, clientIds: ["client-1"], verified, verifiedHost: verified ? "chatgpt.com" : null });
+  const unverified = render({ origin: "https://data.example", apps: [named(false)], appId: "chatgpt", waited: ["client-1"] });
+  assert.ok(unverified.includes("This app can read your data now"), unverified);
+  assert.doesNotMatch(unverified, /ChatGPT can read|Add DataConnect in ChatGPT|Choose what ChatGPT/);
+  const verified = render({ origin: "https://data.example", apps: [named(true)], appId: "chatgpt", waited: ["client-1"] });
+  assert.ok(verified.includes("ChatGPT can read your data now"), verified);
+  assert.match(verified, /Add DataConnect in ChatGPT/);
+});
+
 test("a verified grant of another app with the same name does not finish the setup", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const other = { ...base, name: "ChatGPT", clientIds: ["someone-else"], verified: true };
