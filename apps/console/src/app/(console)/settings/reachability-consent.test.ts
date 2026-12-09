@@ -245,9 +245,10 @@ type RawDraft = Parameters<typeof projectDraft>[0];
 type SetupConsent = NonNullable<SetupAction["consent"]>;
 
 function approvedActionFixture(action: SetupAction): SetupConsent["disclosures"]["action"] {
-  const { label: _label, help: _help, instructions: _instructions, valueLabel: _valueLabel,
-    secretLabel: _secretLabel, valuePlaceholder: _placeholder, obtainUrl: _obtainUrl,
-    person: _person, review: _review, consent: _consent, step, href, ...authority } = action;
+  // The approval covers the action without its words, its review and its consent.
+  const notApproved = new Set(["label", "help", "instructions", "valueLabel", "secretLabel", "valuePlaceholder", "obtainUrl", "person", "review", "consent", "step", "href"]);
+  const { step, href } = action;
+  const authority = Object.fromEntries(Object.entries(action).filter(([key]) => !notApproved.has(key))) as Omit<SetupAction, "label" | "step" | "href">;
   const approvedStep = step ? {
     ...step, permission: { id: step.permission.id }, ...(step.options ? { options: step.options.map(({ value }) => ({ value })) } : {}),
   } : undefined;
