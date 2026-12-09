@@ -13,6 +13,7 @@
 
 import type { PoolClient } from "pg";
 import { makeConnectorInstanceSourceBindingKey } from "./connector-instance-utils.ts";
+import { type SystemScope, requireSystemScope } from "./person-scope.ts";
 
 export const CONNECTOR_ID_RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: true])[] = Object.freeze([
   ["apple_contacts", "apple-contacts", true],
@@ -488,7 +489,8 @@ function sqliteIdColumns(raw: SqliteLike): IdColumn[] {
  * history under distinct keys or drop superseded markers. Any unhandled constraint
  * aborts with the migration id and table rather than deleting owner data.
  */
-export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRenameResult {
+export function migrateRenamedConnectorIdsSqlite(system: SystemScope, raw: SqliteLike): ConnectorIdRenameResult {
+  requireSystemScope(system);
   const columns = sqliteIdColumns(raw);
   const olds = renameEntries().map(([oldId]) => oldId);
   const marks = renamedInList(() => "?", renameEntries());
@@ -671,7 +673,8 @@ async function postgresIdColumns(client: PoolClient): Promise<IdColumn[]> {
  * owns the migration receipt; this function runs the rename in one transaction
  * (no write when no old id is stored).
  */
-export async function migrateRenamedConnectorIdsPostgres(client: PoolClient): Promise<ConnectorIdRenameResult> {
+export async function migrateRenamedConnectorIdsPostgres(system: SystemScope, client: PoolClient): Promise<ConnectorIdRenameResult> {
+  requireSystemScope(system);
   const columns = await postgresIdColumns(client);
   const olds = renameEntries().map(([oldId]) => oldId);
   const marks = renamedInList((n) => `$${n}`, renameEntries());
