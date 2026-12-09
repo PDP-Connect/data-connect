@@ -51,6 +51,8 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+const RUN_HISTORY_BACKFILL_SCOPE = systemScope("run history backfill test");
+
 type Backend = "postgres" | "sqlite";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
@@ -292,7 +294,7 @@ backendTest("row backfill: a run the stage inserts from spine carries its termin
   await emitSpineEvent(terminalEvent("run-lost-server", INSTANCE_A, "runtime"));
   // The runs predate the run_history writer: spine has them, run_history does not.
   await sql(backend, "DELETE FROM run_history", "DELETE FROM run_history");
-  const round = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 10 });
+  const round = await runRunHistoryBackfillRound({ system: RUN_HISTORY_BACKFILL_SCOPE, afterSeq: 0, batchSize: 10 });
   assert.equal(round.backfilled, 2);
   assert.equal(await actorTypeOf(backend, "run-lost-device", INSTANCE_A), "local_device");
   assert.equal(await actorTypeOf(backend, "run-lost-server", INSTANCE_A), "runtime");

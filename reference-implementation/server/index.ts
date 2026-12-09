@@ -9604,7 +9604,8 @@ async function startServerOwned(
   // function so a boot failure anywhere before that point can never leave
   // an orphaned running timer (identical reasoning to the browser-surface
   // lease sweep's own comment on this).
-  const runHistoryBackfillStage = createResumableRunHistoryBackfillStage();
+  const runHistoryBackfillScope = systemScope("backfill missing run history across the install");
+  const runHistoryBackfillStage = createResumableRunHistoryBackfillStage(runHistoryBackfillScope);
   const connectorMaintenanceSweep = createResumableConnectorMaintenanceSweep({
     evidenceSweepMaxDurationMs: CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_MAX_DURATION_MS,
     evidenceSweepPageSize: CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_PAGE_SIZE,
@@ -10479,6 +10480,7 @@ async function startServerOwned(
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
       void runStartupRunHistoryBackfillToCompletion({
+        system: runHistoryBackfillScope,
         batchSize: STARTUP_RUN_HISTORY_BACKFILL_BATCH_SIZE,
         maxDurationMs: STARTUP_RUN_HISTORY_BACKFILL_MAX_DURATION_MS,
         maxRounds: STARTUP_RUN_HISTORY_BACKFILL_MAX_ROUNDS,

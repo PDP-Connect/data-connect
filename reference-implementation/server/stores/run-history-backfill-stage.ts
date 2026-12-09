@@ -27,6 +27,7 @@
 // taken from the first terminal event in the window it already fetched.
 
 import { exec, iterateDynamicSqlAcknowledged, referenceQueries } from "../../lib/db.ts";
+import { type SystemScope, requireSystemScope } from "../person-scope.ts";
 import {
   postgresLoadRunEventsForBackfill,
   type Summary as PostgresSpineSummary,
@@ -97,7 +98,8 @@ function toFiniteEventSeq(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function sqliteFindCandidateRuns(afterSeq: number, limit: number): CandidateRun[] {
+function sqliteFindCandidateRuns(system: SystemScope, afterSeq: number, limit: number): CandidateRun[] {
+  requireSystemScope(system);
   const placeholders = RUN_LIFECYCLE_EVENT_TYPES.map(() => "?").join(", ");
   // REVIEWED-DYNAMIC: fixed event-type IN-list, bounded LIMIT; (run_id,
   // connector_instance_id) membership against run_history is the
@@ -135,7 +137,8 @@ function sqliteFindCandidateRuns(afterSeq: number, limit: number): CandidateRun[
     .filter((row): row is CandidateRun => row !== null);
 }
 
-async function postgresFindCandidateRuns(afterSeq: number, limit: number): Promise<CandidateRun[]> {
+async function postgresFindCandidateRuns(system: SystemScope, afterSeq: number, limit: number): Promise<CandidateRun[]> {
+  requireSystemScope(system);
   const result = await postgresQuery<{ connector_instance_id: string | null; run_id: string; max_seq: string }>(
     `SELECT run_id, connector_instance_id, MAX(event_seq)::text AS max_seq
      FROM spine_events
@@ -316,8 +319,10 @@ function sqliteTerminalDataByCandidate(
 // never a different connection's rows) — a bare run_id filter would
 // blend two connections' terminal events into one candidate's facts.
 async function postgresTerminalDataByCandidate(
+  system: SystemScope,
   candidates: readonly CandidateRun[]
 ): Promise<Map<string, Record<string, unknown> | null>> {
+  requireSystemScope(system);
   const byCandidate = new Map<string, Record<string, unknown> | null>(
     candidates.map((c) => [candidateKey(c.runId, c.connectorInstanceId), null])
   );
@@ -386,7 +391,7 @@ function sqliteInsertBackfilledRun(input: {
   ]);
 }
 
-async function postgresInsertBackfilledRun(input: {
+async function postgresInsertBackfilledRun(system: SystemScope, input: {
   readonly actorType: string | null;
   readonly attribution: ResolvedRunAttribution;
   readonly factsJson: string;
@@ -395,6 +400,7 @@ async function postgresInsertBackfilledRun(input: {
   readonly startedAt: string;
   readonly status: string;
 }): Promise<void> {
+  requireSystemScope(system);
   await postgresQuery(
     `INSERT INTO run_history(
        run_id, connector_instance_id, connector_id, trigger_kind, source_json,
@@ -428,6 +434,7 @@ export interface RunHistoryBackfillTickResult {
 // complexity bounded. Returns whether a row landed (false = unattributable,
 // skipped — never surfaced, per R9.2).
 async function backfillOneCandidate(
+  system: SystemScope,
   postgres: boolean,
   candidate: CandidateRun,
   summary: PostgresSpineSummary | SpineSummary,
@@ -447,7 +454,7 @@ async function backfillOneCandidate(
   const finishedAt = summary.last_at || summary.first_at;
   const actorType = terminalActorByCandidate.get(key) ?? null;
   if (postgres) {
-    await postgresInsertBackfilledRun({
+    await postgresInsertBackfilledRun(system, {
       actorType,
       attribution,
       factsJson,
@@ -494,6 +501,7 @@ async function backfillOneCandidate(
 // before this fix, just now guaranteed not to have another connection's
 // events mixed in.
 async function loadCandidateFoldData(
+  system: SystemScope,
   postgres: boolean,
   candidates: readonly CandidateRun[]
 ): Promise<{
@@ -521,7 +529,7 @@ async function loadCandidateFoldData(
     return {
       summariesById,
       terminalActorByCandidate,
-      terminalDataByCandidate: await postgresTerminalDataByCandidate(candidates),
+      terminalDataByCandidate: await postgresTerminalDataByCandidate(system, candidates),
     };
   }
   const eventsByRunId = loadRunEventsForBackfill(runIds);
@@ -560,23 +568,26 @@ async function loadCandidateFoldData(
  * read/write; this function is pure given its `afterSeq` input.
  */
 export async function runRunHistoryBackfillRound(options: {
+  readonly system: SystemScope;
   readonly afterSeq: number;
   readonly batchSize?: number;
   readonly maxDurationMs?: number;
 }): Promise<RunHistoryBackfillTickResult> {
+  requireSystemScope(options.system);
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   const deadline = Date.now() + (options.maxDurationMs ?? DEFAULT_DURATION_BUDGET_MS);
   const postgres = isPostgresStorageBackend();
 
   const candidates = postgres
-    ? await postgresFindCandidateRuns(options.afterSeq, batchSize)
-    : sqliteFindCandidateRuns(options.afterSeq, batchSize);
+    ? await postgresFindCandidateRuns(options.system, options.afterSeq, batchSize)
+    : sqliteFindCandidateRuns(options.system, options.afterSeq, batchSize);
 
   if (candidates.length === 0) {
     return { attempted: 0, backfilled: 0, incomplete: false, resumeAfterSeq: null };
   }
 
   const { summariesById, terminalActorByCandidate, terminalDataByCandidate } = await loadCandidateFoldData(
+    options.system,
     postgres,
     candidates
   );
@@ -610,6 +621,7 @@ export async function runRunHistoryBackfillRound(options: {
     }
     // biome-ignore lint/performance/noAwaitInLoops: sequential per-candidate work within one bounded batch; ordering matches candidate discovery order.
     const landed = await backfillOneCandidate(
+      options.system,
       postgres,
       candidate,
       summary,
@@ -647,8 +659,10 @@ export interface ResumableRunHistoryBackfillStage {
  * fence via the store's existing generation/lease-token compare-and-set.
  */
 export function createResumableRunHistoryBackfillStage(
+  system: SystemScope,
   cursorStore: ConnectorMaintenanceCursorStore = createConnectorMaintenanceCursorStore(CURSOR_NAME)
 ): ResumableRunHistoryBackfillStage {
+  requireSystemScope(system);
   let inFlight = false;
   return {
     async run({ batchSize, maxDurationMs } = {}) {
@@ -666,6 +680,7 @@ export function createResumableRunHistoryBackfillStage(
         }
         const afterSeq = lease.resumeAfterId ? (toFiniteEventSeq(lease.resumeAfterId) ?? 0) : 0;
         const result = await runRunHistoryBackfillRound({
+          system,
           afterSeq,
           ...(typeof batchSize === "number" ? { batchSize } : {}),
           ...(typeof maxDurationMs === "number" ? { maxDurationMs } : {}),
@@ -706,13 +721,15 @@ export function createResumableRunHistoryBackfillStage(
  * fallback.
  */
 export async function runStartupRunHistoryBackfillToCompletion(options: {
+  readonly system: SystemScope;
   readonly batchSize?: number;
   readonly maxDurationMs?: number;
   readonly maxRounds?: number;
   readonly onRound?: (result: RunHistoryBackfillTickResult, round: number) => void;
   readonly stage?: ResumableRunHistoryBackfillStage;
 }): Promise<readonly RunHistoryBackfillTickResult[]> {
-  const stage = options.stage ?? createResumableRunHistoryBackfillStage();
+  requireSystemScope(options.system);
+  const stage = options.stage ?? createResumableRunHistoryBackfillStage(options.system);
   const maxRounds = options.maxRounds ?? 20;
   const rounds: RunHistoryBackfillTickResult[] = [];
   for (let round = 0; round < maxRounds; round += 1) {
