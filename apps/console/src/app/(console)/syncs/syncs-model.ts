@@ -27,7 +27,7 @@
  */
 
 import { formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
-import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionPresentationNames, type SourcePresentationName } from "../lib/connection-display-name.ts";
 import { indexCollectionReportByStream, runStatusWithCollectionReportGaps } from "../lib/collection-report.ts";
 import type { FailureSummary } from "../lib/connection-evidence.ts";
 import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
@@ -452,8 +452,10 @@ export function buildRecentSyncs(input: {
   connectors: readonly RefConnectorSummary[];
   connectorDisplayNames?: ReadonlyMap<string, string>;
   limit?: number;
+  names?: ConnectionNames;
   runs: readonly RunSummary[];
 }): RecentSyncEntry[] {
+  const names = input.names ?? connectionNamesOf(input.connectors, input.connectorDisplayNames);
   const byConnection = new Map<string, RefConnectorSummary>();
   for (const connector of input.connectors) {
     for (const id of [connector.connection_id, connector.connector_instance_id]) {
@@ -486,11 +488,9 @@ export function buildRecentSyncs(input: {
       at: run.last_at,
       connectionId: matched?.connection_id ?? run.connection_id ?? null,
       connectorId,
-      connectionName: connectionDisplayName(
-        matched?.display_name,
-        matched?.connector_display_name ?? (nameConnectorId ? input.connectorDisplayNames?.get(nameConnectorId) : null),
-        nameConnectorId
-      ),
+      connectionName: matched
+        ? connectionNameForSummary(matched, names)
+        : connectionDisplayName(undefined, nameConnectorId ? input.connectorDisplayNames?.get(nameConnectorId) : null, nameConnectorId),
       duration: describeDuration(run.first_at, run.last_at),
       href: `/sync-history/${encodeURIComponent(run.run_id)}`,
       live: !isTerminalRunStatus(run.status),
@@ -520,8 +520,19 @@ function connectorKind(connector: RefConnectorSummary): string {
   });
 }
 
-function connectionNameForSummary(connector: RefConnectorSummary): string {
-  return connectionDisplayName(connector.display_name, connector.connector_display_name, connector.connector_id);
+/** What each connection is called, from every connection the page read: the one name the lists, the source page and the sync pages share. */
+type ConnectionNames = ReadonlyMap<string, SourcePresentationName>;
+
+function connectionNamesOf(connectors: readonly RefConnectorSummary[], serviceNames?: ReadonlyMap<string, string>): ConnectionNames {
+  return connectionPresentationNames(connectors.map((connector) => ({
+    ...connector,
+    connector_display_name: connector.connector_display_name ?? serviceNames?.get(connector.connector_id) ?? null,
+  })));
+}
+
+function connectionNameForSummary(connector: RefConnectorSummary, names: ConnectionNames): string {
+  return names.get(connector.connection_id)?.line
+    ?? connectionDisplayName(connector.display_name, connector.connector_display_name, connector.connector_id);
 }
 
 function hasFallbackConnectionLabel(connector: RefConnectorSummary): boolean {
@@ -812,11 +823,11 @@ function collapseDuplicateFallbackProjections(projections: readonly SyncProjecti
 }
 
 /** Maps a SyncProjection to the FailureCard shape used in the view-model. */
-function toFailureCard(projection: SyncProjection): FailureCard {
+function toFailureCard(projection: SyncProjection, names: ConnectionNames): FailureCard {
   return {
     connectionId: projection.connector.connection_id,
     connectorId: projection.connector.connector_id,
-    name: connectionNameForSummary(projection.connector),
+    name: connectionNameForSummary(projection.connector, names),
     summary: projection.summary as FailureSummary,
     work: projection.work,
   };
@@ -829,26 +840,26 @@ function toFailureCard(projection: SyncProjection): FailureCard {
  * cross-module, matching this file's existing pattern of per-surface href
  * builders (`browseStreamHref`, `exploreHrefFor`).
  */
-function toPendingSetupCard(connector: RefConnectorSummary): PendingSetupCard {
+function toPendingSetupCard(connector: RefConnectorSummary, names: ConnectionNames): PendingSetupCard {
   // connection_id is non-optional in the current contract; connector_instance_id
   // /connector_id are a real legacy-server fallback (see schedule-row.tsx's
   // recordsHrefForSummary for the same documented pattern).
   // biome-ignore lint/suspicious/noUnnecessaryConditions: see comment above.
   const routeId = connector.connection_id ?? connector.connector_instance_id ?? connector.connector_id;
-  const work = pendingSetupWorkItem(connector);
+  const work = pendingSetupWorkItem(connector, names);
   return {
     actionLabel: work.actionLabel ?? SETUP_IN_PROGRESS_CTA_LABEL,
     connectionId: connector.connection_id,
     connectorId: connector.connector_id,
     continueHref: `/connect/status/${encodeURIComponent(routeId)}`,
-    name: connectionNameForSummary(connector),
+    name: connectionNameForSummary(connector, names),
     statusLabel: work.statusLabel,
     what: work.what,
   };
 }
 
 /** The shared needs-you work item for a draft connection, for the health band count. */
-function pendingSetupWorkItem(connector: RefConnectorSummary): SourceWorkItem {
+function pendingSetupWorkItem(connector: RefConnectorSummary, names: ConnectionNames): SourceWorkItem {
   // connection_id is non-optional in the current contract; connector_instance_id
   // /connector_id are a real legacy-server fallback (see schedule-row.tsx's
   // recordsHrefForSummary for the same documented pattern).
@@ -864,7 +875,7 @@ function pendingSetupWorkItem(connector: RefConnectorSummary): SourceWorkItem {
     deviceLocal: false,
     group: "needsOwner",
     id: `needsOwner:${routeId}`,
-    label: connectionNameForSummary(connector),
+    label: connectionNameForSummary(connector, names),
     routeId,
     statusLabel: "needs you",
     what: "Finish connecting this source to start its first sync.",
@@ -873,10 +884,11 @@ function pendingSetupWorkItem(connector: RefConnectorSummary): SourceWorkItem {
 
 function projectSyncProjection(input: {
   connector: RefConnectorSummary;
+  names: ConnectionNames;
   runs: readonly RunSummary[];
 }): SyncProjection | null {
   const { connector, runs } = input;
-  const connectionName = connectionNameForSummary(connector);
+  const connectionName = connectionNameForSummary(connector, input.names);
   // Revoked connections are not active syncs; skip them from the live surface.
   if (connector.revoked_at) {
     return null;
@@ -945,6 +957,7 @@ export function buildSyncsViewModel(input: {
   const projections: SyncProjection[] = [];
   const pendingSetupCards: PendingSetupCard[] = [];
   const pendingSetupWork: SourceWorkItem[] = [];
+  const names = connectionNamesOf(input.connectors, input.connectorDisplayNames);
 
   for (const connector of input.connectors) {
     // A draft connection has no run/schedule/coverage evidence — it cannot
@@ -952,11 +965,11 @@ export function buildSyncsViewModel(input: {
     // rows). Route it to its own pending-setup card instead of the group/
     // failure-card pipeline below. See `PendingSetupCard`.
     if (isSetupInProgressConnector(connector)) {
-      pendingSetupCards.push(toPendingSetupCard(connector));
-      pendingSetupWork.push(pendingSetupWorkItem(connector));
+      pendingSetupCards.push(toPendingSetupCard(connector, names));
+      pendingSetupWork.push(pendingSetupWorkItem(connector, names));
       continue;
     }
-    const projection = projectSyncProjection({ connector, runs: input.runs });
+    const projection = projectSyncProjection({ connector, names, runs: input.runs });
     if (projection) {
       projections.push(projection);
     }
@@ -972,10 +985,10 @@ export function buildSyncsViewModel(input: {
   // virtualization threshold.
   const groups = ordered.map((projection) => projection.group);
   // visible subset (display)
-  const failureCards = ordered.filter((projection) => projection.summary !== null).map(toFailureCard);
+  const failureCards = ordered.filter((projection) => projection.summary !== null).map((projection) => toFailureCard(projection, names));
   const allGroups = projections.map((projection) => projection.group);
   // full population (counts)
-  const allFailureCards = projections.filter((projection) => projection.summary !== null).map(toFailureCard);
+  const allFailureCards = projections.filter((projection) => projection.summary !== null).map((projection) => toFailureCard(projection, names));
   // --- compute totals + return ---
   const totalStreamCount = allGroups.reduce((sum, group) => sum + group.totalStreamCount, 0);
   // The band must count the failure cards that are actually RENDERED below it
@@ -987,6 +1000,7 @@ export function buildSyncsViewModel(input: {
   const recentSyncs = buildRecentSyncs({
     connectors: input.connectors,
     connectorDisplayNames: input.connectorDisplayNames,
+    names,
     runs: input.runs,
   });
   return {

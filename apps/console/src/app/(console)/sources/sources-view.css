@@ -505,7 +505,6 @@
 .rr-g-need-row .rr-s-row__status-parts { display: block; margin: 0; }
 .rr-g-need-row .rr-s-row__status-part { display: block; padding-left: 0; }
 .rr-g-need-row .rr-s-row__status-when::before { content: none; }
-.rr-s-row__label { display: block; }
 
 .rr-s-banner { margin: 0 0 var(--pad-block); }
 

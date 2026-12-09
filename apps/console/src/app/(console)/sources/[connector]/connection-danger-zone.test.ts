@@ -137,7 +137,7 @@ test("delete copy erases this connection, discloses grants, and offers cancel-ru
 
 test("delete requires reproducing the connection id before the destructive submit enables", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /const confirmed = !erasing \|\| neverConnected \|\| typed === displayName/);
+  assert.match(src, /const confirmed = !erasing \|\| neverConnected \|\| typed === confirmName/);
   assert.match(src, /name="confirm_delete"\s+type="hidden"\s+value=\{confirmed \? connectionId : ""\}/);
   assert.match(src, /disabled=\{!confirmed\}/);
   assert.match(await read(ACTIONS_FILE), ACT_CONFIRM_DELETE_GUARD_RE);
@@ -213,7 +213,7 @@ test("on a rejected key the Manage section does not repeat the top button", asyn
 test("Copy everything again is replaced by its reason while the connector is not installed", async () => {
   const zone = await readFile(fileURLToPath(new URL("./connection-danger-zone.tsx", import.meta.url)), "utf8");
   assert.match(zone, /connectorNotInstalled \?/);
-  assert.match(zone, /needs \{serviceName\} to be installed again/);
+  assert.match(zone, /needs \{displayName\} to be installed again/);
   const page = await readFile(fileURLToPath(new URL("./source-page.tsx", import.meta.url)), "utf8");
   assert.match(page, /<ConnectionDangerZone[^>]*connectorNotInstalled=\{connectorNotInstalled\}/);
 });

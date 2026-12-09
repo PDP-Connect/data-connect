@@ -47,7 +47,8 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionPresentationNames, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -214,10 +215,8 @@ export interface SourceInstanceView {
   needKind: NeedKind;
   /** The last run ended in failure, so "stopped" is known and not guessed. */
   lastRunFailed: boolean;
-  /** The service name, the row title. */
+  /** The one name the source is shown under (the service's name, or with its account when the service is connected more than once). */
   rowTitle: string;
-  /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
-  rowLabel: string | null;
   /**
    * The server's own honest sentence for WHY this setup failed — e.g. "This
    * setup attempt expired while waiting for you to finish signing in" for a
@@ -652,6 +651,8 @@ export function toSourceInstanceView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
+    /** The one name every page shows this source under; without it, only this row's own saved name is known. */
+    presentationName?: string;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
@@ -701,6 +702,8 @@ export function toSourceInstanceView(
   });
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
   const displayName = sourceConnectionDisplayName(summary, accountLabel);
+  // The one name every page shows this source under. Without the whole list to count from, only its own saved name is known.
+  const rowTitle = options.presentationName ?? displayName;
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -718,7 +721,7 @@ export function toSourceInstanceView(
   const manifest = options.manifests
     ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
     : undefined;
-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { name: rowTitle, now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -813,8 +816,7 @@ export function toSourceInstanceView(
     setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
-    rowTitle: kind,
-    rowLabel: accountLabel || null,
+    rowTitle,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
@@ -922,9 +924,14 @@ export function toSourcesView(
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
-  return summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id),
-  }));
+  const names = connectionPresentationNames(summaries, at => personDate(at, options.offset ?? 0, options.language ?? DEFAULT_LANGUAGE));
+  return summaries.map(summary => {
+    const presentation = names.get(summary.connection_id);
+    return toSourceInstanceView(summary, {
+      ...viewOptions, accountLabel: labels.get(summary.connection_id),
+      ...(presentation ? { presentationName: presentation.line } : {}),
+    });
+  });
 }
 
 export function orderSourcesForList(instances: readonly SourceInstanceView[]): SourceInstanceView[] {

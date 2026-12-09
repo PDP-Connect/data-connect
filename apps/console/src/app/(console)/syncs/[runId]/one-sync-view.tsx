@@ -29,11 +29,11 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
     ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
   const viewerIsRunOwner = m.viewerIsRunOwner ?? m.currentSource?.viewerIsRunOwner ?? false;
-  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner});
+  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.name,{viewerIsRunOwner});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const unexpectedSignIn = m.outcome === "failed" && cause.signInPageUnexpected === true;
   const withGaps = runStatusWithGaps(m.outcome, m.missing.length > 0) === "succeeded_with_gaps";
-  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name });
+  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.name });
   const sentence = unexpectedSignIn ? SIGN_IN_PAGE_UNEXPECTED_HEADING : m.outcome === "finished" ? `Finished${withGaps ? " with gaps" : ""}.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${relativeTime(m.started, { now, zone, language })}.` : ""}`
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
@@ -61,8 +61,8 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
       {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? `${startedByHandWords(viewerIsRunOwner)}.` : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
     </div>}
     technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
-    title={heading.title}
-    sourceHeading={{ under: heading.under }}
+    title={heading.line}
+    sourceHeading
     intro={heading.time}
     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >

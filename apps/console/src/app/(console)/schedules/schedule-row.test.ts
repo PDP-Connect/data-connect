@@ -57,6 +57,20 @@ test("schedule-row mutates the concrete connection when one is present", async (
   assert.match(src, DELETE_RECEIVES_CONNECTION);
 });
 
+test("a schedule row names its source by the one shared name, in the link, the buttons and the status", async () => {
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  const summary = makeSummary({ schedule: makeSchedule() });
+  const document = new JSDOM(renderToStaticMarkup(createElement(ScheduleRow, { name: "Example source - Work", runsHref: "/sync-history", summary }))).window.document;
+  assert.equal(document.querySelector("a")?.textContent, "Example source - Work");
+  assert.ok(document.querySelector('[aria-label="Pause syncing Example source - Work"]'));
+  assert.ok(document.querySelector('[aria-label="Change how often Example source - Work syncs"]'));
+  const without = new JSDOM(renderToStaticMarkup(createElement(ScheduleRow, { runsHref: "/sync-history", summary }))).window.document;
+  assert.equal(without.querySelector("a")?.textContent, "Example source", "no shared name given: the saved name, as before");
+  const page = await readFile(new URL("page.tsx", import.meta.url), "utf8");
+  assert.match(page, /connectionPresentationNames\(summaries\)/);
+  assert.match(page, /name=\{names\.get\(summary\.connection_id\)\?\.line\}/);
+});
+
 test("schedule cadence is shown in plain words", () => {
   // DIRECTION.md, Values: times use words, not compact unit labels.
   assert.equal(formatIntervalWords(21_600), "Every 6 hours");

@@ -130,7 +130,7 @@ test("sources rows link to their own page and use the shared keyboard menu", asy
       `shared row must open ${instance.detailHref}`);
   }
   assert.match(src, /import \{ Menu \} from "@base-ui\/react\/menu"/);
-  assert.match(src, /<Menu\.Trigger aria-label=\{`More actions for \$\{instance\.displayName\}`\}/);
+  assert.match(src, /<Menu\.Trigger aria-label=\{`More actions for \$\{instance\.rowTitle\}`\}/);
   // DIRECTION.md, “Data sources /sources”: the menu model supplies its visible destination label.
   assert.match(model, /label: "Open this data source"/);
   assert.match(src, /UpdatesReadySlot/);
@@ -418,8 +418,8 @@ test("attention comes first, unknown counts and list schedules stay out", () => 
   const quiet = active.find(row => !row.statusWords.needsYou);
   assert.ok(needs && quiet);
   const html = renderSourcesView([{ ...quiet, recordsLabel: "—" }, { ...needs, recordsLabel: "—" }]);
-  assert.ok(html.indexOf("Needs you") < html.indexOf(needs.displayName));
-  assert.ok(html.indexOf(needs.displayName) < html.indexOf(quiet.displayName));
+  assert.ok(html.indexOf("Needs you") < html.indexOf(needs.rowTitle));
+  assert.ok(html.indexOf(needs.rowTitle) < html.indexOf(quiet.rowTitle));
   assert.doesNotMatch(html, /—|Every hour|Manual|<details/);
 });
 

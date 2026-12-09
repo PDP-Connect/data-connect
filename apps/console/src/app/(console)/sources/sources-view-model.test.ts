@@ -21,6 +21,7 @@ import type {
   RefSchedule,
 } from "../lib/ref-client.ts";
 import { deriveRenderedSourceStatus } from "../lib/source-actionability.ts";
+import { SERVICE_ACCOUNT_SEPARATOR } from "../lib/connection-display-name.ts";
 import {
   buildDuplicateSourceReview,
   buildSourcesChurnAdvisory,
@@ -912,7 +913,7 @@ test("toSourceInstanceView omits passport identity rows that duplicate the sourc
     })
   );
 
-  assert.equal(view.displayName, "Amazon - Personal");
+  assert.equal(view.displayName, "Amazon · Personal");
   assert.equal(view.listKind, null);
   assert.deepEqual(view.passportFields.map((field) => field.k).slice(0, 2), ["config", "auth"]);
   assert.equal(
@@ -1078,8 +1079,14 @@ test("Data sources uses the same account labels as the approval picker", () => {
 
   const expected = ["SteamUser", "User", "Work - Home"];
   assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
-  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
-  assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
+  // Steam is connected three times, so each row is the full name: the service, then the account the picker shows.
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowTitle), expected.map(account => `Steam${SERVICE_ACCOUNT_SEPARATOR}${account}`));
+});
+
+test("a service connected once is its own name in the list, whatever its account is called", () => {
+  const [view] = toSourcesView([summary({ connection_id: "cin_steam_1", connector_display_name: "Steam", connector_id: "steam", display_name: "Steam - Game room" })]);
+  assert.equal(view?.rowTitle, "Steam");
+  assert.doesNotMatch(JSON.stringify(view?.statusWords), /Game room/);
 });
 
 test("toSourcesView disambiguates duplicate unnamed connections without exposing ids", () => {
@@ -1107,7 +1114,7 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
   assert.equal(views[0]?.displayName, "Amazon · Account 1");
   assert.equal(views[1]?.displayName, "Amazon · Account 2");
   assert.equal(views[0]?.accountLine, "Amazon source · 100 records · 2 streams");
-  assert.equal(views[2]?.displayName, "Amazon - Personal");
+  assert.equal(views[2]?.displayName, "Amazon · Personal");
   assert.equal(views[2]?.accountLine, "100 records · 2 streams");
   assert.equal(views[2]?.listKind, null);
 });
@@ -1480,7 +1487,7 @@ test("duplicate source review flags same-type unnamed active sources without hid
   assert.equal(views.length, 3, "duplicate configured sources remain visible");
   assert.deepEqual(
     views.map((view) => view.displayName),
-    ["Amazon - Personal", "Amazon · Account 1", "Amazon · Account 2"]
+    ["Amazon · Personal", "Amazon · Account 1", "Amazon · Account 2"]
   );
   const reviews = buildDuplicateSourceReview(views);
   assert.equal(reviews.length, 1);
@@ -1988,4 +1995,33 @@ test("non-owner states get no generic sync action in either the row or menu", ()
 test("data source rows hide catalog package suffixes", () => {
   const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example (Browser Sign-In)", display_name: "example" }));
   assert.equal(row.displayName, "Example");
+});
+
+test("a lone unnamed source is the service alone in the list, with no added date", () => {
+  const [view] = toSourcesView([summary({ connection_id: "cin_steam_1", connector_id: "steam", connector_display_name: "Steam", display_name: "Steam", connection_added_at: "2026-12-09T12:00:00Z" })]);
+  assert.equal(view?.rowTitle, "Steam");
+  assert.equal(view?.displayName, "Steam");
+  assert.ok(!/added/u.test(`${view?.rowTitle} ${view?.displayName} ${view?.accountLine}`), "no date stands in for an account");
+});
+
+test("two unnamed sources of one service are told apart by their added dates, a named one by its account", () => {
+  const steam = { connector_id: "steam", connector_display_name: "Steam", display_name: "Steam" };
+  const views = toSourcesView([
+    summary({ ...steam, connection_id: "cin_a", connection_added_at: "2026-12-09T12:00:00Z" }),
+    summary({ ...steam, connection_id: "cin_b", connection_added_at: "2026-11-03T12:00:00Z" }),
+    summary({ ...steam, connection_id: "cin_c", display_name: "Steam - Work", connection_added_at: "2026-11-04T12:00:00Z" }),
+  ], { offset: 0, language: "en-US" });
+  assert.deepEqual(views.map(view => view.rowTitle), [
+    `Steam${SERVICE_ACCOUNT_SEPARATOR}added Dec 9`, `Steam${SERVICE_ACCOUNT_SEPARATOR}added Nov 3`, `Steam${SERVICE_ACCOUNT_SEPARATOR}Work`,
+  ]);
+  assert.deepEqual(views.map(view => view.displayName), views.map(view => view.rowTitle), "the sort and filter name is the shown name");
+});
+
+test("an unnamed source beside a named one of its service is the service alone", () => {
+  const steam = { connector_id: "steam", connector_display_name: "Steam", connection_added_at: "2026-12-09T12:00:00Z" };
+  const views = toSourcesView([
+    summary({ ...steam, connection_id: "cin_a", display_name: "Steam" }),
+    summary({ ...steam, connection_id: "cin_b", display_name: "Steam - Work" }),
+  ]);
+  assert.deepEqual(views.map(view => view.rowTitle), ["Steam", "Steam · Work"]);
 });

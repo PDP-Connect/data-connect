@@ -23,6 +23,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
+import { connectionPresentationNames } from "../lib/connection-display-name.ts";
 import { sourceStatusWords } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { SOURCE_WORK_GROUP_COPY } from "../lib/source-actionability.ts";
@@ -468,8 +469,10 @@ function RecentSyncsSection({
   const hasFilter = Boolean(paging?.params.status) || Boolean(paging?.params.connector_id);
   const statuses = new Map<string, ReturnType<typeof sourceStatusWords>>();
   const now = new Date();
+  // Each sentence names its source as the lists and the source page do.
+  const names = connectionPresentationNames(sourceSummaries);
   for (const summary of sourceSummaries) {
-    const status = sourceStatusWords(summary, { now });
+    const status = sourceStatusWords(summary, { name: names.get(summary.connection_id)?.line, now });
     if (summary.connection_id) statuses.set(summary.connection_id, status);
     if (summary.connector_instance_id) statuses.set(summary.connector_instance_id, status);
   }

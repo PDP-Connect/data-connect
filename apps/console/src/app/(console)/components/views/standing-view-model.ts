@@ -18,8 +18,8 @@ import type {
   RefConnectorSummary,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
-import { personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
+import { connectionPresentationNames, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
+import { personDate, personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import type { PersonZone } from "@pdpp/display/date-words";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
@@ -272,16 +272,20 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
-  const labels = sourceAccountLabels(visible);
-  return visible.map((source) => ({
-    actionSurface: sourceActionSurface(source),
-    href: hrefs.source(source.connection_id),
-    id: source.connection_id,
-    name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
-    sortAt: sourceSortTime(source),
-    source,
-    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone }),
-  }));
+  // Named as the lists and the source page name them: from every connection of the service, not only those shown here.
+  const names = connectionPresentationNames(sources, (at) => personDate(at, person.zone, person.language));
+  return visible.map((source) => {
+    const name = names.get(source.connection_id)?.line ?? sourceConnectionDisplayName(source);
+    return {
+      actionSurface: sourceActionSurface(source),
+      href: hrefs.source(source.connection_id),
+      id: source.connection_id,
+      name,
+      sortAt: sourceSortTime(source),
+      source,
+      status: sourceStatusWords(source, { language: person.language, name, now, offset, zone: person.zone }),
+    };
+  });
 }
 
 function approvalRow(

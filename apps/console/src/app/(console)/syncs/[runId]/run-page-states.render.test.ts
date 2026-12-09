@@ -13,6 +13,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RunStatusEnvelope, SpineEvent, TimelineEnvelope } from "../../lib/ref-client.ts";
+import { syncingSentence } from "../../lib/source-status-words.ts";
 
 const NOW = Date.parse("2026-11-25T12:00:00.000Z");
 const RUN_ID = "run_render_1";
@@ -119,7 +120,12 @@ mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
   namedExports: { ReferenceServerUnreachableError },
 });
 mock.module(new URL("../../history/server-day.ts", import.meta.url).href, {
-  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }) },
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }), readPersonOffset: async () => 0 },
+});
+// The owner's sources, as the sync page reads them: each already carries the one shared name.
+let historySources: Array<{ id: string; connector: string; name: string; presentation?: { line: string } }> = [];
+mock.module(new URL("../../history/load-sources.ts", import.meta.url).href, {
+  namedExports: { loadHistorySources: async () => historySources },
 });
 mock.module(new URL("../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
@@ -172,6 +178,7 @@ function event(eventType: string, data: Record<string, unknown> = {}, extra: Par
 }
 
 const started = event("run.started");
+const startedAt = () => started.occurred_at;
 const progress = event("run.progress_reported", { count: 40, message: "Fetched activities", total: 80 });
 const otpRequest = event("run.assistance_requested", {
   assistance_request_id: "assist_otp",
@@ -392,6 +399,27 @@ for (const name of Object.keys(scenarios)) {
     assert.match(details, /Command line/);
   });
 }
+
+test("sync page, running: the technical page says when it started in the words the source page uses", async () => {
+  const { visible } = await renderScenario("running");
+  const [, started] = /Syncing now\.( Started .+\.)$/.exec(syncingSentence(startedAt(), { language: "en-US", now: new Date(NOW), zone: 0 })) ?? [];
+  assert.ok(started, "the shared running sentence names when it started");
+  assert.ok(visible.includes(started.trim()), `expected "${started.trim()}" in:\n${visible}`);
+});
+
+test("sync page names the source as the lists do: the service when connected once, the full name when more than once", async () => {
+  const source = { id: CONNECTION_ID, connector: CONNECTOR_ID, name: "Strava" };
+  try {
+    historySources = [{ ...source, presentation: { line: "Strava" } }];
+    assert.match((await renderScenario("running")).visible, /Strava sync/);
+    historySources = [{ ...source, presentation: { line: "Strava - Work" } }];
+    const { visible } = await renderScenario("running");
+    assert.match(visible, /Strava - Work sync/, "the trail names the full name");
+    assert.doesNotMatch(visible.replace(/Strava - Work/g, ""), /Strava sync/, "no place names only the service");
+  } finally {
+    historySources = [];
+  }
+});
 
 test("sync page, needs-browser: remote browser steps link to the browser page", async () => {
   const { visible } = await renderScenario("needs-browser");

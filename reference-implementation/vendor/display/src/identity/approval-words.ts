@@ -82,13 +82,23 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
   return "";
 }
 
+/** The account as the person named it or signed in as it; empty when nothing states one. */
 function preferredAccountLabel(account: ConnectionAccount): string {
-  const stated = statedConnectionAccount(account);
-  if (stated) return stated;
+  return statedConnectionAccount(account);
+}
+
+/** The day a connection was added, as "Dec 9", in UTC. Empty when the time is not known. */
+export function connectionAddedDate(stored: string | null | undefined): string {
+  const text = stored?.trim();
   // The year is left off by passing the stored time itself as "now": the date is always in its own year.
-  const stored = account.addedAt?.trim();
-  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
-  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
+  const added = personDate(text, "UTC", "en-US", personInstant(text) ?? personInstant(text?.slice(0, 10)) ?? 0);
+  return added === TIME_NOT_AVAILABLE ? "" : added;
+}
+
+/** "added Dec 9", which tells two unnamed connections apart. Empty when the time is not known. */
+function addedLabel(account: ConnectionAccount): string {
+  const added = connectionAddedDate(account.addedAt);
+  return added ? `added ${added}` : "";
 }
 
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
@@ -102,9 +112,17 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
+  // A date is only for telling apart connections of one service that have no account to name: one alone is the service.
+  const unnamed = new Map<string, number>();
+  const counted = new Set<string>();
+  for (const account of accounts) {
+    if (counted.has(account.id)) continue;
+    counted.add(account.id);
+    if (!preferredAccountLabel(account)) unnamed.set(account.service, (unnamed.get(account.service) ?? 0) + 1);
+  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
-    const label = preferredAccountLabel(account);
+    const label = preferredAccountLabel(account) || ((unnamed.get(account.service) ?? 0) > 1 ? addedLabel(account) : "");
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);

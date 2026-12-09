@@ -34,7 +34,7 @@ export function oneSyncHeading(model: Pick<OneSyncModel, "at" | "currentSource" 
   const time = model.at && Number.isFinite(Date.parse(model.at))
     ? `${sentenceDayLabel(personDay(model.at, zone), zone, language, now)} at ${clockLabel(model.at, zone)}`
     : null;
-  return { ...source, time };
+  return { line: source.line, time };
 }
 
 export function durationWords(started: string | null, completed: string | null): string | null {
