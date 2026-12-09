@@ -10,7 +10,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { WAY_IDS, lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
 import { offRemoteAccessConfig, validateRemoteAccessConfig } from "pdpp-reference-implementation/remote-access-config";
-import { WAY_TEXT, stableAddressNeeded } from "./way-text.ts";
+import { stableAddressNeeded } from "./way-text.ts";
 import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
 import { projectCatalogFixture, projectRouteFixture, tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
@@ -106,7 +106,8 @@ test("without Tailscale the temporary address is recommended", () => {
 // The two reasons the server refuses a saved "Same Wi-Fi only" setting name the way exactly as the picker does, and say
 // nothing about a "LAN", a "private range" or an address "detected".
 test("the Same Wi-Fi only refusals use the way's title from the picker", () => {
-  const name = WAY_TEXT.lan!.title;
+  // The title the picker shows for the library's same-Wi-Fi way, read through the picker row itself.
+  const name = wayRow(way("lan") as never, caps).title;
   assert.equal(name, "Same Wi-Fi only");
   const attempt = (lanHost: string | null) =>
     validateRemoteAccessConfig({ ...offRemoteAccessConfig(), posture: "my_devices_only", my_devices_only: lanHost === null ? null : { lan_host: lanHost } });
