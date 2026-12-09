@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
@@ -203,6 +204,7 @@ interface GrantSelection {
 }
 
 interface PendingRequestClient {
+  set_up_on_server?: true;
   client_display?: ClientDisplay | null;
   client_id: string;
   registration_mode?: string;
@@ -1076,7 +1078,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "storage_binding",
   "trace_context",
 ]);
-const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode"]);
+const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode", "set_up_on_server"]);
 const SUPPORTED_PENDING_SELECTION_FIELDS = new Set([
   "grant_version",
   "access_mode",
@@ -1718,6 +1720,12 @@ function applyRegisteredClientToPendingRequestClient(
     client_id: registeredClient.client_id,
     registration_mode: registeredClient.registration_mode || "pre_registered_public",
   });
+  // This is server-owned display evidence. Re-resolving a client replaces it.
+  if (registeredClient.trust_signal?.method === "same_origin_document") {
+    request.client.set_up_on_server = true;
+  } else {
+    delete request.client.set_up_on_server;
+  }
 }
 
 function normalizeStreamSelection(stream: RawStreamSelection): RawStreamSelection {
@@ -2286,6 +2294,9 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   );
   if (unsupportedClientFields.length) {
     throw bindingError("invalid_request", `Unsupported pending client fields: ${unsupportedClientFields.join(", ")}`);
+  }
+  if (request.client.set_up_on_server !== undefined && request.client.set_up_on_server !== true) {
+    throw bindingError("invalid_request", "Invalid server setup evidence on the pending client");
   }
   if (!isNonEmptyString(request.client.client_id)) {
     throw bindingError("invalid_request", "client.client_id is required");
@@ -4646,9 +4657,14 @@ function normalizeApprovalReviewClientClaims(raw: unknown): { commitments: strin
   return commitments.length > 0 ? { commitments } : null;
 }
 
+/** Approval digests bind the client terms, without server-owned display evidence. */
+function approvalReviewClient({ client_display, client_id, registration_mode }: PendingRequestClient) {
+  return { client_display, client_id, registration_mode };
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
-  client: unknown;
+  client: PendingRequestClient;
   expiresAt: string | null;
   request: PendingRequest;
   resolvedStreams: ResolvedGrantStream[] | StreamSelection[];
@@ -4660,7 +4676,7 @@ function buildApprovalReviewArtifact(input: {
   const artifact = {
     access_mode: selection.access_mode,
     ai_training_consented: input.aiTrainingConsented,
-    client: input.client,
+    client: approvalReviewClient(input.client),
     client_claims: normalizeApprovalReviewClientClaims(selection.client_claims),
     expires_at: input.expiresAt,
     purpose_code: selection.purpose_code,
@@ -4734,7 +4750,7 @@ function buildApprovalReviewSourceDeclaration(snapshot: SourceDeclarationSnapsho
 
 function buildBatchApprovalReviewArtifact(input: {
   approvedIndexes: number[];
-  client: unknown;
+  client: PendingRequestClient;
   entries: {
     index: number;
     request: PendingRequest;
@@ -4749,7 +4765,7 @@ function buildBatchApprovalReviewArtifact(input: {
   const artifact = {
     access_mode: firstEntry ? firstEntry.request.selection.access_mode : null,
     approved_source_indexes: input.approvedIndexes,
-    client: input.client,
+    client: approvalReviewClient(input.client),
     expires_at: input.expiresAt,
     parent_package_id: input.parentPackageId,
     source_narrowing: input.sourceNarrowing,
@@ -11567,6 +11583,13 @@ function recoverIssuedOAuthAuthorizationCode(
     throw buildOAuthAuthorizationCodeError("invalid_grant", "OAuth authorization code delivery is not recoverable");
   }
   return authorizationCodeDelivery(row);
+}
+
+/** The recorded callback, if this consent was opened through OAuth authorize. */
+export async function pendingOAuthReturnHost(deviceCode: string, clientId: string): Promise<string | null> {
+  const row = await getOAuthCodeStore().getByDeviceCode(deviceCode);
+  if (row?.client_id !== clientId || row.status !== "pending" || isExpired(row)) return null;
+  return knownRedirectHost([row.redirect_uri]);
 }
 
 async function issueOrRecoverOAuthAuthorizationCode(

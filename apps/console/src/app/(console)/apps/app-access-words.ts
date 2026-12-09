@@ -1,15 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative } from "@pdpp/display";
-import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
-import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
-import { appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { appActiveConnections, appSourceName } from "./app-access.ts";
 
 /** The empty state when no app can read a source, on the Apps list and on a source page. */
 export const NO_APP_CAN_READ_YET = "No app can read this yet.";
@@ -40,51 +38,21 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
     });
 }
 
-/** What DataConnect can say about who runs an app it checked: the address it fetched and validated. No badge, no "verified". */
-export function appOriginLine(app: Pick<AppAccess, "verifiedHost">): string {
-  return app.verifiedHost ? `Connected through ${app.verifiedHost}` : "";
+export function knownAppPlace(place: string | null | undefined): string | null {
+  return place && place !== "no address given" ? place : null;
 }
 
-/** Said only on a row or page whose app has nothing verifiable, never over a list. */
-export const APP_UNCONFIRMED = "DataConnect couldn’t confirm who runs this app.";
-
-/** A row that joins several registrations of one app says how many. */
-export function appConnectionsLine(count: number): string {
-  return `${count.toLocaleString("en-US")} connections`;
+export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "verifiedHost">): string {
+  return connectedAppIdentity(app.verifiedHost, knownAppPlace(app.place), appActiveConnections(app).length);
 }
 
-/** What is known about an app nobody confirmed: where it says it returns to, and that this was not confirmed. */
-export function appOriginUnconfirmedLine(app: Pick<AppAccess, "place">): string {
-  return app.place && app.place !== "no address given" ? `Returns to ${app.place} · not confirmed` : "Origin not confirmed";
-}
-
-/** Said under an app nobody confirmed that gives a verified app's name but returns somewhere else. */
-export function appNameSharedLine(name: string): string {
-  return `Another app also calls itself ${name}.`;
-}
-
-/** A waiting request as it describes itself: its name, and the address this server verified or "not verified". */
-export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
-  if (app.verified) {
-    return `${app.name} · verified at ${app.place}`;
-  }
-  return app.name === UNKNOWN_APP_NAME ? `${app.name} · not verified` : `says it is ${app.name} · not verified`;
-}
-
-/**
- * Who a waiting request comes from, for an app that gave no name: the domain
- * DataConnect verified, else where the app sends you back to with "not verified",
- * then when it registered. The home notice and the approval page both say this.
- */
-export function pendingClientLine(client: PendingApprovalClient | null | undefined, now: number, person: PersonDateSettings): string {
-  const who = client?.verified_domain
-    ? `${client.verified_domain} · verified domain`
-    : client?.return_host
-      ? `Sends you back to ${client.return_host} · not verified`
-      : "not verified";
-  const registered = client?.registered_at ? formatRelative(client.registered_at, now, person) : "";
-  const when = registered && registered !== TIME_NOT_AVAILABLE ? `registered ${registered}` : "";
-  return [who, when].filter(Boolean).join(" · ");
+export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined) {
+  return approvalIdentity({
+    name,
+    verifiedHost: client?.verified_domain ?? null,
+    setUpOnServer: client?.set_up_on_server === true,
+    returnHost: client?.return_host ?? null,
+  });
 }
 
 export function appReadableSourceCount(count: number): string {

@@ -56,6 +56,8 @@ export const rule: ScanRule = {
         return "formatRelative without the person's language and zone";
       }
       const copy = timeCopyText(node);
+      // This fixed approval advice asks the reader to recall an action. It never reports a timestamp.
+      if (copy === "Approve only if you started this yourself a moment ago.") return undefined;
       return copy && /\b(?:ago|just\s+now)\b/iu.test(copy) ? copy.trim().slice(0, 80) : undefined;
     });
   },
