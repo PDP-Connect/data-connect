@@ -1,0 +1,13 @@
+# Files in ask-devices that still break "page-spacing", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/chat/ask-lazy.tsx 1
+apps/console/src/app/(console)/chat/ask-surface.tsx 1
+apps/console/src/app/(console)/device-exporters/enrollment-form.tsx 28
+apps/console/src/app/(console)/device-exporters/reenroll-button.tsx 14
+apps/console/src/components/ask/answer-footer.tsx 3
+apps/console/src/components/ask/answer-markdown.tsx 13
+apps/console/src/components/ask/ask-model-prompt.tsx 5
+apps/console/src/components/ask/ask-model-settings.tsx 26
+apps/console/src/components/ask/ask-record-row.tsx 4
+apps/console/src/components/ask/ask-thread.tsx 22
+apps/console/src/components/ask/record-sheet.tsx 11
+apps/console/src/components/ask/tool-step.tsx 8
