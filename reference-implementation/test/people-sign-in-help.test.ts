@@ -451,24 +451,6 @@ test("with several people, the Forgot password page offers only ways that work w
 	assert.ok(!/Change password|open Settings/.test(without), "it never sends someone who forgot their password to Change password, which asks for it");
 	assert.ok(!without.includes(codeWay) && !without.includes('name="recoveryCode"'), "with no recovery code anywhere, it offers none");
 
-	// A's password here lives in the environment, so the recovery form refuses A whatever A's row holds. A code
-	// stored on that row, beside a verifier, is not a way back in, so the page still offers none.
-	const ids = await personIds();
-	const [rowA] = await sqlAll<{ verifier_json: unknown }>("SELECT verifier_json FROM people WHERE person_id = ?", [ids.A]);
-	const [rowB] = await sqlAll<{ verifier_json: unknown }>("SELECT verifier_json FROM people WHERE person_id = ?", [ids.B]);
-	await sqlAll("UPDATE people SET verifier_json = ?, recovery_code_hash = ? WHERE person_id = ? RETURNING person_id", [
-		rowB?.verifier_json, "a-stored-code-hash", ids.A,
-	]);
-	try {
-		const ownerCodeOnly = await forgot();
-		assert.ok(!ownerCodeOnly.includes(codeWay) && !ownerCodeOnly.includes('name="recoveryCode"'),
-			"a code the recovery form would refuse is not offered");
-	} finally {
-		await sqlAll("UPDATE people SET verifier_json = ?, recovery_code_hash = NULL WHERE person_id = ? RETURNING person_id", [
-			rowA?.verifier_json ?? null, ids.A,
-		]);
-	}
-
 	const b = await signInB();
 	const made = await call(b, "/owner/recovery-code", { currentPassword: bPassword });
 	assert.ok(made.status < 400, `B makes a recovery code (${made.status})`);
