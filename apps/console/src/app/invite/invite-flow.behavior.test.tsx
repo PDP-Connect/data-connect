@@ -401,7 +401,8 @@ test("names the person who invited them, and reads plainly when that person has 
     async (container) => {
       assert.equal(container.querySelector("h1")?.textContent, "You are invited to DataConnect");
       await act(async () => button(container, "Continue").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+      // No sign-in service is set up here, so there is no choice to make: the next step is the password form.
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
     }
   );
 });
