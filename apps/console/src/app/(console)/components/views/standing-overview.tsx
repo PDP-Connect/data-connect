@@ -1,3 +1,4 @@
+import { BoundedLoading } from "../bounded-loading.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
 import type { ReactNode } from "react";
@@ -255,9 +256,9 @@ export function AppsBlock({ data }: { data: HomeData }) {
 /** The Apps section's place while its reads run: same heading, final height, no statement about apps. */
 export function AppsPending({ appsHref }: { appsHref: string }) {
   return (
-    <div aria-busy="true" className="rr-home-apps__pending">
+    <div className="rr-home-apps__pending">
       <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
-        <div className="rr-g-stack"><p className="rr-g-second">Checking app access…</p></div>
+        <div className="rr-g-stack"><BoundedLoading><p aria-busy="true" className="rr-g-second">Checking app access…</p></BoundedLoading></div>
       </RowGroup>
     </div>
   );
