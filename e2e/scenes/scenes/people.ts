@@ -289,7 +289,7 @@ export const peopleScenes = [
       name: "method", path: inviteLink("maya"),
       signedOut: true,
       actions: [{ role: "button", name: "Continue" }],
-      expect: "Choose how you’ll sign in",
+      expect: "How do you want to sign in?",
       also: [`Continue with ${SERVICE.label}`],
     }],
   }),
@@ -302,7 +302,7 @@ export const peopleScenes = [
       signedOut: true,
       // No sign-in service is set up in this world, so Continue goes straight to the password step.
       actions: [{ role: "button", name: "Continue" }],
-      expect: "Your name and password",
+      expect: "Set a password",
     }],
   }),
   defineScene({

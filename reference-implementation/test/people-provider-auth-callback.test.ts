@@ -13,6 +13,8 @@ import test, { after, before } from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
+import { changedTables, hashPersonRows } from "./helpers/people/row-fingerprint.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 export const PROVIDER_CALLBACK_PROOF =
@@ -165,4 +167,67 @@ test(PROVIDER_CALLBACK_PROOF, async () => {
   assert.equal(bAfter.length, 1);
   assert.ok(bAfter[0]?.includes("acct_of_B"));
   assert.equal((await connectionsOf("A")).length, 1, "A's list did not change");
+});
+
+// The two route-keyed proofs below add to the one above. Each uses accounts of its own, so what it counts is what it caused.
+
+async function authorizationFor(who: "A" | "B"): Promise<string> {
+  const before = states.length;
+  const initiated = await json("/_ref/connectors/test-provider/provider-auth-initiate", {
+    headers: { Cookie: world.people[who].sessionCookie },
+    method: "POST",
+  });
+  assert.equal(initiated.status, 201, JSON.stringify(initiated.body));
+  assert.equal(states.length, before + 1, "one authorization state was issued");
+  return states[before] as string;
+}
+
+async function rowsOf(who: "A" | "B") {
+  const db = openPersonalDb(world.backend);
+  const schema = await readSchema(db);
+  return { db, hash: await hashPersonRows(db, schema, world.people[who].subject), schema };
+}
+
+test("AS POST /_ref/connectors/:connectorId/provider-auth-initiate", async () => {
+  accountFor.tok_codeInitiate = "acct_initiated_by_B";
+  const aBefore = await connectionsOf("A");
+  const bBefore = await connectionsOf("B");
+  // B starts the authorization. A is the person with a session open when the redirect arrives.
+  const state = await authorizationFor("B");
+  const landed = await json(`/_ref/provider-auth/callback?code=codeInitiate&state=${state}`, {
+    headers: { Cookie: world.people.A.sessionCookie },
+  });
+  assert.equal(landed.status, 201, JSON.stringify(landed.body));
+  const bAfter = await connectionsOf("B");
+  assert.equal(bAfter.length, bBefore.length + 1, "the connection is B's, the person who started it");
+  assert.ok(bAfter.some((connection) => connection.includes("acct_initiated_by_B")));
+  assert.deepEqual(await connectionsOf("A"), aBefore, "A's connections did not change");
+});
+
+test("AS GET /_ref/provider-auth/callback", async () => {
+  accountFor.tok_codeCallback = "acct_called_back_for_A";
+  const state = await authorizationFor("A");
+  const aBefore = await connectionsOf("A");
+  const bBefore = await connectionsOf("B");
+  const { db, hash, schema } = await rowsOf("B");
+  // The redirect arrives while B is the person signed in, and it carries A's state.
+  const landed = await json(`/_ref/provider-auth/callback?code=codeCallback&state=${state}`, {
+    headers: { Cookie: world.people.B.sessionCookie },
+  });
+  assert.equal(landed.status, 201, JSON.stringify(landed.body));
+  const aAfter = await connectionsOf("A");
+  assert.equal(aAfter.length, aBefore.length + 1, "the connection is A's, whose state it carried");
+  assert.ok(aAfter.some((connection) => connection.includes("acct_called_back_for_A")));
+  assert.deepEqual(await connectionsOf("B"), bBefore, "B's connections did not change");
+  assert.deepEqual(changedTables(hash, await hashPersonRows(db, schema, world.people.B.subject)), [], "none of B's rows changed");
+  // The state is used up: replaying it, with either person signed in, changes nothing.
+  for (const who of ["A", "B"] as const) {
+    const replay = await json(`/_ref/provider-auth/callback?code=codeCallback&state=${state}`, {
+      headers: { Cookie: world.people[who].sessionCookie },
+    });
+    assert.equal(replay.status, 400);
+    assert.equal(replay.body?.error?.code, "provider_auth_state_invalid");
+  }
+  assert.deepEqual(await connectionsOf("A"), aAfter, "the replay made nothing for A");
+  assert.deepEqual(await connectionsOf("B"), bBefore, "the replay made nothing for B");
 });
