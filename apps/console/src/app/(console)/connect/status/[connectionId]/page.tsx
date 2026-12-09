@@ -5,6 +5,7 @@ import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import {
   getConnectionSetupStatus,
   getConnectorSchedule,
@@ -233,6 +234,8 @@ export default async function ConnectionSetupStatusPage({
     ...facts,
     manualStart,
     now: new Date(),
+    language: await readPersonLanguage(),
+    zone: await readPersonZone(),
     hasRetainedRecords: retained,
     noAppConnected: noApp,
     streams: manifest?.streams as FirstSyncFacts["streams"],

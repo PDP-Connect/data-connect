@@ -3,7 +3,7 @@
 
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { isCancelledRunStatus, isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
-import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 
 /**
  * Pure formatting helpers that turn the reference's projected
@@ -1096,7 +1096,7 @@ export function deriveAutoPausedBanner(
  * time it gives, or that the connector must be installed again. Null for an answer that is not a refusal and for a reason
  * these pages have no plain words for. A cooldown with no time promises nothing about a retry.
  */
-export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, name?: string | null): string | null {
+export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, person: { language: string; zone: PersonZone }, name?: string | null): string | null {
   if (answer?.admitted !== false) return null;
   if (answer.reason === "run_already_active") return "A sync is already running.";
   if (answer.reason === CONNECTOR_NOT_INSTALLED_CODE || answer.reason === CONNECTOR_INSTALL_INVALID_CODE) {
@@ -1105,7 +1105,7 @@ export function manualStartRefusalSentence(answer: RefManualStartAdmission | nul
   if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
   const until = answer.until ? new Date(answer.until) : null;
   return until && until.getTime() > now.getTime()
-    ? `DataConnect can sync it again ${formatRelative(until, now.getTime())}.`
+    ? `DataConnect can sync it again ${formatRelative(until, now.getTime(), person)}.`
     : "DataConnect can’t start a sync yet.";
 }
 
@@ -1121,10 +1121,14 @@ export function derivePrimaryRowAction(input: {
   now?: Date;
   /** The name the refusal's words use for the data source. */
   displayName?: string | null;
+  /** The person's language and zone, for the time the refusal's words name. Left out: the default language and the server's own offset. */
+  language?: string;
+  zone?: PersonZone;
   /** True when the reference has a push-mode local-device progress row for this connection. */
   hasLocalDeviceProgress: boolean;
 }): PrimaryRowAction {
   const { hasLocalDeviceProgress, manualStart } = input;
+  const person = { language: input.language ?? DEFAULT_LANGUAGE, zone: input.zone ?? -(input.now ?? new Date()).getTimezoneOffset() };
   if (hasLocalDeviceProgress) {
     return {
       detail:
@@ -1135,7 +1139,7 @@ export function derivePrimaryRowAction(input: {
   }
 
   const reinstall = manualStart?.admitted === false && (manualStart.reason === CONNECTOR_NOT_INSTALLED_CODE || manualStart.reason === CONNECTOR_INSTALL_INVALID_CODE)
-    ? manualStartRefusalSentence(manualStart, input.now ?? new Date(), input.displayName)
+    ? manualStartRefusalSentence(manualStart, input.now ?? new Date(), person, input.displayName)
     : null;
   if (reinstall) {
     return { detail: reinstall, kind: "reinstall_needed" };
@@ -1143,7 +1147,7 @@ export function derivePrimaryRowAction(input: {
 
   if (manualStart?.admitted === false && manualStart.reason === PROVIDER_PRESSURE_REFUSAL) {
     return {
-      detail: manualStartRefusalSentence(manualStart, input.now ?? new Date()) ?? "DataConnect can’t start a sync yet.",
+      detail: manualStartRefusalSentence(manualStart, input.now ?? new Date(), person) ?? "DataConnect can’t start a sync yet.",
       kind: "cooldown_wait",
       label: "Cooling off",
     };

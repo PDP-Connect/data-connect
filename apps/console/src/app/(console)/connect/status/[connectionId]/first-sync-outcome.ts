@@ -6,6 +6,7 @@
  * right next button. Pure, so every state can be tested without a server.
  */
 
+import { DEFAULT_LANGUAGE, type PersonZone } from "../../../history/day-cut.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
@@ -70,6 +71,9 @@ export interface FirstSyncFacts {
   readonly schedule: FirstSyncSchedule | null | undefined;
   /** When the facts were read: a retry is promised only while a next run is ahead of it. Unknown promises none. */
   readonly now?: Date;
+  /** The person's language and zone, for the time a refusal names. Left out: the default language and the server's offset. */
+  readonly language?: string;
+  readonly zone?: PersonZone;
   /**
    * The server's answer to "would a manual start be admitted now?" (`manual_start` on the connection's summary): the
    * only fact that hides the retry. `undefined`: it was not read, or the read failed; that is unknown and hides nothing.
@@ -173,13 +177,14 @@ function manualStartWithheldOn(facts: Pick<FirstSyncFacts, "manualStart">): bool
 }
 
 /** What the page says about the start it does not offer: the server's own current refusal with its time, or that it cannot say yet. Null when a start is on offer. */
-function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now">, name: string | null): string | null {
+function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
   if (facts.manualStart === null) return words.startUnknown;
-  return manualStartRefusalSentence(facts.manualStart, facts.now ?? new Date(), name);
+  const now = facts.now ?? new Date();
+  return manualStartRefusalSentence(facts.manualStart, now, { language: facts.language ?? DEFAULT_LANGUAGE, zone: facts.zone ?? -now.getTimezoneOffset() }, name);
 }
 
 /** A note with the current word on a start that is not offered, after what the outcome says. */
-function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now">, name: string | null): string | null {
+function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
   const next = withheldWords(facts, name);
   return next ? [note, next].filter(Boolean).join(" ") : note;
 }

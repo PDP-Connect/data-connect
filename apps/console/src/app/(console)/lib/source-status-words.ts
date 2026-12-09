@@ -181,8 +181,8 @@ export function manualStartWithheld(source: Pick<RefConnectorSummary, "manual_st
 }
 
 /** The words for a start that is not on offer: the server's own refusal (its reason and its time), or that it cannot say yet. Null when a start is on offer. */
-export function manualStartWithheldWords(source: RefConnectorSummary, now: Date, name?: string): string | null {
-  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now, name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
+export function manualStartWithheldWords(source: RefConnectorSummary, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">, name?: string): string | null {
+  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, options.now, personOf(options), name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
   return manualStartUnknown(source) && canActOnSource(source) ? firstSyncWords.startUnknown : null;
 }
 
