@@ -3,9 +3,8 @@
 
 /**
  * Sam Reyes: the one fictional person the product site, share card and film show. Sam (they) moved
- * from Oakland to Portland between 2026-10-10 and 2026-11-08 and has five data sources: Chase,
- * Amazon, Venmo, Uber and ChatGPT. Every name, number and place here is invented; account
- * numbers are obviously fake and places are city names only.
+ * from Oakland to Portland between 2026-10-10 and 2026-11-08. The records cover the move and
+ * Sam's life in Portland. Account numbers and personal records are invented.
  *
  * Three things leave this file:
  *  - `SAM_SOURCES`: the records as plain data, per source, shaped like the published streams and
@@ -38,6 +37,7 @@
  */
 
 import { defineScene, done, record, type SceneStep } from "../scene-types.ts"
+import { samLifeSources } from "./site-person-life.ts"
 
 export const SAM_FROM = "2026-10-01"
 export const SAM_TO = "2026-11-20"
@@ -146,6 +146,8 @@ const CHASE_ROWS: readonly Row[] = [
   card("uber-nov10", "2026-11-11", UBER, HELP_UBER, 1860),
   card("amzn-skillet", "2026-11-11", `${AMZN}3H5RS8T41`, AMZN_MEMO, 2495),
   card("amzn-blanket", "2026-11-15", `${AMZN}6J2PU1V73`, AMZN_MEMO, 3199),
+  // After the move and the weekly rollup: a new card record for Today.
+  card("morning-coffee", SAM_TO, "JUNIPER STREET COFFEE", "PORTLAND OR", 550),
 ]
 
 /** The Chase record id of a row, by tag. */
@@ -329,6 +331,7 @@ const MARCUS = friend("venmo-user-marcus", "Marcus", "Bell", "marcus-bell")
 const PRIYA = friend("venmo-user-priya", "Priya", "Natarajan", "priya-natarajan")
 const JORDAN = friend("venmo-user-jordan", "Jordan", "Okafor", "jordan-okafor")
 const ALEX = friend("venmo-user-alex", "Alex", "Tran", "alex-tran")
+const MAYA = friend("venmo-user-maya", "Maya", "Chen", "maya-chen")
 
 interface Payment {
   readonly id: string
@@ -349,6 +352,11 @@ const PAYMENTS: readonly Payment[] = [
   { at: "2026-11-01T23:41:05Z", audience: "friends", cents: 4500, funding: "venmo-pizza", id: "4071120938475610087", note: "pizza for the loaders 🍕", to: DANA },
   { at: "2026-11-02T20:08:19Z", audience: "private", cents: 7500, funding: "venmo-help", id: "4071120938475610094", note: "unloading help, thank you!!", to: MARCUS },
 ]
+// This came out of Sam's Venmo balance, so there's no matching Chase row.
+const BAGELS: Payment = {
+  at: "2026-11-20T18:16:20Z", audience: "private", cents: 1250, funding: "",
+  id: "4071120938475610228", note: "bagels after the run", to: MAYA,
+}
 // Sam asked three friends for their share of concert tickets; two paid, Alex has not. Money in is not on the Chase rows.
 const CHARGES: readonly Payment[] = [
   { at: "2026-11-10T01:20:00Z", audience: "private", cents: 3800, completedAt: "2026-11-10T14:02:11Z", funding: "", id: "4071120938475610131", kind: "charge", note: "concert tickets 🎶", to: PRIYA },
@@ -356,6 +364,7 @@ const CHARGES: readonly Payment[] = [
   { at: "2026-11-10T01:21:00Z", audience: "private", cents: 3800, funding: "", id: "4071120938475610133", kind: "charge", note: "concert tickets 🎶", status: "pending", to: ALEX },
 ]
 const venmoTitle = (to: typeof DANA, note: string): string => `${to.display_name}: ${note}`
+const MAYA_REQUEST_ID = "4071120938475610213"
 export const VENMO_ID: Readonly<Record<string, string>> = { alexCharge: CHARGES[2]!.id, concert: PAYMENTS[0]!.id, help: PAYMENTS[2]!.id, jordanCharge: CHARGES[1]!.id, pizza: PAYMENTS[1]!.id, priyaCharge: CHARGES[0]!.id }
 
 const venmoSource: SamSource = {
@@ -367,13 +376,18 @@ const venmoSource: SamSource = {
     stream("profile", [
       rec(SAM.id, { about: null, date_joined: "2019-03-14T00:00:00Z", display_name: "Sam Reyes", first_name: "Sam", id: SAM.id, is_business: false, last_name: "Reyes", phone: null, profile_picture_url: null, username: SAM.username }),
     ]),
-    stream("friends", [DANA, MARCUS, PRIYA, JORDAN, ALEX].map(f => rec(f.id, { about: null, date_joined: null, display_name: f.display_name, first_name: f.display_name.split(" ")[0], id: f.id, is_active: true, is_group: false, last_name: f.display_name.split(" ")[1], phone: null, profile_picture_url: null, username: f.username }))),
+    stream("friends", [DANA, MARCUS, PRIYA, JORDAN, ALEX, MAYA].map(f => rec(f.id, { about: null, date_joined: null, display_name: f.display_name, first_name: f.display_name.split(" ")[0], id: f.id, is_active: true, is_group: false, last_name: f.display_name.split(" ")[1], phone: null, profile_picture_url: null, username: f.username }))),
     // `title` and `counterparty_name` are the shape of PDP-Connect/data-connectors#805 (Venmo 0.2.40, not yet published).
-    stream("transactions", [...PAYMENTS, ...CHARGES].map(p => rec(p.id, {
+    stream("transactions", [...[...PAYMENTS, ...CHARGES, BAGELS].map(p => rec(p.id, {
       actor: SAM, amount_cents: p.cents, audience: p.audience, counterparty_name: p.to.display_name, date_completed: p.status === "pending" ? null : (p.completedAt ?? p.at),
       date_created: p.at, date_updated: p.completedAt ?? p.at, device_used: "iPhone", id: p.id,
       is_owner_actor: true, note: p.note, payment_id: p.id, payment_type: p.kind ?? "pay", status: p.status ?? "settled", target: p.to, title: venmoTitle(p.to, p.note),
-    }))),
+    })), rec(MAYA_REQUEST_ID, {
+      actor: MAYA, amount_cents: 2400, audience: "private", counterparty_name: MAYA.display_name, date_completed: null,
+      date_created: "2026-11-16T02:42:00Z", date_updated: "2026-11-16T02:42:00Z", id: MAYA_REQUEST_ID,
+      is_owner_actor: false, note: "climbing", payment_id: MAYA_REQUEST_ID, payment_type: "charge", status: "pending",
+      target: SAM, title: venmoTitle(MAYA, "climbing"),
+    })]),
   ],
 }
 
@@ -491,6 +505,15 @@ const CHATS: readonly Chat[] = [
       { role: "assistant", text: "Good choice. Ask about the lease length and the move-in date before you sign." },
     ],
   },
+  {
+    id: "c0a80101-5a4e-4b1d-8f10-aa0000000005",
+    start: `${SAM_TO}T15:18:00Z`,
+    title: "What can grow on a shady balcony?",
+    turns: [
+      { role: "user", text: "My balcony only gets morning light. Would mint or parsley do better in a pot here?" },
+      { role: "assistant", text: "Try mint in its own pot. Parsley can handle morning sun too, but mint is more forgiving in shade." },
+    ],
+  },
 ]
 const chatMessages = CHATS.flatMap(chat =>
   chat.turns.map((turn, index) => {
@@ -520,7 +543,7 @@ const chatgptSource: SamSource = {
 }
 
 /** Every source, in the order Sam added them. */
-export const SAM_SOURCES: readonly SamSource[] = [chaseSource, amazonSource, venmoSource, uberSource, chatgptSource]
+export const SAM_SOURCES: readonly SamSource[] = [chaseSource, amazonSource, venmoSource, uberSource, chatgptSource, ...samLifeSources]
 
 // ---------------------------------------------------------------- The true answer
 
@@ -704,6 +727,13 @@ function daysToSceneDay(): string {
   return `${days < 0 ? "-" : "+"}${Math.abs(days)}d`
 }
 
+/** Place the captures after Sam's afternoon records and before the 7 pm dinner. */
+function minutesToSceneAfternoon(): string {
+  const now = new Date()
+  const minutes = 23 * 60 + 30 - now.getUTCHours() * 60 - now.getUTCMinutes()
+  return `${minutes < 0 ? "-" : "+"}${Math.abs(minutes)}m`
+}
+
 function connect(source: SamSource): SceneStep {
   const messages = source.streams.flatMap(s => s.records.map(r => record(s.stream, r.key, r.data)))
   return {
@@ -716,21 +746,86 @@ function connect(source: SamSource): SceneStep {
   }
 }
 
+// The dedicated client registrations below let the same app ask for another
+// source without turning the second approval into another app.
+const APP_ACCESS = [
+  { client: "Claude", source: "chase", streams: ["transactions"] },
+  { client: "Claude", sameClient: true, source: "venmo", streams: ["transactions"] },
+  { client: "Claude", sameClient: true, source: "uber", streams: ["trips"] },
+  { client: "ChatGPT", source: "amazon", streams: ["orders"] },
+  { client: "Codex", source: "chatgpt", streams: ["conversations"] },
+] as const
+
+const appGrants: readonly SceneStep[] = APP_ACCESS.map((access, index) => ({
+  grant: { ...access, allConnections: true, as: `sam-app-${index}` },
+}))
+
+// Activity rolls up one row per app per local day. Give each of the three apps
+// a read on three separate days, using only a source that app was allowed to read.
+const APP_READS = [
+  ["Claude", "venmo", "2026-11-19T23:30:00.000Z", 3],
+  ["ChatGPT", "amazon", "2026-11-19T23:15:00.000Z", 2],
+  ["Codex", "chatgpt", "2026-11-19T20:45:00.000Z", 1],
+  ["Claude", "uber", "2026-11-18T22:25:00.000Z", 2],
+  ["ChatGPT", "amazon", "2026-11-18T20:10:00.000Z", 4],
+  ["Codex", "chatgpt", "2026-11-18T18:25:00.000Z", 2],
+  ["Claude", "chase", "2026-11-17T23:55:00.000Z", 4],
+  ["ChatGPT", "amazon", "2026-11-17T20:05:00.000Z", 3],
+  ["Codex", "chatgpt", "2026-11-17T17:30:00.000Z", 1],
+] as const
+
+const appReadHistory: SceneStep = {
+  store: "Sam's app read history",
+  why: "The three apps were approved before their first read. Use fixed dates: SQLite's clock is not the scene clock.",
+  sql: [
+    `UPDATE grants SET issued_at = '2026-11-17T16:00:00.000Z'
+       WHERE client_id IN (SELECT client_id FROM oauth_clients
+         WHERE json_extract(metadata_json, '$.client_name') IN ('Claude', 'ChatGPT', 'Codex'))`,
+    ...APP_READS.map(([client, source, at, count], index) => {
+      const connection = SAM_SOURCES.find(candidate => candidate.connector === source)!
+      const sourceId = `https://registry.pdpp.dev/sources/${source}`
+      return `INSERT INTO spine_events
+        (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+         subject_type, subject_id, object_type, object_id, status, grant_id, client_id, source_kind, source_id, connector_instance_id, data_json, version)
+        SELECT 'sam-read-${index}', 'disclosure.served', '${at}', '${at}', 'scn_reference_default', 'sam-read-trace-${index}', 'client', g.client_id,
+          'owner', g.subject_id, 'grant', g.grant_id, 'succeeded', g.grant_id, g.client_id,
+          'connector', json_extract(g.grant_json, '$.source.id'), '{conn:${connection.as}}',
+          '{"query_shape":"record_list","record_count":${count}}', 'reference.spine.v1'
+        FROM grants g JOIN oauth_clients c ON g.client_id = c.client_id
+        WHERE json_extract(c.metadata_json, '$.client_name') = '${client}'
+          AND json_extract(g.grant_json, '$.source.id') = '${sourceId}'
+        ORDER BY g.issued_at, g.grant_id LIMIT 1`
+    }),
+  ],
+}
+
 export const sitePerson = defineScene({
   id: "site-person",
   pages: [
+    {
+      also: ["Claude", "ChatGPT", "Codex"].map(text => ({ in: "Apps that can read your data", text })),
+      expect: "See you at seven!", heading: "Today", name: "home", path: "/",
+    },
     { expect: "Chase", heading: "Data sources", name: "sources", path: "/data-sources" },
-    { expect: "Explore", heading: "Explore", name: "explore", path: "/explore" },
+    { expect: "See you at seven!", heading: "Explore", name: "explore", path: "/explore" },
+    { also: ["ChatGPT", "Codex"], expect: "Claude", heading: "Apps", name: "apps", path: "/apps" },
+    {
+      also: ["ChatGPT read Amazon", "Codex read ChatGPT"],
+      expect: "Claude read Venmo", heading: "Activity", name: "activity", path: "/activity",
+    },
   ],
   steps: [
     { clock: daysToSceneDay() },
+    { clock: minutesToSceneAfternoon() },
     ...SAM_SOURCES.map(connect),
     {
       sql: ["UPDATE connector_instances SET status = 'active' WHERE status = 'draft'"],
       store: "previously connected accounts",
-      why: "Sam's five sources finished setup weeks ago; the scripted first run does not carry the coverage counts that would mark them active.",
+      why: "Sam's sources already finished setup; the scripted first run does not carry the coverage counts that would mark them active.",
     },
+    ...appGrants,
+    appReadHistory,
   ],
   timezoneId: "America/Los_Angeles",
-  title: "Sam Reyes: five sources and the move from Oakland to Portland (site, share card, film)",
+  title: "Sam Reyes: life after the move from Oakland to Portland (site, share card, film)",
 })

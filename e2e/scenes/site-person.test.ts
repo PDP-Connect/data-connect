@@ -57,11 +57,24 @@ const DATE_FIELD: Record<string, string> = {
   "chase/transactions": "date",
   "chatgpt/conversations": "update_time",
   "chatgpt/messages": "create_time",
+  "claude_code/sessions": "started_at",
+  "doordash/orders": "order_date",
+  "github/pull_requests": "created_at",
+  "google_calendar/events": "start",
+  "netflix_export/viewing_activity": "watched_at",
+  "oura/sleep": "day",
+  "spotify/recently_played_contexts": "last_played_time",
+  "spotify/saved_tracks": "added_at",
+  "strava/activities": "start_date_local",
   "uber/trips": "requested_at",
   "venmo/transactions": "date_created",
+  "whatsapp/chats": "last_message_date",
+  "whatsapp/messages": "sent_at",
 }
 /** Streams whose records carry no date of their own (profiles, friend lists, playlists). */
-const UNDATED = new Set(["amazon/profile", "venmo/friends", "venmo/profile"])
+const UNDATED = new Set([
+  "amazon/profile", "doordash/order_items", "google_calendar/calendars", "spotify/playlists", "venmo/friends", "venmo/profile",
+])
 
 /** The June chat about two Portland apartments is dated before the scene's window on purpose (a moment). */
 const JUNE_CHAT = /^c0a80101-5a4e-4b1d-8f10-aa0000000004(?::|$)/
@@ -119,7 +132,10 @@ test("every record falls inside the scene's dates", () => {
     const id = `${record.connector}/${record.stream}`
     if (UNDATED.has(id)) continue
     const field = DATE_FIELD[id] ?? assert.fail(`${id} has no entry in DATE_FIELD or UNDATED`)
-    const day = String(record.data[field] ?? assert.fail(`${record.key} has no ${field}`)).slice(0, 10)
+    const value = record.data[field] ?? assert.fail(`${record.key} has no ${field}`)
+    const day = typeof value === "string" && value.length === 10
+      ? value
+      : new Date(value as string | number).toLocaleDateString("sv-SE", { timeZone: sitePerson.timezoneId })
     if (record.connector === "chatgpt" && JUNE_CHAT.test(String(record.data.id))) continue
     assert.ok(day >= SAM_FROM && day <= SAM_TO, `${record.key} (${id}) is dated ${day}, outside ${SAM_FROM}..${SAM_TO}`)
   }
@@ -146,30 +162,40 @@ test("every record fits the published manifest of its connector (required fields
     const manifest = JSON.parse(readFileSync(resolve(repo, "reference-implementation/test/fixtures/shipped-manifests/connectors", source.connector, "manifest.json"), "utf8"))
     assert.equal(manifest.connector_id, source.connectorId)
     for (const s of source.streams) {
-      const declared = (manifest.streams as { name: string; primary_key: string[]; schema: object }[]).find(candidate => candidate.name === s.stream)
+      const declared = (manifest.streams as { name: string; primary_key: string[]; schema: { properties: Record<string, unknown> } }[]).find(candidate => candidate.name === s.stream)
       assert.ok(declared, `${source.connector} has no stream ${s.stream}`)
       const validate = ajv.compile(declared.schema)
       for (const r of s.records) {
         assert.ok(validate(r.data), `${source.connector}/${s.stream}/${r.key}: ${ajv.errorsText(validate.errors)}`)
+        if (source.connector !== "venmo") {
+          assert.deepEqual(Object.keys(r.data).filter(field => !(field in declared.schema.properties)), [], `${source.connector}/${s.stream}/${r.key} has undeclared fields`)
+        }
         assert.equal(r.key, declared.primary_key.map(field => String(r.data[field])).join(","), `${s.stream}: key is not the primary key`)
       }
     }
   }
 })
 
-test("there are 25 to 45 card rows and a few records in every other source", () => {
+test("there are 25 to 45 card rows and 10 to 40 records in each of the nine new sources", () => {
   const cardRows = all.filter(record => record.connector === "chase" && record.stream === "transactions" && record.data.account_id === "chase-acct-card")
   assert.ok(cardRows.length >= 25 && cardRows.length <= 45, `${cardRows.length} card rows`)
   for (const source of SAM_SOURCES) assert.ok(source.streams.some(s => s.records.length >= 3), `${source.connector} has too few records`)
+  for (const source of SAM_SOURCES.slice(5)) {
+    const count = source.streams.reduce((total, stream) => total + stream.records.length, 0)
+    assert.ok(count >= 10 && count <= 40, `${source.connector} has ${count} records`)
+  }
 })
 
 test("no chat message holds a dollar figure, so a quoted figure can only come from the money records", () => {
   for (const record of all.filter(r => r.connector === "chatgpt")) assert.doesNotMatch(JSON.stringify(record.data), /\$\s?\d/)
 })
 
-test("the scene seeds all five sources, with its clock on 2026-11-20", () => {
+test("the scene seeds Sam's fourteen sources, with its clock on 2026-11-20", () => {
   const steps = sitePerson.steps as readonly Record<string, unknown>[]
-  assert.deepEqual(steps.filter(step => "connect" in step).map(step => step.connect), ["chase", "amazon", "venmo", "uber", "chatgpt"])
+  assert.deepEqual(steps.filter(step => "connect" in step).map(step => step.connect), [
+    "chase", "amazon", "venmo", "uber", "chatgpt", "whatsapp", "google_calendar", "netflix_export",
+    "oura", "doordash", "strava", "spotify", "github", "claude_code",
+  ])
   const clock = steps[0]?.clock as string
   assert.match(clock, /^[+-]\d+d$/)
   const days = Number(clock.slice(0, -1))
@@ -294,7 +320,14 @@ test("moment 3: the week's orders, rides and unpaid charge are every record in t
   assert.ok(to <= SAM_TO)
   const orders = stream("amazon", "orders").filter(record => String(record.data.order_date) >= from && String(record.data.order_date) <= to)
   const trips = stream("uber", "trips").filter(record => String(record.data.requested_at).slice(0, 10) >= from && String(record.data.requested_at).slice(0, 10) <= to)
-  const owing = stream("venmo", "transactions").filter(record => record.data.payment_type === "charge" && record.data.status === "pending")
+  const pending = stream("venmo", "transactions").filter(record => record.data.payment_type === "charge" && record.data.status === "pending")
+  assert.equal(pending.length, 2)
+  const climbing = pending.find(record => record.data.is_owner_actor === false)
+  assert.equal(climbing?.data.counterparty_name, "Maya Chen")
+  assert.equal(climbing?.data.note, "climbing")
+  assert.equal(climbing?.data.amount_cents, 2400)
+  assert.equal(climbing?.data.date_completed, null)
+  const owing = pending.filter(record => record.data.is_owner_actor === true)
   assert.equal(orders.length, 3)
   assert.equal(trips.length, 2)
   assert.equal(owing.length, 1)

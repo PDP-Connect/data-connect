@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
 import { exploreRecordRow } from "../../apps/console/src/app/(console)/explore/explore-presentation.ts"
-import { presentTimelineRecords } from "../../reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts"
+import { manifestConnectorKey, presentTimelineRecords } from "../../reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts"
 import { SAM_SOURCES } from "./scenes/site-person.ts"
 
 const repo = resolve(import.meta.dirname, "../..")
@@ -30,31 +30,43 @@ const NOW = Date.UTC(2026, 10, 20, 12)
 /** Streams whose rows are about money, so each row must show an amount. */
 const MONEY = new Set(["amazon/orders", "chase/transactions", "uber/trips", "venmo/transactions"])
 /** Streams that carry no date of their own: profiles, friend lists, account lists, playlists. */
-const UNDATED = new Set(["amazon/profile", "chase/accounts", "venmo/friends", "venmo/profile"])
+const UNDATED = new Set([
+  "amazon/profile", "chase/accounts", "doordash/order_items", "google_calendar/calendars",
+  "spotify/playlists", "venmo/friends", "venmo/profile",
+])
 /** What the console falls back to when a record has no name: "<Kind> from <date>". */
 const FALLBACK_TITLE = /^(Untitled record|.+ from (?:[A-Z][a-z]{2} \d{1,2}|.+ago|Today|Yesterday))$/
 const CURRENCY_MARK = /^[-+]?[$€£]/
 
-/** The rows that fall short today, by stream. Fixing the console, or changing a record, must update this. */
+/** Render gaps by stream. Netflix, Oura and DoorDash expose event times without primary titles.
+ * Spotify names play contexts by URI, which the console doesn't use as a readable title. */
 const KNOWN_GAPS: Record<string, string[]> = {
   "amazon/orders": ["amount has no currency mark"],
+  "doordash/orders": ["no readable title"],
+  "netflix_export/viewing_activity": ["no readable title"],
+  "oura/sleep": ["no readable title"],
+  "spotify/recently_played_contexts": ["no readable title"],
   "uber/trips": ["no amount"],
   "venmo/transactions": ["no amount"],
 }
 
 test("every Sam record, run through the console's row code, has a readable title and a date; money rows show an amount", async () => {
   const manifests = SAM_SOURCES.map(source => JSON.parse(readFileSync(resolve(repo, "reference-implementation/test/fixtures/shipped-manifests/connectors", source.connector, "manifest.json"), "utf8")))
-  const sources = SAM_SOURCES.map(source => ({ connection_id: source.as, connector_display_name: source.displayName, connector_id: source.connector, connector_instance_id: source.as }))
+  const sources = SAM_SOURCES.map((source, index) => ({
+    connection_id: source.as, connector_display_name: source.displayName,
+    connector_id: manifestConnectorKey(manifests[index]), connector_instance_id: source.as,
+  }))
   // The record store's one read the assembler uses to borrow a name from a child stream: the first child with this parent key.
   const queryRecords = async (connector: string, stream: string, options: { filter?: Record<string, string> }) => {
-    const found = SAM_SOURCES.find(source => source.connector === connector)?.streams.find(s => s.stream === stream)?.records ?? []
+    const index = sources.findIndex(source => source.connector_id === connector)
+    const found = SAM_SOURCES[index]?.streams.find(s => s.stream === stream)?.records ?? []
     const [[field, value] = []] = Object.entries(options.filter ?? {})
     return { data: found.filter(r => r.data[field as string] === value).slice(0, 1).map(r => ({ data: r.data })) }
   }
   const problems: Record<string, Set<string>> = {}
   const titles: Record<string, string> = {}
-  for (const source of SAM_SOURCES) {
-    const records = source.streams.flatMap(s => s.records.map(r => ({ connector_id: source.connector, connector_instance_id: source.as, data: r.data, emitted_at: EMITTED_AT, object: "timeline_record" as const, record_key: r.key, stream: s.stream })))
+  for (const [index, source] of SAM_SOURCES.entries()) {
+    const records = source.streams.flatMap(s => s.records.map(r => ({ connector_id: sources[index]!.connector_id, connector_instance_id: source.as, data: r.data, emitted_at: EMITTED_AT, object: "timeline_record" as const, record_key: r.key, stream: s.stream })))
     const entries = await presentTimelineRecords(records as never, sources as never, { listConnectorManifests: async () => manifests, queryRecords } as never)
     assert.equal(entries.length, records.length)
     for (const entry of entries) {
