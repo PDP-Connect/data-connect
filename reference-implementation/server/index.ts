@@ -2786,7 +2786,8 @@ export async function sweepExpiredPeople({
       // Only the exact connection's profile can be attributed to this person.
       const profile = await purgeBrowserProfile({ connectorInstanceId, connectorKey });
       if (profile.status === "failed") throw new Error(profile.error_code);
-      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId });
+      // The import folder too, so the upload sets this connection owns leave the disk with it.
+      await deleteOwnedConnection(connectorInstanceId, { importBaseDir, ownerSubjectId });
     },
   });
 }
