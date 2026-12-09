@@ -111,8 +111,10 @@ async function contract(dialect: Dialect) {
 
   const cold = await listPeopleRetainedBytes();
   assert.equal(cold.get("person_a"), null);
-  assert.equal(cold.get("person_zero"), null);
-  assert.equal(cold.get("person_dirty"), null);
+  assert.equal(cold.get("person_zero"), 0, "a source that holds nothing is a known 0, with no measurement");
+  // PostgreSQL's fallback leaves a dirty placeholder row: unknown. SQLite's leaves no row, and this fixture wrote no
+  // record, so that source holds nothing: a known 0.
+  assert.equal(cold.get("person_dirty"), dialect === "postgres" ? null : 0);
   assert.equal(cold.get("person_partial"), null);
   assert.equal(cold.get("person_without_connections") ?? null, null);
 
