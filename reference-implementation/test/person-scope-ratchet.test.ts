@@ -234,6 +234,56 @@ test("a registry query leaves the listing only when every use is install-wide", 
   }
 });
 
+test("the detached binding batch proves only its exact SQLite registry call", () => {
+  const key = "recordsDeleteDeleteUnboundBlobCandidates";
+  const store = "server/stores/blob-reclamation-store.ts";
+  const query = "server/queries/records/delete/delete-unbound-blob-candidates.sql";
+  const source = readFileSync(join(import.meta.dirname, "..", store), "utf8");
+  const sql = readFileSync(join(import.meta.dirname, "..", query), "utf8");
+  const guarded = { detachedBindingBatch: 1, installWide: 0, other: 0 };
+  assert.deepEqual(scanRegistryUses(store, source)[key], guarded);
+  assert.deepEqual(scanRegistryUses("server/stores/copy.ts", source)[key], { installWide: 0, other: 1 });
+
+  const root = mkdtempSync(join(tmpdir(), "person-scope-detached-blob-"));
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  };
+  const assertRejected = () =>
+    assert.equal(scanPersonScope(root).unscopedPersonalSql[`${query}#(file)`], 1);
+  try {
+    for (const directory of ["lib", "runtime"]) {
+      mkdirSync(join(root, directory), { recursive: true });
+    }
+    write(query, sql);
+    write(store, source);
+    assert.equal(scanPersonScope(root).unscopedPersonalSql[`${query}#(file)`], undefined);
+
+    // Recognizing the private guarded occurrence must not bless another direct use.
+    const adjacent = `${source}\nfunction unguarded() { exec(referenceQueries.${key}, ["[]"]); }\n`;
+    assert.deepEqual(scanRegistryUses(store, adjacent)[key], { ...guarded, other: 1 });
+    write(store, adjacent);
+    assertRejected();
+
+    // Even an extra occurrence in the same private function invalidates its shape.
+    const duplicate = source.replace(
+      `  exec(referenceQueries.${key},`,
+      `  exec(referenceQueries.${key}, ["[]"]);\n  exec(referenceQueries.${key},`
+    );
+    assert.notEqual(duplicate, source);
+    assert.deepEqual(scanRegistryUses(store, duplicate)[key], { installWide: 0, other: 2 });
+    write(store, duplicate);
+    assertRejected();
+
+    // This query is not available through the general install-wide query rule.
+    write(store, source);
+    write("server/extra.ts", `function sweep(scope: SystemScope) { exec(referenceQueries.${key}, ["[]"]); }`);
+    assertRejected();
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 const CLASSES = {
   BY_CONNECTION,
   BY_OTHER_KEY,

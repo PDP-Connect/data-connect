@@ -408,15 +408,138 @@ export function registryKey(file: string): string {
     .join("");
 }
 
+const DETACHED_BLOB_RECLAIM_FILE = "server/stores/blob-reclamation-store.ts";
+const DETACHED_BLOB_RECLAIM_QUERY = "recordsDeleteDeleteUnboundBlobCandidates";
+const DETACHED_BLOB_BATCH = "DetachedBlobBindingBatch";
+
+interface RegistryUse {
+  installWide: number;
+  other: number;
+  detachedBindingBatch?: number;
+}
+
+function usesSerializedDetachedIds(node: ts.Expression | undefined): boolean {
+  if (!node || !ts.isArrayLiteralExpression(node) || node.elements.length !== 1) {
+    return false;
+  }
+  const [json] = node.elements;
+  if (
+    !json ||
+    !ts.isCallExpression(json) ||
+    !ts.isPropertyAccessExpression(json.expression) ||
+    !ts.isIdentifier(json.expression.expression) ||
+    json.expression.expression.text !== "JSON" ||
+    json.expression.name.text !== "stringify" ||
+    json.arguments.length !== 1
+  ) {
+    return false;
+  }
+  const [array] = json.arguments;
+  if (!array || !ts.isArrayLiteralExpression(array) || array.elements.length !== 1) {
+    return false;
+  }
+  const [spread] = array.elements;
+  if (!spread || !ts.isSpreadElement(spread) || !ts.isNewExpression(spread.expression)) {
+    return false;
+  }
+  const set = spread.expression;
+  if (!ts.isIdentifier(set.expression) || set.expression.text !== "Set" || set.arguments?.length !== 1) {
+    return false;
+  }
+  const [ids] = set.arguments;
+  return (
+    !!ids &&
+    ts.isPropertyAccessExpression(ids) &&
+    ts.isIdentifier(ids.expression) &&
+    ids.expression.text === "batch" &&
+    ids.name.text === "blobIds"
+  );
+}
+
+function isPrivateDetachedBlobReclaim(file: string, access: ts.PropertyAccessExpression): boolean {
+  if (file !== DETACHED_BLOB_RECLAIM_FILE || access.name.text !== DETACHED_BLOB_RECLAIM_QUERY) {
+    return false;
+  }
+  const call = access.parent;
+  if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || call.expression.text !== "exec") {
+    return false;
+  }
+  const [query, binds] = call.arguments;
+  if (
+    query !== access ||
+    call.arguments.length !== 2 ||
+    !usesSerializedDetachedIds(binds)
+  ) {
+    return false;
+  }
+  const statement = call.parent;
+  const body = statement.parent;
+  const fn = body.parent;
+  if (
+    !ts.isExpressionStatement(statement) ||
+    !ts.isBlock(body) ||
+    !ts.isFunctionDeclaration(fn) ||
+    fn.parent !== access.getSourceFile() ||
+    fn.name?.text !== "reclaimDetachedSqliteBlobs" ||
+    fn.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) ||
+    body.statements.length !== 1 ||
+    fn.parameters.length !== 1
+  ) {
+    return false;
+  }
+  const [parameter] = fn.parameters;
+  if (
+    !parameter ||
+    !ts.isIdentifier(parameter.name) ||
+    parameter.name.text !== "batch" ||
+    parameter.questionToken ||
+    parameter.initializer ||
+    parameter.dotDotDotToken ||
+    parameter.type?.getText() !== DETACHED_BLOB_BATCH
+  ) {
+    return false;
+  }
+  const declarations = access.getSourceFile().statements;
+  const alias = declarations.find(
+    (entry): entry is ts.TypeAliasDeclaration =>
+      ts.isTypeAliasDeclaration(entry) && entry.name.text === DETACHED_BLOB_BATCH
+  );
+  const privateBrand =
+    alias !== undefined &&
+    !alias.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) &&
+    ts.isTypeLiteralNode(alias.type) &&
+    alias.type.members.some(
+      (member) =>
+        ts.isPropertySignature(member) &&
+        ts.isComputedPropertyName(member.name) &&
+        ts.isIdentifier(member.name.expression) &&
+        member.name.expression.text === "detachedBlobBindings" &&
+        !member.questionToken &&
+        member.type?.getText() === "true"
+    );
+  return privateBrand && declarations.some(
+    (entry) =>
+      ts.isVariableStatement(entry) &&
+      !entry.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) &&
+      entry.declarationList.declarations.some(
+        (declaration) =>
+          ts.isIdentifier(declaration.name) &&
+          declaration.name.text === "detachedBlobBindings" &&
+          declaration.type?.getText() === "unique symbol"
+      )
+  );
+}
+
 /**
  * Where each registry query is used: `referenceQueries.<key>` inside a function
- * that takes a `SystemScope`, or anywhere else. Any other use of the registry
+ * that takes a `SystemScope`, at the single private detached-binding batch call,
+ * or anywhere else. Any other use of the registry
  * (a computed key, the registry passed on) is listed under `ANY_REGISTRY_KEY`. A `.sql` file cannot apply the
  * person filter itself unless its SQL names the owner, so a registry query on a
- * person's table counts as scoped only when every use is install-wide.
+ * person's table counts as scoped only when every use has the required authority.
  */
-export function scanRegistryUses(file: string, source: string): Record<string, { installWide: number; other: number }> {
-  const uses: Record<string, { installWide: number; other: number }> = {};
+export function scanRegistryUses(file: string, source: string): Record<string, RegistryUse> {
+  const uses: Record<string, RegistryUse> = {};
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const visit = (node: ts.Node) => {
     if (ts.isIdentifier(node) && node.text === "referenceQueries" && file !== REGISTRY_MODULE) {
@@ -439,7 +562,9 @@ export function scanRegistryUses(file: string, source: string): Record<string, {
     }
     if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "referenceQueries") {
       const entry = (uses[node.name.text] ??= { installWide: 0, other: 0 });
-      if (insideSystemScope(node)) {
+      if (isPrivateDetachedBlobReclaim(file, node)) {
+        entry.detachedBindingBatch = (entry.detachedBindingBatch ?? 0) + 1;
+      } else if (insideSystemScope(node)) {
         entry.installWide += 1;
       } else {
         entry.other += 1;
@@ -456,7 +581,7 @@ export function scanPersonScope(root = RI_ROOT): PersonScopeListing {
   const unscopedPersonalSql: Record<string, number> = {};
   const scopeMakers: Record<string, number> = {};
   const serverWorkOwnerScopes: Record<string, number> = {};
-  const registryUses: Record<string, { installWide: number; other: number }> = {};
+  const registryUses: Record<string, RegistryUse> = {};
   const sqlFiles: { file: string; source: string }[] = [];
   for (const directory of SCANNED_DIRECTORIES) {
     for (const path of sourceFiles(join(root, directory)).sort()) {
@@ -470,6 +595,9 @@ export function scanPersonScope(root = RI_ROOT): PersonScopeListing {
         const entry = (registryUses[key] ??= { installWide: 0, other: 0 });
         entry.installWide += use.installWide;
         entry.other += use.other;
+        if (use.detachedBindingBatch) {
+          entry.detachedBindingBatch = (entry.detachedBindingBatch ?? 0) + use.detachedBindingBatch;
+        }
       }
       const listing = scanTypeScript(file, source);
       for (const [key, value] of Object.entries(listing.rawSubjectParameters)) {
@@ -487,10 +615,18 @@ export function scanPersonScope(root = RI_ROOT): PersonScopeListing {
     }
   }
   for (const { file, source } of sqlFiles) {
-    const use = file.startsWith(QUERIES_PREFIX) ? registryUses[registryKey(file)] : undefined;
-    const onlyInstallWide =
-      use !== undefined && use.installWide > 0 && use.other === 0 && !registryUses[ANY_REGISTRY_KEY];
-    if (!onlyInstallWide && unfilteredPersonalTables(sqlComments(source)).length > 0) {
+    const key = file.startsWith(QUERIES_PREFIX) ? registryKey(file) : undefined;
+    const use = key === undefined ? undefined : registryUses[key];
+    // Only this exact candidate query can use the private batch proof. One
+    // more occurrence anywhere (including a SystemScope) invalidates that proof.
+    const scoped =
+      use !== undefined &&
+      use.other === 0 &&
+      !registryUses[ANY_REGISTRY_KEY] &&
+      (key === DETACHED_BLOB_RECLAIM_QUERY
+        ? use.detachedBindingBatch === 1 && use.installWide === 0
+        : use.installWide > 0);
+    if (!scoped && unfilteredPersonalTables(sqlComments(source)).length > 0) {
       bump(unscopedPersonalSql, `${file}#(file)`);
     }
   }

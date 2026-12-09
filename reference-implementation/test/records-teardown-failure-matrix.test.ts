@@ -35,6 +35,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,9 +46,16 @@ import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
-import { deleteAllRecordsForConnector } from "../server/records.ts";
+import {
+  deleteAllRecordsForConnector,
+  deleteConnectionRecordRowsSqlite,
+  enumerateConnectionStreams,
+  teardownConnectionSearchProjection,
+} from "../server/records.ts";
 import { lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { deleteSqliteRecordRejectionsForConnectionWithinTransaction } from "../server/stores/record-rejection-store.ts";
 import {
   type FixtureIds,
   fixtureIds,
@@ -562,6 +570,144 @@ if (POSTGRES_URL) {
     } finally {
       await closePostgresStorage();
       closeDb();
+    }
+  });
+}
+
+/** The real SQLite owner-delete store; use the same record/derived callbacks as index.ts. */
+function deleteOwnedSqliteConnection(instanceId: string, ownerSubjectId: string) {
+  return createSqliteConnectorInstanceStore().deleteConnection(instanceId, {
+    ownerSubjectId,
+    purge: {
+      deleteRecordRejectionsPostgres: async () => assert.fail("SQLite teardown entered PostgreSQL"),
+      deleteRecordRejectionsSqlite: (connectorInstanceId, owner) =>
+        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId, ownerSubjectId: owner }),
+      deleteRecordRowsPostgres: async () => assert.fail("SQLite teardown entered PostgreSQL"),
+      deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
+      enumerateStreams: enumerateConnectionStreams,
+      teardownProjection: teardownConnectionSearchProjection,
+    },
+  });
+}
+
+const BULK_DETACHED_BLOBS = 501;
+const OTHER_OWNER = "owner_bulk_reclaim_other";
+
+/**
+ * A/items starts with 502 bindings: one shared across two owners plus 501
+ * target-only references to blobs first uploaded by B. Neither the upload
+ * namespace nor the person names these target-only blob rows.
+ */
+function seedBulkDetachedBlobs(ids: FixtureIds) {
+  const db = getDb();
+  const prefix = `bulk_${ids.blobs.shared}_`;
+  const bulkPrefix = `${prefix}target-only_`;
+  const insertBlob = db.prepare(
+    `INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data)
+     VALUES(?, ?, ?, 'items', ?, 'application/octet-stream', ?, ?, ?)`
+  );
+  const insertBinding = db.prepare(
+    `INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key, json_path)
+     VALUES(?, ?, ?, 'items', ?, '@record')`
+  );
+  const upload = (recordKey: string, connectorId: string, instanceId: string) => {
+    const payload = Buffer.from(recordKey);
+    const digest = createHash("sha256").update(payload).digest("hex");
+    const blobId = `blob_sha256_${digest}`;
+    insertBlob.run(blobId, connectorId, instanceId, recordKey, payload.length, digest, payload);
+    return blobId;
+  };
+  return db.transaction(() => {
+    db.prepare("UPDATE connector_instances SET owner_subject_id = ? WHERE connector_instance_id = ?")
+      .run(OTHER_OWNER, ids.instanceB);
+    for (let i = 0; i < BULK_DETACHED_BLOBS; i += 1) {
+      const recordKey = `${bulkPrefix}${i}`;
+      const blobId = upload(recordKey, ids.connector, ids.instanceB);
+      insertBinding.run(blobId, ids.connector, ids.instanceA, recordKey);
+    }
+    const unrelated = upload(`${prefix}unrelated-orphan`, ids.sibling, ids.instanceS);
+    const scopedOrphan = upload(`${prefix}scoped-orphan`, ids.connector, ids.instanceA);
+    return { bulkPrefix, scopedOrphan, unrelated };
+  })();
+}
+
+for (const mode of ["connector-wide teardown", "owner connection deletion"] as const) {
+  test(`[sqlite] ${mode} reclaims a second binding batch and rolls it all back on failure`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-bulk-blobs-"));
+    try {
+      await withScenario(sqliteBackend(dir), 0, async ({ ids }) => {
+        const db = getDb();
+        const { bulkPrefix, scopedOrphan, unrelated } = seedBulkDetachedBlobs(ids);
+        const countBulk = () =>
+          db.prepare("SELECT COUNT(*) AS n FROM blobs WHERE substr(record_key, 1, length(?)) = ?")
+            .get<{ n: number }>(bulkPrefix, bulkPrefix)?.n;
+        const streamBindings = () =>
+          db.prepare("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ? AND stream = 'items'")
+            .get<{ n: number }>(ids.instanceA)?.n;
+        const blobExists = (id: string) => Boolean(db.prepare("SELECT 1 FROM blobs WHERE blob_id = ?").get(id));
+        const remove = (id: string, owner: string) =>
+          mode === "owner connection deletion"
+            ? deleteOwnedSqliteConnection(id, owner)
+            : deleteAllRecordsForConnector(ids.connector, new Set([id]));
+
+        assert.equal(countBulk(), BULK_DETACHED_BLOBS);
+        assert.equal(streamBindings(), BULK_DETACHED_BLOBS + 1);
+        if (mode === "owner connection deletion") {
+          await assert.rejects(remove(ids.instanceA, OTHER_OWNER), { code: "connector_instance_not_found" });
+          assert.equal(streamBindings(), BULK_DETACHED_BLOBS + 1, "a foreign owner cannot detach a binding");
+        }
+
+        // On the first batch some A/items bindings remain. Fail only after the
+        // next detach exhausted that stream and an earlier reclaim deleted bytes.
+        db.exec("CREATE TEMP TABLE bulk_reclaim_fault (instance_id TEXT NOT NULL, prefix TEXT NOT NULL)");
+        db.prepare("INSERT INTO bulk_reclaim_fault VALUES (?, ?)").run(ids.instanceA, bulkPrefix);
+        db.exec(`
+          CREATE TEMP TRIGGER fail_second_bulk_reclaim BEFORE DELETE ON blobs
+          WHEN EXISTS (
+            SELECT 1 FROM bulk_reclaim_fault AS f
+             WHERE substr(OLD.record_key, 1, length(f.prefix)) = f.prefix
+               AND NOT EXISTS (
+                 SELECT 1 FROM blob_bindings
+                  WHERE connector_instance_id = f.instance_id AND stream = 'items'
+               )
+               AND (${BULK_DETACHED_BLOBS}) > (
+                 SELECT COUNT(*) FROM blobs WHERE substr(record_key, 1, length(f.prefix)) = f.prefix
+               )
+          )
+          BEGIN SELECT RAISE(ABORT, 'synthetic later reclaim batch failure'); END
+        `);
+        try {
+          await assert.rejects(remove(ids.instanceA, "owner_local"), /synthetic later reclaim batch failure/u);
+        } finally {
+          db.exec("DROP TRIGGER fail_second_bulk_reclaim");
+          db.exec("DROP TABLE bulk_reclaim_fault");
+        }
+        assert.equal(countBulk(), BULK_DETACHED_BLOBS, "both batches of blob content roll back");
+        assert.equal(streamBindings(), BULK_DETACHED_BLOBS + 1, "the binding deletes roll back with the bytes");
+        assert.ok(blobExists(ids.blobs.shared));
+        assert.ok(blobExists(scopedOrphan));
+        assert.ok(blobExists(unrelated));
+        assert.ok(db.prepare("SELECT 1 FROM connector_instances WHERE connector_instance_id = ?").get(ids.instanceA));
+
+        await remove(ids.instanceA, "owner_local");
+        assert.equal(countBulk(), 0, "the first and second batches reclaim all target-only bytes");
+        assert.equal(streamBindings(), 0);
+        assert.ok(blobExists(ids.blobs.shared), "the other person's live binding keeps the shared bytes");
+        assert.ok(!blobExists(scopedOrphan), "the pre-existing scoped-orphan cleanup still runs");
+        assert.ok(blobExists(unrelated), "an unrelated existing orphan is not swept");
+        assert.equal(
+          db.prepare("SELECT COUNT(*) AS n FROM blob_bindings WHERE blob_id = ? AND connector_instance_id = ?")
+            .get<{ n: number }>(ids.blobs.shared, ids.instanceB)?.n,
+          1
+        );
+
+        await remove(ids.instanceB, OTHER_OWNER);
+        assert.ok(!blobExists(ids.blobs.shared), "the last unlink reclaims the shared blob");
+        assert.ok(blobExists(unrelated));
+      });
+    } finally {
+      closeDb();
+      rmSync(dir, { force: true, recursive: true });
     }
   });
 }
