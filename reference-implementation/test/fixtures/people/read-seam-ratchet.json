@@ -13,7 +13,6 @@
 			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppAccess ( app , { requireOwnerSession : ownerAuth": 1,
 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
-			"fn buildAsApp | getOwnerSubjectId @ mountRefRecordRejections ( app , { createRequestConnectorInstanceStore , createRequestRecordRejectionStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretDraftConnection ( app , { canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefManualUploadDraftConnection ( app , { canonicalConnectorKey , createRequestAcquisitionBatchStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefBrowserEnrollmentShell ( app , { canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
