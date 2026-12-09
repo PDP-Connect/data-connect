@@ -970,7 +970,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     if (action === "accept" && durationChoice === "custom") {
       const zoneNow = approvalBrowserZone();
       if (zoneNow !== endZone) {
-        setClock({ now: Date.now(), timeZone: zoneNow });
+        // Keep the time the page already read (the minute refresh moves it); only the zone changes here.
+        setClock((previous) => previous && { ...previous, timeZone: zoneNow });
         setSubmitState("failed");
         setSubmitError(approvalZoneChanged);
         return;
