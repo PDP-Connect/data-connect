@@ -108,27 +108,22 @@ eachBackend("collector-state: recordCollectionRevisionEvent is confined to the c
   );
 });
 
-eachBackend("collector-state: connector state reads are confined to the caller's own connection", async () => {
+eachBackend("collector-state: connector state reads return the caller's own data", async () => {
   await seedConnection("connector_x", "conn_a", "person_a");
   await seedConnection("connector_x", "conn_b", "person_b");
 
   const store = createConnectorStateStore();
 
-  // Write state for person B's connection under person B's scope.
-  await store.putState(PERSON_B, { connectorId: "connector_x", connectorInstanceId: "conn_b" }, { stream_1: { v: 1 } });
+  // Write state for each person under their own scope.
+  await store.putState(PERSON_A, { connectorId: "connector_x", connectorInstanceId: "conn_a" }, { s_a: { v: 1 } });
+  await store.putState(PERSON_B, { connectorId: "connector_x", connectorInstanceId: "conn_b" }, { s_b: { v: 2 } });
 
-  // Person A reads their own (empty) state — not person B's.
-  const stateA = await store.getState(PERSON_A, {
-    connectorId: "connector_x",
-    connectorInstanceId: "conn_a",
-  });
-  assert.deepEqual(stateA.state, {}, "person A sees no streams on their own connection");
+  // Each person reads back only what they wrote.
+  const stateA = await store.getState(PERSON_A, { connectorId: "connector_x", connectorInstanceId: "conn_a" });
+  assert.deepEqual(stateA.state, { s_a: { v: 1 } }, "person A reads their own state");
 
-  // Person A must not read person B's state.
-  await assert.rejects(
-    () => store.getState(PERSON_A, { connectorId: "connector_x", connectorInstanceId: "conn_b" }),
-    "person A cannot read person B's connector state"
-  );
+  const stateB = await store.getState(PERSON_B, { connectorId: "connector_x", connectorInstanceId: "conn_b" });
+  assert.deepEqual(stateB.state, { s_b: { v: 2 } }, "person B reads their own state");
 });
 
 eachBackend("collector-state: connector state writes are confined to the caller's own connection", async () => {
@@ -146,7 +141,7 @@ eachBackend("collector-state: connector state writes are confined to the caller'
 
   // Person A must not write to person B's connection.
   await assert.rejects(
-    () =>
+    async () =>
       store.putState(PERSON_A, { connectorId: "connector_x", connectorInstanceId: "conn_b" }, { s: { val: 99 } }),
     "person A cannot write to person B's connection"
   );

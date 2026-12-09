@@ -231,6 +231,7 @@ export function advanceSqliteCollectionRevisionInTransaction(
   if (!advanced) {
     return null;
   }
+  const joinFilter = sqlitePersonConnectionFilter(scope, "ci.connector_instance_id");
   const observation = runOrderObservation(
     db
       .prepare(
@@ -241,9 +242,9 @@ export function advanceSqliteCollectionRevisionInTransaction(
              ON rs.connector_instance_id = ci.connector_instance_id
             AND rs.run_id = ?
             AND rs.storage_epoch = ci.storage_epoch
-          WHERE ci.connector_instance_id = ? AND ${filter.sql}`
+          WHERE ci.connector_instance_id = ? AND ${joinFilter.sql}`
       )
-      .get(input.runId ?? null, connectorInstanceId, ...filter.binds) as RunOrderObservationRow | undefined,
+      .get(input.runId ?? null, connectorInstanceId, ...joinFilter.binds) as RunOrderObservationRow | undefined,
     connectorInstanceId,
     input.event
   );
@@ -296,7 +297,7 @@ export async function advancePostgresCollectionRevisionInTransaction(
   if (!advanced) {
     return null;
   }
-  const runOrderFilter = postgresPersonConnectionFilter(scope, 3);
+  const runOrderFilter = postgresPersonConnectionFilter(scope, 3, "ci.connector_instance_id");
   const observed = await client.query(
     `SELECT COALESCE(rs.run_sequence, ci.run_sequence_issued) AS seq,
             rs.run_id AS run_id, rs.run_sequence AS run_sequence, ci.storage_epoch AS storage_epoch
