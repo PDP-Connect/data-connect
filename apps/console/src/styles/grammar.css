@@ -1200,6 +1200,13 @@ button.rr-g-chip:focus-visible {
 .rr-g-need-note { display: block; }
 .rr-g-home-need-summary { padding-bottom: var(--row-pad); overflow-wrap: anywhere; }
 .rr-g-home-need-names { margin: 0; padding: 0; list-style: none; }
+.rr-g-home-need-names a {
+  display: block;
+  width: fit-content;
+  min-width: var(--scale-24);
+  min-height: var(--scale-24);
+  padding-block: var(--scale-4);
+}
 .rr-g-need-row {
   position: relative;
   display: flex;
