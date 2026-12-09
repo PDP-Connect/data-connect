@@ -110,6 +110,8 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   }
   const password = pageMarkup(await Password({}));
   assert.match(password, /Sign-in is off/);
+  // The only person names themself here with sign-in off, starting from the name the menu shows.
+  assert.match(password, /<input[^>]*id="your-name"[^>]*value="Maya Chen"|<input[^>]*value="Maya Chen"[^>]*id="your-name"/);
   assert.match(password, /href="\/settings\/how-people-sign-in"/);
   await t.test("with sign-in off, Settings and Password and sign-in offer no password reveal", () => {
     assert.doesNotMatch(settings, /Show password/);
@@ -323,6 +325,10 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const password = shellMarkup(await Password({}));
       assert.match(settings, setupLink);
       assert.match(password, setupLink);
+      // "Your name" belongs to the person the menu shows: the only active person, administrator or not. With two
+      // active people or nobody, nobody can be chosen, so there is no field.
+      if (name === "one active person who is not an administrator") assert.match(password, /id="your-name"/);
+      else assert.doesNotMatch(password, /id="your-name"/);
       const developers = pageMarkup(await ForDevelopers());
       assert.match(developers, /href="\/server-checks\/access-for-scripts-and-tools"/);
       const technical = pageMarkup(await Technical());
