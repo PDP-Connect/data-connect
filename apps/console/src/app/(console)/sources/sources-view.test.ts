@@ -551,7 +551,7 @@ function stoppedInstance(connector_error: unknown, { armed, updateReady, manual_
     ? { ...(summary.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() }
     : null;
   const stopped = { ...summary, schedule, manual_start, last_run: { ...summary.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error } } as never;
-  const [instance] = toSourcesView([stopped], { now: NOW, updateReadyFor: updateReady === undefined ? undefined : () => updateReady });
+  const [instance] = toSourcesView([stopped], { now: NOW, updateReadyFor: updateReady === undefined ? undefined : () => updateReady, viewerCanUpdateConnectors: true });
   assert.ok(instance);
   return instance;
 }
