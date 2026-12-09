@@ -59,13 +59,8 @@ export interface ExplorerFeedEntry {
   hasOwnContent?: boolean | undefined;
   /** The fields that hold a value; used while presenting, then dropped. */
   presentFields?: readonly string[] | undefined;
-  /**
-   * The source's own name ("ChatGPT"), never joined to an account. For records saved from a data source that was
-   * removed (`sourceRemoved`) it is that source's whole standalone name, "Steam (removed)", and `accountLabel` is "".
-   */
+  /** The source's own name ("ChatGPT"), never joined to an account. */
   sourceName?: string | undefined;
-  /** The record's data source was removed and its records kept; see `sourceName`. */
-  sourceRemoved?: true | undefined;
   connectionDisplayName: string | null;
   connectionId: string | null;
   connectorId: string;

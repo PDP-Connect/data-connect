@@ -899,21 +899,12 @@ function timelineRecordToEntry(
   const connectionKnown = filteredSummaries.some(
     (s) => s.connection_id === rec.connector_instance_id || s.connector_instance_id === rec.connector_instance_id
   );
-  // Records saved from a removed data source carry its one standalone name ("Steam (removed)") as the source and no
-  // account, so every line that joins source and account shows that name once, whole.
-  const sourceRemoved = summary !== null && isArchivedSource({ source_visibility: summary.source_visibility ?? null });
-  const sourceName = sourceRemoved
-    ? connectionDisplayName
-    : summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   const { preview, hasChildLine } = timelinePreviewWithChildLine(
     buildRecordPreview(kind, data, dtypes, droles, attachments.get(metaKey), undefined, fieldSchemas.get(metaKey)) ?? undefined,
     rec.child_line,
   );
   return {
-    accountLabel: sourceRemoved ? "" : summary && sourceName ? connectorAccountLabel(summary, sourceName, connectionDisplayName) : undefined,
-    ...(sourceRemoved ? { sourceRemoved: true as const } : {}),
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
-    sourceName,
     connectionKnown,
     presentFields: Object.entries(data).filter(([, value]) => hasValue(value)).map(([name]) => name),
     connectionDisplayName,
@@ -2998,9 +2989,7 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
     feedRole: meta.feedRoles.get(key),
     recordLabel: meta.recordLabels.get(key),
     recordTitleLabel: meta.recordTitleLabels.get(key),
-    sourceName: entry.sourceRemoved
-      ? entry.sourceName
-      : meta.serviceNames.get(manifestConnectorKey({ connector_id: entry.connectorId })) ?? entry.sourceName,
+    sourceName: meta.serviceNames.get(manifestConnectorKey({ connector_id: entry.connectorId })) ?? entry.sourceName,
   };
 }
 
@@ -3066,6 +3055,33 @@ async function nameEntriesFromFirstChild(
   return result;
 }
 
+/**
+ * The one place a feed entry's source and account are named, from its exact connection (matched by its own id, never
+ * by service). Every lens builds its entries its own way (the timeline, a date range, keyword and hybrid search); this
+ * runs after all of them, so no lens names a connection by itself.
+ *
+ * A connected source keeps the service as its source and its account beside it. A source that was removed, with its
+ * records kept, has one standalone name ("Steam (removed)", "Steam · scene-account (removed)") as its source and no
+ * account, so a line that joins the two shows that name once, whole.
+ */
+function withConnectionIdentity(entries: readonly ExplorerFeedEntry[], summaries: readonly TimelineSource[]): ExplorerFeedEntry[] {
+  const byId = new Map<string, TimelineSource>();
+  for (const summary of summaries) {
+    byId.set(summary.connection_id, summary);
+    if (summary.connector_instance_id) byId.set(summary.connector_instance_id, summary);
+  }
+  return entries.map((entry) => {
+    const summary = entry.connectionId ? byId.get(entry.connectionId) : undefined;
+    if (!summary) return entry;
+    const name = connectorSummaryDisplayName(summary);
+    if (isArchivedSource({ source_visibility: summary.source_visibility ?? null })) {
+      return { ...entry, accountLabel: "", connectionDisplayName: name, sourceName: name };
+    }
+    const service = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id);
+    return { ...entry, accountLabel: connectorAccountLabel(summary, service, name), sourceName: entry.sourceName ?? service };
+  });
+}
+
 /** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
@@ -3075,7 +3091,7 @@ export async function presentTimelineRecords(
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
-  return nameEntriesFromFirstChild(entries, meta, dataSource);
+  return nameEntriesFromFirstChild(withConnectionIdentity(entries, sources), meta, dataSource);
 }
 
 function resolvePeekConnection(
@@ -3761,7 +3777,11 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: await nameEntriesFromFirstChild(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), manifestMetadata, dataSource),
+    feed: await nameEntriesFromFirstChild(
+      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), summaries),
+      manifestMetadata,
+      dataSource,
+    ),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,

@@ -288,7 +288,6 @@ test("every lens names a removed data source's records once, whole: the timeline
     const { feed } = await assembleExplorerData(params, data, "https://rs.test");
     const named_ = lines(feed);
     assert.deepEqual({ removed: named_["steam-removed"], named: named_["steam-named"] }, { removed, named }, `${lens}: ${JSON.stringify(named_)}`);
-    assert.equal(named_["steam-live"]?.home.startsWith("Steam"), true, `${lens}: the live account is still named`);
-    assert.doesNotMatch(named_["steam-live"]?.home ?? "", /removed/u, `${lens}: the live account is not called removed`);
+    assert.deepEqual(named_["steam-live"], { home: "Steam · added Jan 1", explore: "Steam · added Jan 1" }, `${lens}: the live account once, by its own label`);
   }
 });
