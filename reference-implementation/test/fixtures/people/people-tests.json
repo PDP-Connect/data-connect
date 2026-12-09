@@ -358,7 +358,13 @@
 		},
 		"the-forgot-password-page-puts-the-sign-in-service-way-below-the-device-sentence": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "With a sign-in service linked, the Forgot password page shows the device sentence, then the recovery code, then Sign in with the service (to My sign-in), then what is lost, so the device sentence is never the last word.",
+			"reason": "One person whose password is kept elsewhere, with the service linked, is not offered the service way or a recovery code. With several people, the Forgot password page shows the device sentence, then the recovery code, then Sign in with the service (saying when it works, naming no one), then what is lost, so the device sentence is never the last word.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-replacement-is-not-written-when-the-proof-runs-out-while-the-write-reads-the-old-password": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The fenced replacement rechecks the provider proof and the session's end after its own read of the old password: a server clock moved past the deadline during that read writes nothing (no password, no sign-out, no token revoked), and the same write inside the proof goes through.",
 			"slice": "S5",
 			"status": "green_guard"
 		},

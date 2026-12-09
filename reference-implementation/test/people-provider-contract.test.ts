@@ -29,9 +29,9 @@ import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.t
 import { AdminResetRefusedError, resetAdminPassword } from "../server/people-admin-reset.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
-import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
+import { createOwnerPasswordVerifierStore, FirstPasswordFenceError, readPersonVerifierRevision } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { disableOidc, isOidcIdentityLinked, linkOidcIdentity, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
+import { disableOidc, isOidcIdentityLinked, isPersonLinkedToActiveOidc, linkOidcIdentity, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
@@ -1190,10 +1190,32 @@ peopleTest("a-new-password-without-the-old-one-needs-a-fresh-sign-in-by-the-same
 })));
 
 peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-device-sentence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
-	await mayaWithAPassword(world);
-	const page = await fetch(new URL("/owner/recover", world.origin), { headers: { Accept: "text/html" }, redirect: "manual" });
-	assert.equal(page.status, 200);
-	const html = await page.text();
+	const forgotPage = async () => {
+		const page = await fetch(new URL("/owner/recover", world.origin), { headers: { Accept: "text/html" }, redirect: "manual" });
+		assert.equal(page.status, 200);
+		return await page.text();
+	};
+	// One person, the admin, whose password is the server's environment password, with the service linked to them:
+	// a new password cannot be set through the service, so the page does not offer it (nor a recovery code).
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	assert.equal(await isPersonLinkedToActiveOidc(active.revision, ownerSubject), true, "the admin's own service account is linked");
+	const alone = await forgotPage();
+	assert.doesNotMatch(alone, /Sign in with Household|Set a new password|Use your recovery code/u);
+	assert.match(alone, /Forgot it\? Ask whoever installed DataConnect to set a new one\./u);
+
+	// Several people, but nobody whose password DataConnect keeps (the admin's is the environment's, Maya signs in only
+	// through the service): neither the recovery code nor the service way can work for anyone, so neither is offered.
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const nobody = await forgotPage();
+	assert.doesNotMatch(nobody, /Sign in with Household|Set a new password|Use your recovery code|action="\/owner\/recover"/u);
+	assert.match(nobody, /If you can’t get back in/u);
+
+	// Maya adds a password DataConnect keeps, with the service linked to her. The page still cannot know who forgot,
+	// so the service way says when it works, without naming anyone.
+	const first = await world.authorize(await addPassword(world, maya), "maya");
+	assert.equal((await world.get(first.callback, `${maya}; ${first.browser}`)).status, 200);
+	const html = await forgotPage();
 	// The device sentence is never the last word while a service is linked: the way through the service follows it.
 	const device = html.indexOf("A device that is still signed in keeps working. It can’t set a new password without the old one.");
 	const code = html.indexOf("Use your recovery code");
@@ -1203,7 +1225,52 @@ peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-devi
 	assert.ok(code > device && service > code && lost > service, "device sentence, recovery code, sign-in service, then what is lost");
 	assert.match(html, /<form class="hosted-ui-surface" method="POST" action="\/owner\/provider\/login">/u);
 	assert.match(html, /name="return_to" value="\/settings\/sign-in"/u);
-	assert.match(html, /Then open Settings, then My sign-in, and choose Set a new password\./u);
+	assert.match(html, /If you also sign in with Household, sign in with it, then open Settings, then My sign-in\. Choose Set a new password if it is there\./u);
+	assert.doesNotMatch(html, /and choose Set a new password\./u, "no promise the page cannot keep for whoever is reading");
+})));
+
+peopleTest("a-replacement-is-not-written-when-the-proof-runs-out-while-the-write-reads-the-old-password", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await mayaWithAPassword(world);
+	const person = await readPerson(world, "Maya");
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const revision = await readPersonVerifierRevision(person.subjectId);
+	assert.ok(revision);
+	await sqlOn("INSERT INTO tokens(token_id, subject_id, client_id, token_kind, revoked, created_at) VALUES (?, ?, 'test', 'owner', ?, ?)", ["token_maya_late", person.subjectId, isPostgresStorageBackend() ? false : 0, new Date().toISOString()]);
+	const proof = {
+		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null },
+		subjectId: person.subjectId, sessionHash: sessionHash(maya),
+	};
+	const replace = async (fence: ReturnType<typeof providerPasswordFence>) => createOwnerPasswordVerifierStore().writeAndRevokeAccess(
+		await createOwnerPasswordVerifier(NEW_PASSWORD), person.subjectId, null, revision, false, undefined, fence,
+	);
+	// The server's clock alone is moved, and only while the write reads the password it replaces: no sign-in traffic.
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		const fence = providerPasswordFence({ ...proof, deadline: Date.now() + 60_000 });
+		const lateRead = {
+			...fence,
+			async check(tx: Parameters<typeof fence.check>[0]) {
+				const answer = await fence.check(tx);
+				const query = tx.query;
+				(tx as { query: typeof query }).query = (async (sql: string, params?: readonly unknown[]) => {
+					const rows = await query(sql, params);
+					if (/SELECT verifier_json FROM people/u.test(sql)) mock.timers.tick(61_000);
+					return rows;
+				}) as typeof query;
+				return answer;
+			},
+		};
+		await assert.rejects(replace(lateRead), refusal("expired"));
+	} finally {
+		mock.timers.reset();
+	}
+	assert.equal(await readPersonVerifierRevision(person.subjectId), revision, "her password is unchanged");
+	assert.equal(await sessionIsLive(maya), true, "nobody was signed out");
+	assert.equal(await ownerTokenRevoked("token_maya_late"), false, "no token ended");
+	// Inside the proof, the same write goes through.
+	assert.equal(await replace(providerPasswordFence({ ...proof, deadline: Date.now() + 60_000 })), true);
+	assert.notEqual(await readPersonVerifierRevision(person.subjectId), revision);
 })));
 
 peopleTest("a-password-changed-while-the-provider-is-asked-is-not-replaced", () => onConfiguredStorage(() => withProviderWorld(async (world) => {

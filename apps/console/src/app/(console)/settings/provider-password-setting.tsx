@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react"
+import { FORGOT_PASSWORD_WORDS } from "pdpp-reference-implementation/forgot-password-words"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
 import { READ_DEADLINE_MS, useProviderRead } from "./use-provider-read.ts"
@@ -12,9 +13,8 @@ import { READ_DEADLINE_MS, useProviderRead } from "./use-provider-read.ts"
 const SIGN_IN_NAME_PATTERN = "[a-z0-9][a-z0-9._\\-]{1,31}"
 const PASSWORD_MIN_LENGTH = 15
 
-/** What a reset does, in the words the "Forgot password?" page uses for its own reset. */
-const RESET_EFFECT =
-  "This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps."
+/** What a reset does: the same words the "Forgot password?" page uses for its own reset. */
+const RESET_EFFECT = FORGOT_PASSWORD_WORDS.resetEffect
 
 function outcomeText(outcome: string | undefined, label: string, replace: boolean): string | null {
   switch (outcome) {
@@ -77,7 +77,7 @@ export function ProviderPasswordSetting({
   const providerName = (load && typeof load === "object" && load.linked ? load.label.trim() : "") || "a sign-in service"
   const lead = replace ? null : <p className="rr-g-second">You sign in through {providerName}. You haven’t set a password of your own.</p>
   if (replace && outcome === "replaced") {
-    return <p role="status">Password changed. Every device was signed out; this one is signed in again with your new password.</p>
+    return <p role="status">Password changed. Every device was signed out.</p>
   }
   if (load === null || load === "none") return lead
   if (load === "unreadable") {

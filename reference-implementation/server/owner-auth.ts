@@ -73,7 +73,8 @@ import {
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
-import { attachPeopleRoutes, FORGOT_PASSWORD_WORDS, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
+import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
@@ -382,7 +383,9 @@ function renderLoginPage({
     ${providerFailure ? "" : errorBlock}
     ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
       ? FORGOT_PASSWORD_WORDS.desktop
-      : FORGOT_PASSWORD_WORDS.environment}</p>`}
+      : credentialSource === "app"
+        ? `${FORGOT_PASSWORD_WORDS.forgotIt} <a href="/owner/recover">${FORGOT_PASSWORD_WORDS.seeWaysBackIn}</a>`
+        : FORGOT_PASSWORD_WORDS.environment}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>

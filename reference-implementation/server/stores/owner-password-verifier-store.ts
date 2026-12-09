@@ -42,6 +42,11 @@ export class SignInNameTakenError extends Error {
 export interface FirstPasswordFence {
   readonly lockTables: readonly string[];
   check: (tx: FenceTransaction) => Promise<string | null>;
+  /**
+   * Asked with no wait, after every read and just before the first write: why the write must not happen now, or
+   * null. `check`'s answer can run out while the write's own reads wait (a deadline passes, a session ends).
+   */
+  stillCurrent: () => string | null;
 }
 
 /** The fence refused the password. Nothing was written: not the name, the verifier, the sessions or the tokens. */
@@ -149,6 +154,8 @@ async function writePasswordUnderFence(input: {
         );
         if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
       }
+      const ranOut = fence.stillCurrent();
+      if (ranOut !== null) throw new FirstPasswordFenceError(ranOut);
       let changed: number;
       try {
         changed =

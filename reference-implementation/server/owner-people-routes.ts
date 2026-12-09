@@ -20,6 +20,7 @@ import {
 	renderHostedDocument,
 	renderPageIntro,
 } from "./hosted-ui.ts";
+import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
 import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
@@ -112,25 +113,6 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly signInNameRequired: () => Promise<boolean>;
 }
 
-/**
- * The words of the "Forgot password?" page, and of the sign-in page where it says the same thing. Written once: the
- * sign-in page reads its sentences for a password kept elsewhere from here.
- */
-export const FORGOT_PASSWORD_WORDS = {
-	title: "Forgot password?",
-	stillSignedIn: "A device that is still signed in keeps working. It can’t set a new password without the old one.",
-	recoveryCode: "Use your recovery code",
-	recoveryCodeHelp: "Enter the code you saved when you joined.",
-	resetEffect:
-		"This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.",
-	recoveryCodeFailed: "That recovery code did not work.",
-	serviceThen: "Then open Settings, then My sign-in, and choose Set a new password.",
-	desktop: "Open DataConnect on this computer, then go to Settings and choose My sign-in.",
-	environment: "Forgot it? Ask whoever installed DataConnect to set a new one.",
-	cantGetBackIn: "If you can’t get back in",
-	whatIsLost:
-		"Your records, connections and app approvals here can’t be reached again. Sources you connect again will bring back what those services still keep. Files you uploaded and history a service no longer keeps are gone.",
-} as const;
 
 /**
  * THE RULE for setting a password without the old one: only a password DataConnect itself keeps can be replaced,
@@ -205,28 +187,44 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	/**
-	 * The ways back in this page offers, each only when it can work. With one person, it is known who forgot: the
-	 * recovery code is offered only for a password DataConnect keeps, and the sign-in service only when it is linked to
-	 * them. With several, the name is typed on the form, so a way is offered when it can work for someone, and the
-	 * form's answer is decided by the same rule for the named person.
+	 * The ways back in this page offers, each only when it can work, by the one rule (`passwordKeptByDataConnect`)
+	 * that the recovery-code form and the service's "Set a new password" also use. With one person, it is known who
+	 * forgot: each way is offered only if it works for them, and the service only when it is also linked to them.
+	 * With several, the name is typed on the form, so the page cannot know who forgot: the recovery code is offered
+	 * (the form decides for the named person by the same rule), and the service way says when it works, without
+	 * saying who has a link.
 	 */
 	async function waysBackIn(req: R): Promise<{
 		code: boolean;
-		service: string | null;
+		service: { label: string; known: boolean } | null;
 		elsewhere: "desktop" | "env" | null;
 	}> {
-		const sole = (await deps.signInNameRequired()) ? null : await deps.findPersonToSignIn("");
-		const source = sole ? deps.credentialSourceFor(sole) : null;
-		const label = await deps.providerSignInLabel(req);
-		let service: string | null = null;
+		const several = await deps.signInNameRequired();
+		// With one person, the one who can sign in; none when that person is paused or removed. With several, every
+		// person who can still sign in, since any of them may be the one who forgot.
+		const sole = several ? null : await deps.findPersonToSignIn("");
+		const candidates = several
+			? (await deps.people.list()).filter((person) => person.removedAt === null && person.pausedAt === null && person.purgedAt === null)
+			: sole ? [sole] : [];
+		// The one rule decides each offer: a way is shown only if it can work for the person, or, with several, for
+		// someone. With several, the page says neither who nor how many.
+		const replaceable = candidates.filter((person) => canRecoverWithCode(deps.credentialSourceFor(person)));
+		const label = replaceable.length > 0 ? await deps.providerSignInLabel(req) : undefined;
+		let service: { label: string; known: boolean } | null = null;
 		if (label !== undefined) {
-			const active = sole ? await readOidcConfig("active") : null;
-			service = !sole || (active !== null && (await isPersonLinkedToActiveOidc(active.revision, sole.subjectId))) ? label : null;
+			const active = await readOidcConfig("active");
+			for (const person of replaceable) {
+				if (active !== null && (await isPersonLinkedToActiveOidc(active.revision, person.subjectId))) {
+					service = { label, known: !several };
+					break;
+				}
+			}
 		}
+		const soleSource = sole ? deps.credentialSourceFor(sole) : null;
 		return {
-			code: source === null || canRecoverWithCode(source),
+			code: replaceable.length > 0,
 			service,
-			elsewhere: source === "desktop" || source === "env" ? source : null,
+			elsewhere: soleSource === "desktop" || soleSource === "env" ? soleSource : null,
 		};
 	}
 
@@ -254,12 +252,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`
 				: "";
 		const serviceWay = ways.service
-			? `<h2 class="pdpp-heading">Sign in with ${escapeHtml(ways.service)}</h2>
+			? `<h2 class="pdpp-heading">Sign in with ${escapeHtml(ways.service.label)}</h2>
 <form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
   ${renderCsrfHiddenField(csrf)}
   <input type="hidden" name="return_to" value="/settings/sign-in" />
-  <p class="pdpp-body">${words.serviceThen}</p>
-  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="${ways.code ? "ghost" : "primary"}">Sign in with ${escapeHtml(ways.service)}</button></div>
+  <p class="pdpp-body">${ways.service.known ? words.serviceThen : escapeHtml(words.serviceIfOffered(ways.service.label))}</p>
+  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="${ways.code ? "ghost" : "primary"}">Sign in with ${escapeHtml(ways.service.label)}</button></div>
 </form>`
 			: "";
 		const elsewhere = ways.elsewhere ? `<p class="pdpp-body">${words[ways.elsewhere === "desktop" ? "desktop" : "environment"]}</p>` : "";

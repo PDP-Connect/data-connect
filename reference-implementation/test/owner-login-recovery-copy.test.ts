@@ -32,7 +32,9 @@ for (const source of ["desktop", "env", "app"] as const) test(`login recovery hi
   const get = routes.get("GET /owner/login"); const post = routes.get("POST /owner/login");
   assert.ok(get); assert.ok(post);
   await get({ headers: { accept: "text/html" }, query: {} }, response, () => response);
-  const expected = source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./ : /Forgot it\? Ask whoever installed DataConnect to set a new one\./;
+  // A password DataConnect keeps can be reset from the Forgot password page, so the hint links there.
+  const expected = source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./
+    : source === "app" ? /Forgot it\? <a href="\/owner\/recover">See the ways back in<\/a>/ : /Forgot it\? Ask whoever installed DataConnect to set a new one\./;
   assert.match(html, expected);
   assert.ok(html.indexOf('id="hosted-ui-password"') < html.search(source === "desktop" ? /Open DataConnect on this computer/ : /Forgot it/));
   const csrf = html.match(/name="_csrf" value="([^"]+)"/)?.[1]; assert.ok(csrf);
