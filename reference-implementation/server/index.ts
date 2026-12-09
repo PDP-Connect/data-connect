@@ -308,7 +308,6 @@ import {
   personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
   personScopeFromReadAuthority,
-  personScopeForConnectionOwner,
   detachFromRequest,
   systemScope,
 } from "./person-scope.ts";

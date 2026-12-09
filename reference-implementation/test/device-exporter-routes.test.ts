@@ -38,8 +38,7 @@ import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconc
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
-import type { PersonScope } from "../server/person-scope.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { systemScope, type PersonScope } from "../server/person-scope.ts";
 import { scopeForOwner } from "./helpers/people/owner-scope.ts";
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
