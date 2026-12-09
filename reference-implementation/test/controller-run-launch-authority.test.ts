@@ -25,6 +25,7 @@ import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.
 import { getRunTerminalEvent } from "../lib/spine.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { type ConnectorRunSummary, projectConnectorSummaryConnectionHealth } from "../server/ref-control.ts";
 
 const CHANGED_BEFORE_LAUNCH = /changed before launch/;
@@ -43,10 +44,11 @@ const MANIFEST = {
   version: "1.0.0",
 };
 
-function freshDb(t: TestContext) {
+async function freshDb(t: TestContext): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), "pdpp-launch-authority-"));
   closeDb();
   initDb(join(directory, "pdpp.sqlite"));
+  await createPeopleStore().adoptInstallOwner("owner_local");
   __resetControllerInteractionStateForTests();
   t.after(() => {
     __resetControllerInteractionStateForTests();
@@ -84,7 +86,7 @@ function installedVersion() {
  * connector the way `runConnector` does: through `withLaunchAuthority` when
  * the controller supplies one.
  */
-function controllerWithSetupWindow(installed: ReturnType<typeof installedVersion>) {
+function controllerWithSetupWindow(installed: ReturnType<typeof installedVersion>, hasPendingConnectorSwap?: () => Promise<boolean>) {
   const launched: string[] = [];
   let finishSetup!: () => void;
   const setup = new Promise<void>((resolve) => {
@@ -102,6 +104,7 @@ function controllerWithSetupWindow(installed: ReturnType<typeof installedVersion
         ownerSubjectId: ownerSubjectId ?? "owner_local",
       }),
     connectorPathResolver: () => installed.path(),
+    ...(hasPendingConnectorSwap ? { hasPendingConnectorSwap } : {}),
     logger: { error: () => undefined, warn: () => undefined },
     runConnectorImpl: async (launchOptions: RuntimeRunConnectorOptions) => {
       setupReached();
@@ -126,7 +129,7 @@ function startRun(controller: ReturnType<typeof createController>, runId: string
 }
 
 test("an update that lands between selection and spawn does not start the old code", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const installed = installedVersion();
   const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed);
 
@@ -137,13 +140,13 @@ test("an update that lands between selection and spawn does not start the old co
   await controller.drainActiveRuns(1000);
 
   assert.deepEqual(launched, [], "no child started from the replaced version");
-  const terminal = await getRunTerminalEvent("run_update_before_spawn");
+  const terminal = await getRunTerminalEvent("run_update_before_spawn", "owner_local");
   assert.equal(terminal?.status, "failed");
-  assert.equal(terminal?.data?.reason, "launch_failed");
+  assert.equal(terminal?.data?.reason, "implementation_changed_before_launch");
 });
 
 test("an update still publishing when the run reaches the spawn is waited for, then the old code is refused", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const installed = installedVersion();
   const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed);
 
@@ -164,8 +167,35 @@ test("an update still publishing when the run reaches the spawn is waited for, t
   assert.deepEqual(launched, [], "after the update commits, the replaced version is refused");
 });
 
+test("a run queued before an interrupted update is settled does not start, and the next one does", async (t) => {
+  await freshDb(t);
+  const installed = installedVersion();
+  let pending = true;
+  const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed, () => Promise.resolve(pending));
+
+  // The update was saved and the app restarted; the settlement of its record has not run yet.
+  await startRun(controller, "run_before_settlement");
+  await reachedSetup;
+  finishSetup();
+  await controller.drainActiveRuns(1000);
+  assert.deepEqual(launched, [], "no child started while the update record is unsettled");
+  const terminal = await getRunTerminalEvent("run_before_settlement", "owner_local");
+  assert.equal(terminal?.status, "failed");
+  assert.equal(terminal?.data?.reason, "refused_before_launch", "stored as a refusal, not as a launch that failed");
+  const stored = getDb().prepare("SELECT status, terminal_reason FROM run_history WHERE run_id = 'run_before_settlement'").get() as { status: string; terminal_reason: string | null } | undefined;
+  assert.deepEqual(stored && { status: stored.status, terminal_reason: stored.terminal_reason }, { status: "failed", terminal_reason: "refused_before_launch" }, "the run history keeps the reason the verifier skips");
+
+  pending = false;
+  const second = controllerWithSetupWindow(installed, () => Promise.resolve(pending));
+  await startRun(second.controller, "run_after_settlement");
+  await second.reachedSetup;
+  second.finishSetup();
+  await second.controller.drainActiveRuns(1000);
+  assert.deepEqual(second.launched, ["/installed/v1/connector.mjs"]);
+});
+
 test("with no update the run starts the installed version once", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const installed = installedVersion();
   const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed);
 
@@ -190,7 +220,7 @@ function cancelRun(controller: ReturnType<typeof createController>, runId: strin
  * look unhealthy (the same treatment as a stop after the connector started).
  */
 async function assertShownAsStopped(runId: string) {
-  const terminal = await getRunTerminalEvent(runId);
+  const terminal = await getRunTerminalEvent(runId, "owner_local");
   assert.equal(terminal?.status, "cancelled");
   assert.equal(terminal?.data?.reason, "owner_cancelled");
   const row = getDb()
@@ -240,7 +270,7 @@ async function assertShownAsStopped(runId: string) {
 }
 
 test("a run cancelled while an update holds the lock does not start when the lock is released", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const installed = installedVersion();
   const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed);
 
@@ -265,7 +295,7 @@ test("a run cancelled while an update holds the lock does not start when the loc
 });
 
 test("a run cancelled while the installed version is re-read does not start", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const installed = installedVersion();
   const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed);
 

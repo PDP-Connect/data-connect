@@ -49,6 +49,8 @@
  *   - All substrate reads flow through the dependency contract.
  */
 
+import type { RecordPlacement } from "../../vendor/display/src/record/record-placement.ts";
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
@@ -129,8 +131,20 @@ export interface PartitionCursorPosition {
  *       first-page capture, which remains valid display data for that page's
  *       traversal (rewind restores the cursor's own snapshotAt verbatim, per the
  *       rewind requirement — it was never re-derived from records on resume).
+ *   v5: placement now falls back to immutable first copy, not last write. Old
+ *       cursor ordering is incompatible; require a fresh snapshot.
  */
+/**
+ * How a read places a record. "placed": by event time, else first-copy time (the placement index). "emitted": by event
+ * time, else last write (the older key), used on PostgreSQL until the placement index is built. One operation uses one
+ * mode for every read it makes, and a cursor carries the mode its positions are in; a cursor read in the other mode is
+ * rejected as invalid_cursor, because its positions are keys of another ordering.
+ */
+export type PlacementMode = "placed" | "emitted";
+
 export interface CompositeCursorPayload {
+  /** The placement mode the positions below are in. */
+  readonly placementMode: PlacementMode;
   /**
    * The PINNED scan direction for this traversal. "asc" = oldest-first
    * (`order=oldest`), "desc" = newest-first (default browse). Carried so every
@@ -171,7 +185,7 @@ export interface CompositeCursorPayload {
    * paginated results, regardless of their emitted_at.
    */
   readonly snapshotSeq: number;
-  readonly version: 4;
+  readonly version: 5;
 }
 
 /**
@@ -186,6 +200,12 @@ export interface CompositeCursorPayload {
  * Frontend note: never render raw `connector_instance_id` as a display name;
  * resolve the human label via `connector_id` against the connector registry.
  */
+export interface TimelineParentFacts {
+  readonly record_key: string;
+  readonly stream: string;
+  readonly title?: string;
+}
+
 export interface ExploreTimelineRecord {
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
   readonly connector_id: string;
@@ -194,10 +214,13 @@ export interface ExploreTimelineRecord {
   readonly data: unknown;
   readonly emitted_at: string;
   readonly object: "timeline_record";
+  readonly placement?: RecordPlacement | null;
+  readonly parent_facts?: TimelineParentFacts;
+  readonly child_line?: string;
   readonly record_key: string;
   /**
    * The SEMANTIC time this record is ORDERED by — COALESCE(NULLIF(semantic_time,
-   * ''), emitted_at). This is the authoritative display/sort key the server already
+   * ''), first_copied_at). This is the authoritative display/sort key the server already
    * computed (the keyset cursor key). Clients should use it directly as the display
    * timestamp so display == sort BY CONSTRUCTION, instead of re-deriving it from
    * manifest metadata (which silently fell back to emitted_at when the per-connector
@@ -211,6 +234,8 @@ export interface ExploreTimelineRecord {
  * Input for a per-partition keyset page fetch.
  */
 export interface PartitionPageInput {
+  /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
+  readonly placementMode?: PlacementMode;
   /** Fetch records strictly before this position (null = start from snapshot). */
   readonly afterPosition: PartitionCursorPosition | null;
   readonly connectorId: string;
@@ -259,6 +284,7 @@ export interface PartitionRow {
   readonly data: unknown;
   /** Ingest time (when the runtime wrote the row). Surfaced on the response. */
   readonly emittedAt: string;
+  readonly placement?: RecordPlacement | null;
   readonly recordKey: string;
   /**
    * SEMANTIC time (when the thing happened): the substrate's
@@ -282,9 +308,13 @@ export interface PartitionPageResult {
  * Input for counting records ingested after the snapshot anchor.
  */
 export interface CountNewSinceSnapshotInput {
+  /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
+  readonly placementMode?: PlacementMode;
   /** Optional connection-instance scope for filtered owner timelines. */
   readonly connectionIds?: readonly string[];
-  /** Ingest sequence anchor (MAX(id) at snapshot time). Count rows with id > snapshotSeq. */
+  readonly excludeConnectionIds?: readonly string[];
+  readonly excludeStreams?: readonly string[];
+  /** Ingest sequence anchor (MAX(id) at snapshot time). Count placed rows with id > snapshotSeq. */
   readonly snapshotSeq: number;
   /** Optional stream-name scope for filtered owner timelines. */
   readonly streams?: readonly string[];
@@ -340,14 +370,23 @@ export interface ExploreTimelineInput {
    * `limit` when omitted (legacy). Normalized to the same [MIN, MAX] bounds.
    */
   readonly upcomingLimit?: number | null;
+  /**
+   * The first cursor of the Upcoming trail this page's Upcoming head will be shown with. The console sends it when it
+   * re-reads the head to put the trail's later pages under it. The operation checks that cursor's ordering against
+   * its own (`requireCursorPlacement`) and refuses a mismatch, so the head and the trail are never read in two
+   * different orders.
+   */
+  readonly upcomingTrailHead?: string | null;
 }
 
 export interface ExploreTimelineOutput {
   readonly data: readonly ExploreTimelineRecord[];
   readonly has_more: boolean;
   /**
-   * Count of records ingested (across all partitions) after `snapshot_at`.
-   * UI can show an "N new" pill and refresh on click.
+   * Count of records ingested (across all partitions) after `snapshot_at`,
+   * counted up to 1,000. 1,001 means "more than 1,000": the count stops there
+   * so it never makes the reader wait. UI can show an "N new" pill and refresh
+   * on click.
    */
   readonly new_since_snapshot: number;
   /**
@@ -388,6 +427,12 @@ export interface ExploreTimelineOutput {
 }
 
 export interface ExploreTimelineDependencies {
+  /**
+   * The placement mode this operation reads in, resolved once at its start. Absent = "placed". PostgreSQL answers
+   * "emitted" until idx_pg_records_placement_time is valid.
+   */
+  placementMode?: () => Promise<PlacementMode>;
+  projectParentFacts?: (entries: readonly ExploreTimelineRecord[], snapshotSeq: number) => Promise<readonly ExploreTimelineRecord[]>;
   /**
    * Count records with `id > snapshotSeq` across all visible partitions.
    * Used for the "N new" pill. May return 0 if the feature is expensive and
@@ -469,6 +514,8 @@ export interface ExploreTimelineDependencies {
 
 /** Input for the separate future/upcoming projection. */
 export interface UpcomingFetchInput {
+  /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
+  readonly placementMode?: PlacementMode;
   /**
    * Per-partition ASC seek positions from a prior upcoming page (the upcoming
    * composite cursor). Null/omitted = first upcoming page (start each partition
@@ -542,10 +589,59 @@ function isCursorHandle(cursor: string): boolean {
 // Cursor encoding / decoding
 // ---------------------------------------------------------------------------
 
-const CURSOR_VERSION = 4 as const;
+const CURSOR_VERSION = 5 as const;
 
 export class InvalidCompositeCursorError extends Error {
   override readonly name = "InvalidCompositeCursorError";
+}
+
+function decodePlacementMode(value: unknown, kind: string): PlacementMode {
+  if (value !== "placed" && value !== "emitted") {
+    throw new InvalidCompositeCursorError(`${kind} cursor payload does not say how its positions are ordered.`);
+  }
+  return value;
+}
+
+/**
+ * The one check of a cursor's `placementMode` field against the mode this operation reads in. Both cursors call it
+ * (main on a resume that keeps its positions, Upcoming on every resume). A mismatch is the typed `invalid_cursor`
+ * error. Anything else that must also bind a cursor to the state it was cut in (a repair generation) extends this
+ * function and the payload field beside `placementMode`, not a second mechanism.
+ */
+export function requireCursorPlacement(cursor: { readonly placementMode?: unknown }, current: PlacementMode): void {
+  if (cursor.placementMode === current) {
+    return;
+  }
+  throw staleExploreCursor();
+}
+
+/**
+ * The one typed refusal for a cursor whose position no longer applies: expired, unknown, or cut in the other
+ * placement mode. The console restarts Explore from the top on this code and never shows the sentence; it is here
+ * for other callers of the route.
+ */
+function staleExploreCursor(): Error & { code: string } {
+  const typed = new Error("This page of Explore is out of date. Open Explore again to start from the top.") as Error & { code: string };
+  typed.code = "invalid_cursor";
+  return typed;
+}
+
+/** Resolve the placement mode once and pin it into every read the operation makes. */
+async function pinPlacementMode(
+  deps: ExploreTimelineDependencies
+): Promise<{ readonly deps: ExploreTimelineDependencies; readonly placementMode: PlacementMode }> {
+  const placementMode = deps.placementMode ? await deps.placementMode() : "placed";
+  return {
+    deps: {
+      ...deps,
+      countNewSinceSnapshot: (input) => deps.countNewSinceSnapshot({ ...input, placementMode }),
+      fetchPartitionPage: (input) => deps.fetchPartitionPage({ ...input, placementMode }),
+      ...(deps.fetchUpcoming
+        ? { fetchUpcoming: (input: UpcomingFetchInput, options?: { readonly onInFlightChange?: (inFlight: number) => void }) => (deps.fetchUpcoming as NonNullable<typeof deps.fetchUpcoming>)({ ...input, placementMode }, options) }
+        : {}),
+    },
+    placementMode,
+  };
 }
 
 export function encodeCompositeCursor(payload: CompositeCursorPayload): string {
@@ -605,6 +701,7 @@ export function decodeCompositeCursor(cursor: string): CompositeCursorPayload {
     direction,
     nowCeiling: obj.nowCeiling as string,
     partitions,
+    placementMode: decodePlacementMode(obj.placementMode, "Composite"),
     snapshotAt: obj.snapshotAt as string,
     snapshotSeq: obj.snapshotSeq as number,
     version: CURSOR_VERSION,
@@ -622,8 +719,8 @@ export function decodeCompositeCursor(cursor: string): CompositeCursorPayload {
 // partition, so a flat global cursor would skip a same-(time,key) row living in a
 // different partition. Mirrors the main composite cursor's structure (so the same
 // reasoning and stability guarantees apply) with ASC ordering and reusing
-// PartitionCursorPosition. version `1` is independent of the main CURSOR_VERSION.
-export const UPCOMING_CURSOR_VERSION = 1 as const;
+// PartitionCursorPosition. version `2` is independent of the main CURSOR_VERSION.
+export const UPCOMING_CURSOR_VERSION = 2 as const;
 
 /**
  * A per-partition ASC position in the upcoming cursor. Unlike the main feed's
@@ -645,6 +742,8 @@ export interface UpcomingPartitionPosition {
 }
 
 export interface UpcomingCursorPayload {
+  /** The placement mode the positions below are in. */
+  readonly placementMode: PlacementMode;
   /** Same pinned past/future boundary as the main feed (include semantic time > this). */
   readonly nowCeiling: string;
   /**
@@ -657,7 +756,7 @@ export interface UpcomingCursorPayload {
   readonly snapshotAt: string;
   /** Same ingest-sequence membership bound as the main feed (id <= snapshotSeq). */
   readonly snapshotSeq: number;
-  readonly version: 1;
+  readonly version: 2;
 }
 
 export function encodeUpcomingCursor(payload: UpcomingCursorPayload): string {
@@ -715,6 +814,7 @@ export function decodeUpcomingCursor(cursor: string): UpcomingCursorPayload {
   return {
     nowCeiling: obj.nowCeiling as string,
     partitions,
+    placementMode: decodePlacementMode(obj.placementMode, "Upcoming"),
     snapshotAt: obj.snapshotAt as string,
     snapshotSeq: obj.snapshotSeq as number,
     version: UPCOMING_CURSOR_VERSION,
@@ -841,6 +941,7 @@ function partitionRowToRecord(row: PartitionRow): ExploreTimelineRecord {
     data: row.data,
     emitted_at: row.emittedAt,
     object: "timeline_record",
+    ...(row.placement !== undefined && { placement: row.placement }),
     record_key: row.recordKey,
     semantic_time: row.semanticTime,
     stream: row.stream,
@@ -902,8 +1003,9 @@ async function refillBucket(
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export async function executeExploreTimeline(
   input: ExploreTimelineInput,
-  deps: ExploreTimelineDependencies
+  unpinnedDeps: ExploreTimelineDependencies
 ): Promise<ExploreTimelineOutput> {
+  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps);
   const limit = normalizeLimit(input.limit ?? null);
   // The page-1 upcoming head has its own (larger) limit so the bounded future set is
   // revealed on first expand; falls back to the feed limit when not supplied.
@@ -918,6 +1020,12 @@ export async function executeExploreTimeline(
   // Rewind only applies when a cursor is present (it pins page 1 to that cursor's
   // snapshot). With no cursor it is a no-op (first page already starts fresh).
   const rewindToFirstPage = Boolean(input.rewindToFirstPage) && Boolean(input.cursor);
+  // The Upcoming trail this page's head is shown with: same ordering (checked), and, on a first page, the same snapshot
+  // and past/future boundary, so the head is the start of exactly the set the trail continues.
+  const upcomingTrailHead = input.upcomingTrailHead ? await loadUpcomingCursor(input.upcomingTrailHead, deps) : null;
+  if (upcomingTrailHead) {
+    requireCursorPlacement(upcomingTrailHead, placementMode);
+  }
 
   // ── Phase 1: Resolve or initialize the composite cursor ─────────────────
 
@@ -943,11 +1051,7 @@ export async function executeExploreTimeline(
     if (isCursorHandle(input.cursor)) {
       const loaded = deps.loadCursorBlob ? await deps.loadCursorBlob(input.cursor) : null;
       if (loaded === null) {
-        const typed = new Error(
-          "Explore cursor has expired or is unknown. Reload the page to start a fresh view."
-        ) as Error & { code: string };
-        typed.code = "invalid_cursor";
-        throw typed;
+        throw staleExploreCursor();
       }
       cursorBlob = loaded;
     }
@@ -962,6 +1066,11 @@ export async function executeExploreTimeline(
       }
       throw err;
     }
+    // Every resume, rewind included, reads in the cursor's ordering. The console composes a rewind of the trail's first
+    // cursor with the trail's later pages, each its own request: if the rewind read page 1 in the other ordering, a
+    // record could move across the page boundary and be shown twice or not at all. Refusing the mismatch sends the
+    // whole view back to the top instead.
+    requireCursorPlacement(decoded, placementMode);
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     snapshotSeq = decoded.snapshotSeq;
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
@@ -1006,6 +1115,15 @@ export async function executeExploreTimeline(
     // PIN the past/future boundary at first-page capture — the SAME instant
     // as snapshotAt (see comment above).
     nowCeiling = capturedNow;
+    if (upcomingTrailHead) {
+      // Re-reading the head of an Upcoming trail: read it in the trail's snapshot and boundary. A fresh snapshot could
+      // hold an upcoming record the trail never saw, which would push the head's last record out of the head while the
+      // trail continues after it, so that record would be shown nowhere. Records added since count as new, as on a
+      // rewind of the feed trail.
+      snapshotSeq = upcomingTrailHead.snapshotSeq;
+      snapshotAt = upcomingTrailHead.snapshotAt;
+      nowCeiling = upcomingTrailHead.nowCeiling;
+    }
     // Fresh page: the request picks the direction (oldest-first re-page or the
     // default newest-first browse). It is then pinned into this page's cursor.
     direction = requestedDirection;
@@ -1167,6 +1285,7 @@ export async function executeExploreTimeline(
     }
     const blob = encodeCompositeCursor({
       nowCeiling,
+      placementMode,
       snapshotAt,
       snapshotSeq,
       version: CURSOR_VERSION,
@@ -1184,7 +1303,11 @@ export async function executeExploreTimeline(
 
   // ── Phase 5: Count new records above the snapshot anchor ────────────────
 
-  const newSinceSnapshot = await deps.countNewSinceSnapshot({ connectionIds, snapshotSeq, streams });
+  const newSinceSnapshot = await deps.countNewSinceSnapshot({
+    connectionIds, snapshotSeq, streams,
+    ...(excludeConnectionIds ? { excludeConnectionIds } : {}),
+    ...(excludeStreams ? { excludeStreams } : {}),
+  });
 
   // The separate FUTURE projection (Upcoming), probed PER-PARTITION (index-backed;
   // a global query Seq-Scans) over the same scoped partition list, snapshot-bound,
@@ -1207,18 +1330,20 @@ export async function executeExploreTimeline(
 
   const upcomingNextCursor = await buildUpcomingNextCursor(
     upcomingResult,
-    { nowCeiling, snapshotAt, snapshotSeq },
+    { nowCeiling, placementMode, snapshotAt, snapshotSeq },
     deps
   );
 
+  const upcoming = upcomingResult.rows.map(partitionRowToRecord);
+  const projected = await deps.projectParentFacts?.([...emitted, ...upcoming], snapshotSeq);
   return {
-    data: emitted,
+    data: projected?.slice(0, emitted.length) ?? emitted,
     has_more: hasMore,
     new_since_snapshot: newSinceSnapshot,
     next_cursor: nextCursor,
     object: "list",
     snapshot_at: snapshotAt,
-    upcoming: upcomingResult.rows.map(partitionRowToRecord),
+    upcoming: projected?.slice(emitted.length) ?? upcoming,
     upcoming_has_more: upcomingNextCursor !== null,
     upcoming_next_cursor: upcomingNextCursor,
     upcoming_total: upcomingResult.total,
@@ -1240,7 +1365,7 @@ export async function executeExploreTimeline(
  */
 async function buildUpcomingNextCursor(
   result: UpcomingFetchResult,
-  anchor: { snapshotSeq: number; snapshotAt: string; nowCeiling: string },
+  anchor: { snapshotSeq: number; snapshotAt: string; nowCeiling: string; placementMode: PlacementMode },
   deps: ExploreTimelineDependencies
 ): Promise<string | null> {
   if (!result.hasMore || result.nextPositions.length === 0) {
@@ -1249,11 +1374,29 @@ async function buildUpcomingNextCursor(
   const blob = encodeUpcomingCursor({
     nowCeiling: anchor.nowCeiling,
     partitions: result.nextPositions,
+    placementMode: anchor.placementMode,
     snapshotAt: anchor.snapshotAt,
     snapshotSeq: anchor.snapshotSeq,
     version: UPCOMING_CURSOR_VERSION,
   });
   return deps.saveCursorBlob ? await deps.saveCursorBlob(blob) : blob;
+}
+
+/**
+ * Resolve an Upcoming cursor: a short opaque handle (`ecr1_…`) is loaded from the server-side store; a raw base64url
+ * blob is accepted directly (in-flight URLs / unit tests). An unknown or expired handle is the typed invalid_cursor
+ * refusal (the console restarts Explore).
+ */
+async function loadUpcomingCursor(upcomingCursor: string, deps: ExploreTimelineDependencies): Promise<UpcomingCursorPayload> {
+  let upcomingBlob: string = upcomingCursor;
+  if (isCursorHandle(upcomingCursor)) {
+    const loaded = deps.loadCursorBlob ? await deps.loadCursorBlob(upcomingCursor) : null;
+    if (loaded === null) {
+      throw staleExploreCursor();
+    }
+    upcomingBlob = loaded;
+  }
+  return decodeUpcomingCursor(upcomingBlob);
 }
 
 /**
@@ -1270,7 +1413,7 @@ async function buildUpcomingNextCursor(
  */
 export async function executeExploreUpcoming(
   input: { readonly upcomingCursor: string; readonly limit?: number | null },
-  deps: ExploreTimelineDependencies
+  unpinnedDeps: ExploreTimelineDependencies
 ): Promise<{
   readonly object: "list";
   readonly upcoming: readonly ExploreTimelineRecord[];
@@ -1278,6 +1421,7 @@ export async function executeExploreUpcoming(
   readonly upcoming_has_more: boolean;
   readonly snapshot_at: string;
 }> {
+  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps);
   if (!deps.fetchUpcoming) {
     // Legacy dep without the future projection: nothing to page.
     return {
@@ -1288,22 +1432,8 @@ export async function executeExploreUpcoming(
       upcoming_next_cursor: null,
     };
   }
-  // Resolve the incoming cursor: a short opaque handle (`ecr1_…`) is loaded from the
-  // server-side store; a raw base64url blob is accepted directly (in-flight URLs /
-  // unit tests). An unknown/expired handle is a typed invalid_cursor (reload).
-  let upcomingBlob: string = input.upcomingCursor;
-  if (isCursorHandle(input.upcomingCursor)) {
-    const loaded = deps.loadCursorBlob ? await deps.loadCursorBlob(input.upcomingCursor) : null;
-    if (loaded === null) {
-      const typed = new Error(
-        "Upcoming cursor has expired or is unknown. Reload the page to start a fresh view."
-      ) as Error & { code: string };
-      typed.code = "invalid_cursor";
-      throw typed;
-    }
-    upcomingBlob = loaded;
-  }
-  const cursor = decodeUpcomingCursor(upcomingBlob);
+  const cursor = await loadUpcomingCursor(input.upcomingCursor, deps);
+  requireCursorPlacement(cursor, placementMode);
   const limit = normalizeLimit(input.limit);
   // Resume only the partitions the cursor still carries (the rest were exhausted on
   // an earlier page). Each partition seeks strictly after its own carried position.
@@ -1322,13 +1452,14 @@ export async function executeExploreUpcoming(
   });
   const nextCursor = await buildUpcomingNextCursor(
     result,
-    { nowCeiling: cursor.nowCeiling, snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
+    { nowCeiling: cursor.nowCeiling, placementMode, snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
     deps
   );
+  const upcoming = result.rows.map(partitionRowToRecord);
   return {
     object: "list",
     snapshot_at: cursor.snapshotAt,
-    upcoming: result.rows.map(partitionRowToRecord),
+    upcoming: await deps.projectParentFacts?.(upcoming, cursor.snapshotSeq) ?? upcoming,
     upcoming_has_more: nextCursor !== null,
     upcoming_next_cursor: nextCursor,
   };

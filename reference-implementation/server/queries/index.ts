@@ -33,6 +33,8 @@
  *   - terminator='exec_one' artifacts: SQL begins with a mutation keyword
  *     AND contains a `RETURNING` clause; executed via `execReturningOne`,
  *     which returns the single returned row.
+ *   - terminator='exec' with @returning: bounded_many: DELETE with RETURNING
+ *     and a LIMIT ? on the target rows. The handle requires execReturningMany.
  *   - Every artifact prepares cleanly against the live database.
  *   - Filenames map deterministically to keys (kebab-case → camelCase).
  *
@@ -110,6 +112,11 @@ export interface MutationReturningOneQuery extends QueryArtifactMetadata, Brande
   readonly terminator: "exec_one";
 }
 
+/** A DELETE that returns a bounded batch of affected rows. */
+export interface MutationReturningManyQuery extends QueryArtifactMetadata, Branded<"mutation_returning_many"> {
+  readonly terminator: "exec_many";
+}
+
 /** Whole-table scan of a table whose row count is bounded by domain. */
 export interface SmallEnumerationQuery extends QueryArtifactMetadata, Branded<"small_enum"> {
   readonly boundedBy: "small_enumeration_table";
@@ -124,6 +131,7 @@ export type RegisteredQuery =
   | IterateQuery
   | MutationQuery
   | MutationReturningOneQuery
+  | MutationReturningManyQuery
   | SmallEnumerationQuery;
 
 /**
@@ -155,7 +163,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authAgentConnectAttemptsMarkFailed: MutationQuery;
   readonly authAgentConnectAttemptsPrune: MutationQuery;
   readonly authAgentConnectAttemptsRecoverApproved: ReadOneQuery;
-  readonly authAgentConnectAttemptsRevokeToken: MutationQuery;
   readonly authAgentConnectAttemptsRevokeTokenIfNoLiveSibling: MutationQuery;
   readonly authAgentConnectAttemptsRewriteResponseJson: MutationQuery;
   readonly authAgentConnectAttemptsSetExpiresAtById: MutationQuery;
@@ -199,6 +206,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOauthAuthorizationCodesUpsertPending: MutationQuery;
   readonly authOauthClientsDeleteByClientId: MutationQuery;
   readonly authOauthClientsGetByClientId: ReadOneQuery;
+  readonly authOauthClientsGetByClientIdForOwner: ReadOneQuery;
   readonly authOauthClientsListByIssuerSubject: SmallEnumerationQuery;
   readonly authOauthClientsUpsert: MutationQuery;
   // Auth — oauth_refresh_tokens (hosted MCP durable OAuth sessions)
@@ -213,12 +221,19 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOwnerDeviceAuthGetByDeviceCode: ReadOneQuery;
   readonly authOwnerDeviceAuthGetByUserCode: ReadOneQuery;
   readonly authOwnerDeviceAuthInsert: MutationQuery;
+  readonly authOwnerDeviceAuthApproveIfPending: MutationQuery;
   readonly authOwnerDeviceAuthMarkApproved: MutationQuery;
   readonly authOwnerDeviceAuthMarkDenied: MutationQuery;
   readonly authOwnerDeviceAuthMarkExpired: MutationQuery;
+  readonly authOwnerDeviceAuthRecordWrongCode: MutationQuery;
   readonly authOwnerDeviceAuthUpdateLastPolled: MutationQuery;
+  // Auth — owner_device_code_guesses (per-owner window for code-only device approvals)
+  readonly authOwnerDeviceCodeGuessesGetWindow: ReadOneQuery;
+  readonly authOwnerDeviceCodeGuessesRefund: MutationQuery;
+  readonly authOwnerDeviceCodeGuessesReserve: MutationQuery;
   readonly authPendingConsentsGetByApprovalId: ReadOneQuery;
   // Auth — pending_consents (device-flow staged consent records)
+  readonly authPendingConsentsDeleteExpiredUnowned: MutationQuery;
   readonly authPendingConsentsGetByDeviceCode: ReadOneQuery;
   readonly authPendingConsentsInsert: MutationQuery;
   readonly authPendingConsentsMarkApproved: MutationQuery;
@@ -304,6 +319,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesDeleteTombstoneByBinding: MutationQuery;
   readonly connectorInstancesGetByBinding: ReadOneQuery;
   readonly connectorInstancesGetById: ReadOneQuery;
+  readonly connectorInstancesGetByIdForOwner: ReadOneQuery;
   readonly connectorInstancesGetTombstoneByBinding: ReadOneQuery;
   readonly connectorInstancesGetTombstoneByConnectionId: ReadOneQuery;
   readonly connectorInstancesInsert: MutationQuery;
@@ -384,6 +400,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // client id/secret) keyed generically by (identity_group, logical_key).
   readonly providerAppConfigDeleteByIdentityGroupAndLogicalKey: MutationQuery;
   readonly providerAppConfigGetByIdentityGroupAndLogicalKey: ReadOneQuery;
+  readonly providerAppConfigListByIdentityGroup: SmallEnumerationQuery;
   readonly providerAppConfigListConfiguredKeysByIdentityGroup: SmallEnumerationQuery;
   readonly providerAppConfigInsertIfAbsent: MutationQuery;
   readonly providerAppConfigUpsert: MutationQuery;
@@ -404,7 +421,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // Records — streaming aggregate scan over a single (connector, stream).
   readonly recordsAggregateIterateStreamRecordsForAggregation: IterateQuery;
   // Records — per-connector stream aggregate for `/_ref/connectors`.
-  readonly recordsAggregateStreamsByConnector: SmallEnumerationQuery;
   readonly recordsAggregateStreamsByConnectorInstance: SmallEnumerationQuery;
   readonly recordsDatasetGetBlobBytes: ReadOneQuery;
   readonly recordsDatasetGetRecordChangesBytes: ReadOneQuery;
@@ -418,22 +434,18 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsDeleteCountRecordsByInstance: ReadOneQuery;
   readonly recordsDeleteCountRecordsByStream: ReadOneQuery;
   readonly recordsDeleteDeleteAttentionRecordsByInstance: MutationQuery;
-  readonly recordsDeleteDeleteBlobBindingsByConnector: MutationQuery;
-  readonly recordsDeleteDeleteBlobBindingsByInstance: MutationQuery;
-  readonly recordsDeleteDeleteBlobBindingsByStream: MutationQuery;
+  readonly recordsDeleteDeleteBlobBindingsByInstance: MutationReturningManyQuery;
+  readonly recordsDeleteDeleteBlobBindingsByStream: MutationReturningManyQuery;
   readonly recordsDeleteDeleteBlobsByInstance: MutationQuery;
   readonly recordsDeleteDeleteBlobsByStream: MutationQuery;
-  readonly recordsDeleteDeleteRecordChangesByConnector: MutationQuery;
+  readonly recordsDeleteDeleteUnboundBlobCandidates: MutationQuery;
   readonly recordsDeleteDeleteRecordChangesByInstance: MutationQuery;
   readonly recordsDeleteDeleteRecordChangesByStream: MutationQuery;
-  readonly recordsDeleteDeleteRecordsByConnector: MutationQuery;
   readonly recordsDeleteDeleteRecordsByInstance: MutationQuery;
   readonly recordsDeleteDeleteRecordsByStream: MutationQuery;
-  readonly recordsDeleteDeleteVersionCounterByConnector: MutationQuery;
   readonly recordsDeleteDeleteVersionCounterByInstance: MutationQuery;
   readonly recordsDeleteDeleteVersionCounterByStream: MutationQuery;
   readonly recordsDeleteGetRecordResetGeneration: ReadOneQuery;
-  readonly recordsDeleteListDistinctStreamsByConnector: SmallEnumerationQuery;
   readonly recordsDeleteListInstanceStreamsByConnector: SmallEnumerationQuery;
   readonly recordsDeleteListStreamsByInstance: SmallEnumerationQuery;
   readonly recordsDeleteProbeLiveCanonicalRecord: ReadOneQuery;
@@ -441,7 +453,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsGetFieldWindow: ReadOneQuery;
   // Records — point-read for /v1/records/{id}.
   readonly recordsGetLiveRecordByKey: ReadOneQuery;
-  readonly recordsGetRetainedByConnectorInstance: ReadOneQuery;
   // Records — ingest path: read/write of records, record_changes, version_counter.
   readonly recordsIngestAllocateNextVersion: MutationReturningOneQuery;
   readonly recordsIngestGetCurrentRecordState: ReadOneQuery;
@@ -462,9 +473,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // Records — Collection Profile sync-state (owner-authenticated).
   readonly recordsSyncStateListConnectorState: SmallEnumerationQuery;
   readonly recordsSyncStateListGrantConnectorState: SmallEnumerationQuery;
-  readonly recordsSyncStateUpsertConnectorState: MutationQuery;
   readonly recordsSyncStateUpsertConnectorStateWithGeneration: MutationQuery;
-  readonly recordsSyncStateUpsertGrantConnectorState: MutationQuery;
   readonly searchIndexCountByStream: ReadOneQuery;
   // Lexical retrieval — FTS5 index maintenance.
   readonly searchIndexDeleteByRecordKey: MutationQuery;
@@ -472,6 +481,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDeleteByStream: MutationQuery;
   // Search — scope-keyed (connector_instance_id, stream) dirty flag for
   // deferred lexical+semantic index maintenance.
+  readonly searchBackfillActiveInstances: IterateQuery;
   readonly searchIndexDirtyBacklogByConnector: SmallEnumerationQuery;
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
@@ -495,11 +505,9 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchMetaPublishPass: MutationQuery;
   readonly searchMetaDeleteByStream: MutationQuery;
   // Lexical retrieval — backfill drift detection metadata.
-  readonly searchMetaExistsByStream: ReadOneQuery;
   readonly searchMetaGetFingerprintByStream: ReadOneQuery;
   readonly searchMetaListStreamsForConnector: SmallEnumerationQuery;
   readonly searchMetaUpsertFingerprint: MutationQuery;
-  readonly searchRecordsCountIndexableTextValues: ReadOneQuery;
   readonly searchRecordsCountNonDeleted: ReadOneQuery;
   // Lexical retrieval — record paging for backfill scans + counts.
   readonly searchRecordsLiveKeysByRecordKeys: ReadManyQuery;
@@ -514,9 +522,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // Semantic retrieval — BLOB-flat vector store.
   readonly searchSemanticBlobUpsert: MutationQuery;
   readonly searchSemanticMetaDeleteAll: MutationQuery;
-  readonly searchSemanticMetaDeleteByStream: MutationQuery;
   // Semantic retrieval — drift detection metadata.
-  readonly searchSemanticMetaExistsByStream: ReadOneQuery;
   readonly searchSemanticMetaGetByStream: ReadOneQuery;
   readonly searchSemanticMetaListAllIdentities: SmallEnumerationQuery;
   readonly searchSemanticMetaListStreamsForConnector: SmallEnumerationQuery;
@@ -529,7 +535,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchSemanticProgressListStreamsForConnector: SmallEnumerationQuery;
   // Semantic retrieval — interrupted-rebuild progress tracking.
   readonly searchSemanticProgressUpsert: MutationQuery;
-  readonly searchSemanticRecordsCountIndexableTextValues: ReadOneQuery;
   readonly searchSemanticRecordsCountNonDeleted: ReadOneQuery;
   readonly searchSemanticRecordsGetRecordByKey: ReadOneQuery;
   // Semantic retrieval — record paging for backfill scans + counts + lookups.
@@ -571,22 +576,16 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly spineGetTerminalRunCommitReceipt: ReadOneQuery;
   // Spine — append and correlation search.
   readonly spineInsertEvent: MutationQuery;
-  readonly spineListEventsByGrantId: ReadManyQuery;
-  readonly spineListEventsByRunId: ReadManyQuery;
-  readonly spineListEventsByTraceId: ReadManyQuery;
-  readonly spineSearchFindGrantId: ReadOneQuery;
-  readonly spineSearchFindRunId: ReadOneQuery;
-  readonly spineSearchFindTraceId: ReadOneQuery;
-  readonly spineSearchFindTraceIdByRequestId: ReadOneQuery;
-  readonly spineSearchListGrantSummariesByLike: ReadManyQuery;
-  readonly spineSearchListRunSummariesByLike: ReadManyQuery;
-  readonly spineSearchListTraceSummariesByLike: ReadManyQuery;
   readonly webPushDeleteAllForTests: MutationQuery;
+  readonly webPushCompleteDispatchFailure: MutationQuery;
+  readonly webPushCompleteDispatchSuccess: MutationQuery;
   readonly webPushGetByEndpoint: ReadOneQuery;
+  readonly webPushIsEligibleForDispatch: ReadOneQuery;
   readonly webPushListActiveSubscriptions: SmallEnumerationQuery;
   readonly webPushListSubscriptions: SmallEnumerationQuery;
   readonly webPushMarkFailure: MutationQuery;
   readonly webPushMarkSuccess: MutationQuery;
+  readonly webPushRevokeSignedOutSession: MutationQuery;
   readonly webPushRevokeSubscription: MutationQuery;
   readonly webPushUpsertSubscription: MutationQuery;
 }
@@ -596,7 +595,7 @@ interface ParsedFrontmatter {
   readonly cursorField: string | null;
   readonly maxRows: number | null;
   readonly table: string | null;
-  readonly terminator: "one" | "many" | "iterate" | "exec" | "exec_one";
+  readonly terminator: "one" | "many" | "iterate" | "exec" | "exec_one" | "exec_many";
 }
 
 function toCamelCase(value: string): string {
@@ -664,9 +663,11 @@ function splitFrontmatterAndBody(raw: string): {
 
 const VALID_TERMINATORS = new Set(["one", "many", "iterate", "exec", "exec_one"] as const);
 
-function validateTerminator(value: string | undefined, file: string): ParsedFrontmatter["terminator"] {
+type DeclaredTerminator = Exclude<ParsedFrontmatter["terminator"], "exec_many">;
+
+function validateTerminator(value: string | undefined, file: string): DeclaredTerminator {
   if (value !== undefined && (VALID_TERMINATORS as Set<string>).has(value)) {
-    return value as ParsedFrontmatter["terminator"];
+    return value as DeclaredTerminator;
   }
   throw new Error(
     `[queries] ${file}: missing or invalid @terminator (got "${value ?? ""}"). Allowed: one | many | iterate | exec | exec_one.`
@@ -698,7 +699,12 @@ function validateMaxRows(value: string | undefined, file: string): number | null
  */
 function parseFrontmatter(raw: string, file: string): { frontmatter: ParsedFrontmatter; body: string } {
   const { fm, body } = splitFrontmatterAndBody(raw);
-  const terminator = validateTerminator(fm.terminator, file);
+  const declared = validateTerminator(fm.terminator, file);
+  const returning = fm.returning;
+  if (returning !== undefined && (declared !== "exec" || returning !== "bounded_many")) {
+    throw new Error(`[queries] ${file}: @returning: bounded_many requires @terminator: exec.`);
+  }
+  const terminator = returning === "bounded_many" ? "exec_many" : declared;
   const cursorField = typeof fm.cursor_field === "string" && fm.cursor_field.length > 0 ? fm.cursor_field : null;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   const boundedBy = validateBoundedBy(fm.bounded_by ?? null, file);
@@ -749,6 +755,13 @@ function buildHandle(meta: QueryArtifactMetadata, fm: ParsedFrontmatter): Regist
       );
     }
     return Object.freeze({ ...meta, terminator: "exec_one" }) as MutationReturningOneQuery;
+  }
+
+  if (fm.terminator === "exec_many") {
+    if (!/^DELETE\b/iu.test(meta.sql) || !RETURNING_CLAUSE_RE.test(meta.sql) || !LIMIT_PLACEHOLDER_RE.test(meta.sql)) {
+      throw new Error(`[queries] ${meta.file}: terminator='exec_many' requires a DELETE with a LIMIT ? batch and RETURNING.`);
+    }
+    return Object.freeze({ ...meta, terminator: "exec_many" }) as MutationReturningManyQuery;
   }
 
   // terminator === 'many'
@@ -812,9 +825,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
 
   for (const requiredKey of [
     "listRegisteredConnectors",
-    "spineListEventsByTraceId",
-    "spineListEventsByGrantId",
-    "spineListEventsByRunId",
     "spineGetIssuedGrantDeclaration",
     "spineGetRunRecordOutcomes",
     "spineGetRunStartedEvent",
@@ -827,14 +837,21 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authPendingConsentsMarkApproved",
     "authPendingConsentsMarkDenied",
     "authPendingConsentsMarkExpired",
+    "authPendingConsentsDeleteExpiredUnowned",
     // Auth — owner_device_auth
     "authOwnerDeviceAuthGetByDeviceCode",
     "authOwnerDeviceAuthGetByApprovalId",
     "authOwnerDeviceAuthGetByUserCode",
     "authOwnerDeviceAuthInsert",
+    "authOwnerDeviceAuthApproveIfPending",
     "authOwnerDeviceAuthMarkApproved",
     "authOwnerDeviceAuthMarkDenied",
     "authOwnerDeviceAuthMarkExpired",
+    "authOwnerDeviceAuthRecordWrongCode",
+    // Auth — owner_device_code_guesses
+    "authOwnerDeviceCodeGuessesGetWindow",
+    "authOwnerDeviceCodeGuessesRefund",
+    "authOwnerDeviceCodeGuessesReserve",
     "authOwnerDeviceAuthUpdateLastPolled",
     // Auth — oauth_clients
     "authOauthClientsUpsert",
@@ -889,7 +906,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "approvalsListPendingConsents",
     "approvalsListPendingOwnerDevices",
     // Records — per-connector stream aggregate for `/_ref/connectors`.
-    "recordsAggregateStreamsByConnector",
     "recordsAggregateStreamsByConnectorInstance",
     // Records — ingest path.
     "recordsIngestGetCurrentRecordState",
@@ -922,8 +938,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDeleteDeleteBlobBindingsByInstance",
     "recordsDeleteDeleteBlobsByInstance",
     "recordsDeleteDeleteBlobsByStream",
+    "recordsDeleteDeleteUnboundBlobCandidates",
     "recordsDeleteDeleteAttentionRecordsByInstance",
-    "recordsDeleteListDistinctStreamsByConnector",
     "recordsDeleteListInstanceStreamsByConnector",
     "recordsDeleteListStreamsByInstance",
     "recordsDeleteProbeVersionCounterRow",
@@ -931,22 +947,15 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDeleteAdvanceRecordResetGeneration",
     "recordsDeleteGetRecordResetGeneration",
     "recordsDeleteCountRecordsByConnector",
-    "recordsDeleteDeleteRecordsByConnector",
-    "recordsDeleteDeleteRecordChangesByConnector",
-    "recordsDeleteDeleteVersionCounterByConnector",
-    "recordsDeleteDeleteBlobBindingsByConnector",
     // Records — Collection Profile sync-state.
     "recordsSyncStateListGrantConnectorState",
     "recordsSyncStateListConnectorState",
-    "recordsSyncStateUpsertGrantConnectorState",
-    "recordsSyncStateUpsertConnectorState",
     // Records — dataset summary.
     "recordsDatasetGetRecordsAggregate",
     "recordsDatasetGetRecordChangesBytes",
     "recordsDatasetGetBlobBytes",
     "recordsDatasetGetStreamTimeBounds",
     "recordsDatasetGetTopConnectorsByRecordCount",
-    "recordsGetRetainedByConnectorInstance",
     "recordsListStreamVisibleCandidates",
     // Records — streaming aggregate.
     "recordsAggregateIterateStreamRecordsForAggregation",
@@ -999,13 +1008,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     // Spine — controller-side terminal-event existence probe.
     "spineCheckRunTerminal",
     "spineInsertEvent",
-    "spineSearchFindTraceId",
-    "spineSearchFindGrantId",
-    "spineSearchFindRunId",
-    "spineSearchFindTraceIdByRequestId",
-    "spineSearchListTraceSummariesByLike",
-    "spineSearchListGrantSummariesByLike",
-    "spineSearchListRunSummariesByLike",
     // Lexical retrieval — FTS5 index maintenance.
     "searchIndexDeleteByRecordKey",
     "searchIndexDeleteByRowid",
@@ -1019,7 +1021,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     // Lexical retrieval — backfill drift detection metadata.
     "searchMetaAdvancePosition",
     "searchMetaPublishPass",
-    "searchMetaExistsByStream",
     "searchMetaDeleteByStream",
     "searchMetaGetFingerprintByStream",
     "searchMetaUpsertFingerprint",
@@ -1030,7 +1031,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchRecordsPageAfterVersion",
     "searchRecordsPageNonDeleted",
     "searchRecordsCountNonDeleted",
-    "searchRecordsCountIndexableTextValues",
     // Lexical retrieval — opaque-cursor snapshots.
     "searchSnapshotsInsert",
     "searchSnapshotsGetById",
@@ -1056,8 +1056,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchSemanticRowidCountAll",
     "searchSemanticRowidCountByScope",
     // Semantic retrieval — drift detection metadata.
-    "searchSemanticMetaExistsByStream",
-    "searchSemanticMetaDeleteByStream",
     "searchSemanticMetaGetByStream",
     "searchSemanticMetaUpsert",
     "searchSemanticMetaListAllIdentities",
@@ -1074,7 +1072,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     // Semantic retrieval — record paging for backfill scans + counts + lookups.
     "searchSemanticRecordsPageNonDeleted",
     "searchSemanticRecordsCountNonDeleted",
-    "searchSemanticRecordsCountIndexableTextValues",
     "searchSemanticRecordsGetRecordByKey",
     // Semantic retrieval — opaque-cursor snapshots.
     "searchSemanticSnapshotsInsert",

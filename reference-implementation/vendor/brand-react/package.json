@@ -8,18 +8,20 @@
   "exports": {
     ".": "./src/index.ts",
     "./button": "./src/button.tsx",
+    "./dialog": "./src/dialog.tsx",
     "./components.css": "./src/components.css",
     "./hex-color": "./src/hex-color.ts",
     "./product-identity": "./src/product-identity.ts",
     "./sanitize-svg": "./src/sanitize-svg.ts",
     "./shell.css": "./src/shell.css",
+    "./status-badge": "./src/status-badge.tsx",
     "./pending-submit": "./src/pending-submit.tsx",
     "./navigation": "./src/navigation.ts"
   },
   "scripts": {
     "check": "ultracite check",
     "fix": "ultracite fix",
-    "test": "node --import tsx ../../../scripts/test-scratch/run-command.ts -- node ../../../scripts/run-node-tests.mjs --test --import tsx --import ./css-stub-register.ts \"src/**/*.test.ts\"",
+    "test": "node --import tsx ../../../scripts/test-scratch/run-command.ts -- node ../../../scripts/run-node-tests.mjs --test --import tsx --import ./css-stub-register.ts \"src/**/*.test.ts\" \"src/**/*.test.tsx\"",
     "typecheck": "tsc --noEmit",
     "verify": "pnpm typecheck && pnpm check && pnpm test"
   },
@@ -29,23 +31,24 @@
     "@pdpp/display": "*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "tailwind-merge": "^3.7.0"
+    "lucide-react": "^1.50.0",
+    "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {
-    "@testing-library/user-event": "^14.6.8",
+    "@testing-library/user-event": "^14.6.13",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^26.6.4",
-    "@types/react": "^19.2.18",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.7",
-    "jsdom": "30.1.3",
+    "jsdom": "31.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "ultracite": "8.0.1"
+    "ultracite": "8.3.1"
   },
   "peerDependencies": {
-    "next": "^16.4.2",
+    "next": "^16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

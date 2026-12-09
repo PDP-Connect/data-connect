@@ -5,7 +5,7 @@
  * Deterministic integration tests for the provider-authorization lifecycle
  * (task 6.3: complete-self-service-connection-onboarding).
  *
- * All tests use a synthetic "test_provider" connector and an injectable
+ * All tests use a synthetic "test-provider" connector and an injectable
  * ProviderAuthExchanger double. No live provider credentials are used.
  *
  * Covers:
@@ -29,6 +29,7 @@ import { startServer as startServerUntyped } from "../server/index.ts";
 import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 
 const REGEXP_1 = /access_token|refresh_token|tok_access|Bearer/i;
 const REGEXP_2 = /secret/i;
@@ -96,10 +97,10 @@ const TEST_PROVIDER_MANIFEST = withFixtureSourceDeclaration(
         recommended_mode: "automatic",
       },
     },
-    connector_id: "test_provider",
-    connector_key: "test_provider",
+    connector_id: "test-provider",
+    connector_key: "test-provider",
     display_name: "Test Provider",
-    manifest_uri: "https://sources.example/test_provider",
+    manifest_uri: "https://sources.example/test-provider",
     protocol_version: "0.1.0",
     runtime_requirements: { bindings: { network: { required: true } } },
     setup: { modality: "provider_authorization" },
@@ -118,17 +119,17 @@ const TEST_PROVIDER_MANIFEST = withFixtureSourceDeclaration(
     ],
     version: "1.0.0",
   },
-  { sourceId: "https://sources.example/test_provider" }
+  { sourceId: "https://sources.example/test-provider" }
 );
 
 // A no-oauth connector used to test that non-provider-auth connectors are rejected.
 const NON_OAUTH_MANIFEST = withFixtureSourceDeclaration(
   {
     capabilities: { auth: { kind: "api_key" } },
-    connector_id: "plain_api",
-    connector_key: "plain_api",
+    connector_id: "plain-api",
+    connector_key: "plain-api",
     display_name: "Plain API",
-    manifest_uri: "https://sources.example/plain_api",
+    manifest_uri: "https://sources.example/plain-api",
     protocol_version: "0.1.0",
     runtime_requirements: { bindings: { network: { required: true } } },
     streams: [
@@ -146,7 +147,7 @@ const NON_OAUTH_MANIFEST = withFixtureSourceDeclaration(
     ],
     version: "1.0.0",
   },
-  { sourceId: "https://sources.example/plain_api" }
+  { sourceId: "https://sources.example/plain-api" }
 );
 
 // Minimal exchanger double that records all calls and lets callers inject
@@ -263,7 +264,7 @@ async function withDeploymentEnv<T>(values: Record<string, string>, operation: (
 // `deploymentConfigured` (default true) sets TEST_PROVIDER_CLIENT_ID/
 // TEST_PROVIDER_CLIENT_SECRET for the whole call (server startup through fn)
 // so connection-setup-plan.ts's manifest-driven deployment readiness reads
-// ready for test_provider — pass false for a test that specifically wants
+// ready for test-provider — pass false for a test that specifically wants
 // needs_config (deployment config missing).
 // `trustedProxies` declares which peers may set x-forwarded-* headers. The
 // reachability contract discards those headers from any other peer, so a test
@@ -272,20 +273,24 @@ async function withDeploymentEnv<T>(values: Record<string, string>, operation: (
 async function withServer(
   exchanger: ProviderAuthExchanger,
   {
-    configuredKeys = ["test_provider"],
+    configuredKeys = ["test-provider"],
     deploymentConfigured = true,
+    ownerPassword = "",
     trustedProxies,
-  }: { configuredKeys?: string[]; deploymentConfigured?: boolean; trustedProxies?: string },
+  }: { configuredKeys?: string[]; deploymentConfigured?: boolean; ownerPassword?: string; trustedProxies?: string },
   fn: (handles: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>
 ): Promise<void> {
   await withDeploymentEnv(deploymentConfigured ? TEST_PROVIDER_DEPLOYMENT_ENV : {}, async () => {
+    // A provider sign-in reads the connector's installed release, so both test connectors are installed, then
+    // registered as the installer does.
+    const uninstall = await installReleasesForServer([TEST_PROVIDER_MANIFEST, NON_OAUTH_MANIFEST]);
     const server = await startServer({
       asPort: 0,
       autoEnrollEligibleSchedules: false,
       configuredProviderAuthConnectorKeys: configuredKeys,
       ...(trustedProxies === undefined ? {} : { trustedProxies }),
       dbPath: ":memory:",
-      ownerAuthPassword: "",
+      ownerAuthPassword: ownerPassword,
       ownerAuthSubjectId: OWNER_SUBJECT_ID,
       providerAuthExchanger: exchanger,
       quiet: true,
@@ -304,6 +309,7 @@ async function withServer(
       await fn({ asUrl, rsUrl, server });
     } finally {
       await closeServer(server);
+      uninstall();
     }
   });
 }
@@ -332,8 +338,8 @@ async function initiateProviderAuth(
 // Setup planner unit-level check
 // ---------------------------------------------------------------------------
 
-test("test_provider's manifest declares the provider-auth lifecycle proven", () => {
-  assert.ok(isProviderAuthLifecycleProven(TEST_PROVIDER_MANIFEST, "registered_catalog"), "test_provider must claim the lifecycle proof");
+test("test-provider's manifest declares the provider-auth lifecycle proven", () => {
+  assert.ok(isProviderAuthLifecycleProven(TEST_PROVIDER_MANIFEST, "registered_catalog"), "test-provider must claim the lifecycle proof");
 });
 
 // ---------------------------------------------------------------------------
@@ -346,7 +352,7 @@ test("provider-auth initiation is blocked when deployment config is missing", as
   // deployment_config env vars unset so the planner sees needs_config.
   await withServer(exchanger, { configuredKeys: [], deploymentConfigured: false }, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    const { status, body } = await initiateProviderAuth(asUrl, session, "test_provider");
+    const { status, body } = await initiateProviderAuth(asUrl, session, "test-provider");
     assert.equal(status, 503, `expected 503, got ${status}: ${JSON.stringify(body)}`);
     // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
     assert.equal(body?.error?.code, "provider_app_deployment_config_missing");
@@ -372,7 +378,7 @@ test("provider-auth initiation is rejected for non-oauth connectors", async () =
       method: "POST",
     });
     const session = OPEN_SESSION_COOKIE;
-    const { status, body } = await initiateProviderAuth(asUrl, session, "plain_api");
+    const { status, body } = await initiateProviderAuth(asUrl, session, "plain-api");
     assert.equal(status, 409, `expected 409, got ${status}: ${JSON.stringify(body)}`);
     // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
     assert.equal(body?.error?.code, "provider_auth_not_applicable");
@@ -391,10 +397,10 @@ test("provider-auth initiation returns open_provider_auth with authorization URL
   });
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    const { status, body, resp } = await initiateProviderAuth(asUrl, session, "test_provider");
+    const { status, body, resp } = await initiateProviderAuth(asUrl, session, "test-provider");
     assert.equal(status, 201, `expected 201, got ${status}: ${JSON.stringify(body)}`);
     assert.equal(body.object, "provider_auth_initiate");
-    assert.equal(body.connector_id, "test_provider");
+    assert.equal(body.connector_id, "test-provider");
     assert.equal(body.setup_modality, "provider_authorization");
     assert.equal(body.next_step.kind, "open_provider_auth");
     assert.equal(body.next_step.authorization_url, authUrl);
@@ -403,7 +409,7 @@ test("provider-auth initiation returns open_provider_auth with authorization URL
 
     // Exchanger was called with the connector id.
     assert.equal(exchanger.calls.initiate.length, 1);
-    assert.equal(exchanger.calls.initiate[0]?.connectorId, "test_provider");
+    assert.equal(exchanger.calls.initiate[0]?.connectorId, "test-provider");
     assert.ok(exchanger.calls.initiate[0]?.state, "exchanger must receive state token");
 
     // No connection row created yet.
@@ -417,11 +423,11 @@ test("provider-auth initiation returns open_provider_auth with authorization URL
     // Audit event emitted.
     const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId?.startsWith("trc_"), "must carry a trace id");
-    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { limit: 20 });
+    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { subjectId: OWNER_SUBJECT_ID, limit: 20 });
     const event = page.events.find((e) => e.event_type === "owner.connection.provider_auth.initiate");
     assert.ok(event, "must emit initiate audit event");
     assert.equal(event.status, "succeeded");
-    assert.equal((event.data as { connector_id?: string } | undefined)?.connector_id, "test_provider");
+    assert.equal((event.data as { connector_id?: string } | undefined)?.connector_id, "test-provider");
   });
 });
 
@@ -469,7 +475,7 @@ test("callback whose recomputed redirect_uri differs from the one used at initia
   // mismatch branch under test is never reached.
   await withServer(exchanger, { trustedProxies: "127.0.0.1/32,::1/128" }, async ({ asUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test_provider");
+    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test-provider");
     assert.equal(initBody.object, "provider_auth_initiate");
     const initiatedRedirectUri = initBody.next_step.redirect_uri;
     assert.ok(initiatedRedirectUri, "initiate must record the redirect_uri it used");
@@ -510,7 +516,7 @@ test("callback whose recomputed redirect_uri matches the one used at initiate pr
   const exchanger = buildTestExchanger();
   await withServer(exchanger, {}, async ({ asUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test_provider");
+    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[exchanger.calls.initiate.length - 1]?.state);
 
     const { status, body } = await fetchJson(`${asUrl}/_ref/provider-auth/callback?code=somecode&state=${stateToken}`);
@@ -534,11 +540,21 @@ test("callback whose recomputed redirect_uri matches the one used at initiate pr
 // to what was actually used at initiate.
 test("callback via a trusted proxy without a forwarded-host header still matches the initiate redirect_uri", async () => {
   const exchanger = buildTestExchanger();
-  await withServer(exchanger, { trustedProxies: "127.0.0.1/32,::1/128" }, async ({ asUrl }) => {
-    const session = OPEN_SESSION_COOKIE;
+  // A server reached through a proxy has an owner password: with none, it answers owner requests only
+  // from its own device, so this deployment cannot exist without one.
+  const password = "proxy deployment password 7351";
+  await withServer(exchanger, { ownerPassword: password, trustedProxies: "127.0.0.1/32,::1/128" }, async ({ asUrl }) => {
+    const login = await fetch(`${asUrl}/owner/login`, {
+      body: JSON.stringify({ password }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+      redirect: "manual",
+    });
+    const session = login.headers.getSetCookie().find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";")[0] ?? "";
+    assert.ok(session, `the owner signs in: ${login.status}`);
     // The initiate request is forwarded through the trusted proxy, presenting
     // the deployment's real public host.
-    const initWithProxyHeaders = await fetchJson(`${asUrl}/_ref/connectors/test_provider/provider-auth-initiate`, {
+    const initWithProxyHeaders = await fetchJson(`${asUrl}/_ref/connectors/test-provider/provider-auth-initiate`, {
       headers: {
         "Content-Type": "application/json",
         Cookie: session,
@@ -598,7 +614,7 @@ test("callback with code-exchange failure does not activate a connection", async
   });
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test_provider");
+    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test-provider");
     assert.equal(initBody.object, "provider_auth_initiate");
 
     // Extract the state token that the exchanger received.
@@ -625,7 +641,7 @@ test("callback with missing code does not activate a connection", async () => {
   const exchanger = buildTestExchanger();
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    await initiateProviderAuth(asUrl, session, "test_provider");
+    await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
 
     // Callback without code parameter.
@@ -653,7 +669,7 @@ test("callback with failed inventory does not activate a connection", async () =
   });
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    await initiateProviderAuth(asUrl, session, "test_provider");
+    await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
 
     const { status, body } = await fetchJson(
@@ -679,7 +695,7 @@ test("callback with empty inventory does not activate a connection", async () =>
   });
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    await initiateProviderAuth(asUrl, session, "test_provider");
+    await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
 
     const { status, body } = await fetchJson(
@@ -702,7 +718,7 @@ test("callback with token-store failure does not expose an active connection", a
     },
   });
   await withServer(exchanger, {}, async ({ asUrl }) => {
-    await initiateProviderAuth(asUrl, OPEN_SESSION_COOKIE, "test_provider");
+    await initiateProviderAuth(asUrl, OPEN_SESSION_COOKIE, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
 
     const { status, body } = await fetchJson(
@@ -727,7 +743,7 @@ test("callback with valid code + successful inventory activates exactly one conn
   });
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl, server }) => {
     const session = OPEN_SESSION_COOKIE;
-    await initiateProviderAuth(asUrl, session, "test_provider");
+    await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
 
     const { status, body, resp } = await fetchJson(
@@ -735,12 +751,12 @@ test("callback with valid code + successful inventory activates exactly one conn
     );
     assert.equal(status, 201, `expected 201, got ${status}: ${JSON.stringify(body)}`);
     assert.equal(body.object, "provider_auth_callback");
-    assert.equal(body.connector_id, "test_provider");
+    assert.equal(body.connector_id, "test-provider");
     assert.equal(body.connections.length, 1);
     // biome-ignore lint/style/useDestructuring: Indexed access expresses the protocol field position under test.
     const conn = body.connections[0];
     assert.match(conn.connection_id, REGEXP_9, "connection_id must have cin_ prefix");
-    assert.equal(conn.connector_id, "test_provider");
+    assert.equal(conn.connector_id, "test-provider");
     assert.equal(conn.status, "active");
 
     // Next step is run_connection.
@@ -749,13 +765,13 @@ test("callback with valid code + successful inventory activates exactly one conn
     // Exactly one connection was activated in the store.
     const connections = await createSqliteConnectorInstanceStore().listByOwner(OWNER_SUBJECT_ID);
     assert.equal(connections.length, 1);
-    assert.equal(connections[0]?.connectorId, "test_provider");
+    assert.equal(connections[0]?.connectorId, "test-provider");
     assert.equal(connections[0]?.status, "active");
 
     // The activation lifecycle invariant attaches a per-connection schedule for
     // automatic/background-safe manifests. This is independent of credential
     // presence and keyed by the connection_id, not the connector key.
-    const schedule = await server.controller?.getSchedule("test_provider", {
+    const schedule = await server.controller?.getSchedule("test-provider", {
       connectorInstanceId: conn.connection_id,
     });
     assert.ok(schedule, "automatic provider-auth activation must attach a schedule");
@@ -776,11 +792,11 @@ test("callback with valid code + successful inventory activates exactly one conn
     // Audit event emitted with no secret leak.
     const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId?.startsWith("trc_"), "must carry a trace id");
-    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { limit: 20 });
+    const page = listSpineEventsPage("trace", requiredStateToken(traceId), { subjectId: OWNER_SUBJECT_ID, limit: 20 });
     const event = page.events.find((e) => e.event_type === "owner.connection.provider_auth.callback");
     assert.ok(event, "must emit callback audit event");
     assert.equal(event.status, "succeeded");
-    assert.equal((event.data as { connector_id?: string } | undefined)?.connector_id, "test_provider");
+    assert.equal((event.data as { connector_id?: string } | undefined)?.connector_id, "test-provider");
     assert.equal((event.data as { account_count?: number } | undefined)?.account_count, 1);
     // Audit must not carry access_token.
     assert.doesNotMatch(JSON.stringify(event), REGEXP_3);
@@ -800,7 +816,7 @@ test("two-account inventory creates two distinct connection_ids with separate st
   });
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    await initiateProviderAuth(asUrl, session, "test_provider");
+    await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
 
     const { status, body } = await fetchJson(
@@ -834,7 +850,7 @@ test("state token is consumed on first callback; replay is rejected", async () =
   const exchanger = buildTestExchanger();
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    await initiateProviderAuth(asUrl, session, "test_provider");
+    await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
     const callbackUrl = `${asUrl}/_ref/provider-auth/callback?state=${encodeURIComponent(stateToken)}&code=valid_code`;
 
@@ -872,7 +888,7 @@ test("no provider tokens appear in initiation or callback response bodies", asyn
   });
   await withServer(exchanger, {}, async ({ asUrl, rsUrl: _rsUrl }) => {
     const session = OPEN_SESSION_COOKIE;
-    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test_provider");
+    const { body: initBody } = await initiateProviderAuth(asUrl, session, "test-provider");
     const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
 
     const { body: callbackBody } = await fetchJson(
@@ -898,7 +914,7 @@ test("provider-auth initiation without owner session returns 401 or redirect", a
   const server = await startServer({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
-    configuredProviderAuthConnectorKeys: ["test_provider"],
+    configuredProviderAuthConnectorKeys: ["test-provider"],
     dbPath: ":memory:",
     ownerAuthPassword: "protected-owner-password",
     ownerAuthSubjectId: OWNER_SUBJECT_ID,
@@ -913,7 +929,7 @@ test("provider-auth initiation without owner session returns 401 or redirect", a
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
-    const { status } = await fetchJson(`${asUrl}/_ref/connectors/test_provider/provider-auth-initiate`, {
+    const { status } = await fetchJson(`${asUrl}/_ref/connectors/test-provider/provider-auth-initiate`, {
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });

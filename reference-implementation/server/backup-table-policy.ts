@@ -114,6 +114,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Verified connector catalog high-water state prevents catalog rollback after restore.",
   },
+  connector_auto_update_state: {
+    classification: "backup_required",
+    reason: "The owner's automatic-update switch, the skipped releases and the rollback history are install state; losing them would install a release again that stopped a sync.",
+  },
   connector_lifecycle_locks: {
     classification: "backup_required",
     reason: "Lifecycle fences remain durable until their owning process exits and stale owners are reclaimed.",
@@ -135,6 +139,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   connector_instance_credentials: {
     classification: "backup_required",
     reason: "Stored connector credentials require the credential encryption key to decrypt after restore.",
+  },
+  client_domain_verifications: {
+    classification: "backup_required",
+    reason:
+      "Each row records when and how the server last validated an https client's metadata document. A re-fetch may not reproduce it if the client's site has changed, so it is kept rather than rebuilt.",
   },
   connector_instance_groups: {
     classification: "backup_required",
@@ -174,6 +183,18 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason:
       "Chunked whale-repair resume state. A restore that drops it is safe — an absent cursor simply restarts that connection's scan from the beginning — but it is captured like every other table so the inventory stays a complete census rather than a judgement call about which rows matter.",
+  },
+  connector_definition_origins: {
+    classification: "backup_required",
+    reason: "How a connector definition was added is not recoverable from manifest bytes.",
+  },
+  connector_definition_app_settings: {
+    classification: "backup_required",
+    reason: "Explicit app-setting ownership is needed to avoid removing shared settings.",
+  },
+  connector_definition_removals: {
+    classification: "backup_required",
+    reason: "Activity records a completed server administration change.",
   },
   connectors: {
     classification: "backup_required",
@@ -317,6 +338,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner-device authorization state must survive restore.",
   },
+  owner_device_code_guesses: {
+    classification: "backup_required",
+    reason:
+      "The per-owner window limiting device-code guesses must not reset on restore; a stale window only makes an owner wait out at most one window.",
+  },
   owner_password_verifier: {
     classification: "backup_required",
     reason: "Owner password verifier state is the durable local owner credential authority.",
@@ -324,6 +350,26 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   owner_sessions: {
     classification: "backup_required",
     reason: "Owner session records are durable bearer inventory and revocation state until expiry.",
+  },
+  people: {
+    classification: "backup_required",
+    reason: "People hold each person's sign-in name, password verifier and recovery code hash; losing them locks everyone out.",
+  },
+  people_install_state: {
+    classification: "backup_required",
+    reason: "Records that the ownership check passed before inviting was allowed.",
+  },
+  people_invites: {
+    classification: "backup_required",
+    reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
+  },
+  people_oidc_config: {
+    classification: "backup_required",
+    reason: "The household sign-in provider configuration must survive restores for people who rely on it.",
+  },
+  people_oidc_identities: {
+    classification: "backup_required",
+    reason: "Provider identities must stay attached to their original people across restores.",
   },
   owner_show_on_today_preferences: {
     classification: "backup_required",
@@ -364,6 +410,21 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "Queued re-derivation of manifest-derived record columns after a manifest publication. Loss leaves those columns derived from the previous manifest until the connector is installed again.",
   },
+  record_live_count_offsets: {
+    classification: "backup_required",
+    reason:
+      "Per-stream corrections a PostgreSQL seed adds to the trigger-kept counts (server/record-live-counts.ts). A consistent snapshot restores them exact with the counts and records; a restore without the records triggers drops every seed and offset at boot.",
+  },
+  record_live_count_seeds: {
+    classification: "backup_required",
+    reason:
+      "Marks which connections' live counts were seeded from a grouped count (server/record-live-counts.ts). A restore of a consistent snapshot keeps it valid; a restore without the records triggers drops every seed at boot.",
+  },
+  record_live_counts: {
+    classification: "backup_required",
+    reason:
+      "Per-connection, per-stream live record counts kept by triggers on records (server/record-live-counts.ts). A consistent snapshot restores them exact with the records they count.",
+  },
   record_rejection_quota: {
     classification: "backup_required",
     reason: "Hosted rejection quota counters bound durable rejection accounting and replay.",
@@ -377,6 +438,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason: "Current records are durable owner data.",
   },
   retained_size_connection: {
+    classification: "backup_required",
+    reason: "Retained-size rows are rebuildable projections.",
+  },
+  retained_size_epoch: {
     classification: "backup_required",
     reason: "Retained-size rows are rebuildable projections.",
   },
@@ -489,8 +554,11 @@ const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
 // SQLite-only exception above rather than part of the shared storage seam.
 // The derived-index maintenance receipt is Postgres-only for the same reason:
 // it records VACUUM/REINDEX windows, which SQLite's backend never runs.
+// Live-count seed offsets exist only on Postgres: SQLite seeds rewrite the
+// counts inside one serialized write transaction instead.
 const SQLITE_POSTGRES_ONLY_TABLES = [
   "postgres_derived_index_maintenance_receipts",
+  "record_live_count_offsets",
   "semantic_hnsw_index_build",
 ] as const;
 

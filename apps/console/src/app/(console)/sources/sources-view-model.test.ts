@@ -49,13 +49,13 @@ const CHURN_CLASSIFIED_RE = /classified/;
 const CHURN_NEEDS_REVIEW_RE = /needs review/;
 const RECORDS_42_RE = /42 records/;
 const RECORDS_0_RE = /0 records/;
-const RECORDS_42_UNVERIFIED_RE = /42 records \(unverified\)/;
+const RECORDS_42_UNVERIFIED_RE = /42 records \(being recounted\)/;
 const RECORDS_42_BARE_RE = /42 records ·/;
-const RECORDS_0_UNVERIFIED_RE = /0 records \(unverified\)/;
+const RECORDS_0_UNVERIFIED_RE = /0 records \(being recounted\)/;
 const RECORDS_UNAVAILABLE_RE = /records unavailable/;
 const NUMERIC_RECORDS_RE = /\d records/;
-const PASSPORT_42_UNVERIFIED_RE = /42.*unverified/;
-const PASSPORT_0_UNVERIFIED_RE = /0.*unverified/;
+const PASSPORT_42_UNVERIFIED_RE = /42.*being recounted/;
+const PASSPORT_0_UNVERIFIED_RE = /0.*being recounted/;
 const BANNED_WORDS_RE = /\b(verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server)\b/i;
 
 const EMPTY_AXES = {
@@ -137,7 +137,7 @@ test("source titles use the manifest or generic label when the saved name is the
   );
 
   assert.equal(named.displayName, "Reddit");
-  assert.equal(unnamed.displayName, "this data source");
+  assert.equal(unnamed.displayName, "New Source");
 });
 
 function lastRun(status: string): NonNullable<RefConnectorSummary["last_run"]> {
@@ -255,7 +255,7 @@ test("local-device View this device action keeps the data source route when the 
   }));
   assert.equal(local.statusWords.action?.kind, "view_device");
   assert.equal(local.statusWords.action?.label, "View this device");
-  assert.equal(local.detailHref, "/sources/conn_1");
+  assert.equal(local.detailHref, "/data-sources/conn_1");
 });
 
 test("toSourceInstanceView treats pending last_run as running and keeps terminal or unknown statuses out", () => {
@@ -1000,7 +1000,7 @@ test("toSourceInstanceView keeps the connector type when only a generic word mat
 
 test("toSourceInstanceView links the detail page, never a raw action target", () => {
   const view = toSourceInstanceView(summary({ connection_id: "conn x/y" }));
-  assert.equal(view.detailHref, "/sources/conn%20x%2Fy");
+  assert.equal(view.detailHref, "/data-sources/conn%20x%2Fy");
 });
 
 // ─── draft (setup_in_progress) connection routing ──────────────────────────
@@ -1021,7 +1021,7 @@ function draftSummary(partial: Partial<RefConnectorSummary> = {}): RefConnectorS
 
 test("sourceDetailHrefFor routes a draft connection to /connect/status/:id, not /sources/:id", () => {
   assert.equal(sourceDetailHrefFor("conn_1", draftSummary()), "/connect/status/conn_1");
-  assert.equal(sourceDetailHrefFor("conn_1", summary()), "/sources/conn_1");
+  assert.equal(sourceDetailHrefFor("conn_1", summary()), "/data-sources/conn_1");
 });
 
 test("toSourceInstanceView projects a draft connection as pending, links /connect/status/:id, and offers Continue setup", () => {
@@ -1130,6 +1130,44 @@ test("toSourcesView keeps the account label assigned before a page was filtered"
     display_name: "Work",
   });
   assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Work · Account 2");
+});
+
+test("an archived row is its service, then its account: never a date or a number, and it numbers no live account", () => {
+  const steam = { connector_id: "steam", connector_display_name: "Steam" };
+  const views = toSourcesView([
+    summary({ ...steam, connection_id: "cin_live", display_name: "Steam", connection_added_at: "2026-01-01T00:00:00Z" }),
+    summary({ ...steam, connection_id: "cin_removed", display_name: "steam", connection_added_at: "2026-12-09T00:00:00Z", source_visibility: "archived" }),
+    summary({ connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github", connection_account_identity: "scene-account", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "steam", display_name: "Steam" }, { connector_id: "github", display_name: "GitHub" }] as never });
+  assert.deepEqual(views.map(view => view.displayName), ["Steam · added Jan 1", "Steam", "GitHub · scene-account"]);
+});
+
+test("an archived row is listed by its name, with its line under it: what it saved and over which days", () => {
+  const views = toSourcesView([
+    summary({
+      archive: { record_count: 1204, saved_from: "2025-03-03T10:00:00Z", saved_until: "2025-06-09T08:00:00Z" },
+      connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github",
+      connection_account_identity: "scene-account", source_visibility: "archived",
+    }),
+    summary({ archive: { record_count: 1, saved_from: null, saved_until: null }, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_steam", display_name: "steam", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "github", display_name: "GitHub" }, { connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset: 0 });
+  assert.deepEqual(views.map(view => [view.rowTitle, view.rowLabel, view.archiveLine]), [
+    ["GitHub · scene-account", null, "Saved from a data source that was removed. 1,204 records, saved Mar 3, 2025 to Jun 9, 2025."],
+    ["Steam", null, "Saved from a data source that was removed. 1 record."],
+  ]);
+});
+
+test("an archived row's days are the viewer's own, in their named zone, even across a daylight-saving change", () => {
+  // Saved Mar 2 20:00 UTC (standard time in Chicago) to Jul 9 05:30 UTC (daylight time there). In December,
+  // Chicago is six hours behind UTC; in July it was five, so the last save was still July 9 there, just after midnight.
+  const archive = { record_count: 3, saved_from: "2025-03-02T20:00:00Z", saved_until: "2025-07-09T05:30:00Z" };
+  const line = (zone: string, offset: number) => toSourcesView([
+    summary({ archive, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_steam", display_name: "steam", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset, zone })[0]?.archiveLine;
+  const sentence = "Saved from a data source that was removed. 3 records, saved";
+  assert.equal(line("Asia/Tokyo", 540), `${sentence} Mar 3, 2025 to Jul 9, 2025.`, "east of UTC, the first save is already March 3");
+  assert.equal(line("America/Chicago", -360), `${sentence} Mar 2, 2025 to Jul 9, 2025.`, "west of UTC, July 9 stays July 9 though December's offset is an hour more");
+  assert.equal(line("UTC", 0), `${sentence} Mar 2, 2025 to Jul 9, 2025.`);
 });
 
 test("toSourcesView renders a pure recovered historical fragment as an archived row", () => {
@@ -1494,7 +1532,7 @@ test("duplicate source review flags same-type unnamed active sources without hid
     },
     {
       connectorId: "amazon",
-      firstUnnamedHref: "/sources/cin_a",
+      firstUnnamedHref: "/data-sources/cin_a",
       kind: "Amazon",
       total: 3,
       unnamed: 2,
@@ -1985,7 +2023,7 @@ test("non-owner states get no generic sync action in either the row or menu", ()
   }
 });
 
-test("data source rows hide catalog package suffixes", () => {
-  const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example (Browser Sign-In)", display_name: "example" }));
+test("data source rows show the name the source supplies", () => {
+  const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example", display_name: "example" }));
   assert.equal(row.displayName, "Example");
 });

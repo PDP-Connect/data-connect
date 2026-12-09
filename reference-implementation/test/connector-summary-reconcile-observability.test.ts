@@ -16,6 +16,8 @@ import {
   shouldSampleCleanBarrier,
 } from "../server/connector-summary-reconcile-observability.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const MISSING_REASON_PATTERN = /"missing":1/;
 const PRIVATE_DATA_PATTERN = /owner@example\.test|secret-token-value|opaque-cursor|raw failure text/;
@@ -248,7 +250,7 @@ test("a throwing observation sink leaves real reconciliation semantics unchanged
       throw new Error("telemetry unavailable");
     });
 
-    const result = await reconcileDirtyConnectorSummaryEvidence();
+    const result = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(result.reconciled, 1, "the missing evidence row is still repaired");
     assert.equal(
       getDb().prepare("SELECT state FROM connector_summary_evidence WHERE connector_instance_id = ?").get(instanceId)

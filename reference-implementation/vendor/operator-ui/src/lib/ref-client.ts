@@ -14,6 +14,8 @@
  * and never reaches a live AS/RS.
  */
 
+import type { RecordPlacement } from "@pdpp/display";
+
 export interface SourceObject {
   id: string;
   kind: "connector" | "provider_native";
@@ -81,6 +83,8 @@ export interface ListResponse<T> {
  * human label via `connector_id` against the connector registry.
  */
 export interface ExploreTimelineRecord {
+  /** Optional display text projected by the server from a declared child stream. */
+  child_line?: string;
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
   connector_id: string;
   /** Connection INSTANCE id (e.g. "cin_..."). Use for per-connection API reads. */
@@ -88,6 +92,7 @@ export interface ExploreTimelineRecord {
   data: unknown;
   emitted_at: string;
   object: "timeline_record";
+  placement?: RecordPlacement | null;
   record_key: string;
   /**
    * The authoritative SEMANTIC time the server ORDERED this record by
@@ -327,6 +332,13 @@ export interface RefConnectorIdentitySummary {
   display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   membership_state: "complete" | "pending";
+  /**
+   * Only on an archived entry: what survives of the removed data source (`@pdpp/display`'s `ArchivedEntryFacts`, spelled
+   * out because this file imports nothing). `name_detail` tells it apart where its name stands alone.
+   */
+  archive?: { name_detail?: string | null; record_count: number | null; saved_from: string | null; saved_until: string | null } | null | undefined;
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  source_visibility?: "active" | "archived" | "hidden_from_sources" | "setup_failed" | null | undefined;
   streams: string[];
 }
 
@@ -670,7 +682,8 @@ export interface DeploymentDiagnostics {
       | "vector_index_fallback"
       | "browser_connectors_need_collector"
       | "collector_protocol_outdated"
-      | "low_disk_headroom";
+      | "low_disk_headroom"
+      | "relation_key_indexes_missing";
     message: string;
   }>;
 }

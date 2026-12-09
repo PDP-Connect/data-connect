@@ -40,24 +40,10 @@ import {
 import type {
   RefConnectionHealthCondition,
   RefConnectionHealthSnapshot,
-  RefDetailGapBacklog,
   RefRenderedVerdict,
   RefSchedule,
 } from "./ref-client.ts";
 import type { ConnectorOverview } from "./rs-client.ts";
-
-function backlog(overrides: Partial<RefDetailGapBacklog> = {}): RefDetailGapBacklog {
-  return {
-    max_attempt_count: 0,
-    next_attempt_at: null,
-    pending: 0,
-    pending_is_floor: false,
-    pending_other: 0,
-    pending_other_is_floor: false,
-    recovered: null,
-    ...overrides,
-  };
-}
 
 test("formatForwardDisposition renders checking coverage as neutral, not resumable", () => {
   const out = formatForwardDisposition("checking");
@@ -72,7 +58,7 @@ test("formatForwardDisposition renders unmeasured coverage as resting missing ev
   assert.equal(out?.label, "not measured");
   assert.equal(out?.tone, "neutral");
   assert.equal(out?.ownerActionNeeded, false);
-  assert.match(out?.title, /not an active checking state/i);
+  assert.match(out?.title, /cannot tell yet/i);
 });
 
 function snapshot(overrides: Partial<RefConnectionHealthSnapshot> = {}): RefConnectionHealthSnapshot {
@@ -127,7 +113,7 @@ test("coverage axis covers the full reference-server vocabulary", () => {
 
 const TERMINAL_GAP_JARGON_RE = /terminal gap/i;
 const RECORDS_SAFE_RE = /stay valid|not current data loss/i;
-const RECOVERY_POINTER_RE = /run|stream|recovery/i;
+const RECOVERY_POINTER_RE = /latest sync|types of data/i;
 const RETRYABLE_REASSURANCE_RE = /later run|no owner action|stay valid/i;
 
 test("terminal_gap copy reassures records are safe and points at a recovery step (report 3)", () => {
@@ -150,7 +136,7 @@ test("retryable_gap copy reassures no owner action is needed yet (report 3)", ()
 });
 
 const FORWARD_LOOKING_COLLECTION_COPY = /will collect|coming soon|not yet|owed later|\byet\b/i;
-const SETTLED_ACCEPTED_ABSENCE_COPY = /settled|accepted|declares|out of scope/i;
+const SETTLED_ACCEPTED_ABSENCE_COPY = /by design|not part of what it copies|does not affect health|nothing is missing|is expected/i;
 const CONNECTOR_OR_STREAM_NAME_COPY = /\bgmail\b|\bchatgpt\b|\bslack\b|\bchase\b|\bamazon\b|\busaa\b/i;
 
 test("accepted-absence coverage copy reads as settled, not queued (connector-neutral)", () => {
@@ -251,7 +237,7 @@ test("axis chips: a novel outbox value still degrades to neutral 'unknown' for a
   // degrades through formatOutboxAxis to the neutral unknown fallback chip; the
   // "evidence unavailable" sharpening only applies to a literal `unknown` axis.
   assert.equal(out.length, 3);
-  assert.equal(out[2]?.label, "Outbox · not measured");
+  assert.equal(out[2]?.label, "Saved uploads · not measured");
   assert.equal(out[2]?.tone, "neutral");
 });
 
@@ -283,7 +269,7 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
     outbox_state: "dead_letter",
   });
   assert.equal(failedUploadOutbox.tone, "danger");
-  assert.equal(failedUploadOutbox.label, "Outbox · failed uploads");
+  assert.equal(failedUploadOutbox.label, "Saved uploads · failed");
   assert.equal(failedUploadOutbox.value, "failed uploads");
   assert.doesNotMatch(failedUploadOutbox.title, /dead-letter/i);
   assert.equal(
@@ -296,7 +282,7 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
   );
   assert.equal(
     formatSourceOutboxState({ outbox_diagnostics: { pending: 1 }, outbox_state: "pending" }).label,
-    "Outbox · pending"
+    "Saved uploads · waiting"
   );
   assert.equal(
     formatSourceOutboxState({ outbox_diagnostics: { backlog_open: 1 }, outbox_state: "backlog" }).tone,
@@ -307,6 +293,17 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
     "success"
   );
   assert.equal(formatSourceOutboxState({ outbox_diagnostics: null, outbox_state: undefined }).tone, "neutral");
+});
+
+test("saved upload details distinguish an explicit zero from unreported counts", () => {
+  const outbox = formatSourceOutboxState({
+    outbox_diagnostics: { pending: 0, dead_letter: 2 },
+    outbox_state: "dead_letter",
+  });
+  assert.equal(
+    outbox.title,
+    "waiting 0 · trying again not reported · not finished not reported · failed 2 · details to copy not reported"
+  );
 });
 
 test("summarizeAxisChips omits attention when none and always includes coverage/freshness/outbox", () => {
@@ -321,7 +318,7 @@ test("summarizeAxisChips omits attention when none and always includes coverage/
   const labels = out.map((c) => c.label);
   assert.ok(labels.some((l) => l.startsWith("Coverage")));
   assert.ok(labels.some((l) => l.startsWith("Freshness")));
-  assert.ok(labels.some((l) => l.startsWith("Outbox")));
+  assert.ok(labels.some((l) => l.startsWith("Saved uploads")));
 });
 
 test("summarizeAxisChips surfaces attention when open", () => {
@@ -337,7 +334,7 @@ test("summarizeAxisChips returns empty when axes are missing (no false success)"
   assert.deepEqual(summarizeAxisChips(undefined), []);
 });
 
-const OUTBOX_NOT_DATA_LOSS_RE = /not a current data-loss signal/i;
+const OUTBOX_NOT_DATA_LOSS_RE = /does not mean data was lost/i;
 
 // ─── outbox applicability gate (report 1) ─────────────────────────────────
 //
@@ -370,7 +367,7 @@ test("summarizeAxisChips omits the outbox chip for a non-local connection with u
   );
   assert.equal(out.length, 2);
   assert.equal(
-    out.some((c) => c.dimension === "Outbox"),
+    out.some((c) => c.dimension === "Saved uploads"),
     false
   );
 });
@@ -381,9 +378,9 @@ test("summarizeAxisChips keeps the outbox chip for a local-backed connection wit
     { isLocalDeviceBacked: true }
   );
   assert.equal(out.length, 3);
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.ok(outbox);
-  assert.equal(outbox?.label, "Outbox · evidence unavailable");
+  assert.equal(outbox?.label, "Saved uploads · evidence unavailable");
   // Still neutral — an unreadable outbox is not a current data-loss signal.
   assert.equal(outbox?.tone, "neutral");
   assert.match(outbox?.title ?? "", OUTBOX_NOT_DATA_LOSS_RE);
@@ -396,7 +393,7 @@ test("summarizeAxisChips shows a stalled outbox even for a non-local connection 
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "stalled" } }).axes,
     { isLocalDeviceBacked: false }
   );
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.ok(outbox);
   assert.equal(outbox?.tone, "danger");
 });
@@ -406,7 +403,7 @@ test("summarizeAxisChips shows a colour-coded active outbox for a local-backed c
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "active" } }).axes,
     { isLocalDeviceBacked: true }
   );
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.equal(outbox?.value, "active");
   assert.equal(outbox?.tone, "success");
 });
@@ -418,7 +415,7 @@ test("summarizeAxisChips defaults to omitting an unknown outbox when no local-ba
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "unknown" } }).axes
   );
   assert.equal(
-    out.some((c) => c.dimension === "Outbox"),
+    out.some((c) => c.dimension === "Saved uploads"),
     false
   );
 });
@@ -429,8 +426,7 @@ test("formatProjectionFreshness flags unreliable when unknown_reasons is non-emp
   );
   assert.equal(out.unreliable, true);
   assert.equal(out.reasons.length, 2);
-  assert.equal(out.detail.includes("schedule unavailable"), true);
-  assert.equal(out.detail.includes("freshness unknown"), true);
+  assert.equal(out.detail, "Projection evidence missing: schedule unavailable and freshness unknown.");
 });
 
 test("formatProjectionFreshness returns reliable when no unknown_reasons", () => {
@@ -568,7 +564,7 @@ test("summarizeOutboxStallRemediation: surfaces a count-backed scale from outbox
       source_count: 1,
     }
   );
-  assert.equal(remediation?.scale, "12 pending · 1 stale lease · 2 failed uploads");
+  assert.equal(remediation?.scale, "12 waiting · 1 upload started and not finished · 2 failed uploads");
 });
 
 test("summarizeOutboxStallRemediation: scale omits zero categories so it never reads as alarming noise", () => {
@@ -724,6 +720,7 @@ test("resolveRecordCountDisplay renders the count normally when reliable", () =>
   const out = resolveRecordCountDisplay(baseOverview({ totalRecords: 1234 }));
   assert.equal(out.label, "1,234");
   assert.equal(out.reliable, true);
+  assert.doesNotMatch(String(out.label), /being recounted/, "a fresh figure never carries the recount words");
 });
 
 test("resolveRecordCountDisplay handles 0 records as honest 0 when there is no error", () => {
@@ -740,7 +737,7 @@ test("resolveRecordCountDisplay handles 0 records as honest 0 when there is no e
 test("resolveRecordCountDisplay marks a stale prior-nonzero count unreliable and unverified, never a bare confident number", () => {
   const out = resolveRecordCountDisplay(baseOverview({ totalRecords: 1234, totalRecordsState: "stale" }));
   assert.equal(out.reliable, false);
-  assert.match(String(out.label), /1,234.*unverified/);
+  assert.match(String(out.label), /1,234.*being recounted/);
 });
 
 test("resolveRecordCountDisplay marks a stale prior-ZERO count unreliable and unverified, never an authoritative bare 0", () => {
@@ -751,7 +748,7 @@ test("resolveRecordCountDisplay marks a stale prior-ZERO count unreliable and un
     "0",
     "a stale carried-over zero must never render as an indistinguishable authoritative '0'"
   );
-  assert.match(String(out.label), /0.*unverified/);
+  assert.match(String(out.label), /0.*being recounted/);
 });
 
 test("resolveRecordCountDisplay marks unobserved/unknown states unreliable without fabricating a number", () => {
@@ -799,7 +796,7 @@ test("formatForwardDisposition does not say coverage is established when it is o
   const reported = formatForwardDisposition("complete", { coverageReportedCollected: true });
   assert.equal(reported?.tone, "neutral");
   assert.doesNotMatch(reported?.title ?? "", /Coverage is established/);
-  assert.match(reported?.title ?? "", /connector reports/i);
+  assert.match(reported?.title ?? "", /connector says it copied everything/i);
   assert.match(formatForwardDisposition("complete")?.title ?? "", /Coverage is established/);
 });
 
@@ -825,55 +822,46 @@ test("derivePrimaryRowAction keeps Sync now for an existing browser-bound connec
   assert.equal(derivePrimaryRowAction({ connectorId: "amazon", hasLocalDeviceProgress: false }).kind, "sync");
 });
 
-test("derivePrimaryRowAction disables ordinary sync during source-pressure cooldown", () => {
+test("derivePrimaryRowAction words the server's provider-pressure refusal as a cooldown, with the time the server gave", () => {
   const action = derivePrimaryRowAction({
     connectorId: "chatgpt",
     hasLocalDeviceProgress: false,
-    health: snapshot({
-      next_attempt_at: "2026-06-10T22:30:00.000Z",
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
+    manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: "2026-06-10T22:30:00.000Z" },
+    now: new Date("2026-06-10T22:10:00.000Z"),
   });
   assert.equal(action.kind, "cooldown_wait");
   if (action.kind === "cooldown_wait") {
     assert.equal(action.label, "Cooling off");
-    assert.match(action.detail, /2026-06-10T22:30:00\.000Z/);
-    assert.match(action.detail, /retained/i);
+    assert.equal(action.detail, "DataConnect can sync it again in 20 minutes.", "the time is in the shared date words, not a raw timestamp");
+    assert.doesNotMatch(action.detail, /2026-06-10T/);
+  }
+  const untimed = derivePrimaryRowAction({ connectorId: "chatgpt", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: null } });
+  assert.equal(untimed.kind, "cooldown_wait");
+  if (untimed.kind === "cooldown_wait") assert.equal(untimed.detail, "DataConnect can’t start a sync yet.", "no time given: no promise of a scheduled retry");
+});
+
+test("derivePrimaryRowAction infers nothing: an admitted or missing answer and any other refusal keep the sync kind", () => {
+  for (const manualStart of [undefined, null, { admitted: true as const }, { admitted: false as const, reason: "run_already_active", until: null }]) {
+    assert.equal(derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart }).kind, "sync", JSON.stringify(manualStart));
   }
 });
 
-test("derivePrimaryRowAction disables ordinary sync when source-pressure backlog coexists with a blocked headline state", () => {
-  const action = derivePrimaryRowAction({
-    connectorId: "chatgpt",
-    hasLocalDeviceProgress: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({
-        max_attempt_count: 10,
-        pending: 100,
-        pending_is_floor: true,
-      }),
-      next_attempt_at: "2026-06-11T14:17:24.984Z",
-      reason_code: "connector_reported_failed",
-      state: "blocked",
-    }),
-  });
-  assert.equal(action.kind, "cooldown_wait");
-  if (action.kind === "cooldown_wait") {
-    assert.equal(action.label, "Cooling off");
-    assert.ok(action.detail.includes("at least 100 pending provider-pressure gaps"));
-    assert.ok(action.detail.includes("ordinary sync may be rejected"));
-    assert.ok(action.detail.includes("retained"));
-  }
+test("derivePrimaryRowAction words the cooldown's time in the person's own language and zone", () => {
+  const now = new Date("2026-12-01T13:10:00Z");
+  const manualStart = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+  const german = derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart, now, language: "de-DE", zone: "Europe/Berlin" });
+  assert.equal(german.kind === "cooldown_wait" && german.detail, "DataConnect can sync it again in 20 Minuten.");
+  const english = derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart, now });
+  assert.equal(english.kind === "cooldown_wait" && english.detail, "DataConnect can sync it again in 20 minutes.");
 });
 
-test("derivePrimaryRowAction keeps ordinary sync for non-pressure cooling-off", () => {
-  const action = derivePrimaryRowAction({
-    connectorId: "github",
-    hasLocalDeviceProgress: false,
-    health: snapshot({ reason_code: "scheduler_backoff_active", state: "cooling_off" }),
-  });
-  assert.equal(action.kind, "sync");
+test("derivePrimaryRowAction words an install the server refuses to run: what stopped this attempt and what to do", () => {
+  const invalid = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null }, displayName: "Steam" });
+  assert.deepEqual(invalid, { kind: "reinstall_needed", detail: "DataConnect couldn't verify the installed files for Steam. Steam needs to be installed again before it can sync." });
+  const missing = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_not_installed", until: null }, displayName: "Steam" });
+  assert.deepEqual(missing, { kind: "reinstall_needed", detail: "Steam needs to be installed again before it can sync." });
+  const unnamed = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null } });
+  assert.equal(unnamed.kind === "reinstall_needed" && unnamed.detail.startsWith("DataConnect couldn't verify the installed files for This data source."), true);
 });
 
 test("derivePrimaryRowAction keeps local-device push mode non-clickable even for a browser-bound key", () => {
@@ -1083,8 +1071,22 @@ test("deriveAutoPausedBanner returns null when no schedule", () => {
   assert.equal(deriveAutoPausedBanner(undefined), null);
 });
 
+test("deriveAutoPausedBanner ignores retained backoff for manual or paused schedules", () => {
+  const backoff = {
+    backoff_applied: true,
+    consecutive_failures: 2,
+    next_run_at: "2026-05-15T15:36:00Z",
+    reason_class: "retry",
+    recommended_health_state: "cooling_off" as const,
+  };
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "manual", enabled: false, scheduler_backoff: backoff }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "paused", enabled: false, scheduler_backoff: backoff }), null);
+});
+
 test("deriveAutoPausedBanner returns null when backoff not applied", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: false,
       consecutive_failures: 0,
@@ -1097,11 +1099,13 @@ test("deriveAutoPausedBanner returns null when backoff not applied", () => {
 });
 
 test("deriveAutoPausedBanner returns null when scheduler_backoff is null", () => {
-  assert.equal(deriveAutoPausedBanner({ scheduler_backoff: null }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "automatic", enabled: true, scheduler_backoff: null }), null);
 });
 
 test("deriveAutoPausedBanner returns banner with consecutive failures and reason", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 5,
@@ -1120,6 +1124,8 @@ test("deriveAutoPausedBanner returns banner with consecutive failures and reason
 
 test("deriveAutoPausedBanner marks terminal when recommended_health_state is blocked", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 47,
@@ -1135,6 +1141,8 @@ test("deriveAutoPausedBanner marks terminal when recommended_health_state is blo
 
 test("deriveAutoPausedBanner handles null reason_class gracefully", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 3,
@@ -1165,7 +1173,23 @@ test("formatCollectionRateReadout surfaces current rate, ceiling, and last back-
   assert.match(readout.currentLabel, /120\/min/);
   assert.match(readout.currentLabel, /500ms/);
   assert.match(readout.ceilingLabel, /240\/min/);
-  assert.equal(readout.backoffLabel, "last backed off to 1,000ms (throttle)");
+  assert.equal(readout.backoffLabel, "DataConnect slowed down its requests to this source after it pushed back. Interval at slowdown: 1,000ms.");
+  assert.equal(readout.backoffCode, "throttle", "the source's reason is kept beside the sentence, never inside it");
+});
+
+test("formatCollectionRateReadout treats an empty or blank back-off reason as no code", () => {
+  for (const reason of ["", "   "]) {
+    const readout = formatCollectionRateReadout({
+      ceiling_interval_ms: 250,
+      ceiling_rate_per_min: 240,
+      current_interval_ms: 500,
+      effective_rate_per_min: 120,
+      last_backoff: { at: null, at_interval_ms: 1000, reason },
+    });
+    assert.ok(readout);
+    assert.ok(readout.backoffLabel, "the slowdown itself is still reported");
+    assert.equal(readout.backoffCode, null, `reason ${JSON.stringify(reason)} is absent, not a code`);
+  }
 });
 
 test("formatCollectionRateReadout omits the back-off line when none has fired", () => {
@@ -1287,8 +1311,8 @@ test("formatSourceHeartbeat never presents a stale status verbatim", () => {
 
   assert.equal(chip.value, "stale", "beyond the lease the presented health is stale");
   assert.doesNotMatch(chip.label, /starting/, "the dead process's last 'starting' must not be the label");
-  assert.match(chip.title, /Last reported "starting"/, "but it is retained as dated evidence");
-  assert.match(chip.title, /30-minute lease/, "and the declared lease is named");
+  assert.match(chip.title, /last said “Starting”/, "but it is retained as dated evidence");
+  assert.match(chip.title, /more than 30 minutes old/, "and the declared lease is named");
 });
 
 test("formatSourceHeartbeat passes a within-lease status through", () => {
@@ -1299,7 +1323,27 @@ test("formatSourceHeartbeat passes a within-lease status through", () => {
   });
 
   assert.equal(chip.value, "starting", "a fresh 'starting' really is starting");
-  assert.equal(chip.label, "Heartbeat · starting");
+  assert.equal(chip.label, "Check-in · Starting");
+});
+
+test("formatSourceHeartbeat keeps a value it has no name for out of its sentences", () => {
+  const stale = formatSourceHeartbeat({
+    heartbeat_health: "stale",
+    heartbeat_lease_ms: 30 * 60 * 1000,
+    last_heartbeat_status: "warming_up_v9",
+  });
+  assert.doesNotMatch(`${stale.label} ${stale.title}`, /warming_up_v9/);
+  assert.match(stale.title, /last said something, but that is more than 30 minutes old/);
+  const fresh = formatSourceHeartbeat({
+    // A value a newer server sends that this console has no name for.
+    heartbeat_health: "novel_state" as never,
+    heartbeat_lease_ms: 30 * 60 * 1000,
+    last_heartbeat_status: "novel_state",
+  });
+  assert.doesNotMatch(`${fresh.label} ${fresh.title}`, /novel_state/);
+  assert.equal(fresh.label, "Check-in · Reported");
+  assert.equal(fresh.tone, "warning", "a health with no name could be a bad one: it must not read as calm");
+  assert.equal(fresh.value, "novel_state", "the code stays on the chip's value, where the page shows it as a labelled code");
 });
 
 test("formatSourceHeartbeat reports unknown when the server derived no health", () => {
@@ -1336,7 +1380,7 @@ test("coverage chip reads 'complete as of <time>' when the reference names the r
   });
   assert.equal(coverage?.label, "Coverage · complete as of 2026-10-22 10:00:00Z");
   assert.equal(coverage?.value, "complete as of 2026-10-22 10:00:00Z");
-  assert.match(coverage?.title ?? "", /run run-a/);
+  assert.match(coverage?.title ?? "", /sync run-a/);
   assert.match(coverage?.title ?? "", /sha256:a{12}/);
   assert.match(coverage?.title ?? "", /revision 7/);
 });

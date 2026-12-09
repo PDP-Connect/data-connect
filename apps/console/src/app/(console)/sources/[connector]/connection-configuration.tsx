@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { Select } from "@/components/ui/select.tsx";
 import { formatRelative } from "@pdpp/display";
 import { IcInput } from "@pdpp/brand-react";
 import { Field } from "../../components/field.tsx";
@@ -37,6 +39,9 @@ import {
   validateDraft,
 } from "./connection-config-view-model.ts";
 import { Button } from "../../components/button.tsx";
+import { personDate } from "../../history/day-cut.ts";
+import { usePersonDate } from "../../history/person-date-context.tsx";
+import { useViewerTimeZone } from "../../explore/use-viewer-time-zone.ts";
 
 interface Props {
   /** Live config read: active revision, schema, and the base a propose echoes. */
@@ -62,7 +67,7 @@ interface Props {
  * on propose, so a "preview" that hit the API would apply the owner's edit
  * before they agreed to it. Every value on the review screen therefore comes
  * from `diffDraft`/`describeCommit`, which are pure functions over data already
- * in memory. `connection-config-view-model.ts` imports nothing, so this is a
+ * in memory. `connection-config-view-model.ts` imports only pure display helpers, so this is a
  * property of the module graph, not a promise in a comment.
  */
 type Step = "edit" | "review" | "summary";
@@ -99,6 +104,9 @@ function ConfigEditor({
   schema,
 }: Props & { schema: NonNullable<ConnectionConfigWire["options_schema"]> }) {
   const router = useRouter();
+  const zone = useViewerTimeZone(0);
+  const { language } = usePersonDate();
+  const [now] = useState(() => Date.now());
   const [step, setStep] = useState<Step>("edit");
   const [draft, setDraft] = useState<ConfigDraft>(() => buildDraft(schema, config.active_revision));
   const [reason, setReason] = useState("");
@@ -274,7 +282,7 @@ function ConfigEditor({
         />
       ) : null}
 
-      {config.active_revision?.set_at ? <p className="pdpp-body text-muted-foreground">{config.active_revision.origin === "migration" || config.active_revision.source_of_change.startsWith("migration:") ? `DataConnect updated this setting on ${new Date(config.active_revision.set_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}.` : `Last changed ${formatRelative(new Date(config.active_revision.set_at), Date.now())}.`}</p> : null}
+      {config.active_revision?.set_at ? <p className="pdpp-body text-muted-foreground">{config.active_revision.origin === "migration" || config.active_revision.source_of_change.startsWith("migration:") ? `DataConnect updated this setting on ${personDate(config.active_revision.set_at, zone, language, now)}.` : `Last changed ${formatRelative(config.active_revision.set_at, now, { language, zone })}.`}</p> : null}
     </ConfigShell>
   );
 }
@@ -288,6 +296,7 @@ function CurrentSettings({
   revision: ConfigRevisionWire | null;
   rows: ReturnType<typeof buildCurrentSettings>;
 }) {
+  const { language } = usePersonDate();
   const groups = groupRows(rows);
   return (
     <div className="flex flex-col gap-4">
@@ -300,7 +309,7 @@ function CurrentSettings({
               <div className="flex flex-wrap items-baseline justify-between gap-2" key={row.optionKey}>
                 <dt className="pdpp-body text-foreground">{row.label}</dt>
                 <dd className="pdpp-body flex items-baseline gap-2">
-                  <span className="text-foreground">{formatWireValue(row.option, row.value)}</span>
+                  <span className="text-foreground">{formatWireValue(row.option, row.value, language)}</span>
                   <span className="text-muted-foreground/70">{row.provenanceLabel}</span>
                 </dd>
               </div>
@@ -426,7 +435,8 @@ interface ControlProps {
  */
 function ValueControl(props: ControlProps) {
   const { option, value } = props;
-  if (option.type === "string_array" && Array.isArray(value) && (value.length > 5 || value.some((entry) => !/^[a-z][a-z -]{1,39}$/iu.test(String(entry))))) return <span className="pdpp-body break-words">{summarizeSettingList(option.option_key, value)}</span>;
+  const { language } = usePersonDate();
+  if (option.type === "string_array" && Array.isArray(value) && (value.length > 5 || value.some((entry) => !/^[a-z][a-z -]{1,39}$/iu.test(String(entry))))) return <span className="pdpp-body break-words">{summarizeSettingList(option.option_key, value, language)}</span>;
   if (option.type === "integer") {
     return <IntegerControl {...props} />;
   }
@@ -455,7 +465,7 @@ function IntegerControl({ controlId, onChange, option, value }: ControlProps) {
 
 function ChoiceControl({ controlId, onChange, option, value }: ControlProps) {
   return (
-    <select
+    <Select
       className="rr-g-select"
       id={controlId}
       onChange={(e) => onChange(e.target.value)}
@@ -466,7 +476,7 @@ function ChoiceControl({ controlId, onChange, option, value }: ControlProps) {
           {configChoiceLabel(option.option_key,choice)}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 
@@ -535,6 +545,7 @@ function ReviewChanges({
   setReason: (value: string) => void;
   unchanged: number;
 }) {
+  const { language } = usePersonDate();
   return (
     <div className="flex flex-col gap-4 border-y border-border py-4">
       <div className="flex flex-col gap-2">
@@ -543,17 +554,17 @@ function ReviewChanges({
           <div className="flex flex-col gap-0.5" key={change.optionKey}>
             <span className="pdpp-body text-foreground">{change.label}</span>
             <span className="pdpp-body text-muted-foreground">
-              <span>{formatWireValue(change.option, change.currentValue)}</span>
+              <span>{formatWireValue(change.option, change.currentValue, language)}</span>
               <span aria-hidden className="mx-2">
                 →
               </span>
-              <span className="text-foreground">{formatWireValue(change.option, change.proposedValue)}</span>
+              <span className="text-foreground">{formatWireValue(change.option, change.proposedValue, language)}</span>
             </span>
           </div>
         ))}
         {unchanged > 0 ? (
           <p className="pdpp-body text-muted-foreground/70">
-            {unchanged} unchanged {unchanged === 1 ? "setting" : "settings"}
+            {countWords(unchanged, { one: "unchanged setting", other: "unchanged settings" }, language)}
           </p>
         ) : null}
       </div>
@@ -602,6 +613,7 @@ function PendingProposal({
   revision: ConfigRevisionWire;
   schema: NonNullable<ConnectionConfigWire["options_schema"]>;
 }) {
+  const { language } = usePersonDate();
   const byKey = new Map(schema.options.map((option) => [option.option_key, option]));
   return (
     <div className="flex flex-col gap-3 border-y border-border py-4">
@@ -621,7 +633,7 @@ function PendingProposal({
             return (
               <div className="flex flex-wrap items-baseline gap-2" key={key}>
                 <dt className="pdpp-body text-foreground">{optionLabel(key)}</dt>
-                <dd className="pdpp-body text-foreground">{option ? <>{formatWireValue(option, activeRevision?.config[key] ?? option.default)} → {formatWireValue(option, raw)}</> : "This setting changed."}</dd>
+                <dd className="pdpp-body text-foreground">{option ? <>{formatWireValue(option, activeRevision?.config[key] ?? option.default, language)} → {formatWireValue(option, raw, language)}</> : "This setting changed."}</dd>
               </div>
             );
           })}
@@ -645,10 +657,11 @@ function HistoryBlock({
   revisions: readonly ConfigRevisionWire[];
   schema: ConnectionConfigWire["options_schema"];
 }) {
+  const { language } = usePersonDate();
   const entries = useMemo(
     // biome-ignore lint/suspicious/noUnnecessaryConditions: activeRevision is ConfigRevisionWire | null; tsc rejects removing this guard.
-    () => buildHistory(revisions, schema, activeRevision?.revision ?? null),
-    [revisions, schema, activeRevision]
+    () => buildHistory(revisions, schema, activeRevision?.revision ?? null, language),
+    [revisions, schema, activeRevision, language]
   );
   if (entries.length === 0) {
     return <EmptyRows note="No configuration changes have been recorded yet." />;
@@ -697,14 +710,14 @@ function TechnicalDetails({ children }: { children: React.ReactNode }) {
   );
 }
 
-function formatWireValue(option: ConfigOptionWire, raw: unknown): string {
+function formatWireValue(option: ConfigOptionWire, raw: unknown, language: string): string {
   if (option.type === "boolean") {
     return raw === true ? "On" : "Off";
   }
   if (Array.isArray(raw)) {
-    return summarizeSettingList(option.option_key, raw);
+    return summarizeSettingList(option.option_key, raw, language);
   }
-  if (option.type === "integer") return typeof raw === "number" && Number.isFinite(raw) ? raw.toLocaleString() : "Not set";
+  if (option.type === "integer") return typeof raw === "number" && Number.isFinite(raw) ? formatCount(raw, language) : "Not set";
   return typeof raw === "string" && /^[a-z][a-z .,-]{0,79}$/iu.test(raw) ? raw : raw === "" ? "Not set" : "Set";
 }
 

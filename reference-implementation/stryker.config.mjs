@@ -25,13 +25,24 @@
 // No duration, budget, mutant-count, or admission threshold appears here.
 
 import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+
+// The People inventory also scans the console. This cohort mutates only the
+// reference implementation, so scan the console source in the same checkout.
+const consoleApp = fileURLToPath(new URL("../apps/console/src/app", import.meta.url))
+const consoleAppArg = `'${consoleApp.replaceAll("'", "'\\''")}'`
 
 // The workflow writes the tests to run for this attempt, one path per line,
 // derived from the same diff that produced the mutate list, by
-// `run-intent.ts --selected-tests`. A missing or empty file means "no selection
-// recorded", and the command runs every test file in the cohort rather than
-// quietly narrowing to nothing -- a mutant must never be recorded as surviving a
-// selection that was empty.
+// `run-intent.ts --selected-tests`, together with `--selection-outcome`, which
+// says why a list is empty. `run-intent.ts` writes the runnable suite itself
+// when no test changed, so a list is empty only when nothing was requested
+// (`whole_cohort`) or every requested test was withheld (`none_runnable`); a
+// missing file, or an empty one with no outcome beside it, is a run that skipped
+// that step. Only the first falls back to the whole cohort below. The others
+// must not: the fallback glob runs the tests withheld because they cannot run
+// in the sandbox, and a mutant must never be recorded as surviving a selection
+// that was empty.
 //
 // The fallback is a glob and not a bare `test/` directory: Node resolves a bare
 // directory argument as a module rather than expanding it, so `node --test
@@ -49,29 +60,43 @@ function selectedTestArguments() {
   // withheld. The second must never fall through to the whole cohort below,
   // which would run the very tests that were withheld. The workflow does not
   // start Stryker for it; this refusal covers a run that gets here anyway.
+  let outcome
   try {
-    const outcome = readFileSync("reports/mutation/reference-implementation/selection-outcome.txt", "utf8").trim()
-    if (outcome === "none_runnable") {
-      throw new Error(
-        "every test selected for this attempt was withheld from the mutation baseline; " +
-          "refusing to fall back to the cohort's whole suite"
-      )
-    }
+    outcome = readFileSync("reports/mutation/reference-implementation/selection-outcome.txt", "utf8").trim()
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
       throw error
     }
   }
+  if (outcome === "none_runnable") {
+    throw new Error(
+      "every test selected for this attempt was withheld from the mutation baseline; " +
+        "refusing to fall back to the cohort's whole suite"
+    )
+  }
+  let listed
   try {
-    const listed = readFileSync("reports/mutation/reference-implementation/selected-tests.txt", "utf8")
+    listed = readFileSync("reports/mutation/reference-implementation/selected-tests.txt", "utf8")
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0)
-    if (listed.length > 0) {
-      return listed
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error
     }
-  } catch {
-    // Fall through to the whole-cohort selection below.
+  }
+  if (listed !== undefined && listed.length > 0) {
+    return listed
+  }
+  // A list that is present and empty is "nothing was requested" only when the
+  // outcome beside it says so. With no outcome it was written by something that
+  // did not record one, and with any other the engine should not have started;
+  // either way the whole cohort is not what was selected.
+  if (listed !== undefined && outcome !== "whole_cohort") {
+    throw new Error(
+      `selected-tests.txt is empty and selection-outcome.txt is ${outcome === undefined ? "missing" : `"${outcome}"`}, ` +
+        "so the selection cannot be read as 'no test was requested'; refusing to fall back to the cohort's whole suite"
+    )
   }
   return wholeCohortTests
 }
@@ -96,7 +121,7 @@ export default {
     // each failing test with its error, and the exit status is kept.
     command:
       `out="$(mktemp)"; ` +
-      `TSX_TSCONFIG_PATH=vendor/brand-react/tsconfig.json node --import tsx --import ./vendor/brand-react/css-stub-register.ts --test ${selectedTestArguments().join(" ")} >"$out" 2>&1; ` +
+      `PDPP_MUTATION_CONSOLE_APP=${consoleAppArg} TSX_TSCONFIG_PATH=vendor/brand-react/tsconfig.json node --import tsx --import ./vendor/brand-react/css-stub-register.ts --test ${selectedTestArguments().join(" ")} >"$out" 2>&1; ` +
       `status=$?; tail -c ${RETAINED_OUTPUT_BYTES} "$out"; rm -f "$out"; exit "$status"`,
   },
 

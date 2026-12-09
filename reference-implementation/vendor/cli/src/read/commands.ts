@@ -5,6 +5,7 @@ import { ConnectError, normalizeProviderUrl, readStoredCredential } from "../con
 import { type ParsedFlags, parseArgs, requirePositional } from "../ref/args.ts";
 import type { CommandIo } from "../ref/commands/call.ts";
 import { PdppCliError, PdppHttpError, PdppUsageError } from "../ref/errors.ts";
+import { validateRecordsListPage } from "../ref/list-envelope.ts";
 import { extractEnvelopeWarnings, resolveFormat, writeData, writeEnvelopeWarnings } from "../ref/output.ts";
 
 // Search endpoints select sources by connection only; they reject connector_id.
@@ -97,7 +98,7 @@ export async function runRead(
 
     const request = buildReadRequest(command, positionals.slice(1), flags, normalizedProviderUrl);
     const { body, requestId, status } = await fetchReadJson(request, credential.access_token, fetchImpl);
-    writeData(projectOutput(body, flags), format, out);
+    validateReadPage(command, body, request, { requestId, status });
     const envelope = body as { has_more?: unknown; next_cursor?: unknown } | null;
     const usableCursor = typeof envelope?.next_cursor === "string" && envelope.next_cursor.trim() !== "";
     const partialWarning = extractEnvelopeWarnings(body).some((warning) => warning.code === "partial_results");
@@ -106,6 +107,8 @@ export async function runRead(
       throw new PdppCliError("Returned rows are incomplete. Select a connection or use --allow-partial to accept them.", 7,
         { code: "incomplete_results", request_id: requestId, status });
     }
+    // Decide clean or partial first: stdout carries rows only for a read that is whole or accepted as partial.
+    writeData(projectOutput(body, flags), format, out);
     writeEnvelopeWarnings(body, err);
     if (incomplete && !partialWarning) {
       err.write("warning: incomplete_results: has_more without a usable next_cursor\n");
@@ -133,6 +136,27 @@ export async function runRead(
       err.write(`${diagnostic.code}: ${error.message.replaceAll(/\s+/g, " ")}${choices}${requestId}\n`);
     }
     return error.exitCode;
+  }
+}
+
+function validateReadPage(
+  command: string,
+  body: unknown,
+  request: { url: string },
+  response: { requestId: string | null; status: number }
+): void {
+  if (command !== "query-records") {
+    return;
+  }
+  // The command reads one page. Its requested cursor is the only prior
+  // continuation the command knows; malformed pages cannot be made partial.
+  const cursor = new URL(request.url).searchParams.get("cursor");
+  if (validateRecordsListPage(body, cursor).kind === "invalid") {
+    throw new PdppCliError("Invalid list response", 7, {
+      code: "incomplete_results",
+      request_id: response.requestId,
+      status: response.status,
+    });
   }
 }
 

@@ -7,8 +7,8 @@ import { assistantInstructions } from "./assistant-instructions.ts";
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 test("menu names have one dated source and use the researched current menus", () => {
   assert.equal(assistantInstructions.length, 4);
-  assert.match(assistantInstructions[0].steps.join(" "), /Plugins.*Add custom MCP server/);
-  assert.match(assistantInstructions[1].steps.join(" "), /Customize.*Connectors.*Add custom connector/);
+  assert.match(assistantInstructions[0]!.steps.join(" "), /Plugins.*Add custom MCP server/);
+  assert.match(assistantInstructions[1]!.steps.join(" "), /Customize.*Connectors.*Add custom connector/);
   for (const row of assistantInstructions) assert.match(row.checkedAt, /^2026-11-/);
 });
 test("Connect uses the complete app list and warns before copying a private address", () => {
@@ -31,11 +31,11 @@ test("copy-paste setup uses the public origin and never an owner credential", as
   assert.match(html, /https:\/\/public.example/);
   assert.doesNotMatch(html, /Bearer|owner_token|Authorization|sk-live/i);
   assert.match(read("./load-connect.ts"), /loadServerAddress\(\)/);
-  assert.doesNotMatch(read("./load-connect.ts") + read("./technical/page.tsx"), /getReferencePublicOrigin/);
+  assert.doesNotMatch(read("./load-connect.ts") + read("../connect-an-app/technical/page.tsx"), /getReferencePublicOrigin/);
 });
 
 test("technical connection details explain scoped access and fold owner credentials", () => {
-  const source = read("./technical/page.tsx");
+  const source = read("../connect-an-app/technical/page.tsx");
   const connections = source.indexOf('<Section title="Connection details">');
   assert.ok(connections >= 0);
   const details = source.slice(source.lastIndexOf("<details", connections), source.indexOf("</details>", connections));

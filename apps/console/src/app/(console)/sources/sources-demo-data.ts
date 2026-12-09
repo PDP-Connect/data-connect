@@ -77,13 +77,13 @@ function requiredAction(cta: string): RefRequiredAction {
   };
 }
 
-function verdict(label: RefRenderedVerdict["pill"]["label"], actions: RefRequiredAction[] = []): RefRenderedVerdict {
+function verdict(code: string, label: RefRenderedVerdict["pill"]["label"], actions: RefRequiredAction[] = []): RefRenderedVerdict {
   return {
     annotations: [],
     channel: "calm",
     detail: {},
     forward_statement: "The data source is ready.",
-    pill: { label, tone: label === "Healthy" || label === "Import complete" ? "green" : "amber" },
+    pill: { code, label, tone: code === "healthy" || code === "import_complete" ? "green" : "amber" },
     progress: {
       gaps_drained_last_run: null,
       headline: "Current status.",
@@ -98,7 +98,7 @@ function verdict(label: RefRenderedVerdict["pill"]["label"], actions: RefRequire
   };
 }
 
-const HEALTHY_VERDICT = verdict("Healthy");
+const HEALTHY_VERDICT = verdict("healthy", "Healthy");
 
 /**
  * One real-looking data source per status row, using the names and bundled
@@ -162,7 +162,7 @@ function statusSample(row: SourceStatusRow): RefConnectorSummary {
     case 7: Object.assign(result, { terminal_setup_disposition: "verified_empty" }); break;
     case 8: Object.assign(result, {
       owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "needs_owner" },
-      rendered_verdict: verdict("Can't collect", [requiredAction("Review this data source")]),
+      rendered_verdict: verdict("cannot_collect", "Can't collect", [requiredAction("Review this data source")]),
     }); break;
     case 9: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "setup_in_progress" } }); break;
     case 10: Object.assign(result, { status: "paused" }); break;
@@ -173,18 +173,18 @@ function statusSample(row: SourceStatusRow): RefConnectorSummary {
     case 12: Object.assign(result, {
       schedule: { ...GMAIL.schedule!, scheduler_backoff: { backoff_applied: true, consecutive_failures: 2, next_run_at: null, reason_class: "retry", recommended_health_state: "cooling_off" } },
       owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" },
-      rendered_verdict: verdict("Missing data"),
+      rendered_verdict: verdict("missing_data", "Missing data"),
     }); break;
     case 13: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "blocked_maintainer" } }); break;
-    case 14: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("Missing optional data") }); break;
-    case 15: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("Some records stuck") }); break;
-    case 16: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }); break;
+    case 14: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("missing_optional_data", "Missing optional data") }); break;
+    case 15: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("records_stuck", "Some records stuck") }); break;
+    case 16: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" }, rendered_verdict: verdict("missing_data", "Missing data") }); break;
     case 17: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "refresh_due" } }); break;
-    case 18: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "healthy" }, rendered_verdict: verdict("Import complete") }); break;
+    case 18: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, resolver: "healthy" }, rendered_verdict: verdict("import_complete", "Import complete") }); break;
     case 19: Object.assign(result, { connection_health: health("healthy", { lateness: { state: "on_time" } }) }); break;
     case 20: Object.assign(result, {
       owner_state: { ...HEALTHY_OWNER_STATE, posture: "frozen-since-last-run" },
-      rendered_verdict: verdict("Collected, not independently checked"),
+      rendered_verdict: verdict("collected_unverified", "Collected, not independently checked"),
     }); break;
     case 21: Object.assign(result, {
       owner_state: { ...HEALTHY_OWNER_STATE, resolver: "not_measured" },
@@ -308,7 +308,7 @@ const GMAIL = summary({
 
 const CHATGPT = summary({
   owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "needs_owner" },
-  rendered_verdict: verdict("Can't collect", [requiredAction("Review this data source")]),
+  rendered_verdict: verdict("cannot_collect", "Can't collect", [requiredAction("Review this data source")]),
   connection_health: health("needs_attention", {
     next_action: {
       action_target: "open_detail",
@@ -332,7 +332,7 @@ const CHATGPT = summary({
 
 const CHASE = summary({
   owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "needs_owner" },
-  rendered_verdict: verdict("Can't collect", [requiredAction("Update saved sign-in details")]),
+  rendered_verdict: verdict("cannot_collect", "Can't collect", [requiredAction("Update saved sign-in details")]),
   connection_health: health("blocked", { reason_code: "reauthorize_required" }),
   connection_id: "conn_chase_01",
   connector_id: "chase",
@@ -356,7 +356,7 @@ const SPOTIFY_REVOKED = summary({
 
 const AMAZON = summary({
   owner_state: { ...HEALTHY_OWNER_STATE, resolver: "system_degraded" },
-  rendered_verdict: verdict("Missing optional data"),
+  rendered_verdict: verdict("missing_optional_data", "Missing optional data"),
   connection_health: health("degraded", { reason_code: "partial_coverage" }),
   connection_id: "conn_amazon_01",
   connector_id: "amazon",
@@ -378,6 +378,8 @@ export function buildSourcesDemoSummaries(scenario: SourcesDemoScenario): RefCon
     GMAIL,
     SIGNAL_RENAMED,
     SPOTIFY_REVOKED,
+    // A source that needs the person, backed by the server's own required action (a stop row on a finished sync no longer does).
+    CHASE,
     ...([1, 3, 7, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24] as const).map(statusSample),
   ];
 }

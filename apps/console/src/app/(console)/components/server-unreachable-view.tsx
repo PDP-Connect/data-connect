@@ -5,6 +5,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { CopyReportButton } from "@/components/copy-report-button.tsx";
 import { ServerUnreachableActions, ServerUnreachableRestartButton } from "./server-unreachable-restart-button.tsx";
 import {
@@ -16,6 +17,8 @@ import {
 import { markerFromCookie, markUnreachableLaunch, stateAfterLaunchChange } from "./server-unreachable-state.ts";
 import { restartDataConnect } from "../settings/failure-recovery.ts";
 import { isDesktopWebview } from "../settings/desktop-restart.ts";
+import { buttonClass } from "./button.tsx";
+import { TryAgain } from "./try-again.tsx";
 
 function operatingSystem(): string {
   const platform = navigator.platform || "";
@@ -75,19 +78,19 @@ export function ServerUnreachableView({
   const title = unreachableTitle(desktop, state);
 
   return (
-    <div className="rounded-r-md border border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-3">
+    <Callout tone="danger">
       <h2 className="pdpp-title text-destructive">{title}</h2>
       <p className="pdpp-body mt-1 text-muted-foreground">
-        {desktop ? unreachableDesktopBody(state, canRestart) : "Check that your server is running, then reload this page."}
+        {desktop ? unreachableDesktopBody(state, canRestart) : "Check that your server is running, then try again."}
       </p>
       {!desktop ? (
         <>
-          <Link
-            className="pdpp-caption mt-3 inline-block underline underline-offset-2 hover:text-foreground"
-            href="/deployment"
-          >
-            Server checks
-          </Link>
+          <div className="rr-g-buttons mt-3">
+            <TryAgain />
+            <Link className={buttonClass({ tone: "outlined" })} href="/server-checks">
+              Server checks
+            </Link>
+          </div>
           <details className="pdpp-caption mt-3 text-muted-foreground">
             <summary className="cursor-pointer">Technical details</summary>
             <p>
@@ -105,6 +108,6 @@ export function ServerUnreachableView({
           />
         </ServerUnreachableActions>
       ) : null}
-    </div>
+    </Callout>
   );
 }

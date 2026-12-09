@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CONNECTOR_PROTOCOL_VERSION } from "@pdpp/connector-protocol";
+import type { ConnectorPlacementInput } from "./runtime-capabilities.ts";
 import {
   assertPlacementOrThrow,
   COLLECTOR_RUNTIME_CAPABILITIES,
-  type ConnectorPlacementInput,
   diffRequiredBindings,
   diffRequiredProtocolCapabilities,
   evaluatePlacement,
@@ -95,7 +95,7 @@ test("directional compatibility: old fail-closed runtime rejects a STREAM_EVIDEN
       assert.ok(error instanceof RuntimeCapabilityMismatchError);
       if (error instanceof RuntimeCapabilityMismatchError) {
         assert.deepEqual(error.missing, ["STREAM_EVIDENCE"]);
-        assert.match(error.message, /missing capabilities \[STREAM_EVIDENCE\]/);
+        assert.match(error.message, /missing capabilities \[STREAM_EVIDENCE\]/u);
       }
       return true;
     }
@@ -172,6 +172,44 @@ test("a declared OBSERVATION capability is a named missing capability, not a mal
     protocolCapabilities: new Set(["OBSERVATION" as const]),
   };
   assert.equal(evaluatePlacement(observationConnector, observingRuntime).kind, "ok");
+});
+
+test("Collection Profile 0.2.0 needs runtime OBSERVATION support even when the connector does not emit it", () => {
+  const connector = {
+    collectionProfileVersion: "0.2.0",
+    connector_id: "profile-020",
+    protocol_capabilities: ["RUN_COVERAGE_V1" as const],
+  };
+  assert.throws(
+    () => assertPlacementOrThrow(connector, COLLECTOR_RUNTIME_CAPABILITIES),
+    (error: unknown) =>
+      error instanceof RuntimeCapabilityMismatchError &&
+      error.code === RUNTIME_CAPABILITY_MISMATCH_CODE &&
+      error.missing.join(",") === "OBSERVATION" &&
+      error.message.includes("Collection Profile 0.2.0 requires runtime support for OBSERVATION")
+  );
+  assert.deepEqual(
+    evaluatePlacement(
+      { ...connector, protocol_capabilities: [...connector.protocol_capabilities, "OBSERVATION" as const] },
+      COLLECTOR_RUNTIME_CAPABILITIES
+    ),
+    {
+      connectorId: "profile-020",
+      kind: "missing_capability",
+      missing: ["OBSERVATION"],
+      missingCollectionProfileSupport: "0.2.0",
+      runtime: COLLECTOR_RUNTIME_CAPABILITIES.id,
+    }
+  );
+  assert.deepEqual(
+    evaluatePlacement({ ...connector, collectionProfileVersion: "0.1.0" }, COLLECTOR_RUNTIME_CAPABILITIES),
+    { kind: "ok", satisfied: [] }
+  );
+  const observingRuntime = {
+    ...COLLECTOR_RUNTIME_CAPABILITIES,
+    protocolCapabilities: new Set([...COLLECTOR_RUNTIME_CAPABILITIES.protocolCapabilities, "OBSERVATION" as const]),
+  };
+  assert.deepEqual(evaluatePlacement(connector, observingRuntime), { kind: "ok", satisfied: [] });
 });
 
 // RUN_COVERAGE_V1 is an elective extension. The collector advertises it and
@@ -280,8 +318,8 @@ test("assertPlacementOrThrow throws RuntimeCapabilityMismatchError with stable c
         assert.equal(err.connectorId, "usaa");
         // Diagnostic must not leak credentials or owner data — the
         // message references the binding name and runtime id only.
-        assert.match(err.message, /browser/);
-        assert.match(err.message, /collector/i);
+        assert.match(err.message, /browser/u);
+        assert.match(err.message, /collector/iu);
       }
       return true;
     }
@@ -448,8 +486,8 @@ test("assertPlacementOrThrow throws RuntimeCapabilityUndeclaredError with stable
         assert.equal(err.code, RUNTIME_CAPABILITY_UNDECLARED_CODE);
         assert.equal(err.connectorId, "forgot-to-declare");
         assert.equal(err.runtime, "collector");
-        assert.match(err.message, /protocol_capabilities/);
-        assert.doesNotMatch(err.message, /protocol_contract_version/);
+        assert.match(err.message, /protocol_capabilities/u);
+        assert.doesNotMatch(err.message, /protocol_contract_version/u);
       }
       return true;
     }
@@ -544,7 +582,7 @@ test("collector refuses an unadvertised required binding interface", () => {
       assert.deepEqual(decision.missing, ["network"]);
       assert.deepEqual(decision.missingInterfaces, [{ binding: "network", interface: "network@999" }]);
     }
-    assert.throws(() => assertPlacementOrThrow(connector, runtime), /network@999/);
+    assert.throws(() => assertPlacementOrThrow(connector, runtime), /network@999/u);
   }
 });
 

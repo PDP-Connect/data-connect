@@ -145,12 +145,12 @@ function rsRequestOptions({ body, headers, query }: RequestOptions): {
 /**
  * Build one single-bearer RsClient. Thin factory so the hosted-MCP route
  * adapter can construct a single-grant (`client`-token) RsClient against a
- * chosen fetch base (e.g. the internal RS base for self-calls) without
+ * chosen fetch (e.g. the in-process dispatch) without
  * importing `@pdpp/mcp-server` internals directly. Mirrors how
  * `createPackageRsClient` builds each child client.
  *
  * @param {object} args
- * @param {string} args.providerUrl   — fetch base for HTTP self-calls.
+ * @param {string} args.providerUrl   — base URL of the requests it builds.
  * @param {string} args.accessToken   — the single grant bearer.
  * @param {Function} [args.fetch]
  * @param {string}  [args.userAgent]
@@ -1198,9 +1198,10 @@ function mergeSearchEnvelopes(
   const baseBody: JsonObject = isRecord(rawBody) ? { ...rawBody } : {};
   placeSearchHitsInEnvelope(baseBody, limitedHits, totalScanned);
   baseBody.has_more = truncated || childHasMore || baseBody.has_more === true;
-  const { count: _count, count_accuracy: _accuracy, recall: _recall, ...firstChildMeta } = isRecord(baseBody.meta)
-    ? baseBody.meta
-    : {};
+  const firstChildMeta = isRecord(baseBody.meta) ? { ...baseBody.meta } : {};
+  delete firstChildMeta.count;
+  delete firstChildMeta.count_accuracy;
+  delete firstChildMeta.recall;
   baseBody.meta = {
     ...firstChildMeta,
     ...(path === "/v1/search" ? packageSearchRecall(results, dedupedHits.length, Boolean(query.cursor)) : {}),

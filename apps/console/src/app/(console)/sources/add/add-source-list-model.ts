@@ -3,30 +3,39 @@
 
 import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
-import { connectorInstallHostBlock, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
-import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
+import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
+import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
 
-/** How a service connects, from what its connector declares; the list is grouped and ordered by it. */
+/** How a data source connects, from what its connector declares. The list is one A to Z list; only "computer" has its own block. */
 export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
-
-const SETUP_GROUP_ORDER: Readonly<Record<SetupGroup, number>> = { "sign-in": 0, key: 1, file: 2, unspecified: 3, "computer": 4 };
 
 export interface AddSourceRow {
   readonly accountCount: number;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
+  /** The name as supplied by the selected catalog entry. */
+  readonly catalogLabel?: string;
   readonly connectorKey: string;
   readonly displayName: string;
+  readonly definition?: ConnectorDefinition | undefined;
+  readonly collisionWay?: {
+    readonly title: string;
+    readonly accessibleName: string;
+  };
   readonly group: SetupGroup;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly method: string | null;
   readonly publicTier: ConnectorCatalogEntry["publicTier"];
+  readonly serviceId?: string | null;
+  readonly serviceName?: string | null;
+  readonly way?: { readonly title: string; readonly summary: string };
 }
 
 export interface AddSourceListModel {
@@ -41,7 +50,12 @@ export interface AddSourceListModel {
 
 export type KeyStorageReadiness =
   | { readonly state: "ready" | "unchecked" }
-  | { readonly state: "needs_config"; readonly settings: readonly string[] };
+  | {
+    readonly state: "needs_config";
+    readonly settings: readonly string[];
+    /** The server's own answer about the person asking; only a confirmed `true` shows setup steps. */
+    readonly youRunThisServer?: boolean;
+  };
 
 export interface AddSourceListInput {
   readonly catalogLoading?: boolean;
@@ -66,7 +80,7 @@ export function signInBlocked(entry: ConnectorCatalogEntry, packageNeedsInstall 
 }
 
 export function addSourceHref(connectorKey: string): string {
-  return `/sources/add/${encodeURIComponent(connectorKey)}`;
+  return `/data-sources/add/${encodeURIComponent(connectorKey)}`;
 }
 
 /**
@@ -88,13 +102,13 @@ function hasAddPath(
   catalogTransientlyUnavailable: boolean,
   card: SourceSetupCardModel,
 ): boolean {
-  if (lifecycle?.browserSetupUnavailable || (sourceSetupAction(entry) === null && !card.setupAwaitsPackage)) {
+  if (lifecycle?.browserSetupUnavailable || card.setupPath === "absent") {
     return false;
   }
   if (!catalogTransientlyUnavailable && isUninstallableCatalogEntry(entry, lifecycle)) {
     return false;
   }
-  return !card.unavailable;
+  return card.state !== "no_setup_path" && card.state !== "blocked";
 }
 
 export function canBeAdded(
@@ -115,19 +129,19 @@ export function addSourceOffer(
   const card = sourceSetupCardModel(entry, lifecycle, catalogTransientlyUnavailable);
   const block = (kind: AddSourceBlockKind, settings?: readonly string[]) => ({
     card,
-    block: addSourceBlockCopy(entry.displayName, kind, settings),
+    block: addSourceBlockCopy(entry.displayName, kind, settings, keyStorage?.state === "needs_config" && keyStorage.youRunThisServer === true),
   });
   if (entry.readiness?.reason === "catalog_loading") {
     return { block: browserSetupBlock(entry.displayName, entry.readiness.reason), card };
   }
-  if (entry.deploymentReadiness.state === "unchecked" || card.packageAvailabilityUnknown) return block("unchecked");
+  if (entry.deploymentReadiness.state === "unchecked" || card.state === "status_unknown") return block("unchecked");
   if (entry.disposition === "provider_auth_deployment_blocked" && entry.deploymentReadiness.state === "needs_config") {
     return block("provider-settings");
   }
   if (lifecycle?.browserSetupUnavailable) {
     return block("browser-host");
   }
-  if (signInBlocked(entry, card.packageNeedsInstall)) {
+  if (signInBlocked(entry, card.state === "needs_install")) {
     return { block: browserSetupBlock(entry.displayName, entry.readiness?.reason ?? null), card };
   }
   if (hasAddPath(entry, lifecycle, catalogTransientlyUnavailable, card)) {
@@ -170,7 +184,7 @@ export function isKeySetup(entry: ConnectorCatalogEntry): boolean {
   return entry.setupModality === "static_secret" && !browserBoundWithStoredCredentials(entry);
 }
 
-/** A connector that declares no way of connecting the list knows is `unspecified`: it keeps its place by name after the files. */
+/** A connector that declares no way of connecting the list knows is `unspecified`: it has no method line. */
 export function setupGroup(entry: ConnectorCatalogEntry): SetupGroup {
   if (entry.modality === "browser_bound" || entry.setupModality === "provider_authorization") return "sign-in";
   switch (entry.setupModality) {
@@ -191,21 +205,52 @@ const SETUP_METHOD: Readonly<Record<Exclude<SetupGroup, "key">, string | null>> 
 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
   const group = setupGroup(entry);
-  if (group === "key") return entry.singlePastedKey ? keyCopy.picker : savedSignInCopy.picker;
+  // A way whose declared kind is a key says so, even when it also asks for something else (an account id).
+  if (group === "key") return entry.declaresKey ? keyCopy.picker : savedSignInCopy.picker;
   return SETUP_METHOD[group];
 }
 
-function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
-  return SETUP_GROUP_ORDER[a.group] - SETUP_GROUP_ORDER[b.group] || compareByName(a, b);
+const WAY_TITLE = {
+  browser: "From your signed-in browser",
+  file: "From an export file",
+  export: "Request a full export",
+  token: "With an access token",
+} as const;
+const COLLISION_WAY_ORDER: readonly string[] = [WAY_TITLE.browser, WAY_TITLE.file, WAY_TITLE.export, WAY_TITLE.token];
+
+function describeWay(entry: ConnectorCatalogEntry, group: SetupGroup): AddSourceRow["way"] {
+  if (entry.modality === "browser_bound") {
+    return entry.browserExport
+      ? { title: WAY_TITLE.export, summary: "Sign in in your browser and wait for the service to prepare its export." }
+      : { title: WAY_TITLE.browser, summary: "Copy records the service makes available in your browser session." };
+  }
+  if (group === "file") {
+    return { title: WAY_TITLE.file, summary: "Choose a file you already exported from the service." };
+  }
+  if (group === "key" && entry.singlePastedKey) {
+    return { title: WAY_TITLE.token, summary: "Copy the records your token allows." };
+  }
+  return undefined;
+}
+
+function visibleNameKey(displayName: string): string {
+  return displayName.toLowerCase();
+}
+
+function wayRank(row: AddSourceRow): number {
+  const title = row.collisionWay?.title;
+  const rank = title ? COLLISION_WAY_ORDER.indexOf(title) : -1;
+  return rank < 0 ? COLLISION_WAY_ORDER.length : rank;
 }
 
 /** The page of a data source the person already has (also where "You already have ..." links). */
 export function existingSourceHref(connectorKey: string, connectionId: string): string {
-  return `/sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
+  return `/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
 }
 
+/** Names in A to Z order, ignoring case and reading numbers as numbers ("Library 2" before "Library 10"). */
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
-  return a.displayName.localeCompare(b.displayName);
+  return a.displayName.localeCompare(b.displayName, "en", { numeric: true, sensitivity: "base" });
 }
 
 /** One alias choice for the list and every route that opens a service. */
@@ -220,36 +265,79 @@ export function selectCatalogAlias(
     ?? null;
 }
 
+/** Separator aliases are useful for package lookup, not for joining two registered definitions. */
+export function registeredDefinitionAliases(aliases: readonly ConnectorCatalogEntry[]): ConnectorCatalogEntry[] {
+  return aliases.filter((entry) => entry.definition !== undefined);
+}
+
+export function exactRegisteredConnectorFamilies(catalog: readonly ConnectorCatalogEntry[]): ReadonlySet<string> {
+  const firstKeys = new Map<string, string>();
+  const split = new Set<string>();
+  for (const entry of registeredDefinitionAliases(catalog)) {
+    const alias = connectorLookupKey(entry.connectorKey);
+    const firstKey = firstKeys.get(alias);
+    if (firstKey !== undefined && firstKey !== entry.connectorKey) split.add(alias);
+    else firstKeys.set(alias, entry.connectorKey);
+  }
+  return split;
+}
+
 export function buildAddSourceList(input: AddSourceListInput): AddSourceListModel {
   const rows: AddSourceRow[] = [];
   const blocked: AddSourceRow[] = [];
+  const exactFamilies = exactRegisteredConnectorFamilies(input.catalog);
+  const lookup = (key: string) => connectorLifecycleLookupKey(key, exactFamilies);
   const accounts = new Map<string, Map<string, string>>();
   for (const [key, ids] of Object.entries(input.existingConnectionIds)) {
     if (!ids.length) continue;
-    const identity = connectorLookupKey(key);
+    const identity = lookup(key);
     const group = accounts.get(identity) ?? new Map<string, string>();
     for (const id of ids) group.set(id, key);
     accounts.set(identity, group);
   }
   const groups = new Map<string, ConnectorCatalogEntry[]>();
+  const byVisibleName = new Map<string, Set<string>>();
   for (const entry of input.catalog) {
-    const identity = connectorLookupKey(entry.connectorKey);
+    const identity = lookup(entry.connectorKey);
+    const displayName = formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey });
+    const visible = visibleNameKey(displayName);
+    const identities = byVisibleName.get(visible) ?? new Set<string>();
+    identities.add(identity);
+    byVisibleName.set(visible, identities);
     const group = groups.get(identity);
     if (group) group.push(entry);
     else groups.set(identity, [entry]);
   }
   for (const [identity, aliases] of groups) {
-    // Keep a development alias from displacing a public alias in ordinary mode.
-    const publicAliases = filterCatalogForDevelopmentVisibility(aliases, false);
-    const entry = selectCatalogAlias(publicAliases.length ? publicAliases : aliases, input)!;
+    // Keep package-only aliases from displacing an exact server definition.
+    const definitions = registeredDefinitionAliases(aliases);
+    const candidates = definitions.length ? definitions : aliases;
+    const publicAliases = filterCatalogForDevelopmentVisibility(candidates, false);
+    const visibleAliases = publicAliases.length ? publicAliases : candidates;
+    const entry = selectCatalogAlias(visibleAliases, input)!;
+    // Package-only variants of one service may fill in display metadata, but
+    // a registered row's name, link, and definition belong to the same entry.
+    const serviceIds = new Set(visibleAliases.flatMap((alias) => alias.serviceId ? [alias.serviceId] : []));
+    const serviceId = entry.serviceId ?? (!definitions.length && serviceIds.size === 1 ? serviceIds.values().next().value : undefined);
+    const serviceName = entry.serviceName ?? (!definitions.length ? visibleAliases.find(
+      (alias) => serviceId && alias.serviceId === serviceId && alias.serviceName,
+    )?.serviceName : undefined);
     const { block, card } = addSourceOffer(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable, input.keyStorage);
     const serviceAccounts = accounts.get(identity);
-    const firstAccount = serviceAccounts?.entries().next().value;
-    const accountCount = serviceAccounts?.size ?? 0;
+    const ownAccounts = definitions.length
+      ? [...serviceAccounts?.entries() ?? []].filter(([, key]) => key === entry.connectorKey)
+      : [...serviceAccounts?.entries() ?? []];
+    const firstAccount = ownAccounts[0];
+    const accountCount = ownAccounts.length;
     const method = setupMethod(entry);
+    const group = setupGroup(entry);
+    const way = describeWay(entry, group);
+    const displayName = formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey });
+    // Use the existing method when the catalog does not claim one of the four named ways (e.g. saved sign-in details).
+    const collisionTitle = (byVisibleName.get(visibleNameKey(displayName))?.size ?? 0) > 1 ? way?.title ?? method : null;
     const action = block
       ? firstAccount && {
-        href: accountCount > 1 ? "/sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
+        href: accountCount > 1 ? "/data-sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
         label: ADD_SOURCE_COPY.viewAccounts,
       }
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
@@ -257,15 +345,21 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       accountCount,
       action: action ?? null,
       block,
+      catalogLabel: entry.displayName.trim() || entry.connectorKey,
       connectorKey: entry.connectorKey,
-      displayName: formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey }),
-      group: setupGroup(entry),
+      definition: entry.definition,
+      displayName,
+      ...(collisionTitle ? { collisionWay: { title: collisionTitle, accessibleName: `${displayName}, ${collisionTitle.toLowerCase()}` } } : {}),
+      group,
       icon: entry.icon,
       method,
       publicTier: entry.publicTier,
+      serviceId,
+      serviceName,
+      way,
     };
     // Keep known services visible when the catalog couldn't confirm a package.
-    if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
+    if (block && !firstAccount && card.state !== "status_unknown") blocked.push(row);
     else rows.push(row);
   }
   // A saved service that left the catalog has no entry to judge: it keeps its own row, by saved name, with its accounts.
@@ -275,7 +369,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const accountCount = serviceAccounts.size;
     rows.push({
       accountCount,
-      action: { href: accountCount > 1 ? "/sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      action: { href: accountCount > 1 ? "/data-sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
       displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
@@ -285,8 +379,9 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       publicTier: "development",
     });
   }
-  rows.sort(compareByGroupThenName);
-  blocked.sort(compareByName);
+  const nameThenWay = (a: AddSourceRow, b: AddSourceRow) => compareByName(a, b) || wayRank(a) - wayRank(b);
+  rows.sort(nameThenWay);
+  blocked.sort(nameThenWay);
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
     blocked,
@@ -304,42 +399,52 @@ export type AddSourceSearchResult =
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
-  const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
+  const rank = (row: AddSourceRow) => {
+    const names = [row.displayName, row.serviceName]
+      .filter((label): label is string => typeof label === "string")
+      .map((label) => label.toLowerCase());
+    if (names.includes(needle)) return 4;
+    if (names.some((name) => name.includes(needle))) return 3;
+    const way = row.way?.title.toLowerCase();
+    if (way === needle) return 2;
+    return way?.includes(needle) ? 1 : 0;
+  };
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
+  const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
-  const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
+  const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
   return { blocked, kind: "rows", rows };
 }
 
 export const ADD_SOURCE_COPY = {
   accountsUnavailable: "Couldn't check your existing accounts.",
-  backToSources: { href: "/sources", label: "Back to Data sources" },
+  backToSources: { href: "/data-sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
-  empty: "No services are installed on this server yet.",
+  empty: "No data sources can be added yet.",
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
-  loadFailed: "Couldn't load the list of services.",
+  loadFailed: "Couldn't load the list of data sources.",
   catalogUnreachable: "DataConnect needs the internet to add a data source. Check your connection, then try again.",
-  catalogBusy: "DataConnect is already checking the list of services.",
+  catalogBusy: "DataConnect is already checking the list of data sources.",
   catalogLoading: "Checking what can be installed…",
   computerSetup: "On your computer",
   computerSetupNote: "These run a short command on the computer that has the data.",
   openSetup: "Open setup",
   retry: "Try again",
-  searchPlaceholder: "Search for a service",
-  dataSourceUpdates: { href: "/settings/packages", label: "Open data source updates" },
+  searchPlaceholder: "Search for a data source",
+  dataSourceUpdates: { href: "/settings/data-source-updates", label: "Open Data source updates" },
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
-  unavailableNote: "Check why each service is unavailable and follow the setup steps where shown.",
+  unavailableNote: "Check why each data source is unavailable and follow the setup steps where shown.",
   viewAccounts: "View accounts",
 } as const;
 
 export function noMatchCopy(query: string): string {
-  return `No services match ‘${query}’. Importing a file? Search for the service the file came from.`;
+  return `No data sources match ‘${query}’. Importing a file? Search for the data source the file came from.`;
 }

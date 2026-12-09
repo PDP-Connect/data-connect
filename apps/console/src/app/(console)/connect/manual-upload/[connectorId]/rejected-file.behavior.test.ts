@@ -62,7 +62,13 @@ test("a rejected file creates no import or receipt and explains the retained cop
         .dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
     );
     assert.equal(requests, 0);
-    assert.ok(container.querySelector('[role="alert"]'));
+    const refused = container.querySelector('[role="alert"]');
+    assert.ok(refused);
+    // The data source's own declared upload label says what was expected; the chosen name sits above the picker.
+    assert.match(refused.textContent ?? "", /This isn’t an Archive export\./);
+    assert.match(refused.textContent ?? "", /You chose: wrong\.txt/);
+    assert.doesNotMatch(refused.textContent ?? "", /import_file|names or file types/);
+    assert.ok(refused.compareDocumentPosition(container.querySelector("#manual-upload-file")!) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, "above the picker");
     assert.equal(container.querySelector('label[for="manual-upload-file"][data-tone="filled"]')?.textContent, "Choose a different file");
     assert.equal(container.querySelector('button[value="import"]'), null);
     assert.equal(container.querySelector('[data-testid="manual-upload-preview"]'), null);
@@ -112,6 +118,7 @@ test("server file errors explain the reason and a successful check shows plain f
     await act(async () =>
       root.render(
         React.createElement(ManualUploadForm, {
+          fileLabel: "Strava account export",
           name: "Strava",
           existingSources: [],
           setup: {
@@ -133,7 +140,10 @@ test("server file errors explain the reason and a successful check shows plain f
       await Promise.resolve();
     });
     const alert = container.querySelector('[role="alert"]');
-    assert.ok(alert?.textContent?.includes("This file doesn’t match the format of a supported export from Strava."));
+    // The label is the one the page passes from the data source's declaration, not a made-up "<name> export".
+    assert.ok(alert?.textContent?.includes("This isn’t a Strava account export."));
+    assert.ok(alert?.textContent?.includes("You chose: activities.csv"));
+    assert.ok(!alert?.textContent?.includes("doesn’t match the format"));
     assert.ok(!alert?.textContent?.includes("import_file_unsupported"));
     assert.ok(!alert?.textContent?.includes("/private/path"));
 
@@ -160,7 +170,8 @@ test("server file errors explain the reason and a successful check shows plain f
     });
     const result = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
     assert.ok(result.includes("activities.csv"));
-    assert.ok(result.includes("Activity CSV"));
+    assert.ok(result.includes("Strava account export"));
+    assert.ok(!result.includes("Activity CSV"));
     assert.ok(result.includes("2 records"));
     assert.doesNotMatch(result, INTERNAL_FILE_CHECK_TEXT);
     assert.equal(container.querySelector('button[value="preview"]'), null);

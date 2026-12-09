@@ -10,6 +10,8 @@
  */
 
 import { BlockList, isIP } from "node:net"
+import { REACHABILITY_REQUEST_CONTEXT, requestHeadersStayOnThisDevice } from "./request-locality.ts"
+import { isThisDeviceHost } from "./this-device-host.ts"
 
 export const DEFAULT_BIND_HOST = "127.0.0.1"
 
@@ -37,11 +39,13 @@ export interface ReachabilityContract {
   readonly referenceOrigin: string | null
   readonly trustedHosts: readonly TrustedHostPattern[]
   readonly trustedProxies: readonly TrustedProxy[]
+  readonly implicitLoopbackProxy?: boolean
 }
 
 export interface ReachabilityRequest {
   headers?: Readonly<Record<string, string | string[] | undefined>>
   get?: (name: string) => string | undefined
+  method?: string
   path?: string
   protocol?: string
   raw?: {
@@ -61,11 +65,27 @@ export interface ReachabilityResponseDecision {
 export interface ReachabilityRequestContext {
   readonly hosted: boolean
   readonly referenceOrigin: string | null
+  /**
+   * The published origin of a route this server holds, when this request
+   * arrived for it and no reference origin is configured. Null otherwise.
+   */
+  readonly publishedOrigin: string | null
+  /**
+   * Whether the request is proven to come from this device (see
+   * `isProvenLocalRequest`), judged on the headers as they arrived, before
+   * untrusted forwarding headers are dropped. Absent on a request that never
+   * passed through `evaluateReachabilityRequest`.
+   */
+  readonly provenLocal?: boolean
+  /**
+   * Whether the server may have been reachable from outside when this request
+   * arrived, so that no request was proven local (see `isProvenLocalRequest`).
+   * Absent on a request that never passed through `evaluateReachabilityRequest`.
+   */
+  readonly reachableFromOutside?: boolean
 }
 
-export const REACHABILITY_REQUEST_CONTEXT = Symbol.for(
-  "pdpp.reachability.request-context"
-)
+export { REACHABILITY_REQUEST_CONTEXT }
 
 export type ReachabilityRequestWithContext = ReachabilityRequest & {
   [REACHABILITY_REQUEST_CONTEXT]?: ReachabilityRequestContext
@@ -121,16 +141,13 @@ function stripBrackets(value: string): string {
     : value
 }
 
+export { isThisDeviceHost }
+
 export function isLoopbackBindHost(host: string | null | undefined): boolean {
   if (typeof host !== "string") {
     return true
   }
-  const normalized = normalizeHostname(stripBrackets(host))
-  return (
-    normalized === "localhost" ||
-    normalized === "::1" ||
-    normalized.startsWith("127.")
-  )
+  return isThisDeviceHost(host)
 }
 
 export function selfCallUrlHostForBindHost(bindHost: string): string {
@@ -150,22 +167,12 @@ export function defaultAsPublicUrl(bindHost: string, port: number): string {
 }
 
 function isLoopbackRemoteAddress(address: string | undefined): boolean {
-  if (!address) {
-    return false
-  }
-  const normalized = address.toLowerCase().replace(/^::ffff:/, "")
-  return normalized === "::1" || normalized.startsWith("127.")
+  return address !== undefined && isThisDeviceHost(address)
 }
 
+/** The origin host names this device. A `.local` or `0.0.0.0` host is reachable from the network, so it is not this device. */
 export function isLoopbackOriginHost(hostname: string): boolean {
-  const normalized = normalizeHostname(stripBrackets(hostname))
-  return (
-    normalized === "localhost" ||
-    normalized === "0.0.0.0" ||
-    normalized === "::1" ||
-    normalized.startsWith("127.") ||
-    normalized.endsWith(".local")
-  )
+  return isThisDeviceHost(hostname)
 }
 
 export function isNonLoopbackBindHost(host: string): boolean {
@@ -327,11 +334,17 @@ export function parseReachabilityContract({
     null
   )
   const bindHostValue = readOverride(bindHost, env.PDPP_BIND_HOST, null)
+  const resolvedBindHost = parseBindHost(bindHostValue)
+  const implicitLoopbackProxy =
+    trustedProxies === undefined &&
+    env.PDPP_TRUSTED_PROXIES === undefined &&
+    isLoopbackBindHost(resolvedBindHost)
   return {
-    bindHost: parseBindHost(bindHostValue),
+    bindHost: resolvedBindHost,
     referenceOrigin: parseOrigin(originValue),
     trustedHosts: parseTrustedHosts(trustedHostsValue),
-    trustedProxies: parseTrustedProxies(trustedProxiesValue),
+    trustedProxies: parseTrustedProxies(implicitLoopbackProxy ? "127.0.0.1,::1" : trustedProxiesValue),
+    ...(implicitLoopbackProxy ? { implicitLoopbackProxy: true } : {}),
   }
 }
 
@@ -413,12 +426,18 @@ export function discardUntrustedForwardedHeaders(
   req: ReachabilityRequest,
   contract: ReachabilityContract
 ): boolean {
-  if (isTrustedProxyPeer(req, contract.trustedProxies)) {
+  const trusted = isTrustedProxyPeer(req, contract.trustedProxies)
+  if (trusted && !contract.implicitLoopbackProxy) {
     return false
   }
+  const keepLoopbackOrigin = implicitForwardedHost(req, contract, trusted) !== undefined
   let discarded = false
   for (const name of Object.keys(req.headers ?? {})) {
-    if (FORWARDED_HEADER_RE.test(name) || name.toLowerCase() === "forwarded") {
+    const lower = name.toLowerCase()
+    if (keepLoopbackOrigin && (lower === "x-forwarded-host" || lower === "x-forwarded-proto")) {
+      continue
+    }
+    if (FORWARDED_HEADER_RE.test(name) || lower === "forwarded") {
       delete (req.headers as Record<string, string | string[] | undefined>)[
         name
       ]
@@ -451,6 +470,26 @@ function parseRequestHost(rawValue: string | undefined): ParsedHost | null {
   return { hostname, port: match[2] ?? null }
 }
 
+function implicitForwardedHost(
+  req: ReachabilityRequest,
+  contract: ReachabilityContract,
+  trusted: boolean
+): string | undefined {
+  if (!trusted || !contract.implicitLoopbackProxy) return undefined
+  const host = headerValue(req, "x-forwarded-host")
+  const proto = headerValue(req, "x-forwarded-proto")
+  // The bundled console sets this pair. Do not implicitly trust a peer for
+  // other forwarded fields (such as a caller-supplied client IP).
+  return (proto === "http" || proto === "https") && parseRequestHost(host) ? host : undefined
+}
+
+function trustedForwardedHost(req: ReachabilityRequest, contract: ReachabilityContract, trusted: boolean): string | undefined {
+  if (!trusted) return undefined
+  return contract.implicitLoopbackProxy
+    ? implicitForwardedHost(req, contract, trusted)
+    : headerValue(req, "x-forwarded-host")
+}
+
 function hostMatches(
   pattern: TrustedHostPattern,
   request: ParsedHost
@@ -481,9 +520,8 @@ export function isAllowedRequestHost(
   contract: ReachabilityContract
 ): boolean {
   const fromTrustedProxy = isTrustedProxyPeer(req, contract.trustedProxies)
-  const rawHost = fromTrustedProxy
-    ? (headerValue(req, "x-forwarded-host") ?? headerValue(req, "host"))
-    : headerValue(req, "host")
+  const forwardedHost = trustedForwardedHost(req, contract, fromTrustedProxy)
+  const rawHost = forwardedHost ?? headerValue(req, "host")
   const request = parseRequestHost(rawHost)
   if (!request) {
     return false
@@ -500,18 +538,12 @@ export function isAllowedRequestHost(
   // it, every loopback-originated caller inside this same machine is
   // rejected identically to an external DNS-rebinding attempt.
   //
-  // Deliberately excluded from `fromTrustedProxy`: `x-forwarded-host` is
-  // attacker-controlled from any peer that is not itself a trusted proxy,
-  // so an untrusted remote caller could otherwise claim a loopback Host
-  // through a forwarded header and pass this check without ever holding a
-  // real loopback connection. Only the OWN un-proxied `Host` header --
-  // which requires actually connecting to the loopback-bound listener --
-  // is eligible for this exemption. The request's claimed host must
-  // exactly match `bindHost` (not merely "also happen to be loopback"),
-  // since a request naming a DIFFERENT loopback family than the one this
-  // process actually bound is not this process's own traffic.
+  // Exclude forwarded Hosts from this self-call exemption. In the implicit
+  // loopback mode a plain, non-forwarded call is still a server self-call.
+  // Explicit proxy configuration keeps its previous behavior.
+  // The direct Host must exactly name bindHost, not merely be loopback.
   if (
-    !fromTrustedProxy &&
+    (!fromTrustedProxy || (contract.implicitLoopbackProxy === true && forwardedHost === undefined)) &&
     isLoopbackBindHost(contract.bindHost) &&
     request.hostname === normalizeHostname(stripBrackets(contract.bindHost))
   ) {
@@ -574,9 +606,7 @@ export function isRemoteOriginRequest(
     return false
   }
   const fromTrustedProxy = isTrustedProxyPeer(req, contract.trustedProxies)
-  const rawHost = fromTrustedProxy
-    ? (headerValue(req, "x-forwarded-host") ?? headerValue(req, "host"))
-    : headerValue(req, "host")
+  const rawHost = trustedForwardedHost(req, contract, fromTrustedProxy) ?? headerValue(req, "host")
   const request = parseRequestHost(rawHost)
   if (!request) {
     return false
@@ -612,6 +642,44 @@ function isPrivateOrLoopbackOriginHost(hostname: string): boolean {
   }
 }
 
+/**
+ * Which of the published origins of the routes this server holds the request
+ * arrived for: the request host (or the forwarded host from a trusted proxy)
+ * must equal that origin's host, and its effective port must equal the
+ * origin's. Only https origins count, so a Host without a port and one with
+ * `:443` both mean port 443, while any other port (Funnel's `:8443`) must be
+ * named exactly.
+ * A configured reference origin outranks every held route, so this answers
+ * null whenever one is set.
+ */
+const HTTPS_DEFAULT_PORT = 443
+
+export function publishedOriginForRequest(
+  req: ReachabilityRequest,
+  contract: ReachabilityContract,
+  publishedOrigins: readonly string[]
+): string | null {
+  if (contract.referenceOrigin || publishedOrigins.length === 0) {
+    return null
+  }
+  const fromTrustedProxy = isTrustedProxyPeer(req, contract.trustedProxies)
+  const request = parseRequestHost(trustedForwardedHost(req, contract, fromTrustedProxy) ?? headerValue(req, "host"))
+  if (!request) {
+    return null
+  }
+  for (const value of publishedOrigins) {
+    const origin = URL.parse(value)
+    if (
+      origin?.protocol === "https:" &&
+      normalizeHostname(stripBrackets(origin.hostname)) === request.hostname &&
+      Number(origin.port || HTTPS_DEFAULT_PORT) === Number(request.port ?? HTTPS_DEFAULT_PORT)
+    ) {
+      return origin.origin
+    }
+  }
+  return null
+}
+
 export function isAllowedMcpOrigin(
   req: ReachabilityRequest,
   contract: ReachabilityContract
@@ -638,6 +706,10 @@ export function isAllowedMcpOrigin(
   if (contract.referenceOrigin) {
     return origin.origin === contract.referenceOrigin
   }
+  const publishedOrigin = getReachabilityRequestContext(req)?.publishedOrigin
+  if (publishedOrigin && origin.origin === publishedOrigin) {
+    return true
+  }
   return isPrivateOrLoopbackOriginHost(origin.hostname)
 }
 
@@ -657,20 +729,64 @@ export function getReachabilityRequestContext(
   )
 }
 
+/**
+ * Whether this request is proven to come from the device the server runs on.
+ * The server uses it where it has no password to ask for: with owner auth off,
+ * only such a request may act as the owner.
+ *
+ * Proven means the connection comes from a loopback address and the headers
+ * say the request stays on this device (`requestHeadersStayOnThisDevice`):
+ * Host, forwarded hosts and client addresses all name this device, a browser
+ * did not send it for another site's page, and the console did not mark it as
+ * made on behalf of a request from elsewhere (`x-pdpp-for-remote-request`).
+ *
+ * A relay on this device delivers its callers from a loopback peer with whatever
+ * Host they chose, so none of this proves anything while the server may be
+ * reachable through one. `reachableFromOutside` says so (a published route, one
+ * being applied or not yet confirmed closed, or the saved remote-access posture
+ * on), and then no request is proven local. A relay that the server does not
+ * know about is not covered: only an owner password covers that.
+ *
+ * Reads the headers as they arrived, so call it before
+ * `discardUntrustedForwardedHeaders`.
+ */
+export function isProvenLocalRequest(req: ReachabilityRequest, reachableFromOutside: boolean): boolean {
+  return (
+    !reachableFromOutside &&
+    isLoopbackRemoteAddress(peerAddress(req) ?? undefined) &&
+    requestHeadersStayOnThisDevice((name) => headerValue(req, name), req.method ?? "GET")
+  )
+}
+
 export function evaluateReachabilityRequest(
   req: ReachabilityRequestWithContext,
   contract: ReachabilityContract,
   {
     hosted,
     mcpSurface = false,
-  }: { readonly hosted: boolean; readonly mcpSurface?: boolean }
+    publishedOrigins,
+    reachableFromOutside,
+  }: {
+    readonly hosted: boolean
+    readonly mcpSurface?: boolean
+    /** The published origins of the routes this server holds right now. */
+    readonly publishedOrigins?: () => readonly string[]
+    /** Whether the server may be reachable through a relay right now (see `isProvenLocalRequest`). */
+    readonly reachableFromOutside: () => boolean
+  }
 ): ReachabilityResponseDecision | null {
+  const outside = reachableFromOutside()
+  const provenLocal = isProvenLocalRequest(req, outside)
   discardUntrustedForwardedHeaders(req, contract)
+  const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
   attachReachabilityRequestContext(req, {
     hosted,
     referenceOrigin: contract.referenceOrigin,
+    provenLocal,
+    publishedOrigin,
+    reachableFromOutside: outside,
   })
-  if (hosted && !isAllowedRequestHost(req, contract)) {
+  if (hosted && !publishedOrigin && !isAllowedRequestHost(req, contract)) {
     return {
       code: "invalid_host",
       message:

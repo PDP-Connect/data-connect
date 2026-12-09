@@ -60,7 +60,7 @@ const RE_NO_RENDERED_FORWARD_STATEMENT = /renderedForwardStatement=/;
 // DESTINATION and the encode, not merely that a case exists.
 const RE_PROVIDER_INTERACTION_CASE = /case "provider_interaction":/;
 const RE_PROVIDER_INTERACTION_TARGETS_RUN_STREAM =
-  /`\/syncs\/\$\{encodeURIComponent\(action\.target\.run_id\)\}\/stream`/;
+  /`\/sync-history\/\$\{encodeURIComponent\(action\.target\.run_id\)\}\/stream`/;
 const RE_PROVIDER_INTERACTION_REQUIRES_SYNC_TARGET = /action\.target\?\.kind === "sync" && action\.target\.run_id/;
 
 // ─── Surface 1: rendered-verdict health explanation ──────────────────────────

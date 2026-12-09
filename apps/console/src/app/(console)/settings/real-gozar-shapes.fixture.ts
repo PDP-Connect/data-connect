@@ -4,6 +4,9 @@
 // from its adapters so a test fails for the reason the packaged app failed.
 // Addresses use example.com and example.test only.
 
+import type { RouteView } from "@tnunamak/gozar";
+import { projectInventory, projectRoute } from "pdpp-reference-implementation/reachability-projection";
+
 const trialDisclosureText =
   "Start a public HTTPS trial through the relay for the requested lifetime. " +
   "This allows outbound SSH on TCP port 22 and first-use trust in the session's private known-hosts file. " +
@@ -51,10 +54,9 @@ export const trialConsentAction = {
       action: {
         id: "trial-consent",
         kind: "instructions",
-        label: "Review the public HTTPS trial",
         digest: "9102587c43e2623a09590d64789ab205ebb593dd33a5b5676c069767883be6e4",
         disclosure: { revision: "disc-60cfdc367ce9", text: trialDisclosureText, links: [] },
-        step: { actor: "owner", verification: "host", purpose: "authorize", permission: { id: "trial-consent", label: "Review the public HTTPS trial" } },
+        step: { actor: "owner", verification: "host", purpose: "authorize", permission: { id: "trial-consent" } },
       },
     },
     scope: {
@@ -63,6 +65,7 @@ export const trialConsentAction = {
       actionDigest: "9102587c43e2623a09590d64789ab205ebb593dd33a5b5676c069767883be6e4",
       disclosureRevision: "disc-60cfdc367ce9",
       providerId: "localhost-run",
+      operationalScope: "fixture-library-operational-trial",
     },
   },
 };
@@ -142,3 +145,57 @@ export const typedRouteDisclosures = {
   protocols: { sse: true, streamableHttp: true, oauthDcr: false },
   disclosure: { text: "This route connects to this computer.", links: [], revision: "example-v1" },
 };
+
+/** Project library-shaped fixtures through the same boundary as the owner API. */
+export function projectCatalogFixture(catalog: { schemaVersion: number; catalogRevision: string; observedAt: string; providers: unknown[] }) {
+  return projectInventory(catalog as Parameters<typeof projectInventory>[0]);
+}
+
+export function projectRouteFixture(address?: { portInAddress?: boolean | null; portNote?: string | null }, providerId: string | null = null) {
+  const unknown = { known: false as const, reason: "not-observed" };
+  const origin = address?.portInAddress ? "https://one.example.invalid:8443" : "https://one.example.invalid";
+  const route = {
+    schemaVersion: 2,
+    actions: [],
+    binding: { authority: "owner", remedy: null, target: unknown },
+    cleanup: { state: "none", nextAction: null },
+    expiresAt: unknown,
+    facts: [],
+    handle: { generation: 1, id: "route-1", kind: "session" },
+    hostConfiguration: { target: unknown, localPort: unknown, bindTarget: unknown, origin: unknown },
+    operationId: null,
+    origin,
+    ownership: "gozar-owned",
+    properties: {
+      ...typedRouteDisclosures,
+      address: { stability: "stable", scope: "internet", conditions: [], ports: [443, 8443], portInAddress: null, portNote: null, ...address },
+      traffic: { ...typedRouteDisclosures.traffic, tlsTermination: "endpoint" },
+      cost: { kind: "free", summary: "There is no charge." },
+      reach: "internet",
+      transport: "https",
+      lifetimes: ["session", "attached"],
+      supervision: "host-supervised",
+      needsAccount: false,
+      accountFree: null,
+      proof: { vantage: "public", checks: [] },
+    },
+    published: origin,
+    routeState: "verified",
+    state: "usable",
+    verification: {
+      checkedAt: "2026-11-18T12:00:00.000Z",
+      checks: [],
+      observedAt: "2026-11-18T12:00:00.000Z",
+      results: [],
+      status: "verified",
+      subject: null,
+      validUntil: { known: true, value: "2026-11-18T12:00:30.000Z" },
+      vantage: "public",
+    },
+    ingress: null,
+    limits: { recommendedPollIntervalMs: 3_000, idleTimeoutMs: null },
+  } satisfies RouteView;
+  return projectRoute(route, { providerId, approvedConsentFactsDigest: null });
+}
+
+export { approvedWayWords, libraryWayFacts } from "./approved-way-words.ts";

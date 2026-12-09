@@ -3,22 +3,21 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { respondToConsoleProof } from "../server/reachability/console-proof.ts";
 import { startDesktopReachability } from "../server/reachability/desktop-host.ts";
+import { projectHostSettings } from "../server/reachability/host-settings.ts";
+import { parseDesktopLanPauseReason, readPausedSameWifiAddress } from "../server/reachability/lan-pause.ts";
+import { offRemoteAccessConfig } from "../server/remote-access-config.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "../server/reachability/secret-backend.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { privateTempRoot } from "./helpers/private-temp-root.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
-async function scratch() {
-  const parent = process.env.TEST_TMPDIR ?? join(homedir(), ".tmp");
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  return mkdtemp(join(parent, "rhd-"));
-}
+const scratch = () => privateTempRoot("rhd-");
 
 test("desktop host accepts the owned console port only with the current parent lease and proof", async (t) => {
   const root = await scratch();
@@ -26,6 +25,10 @@ test("desktop host accepts the owned console port only with the current parent l
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -77,7 +80,9 @@ test("desktop host accepts the owned console port only with the current parent l
   });
   assert.deepEqual(host.service.capabilities()["installer.execute"], { known: true, value: false });
   assert.deepEqual(host.service.capabilities()["secrets.backend"], { known: true, value: true });
-  assert.deepEqual(host.usage("session"), { kind: "session", lifetimeMs: 3_600_000 });
+  assert.deepEqual(host.service.capabilities()["host.platform"], { known: true, value: process.platform });
+  // The relay library's documented maximum, 2147483647 ms (about 24.8 days): no longer a one-hour end.
+  assert.deepEqual(host.usage("session"), { kind: "session", lifetimeMs: 2_147_483_647 });
   assert.deepEqual(host.usage("attached"), { kind: "attached" });
   assert.throws(() => host.usage("durable"), { code: "host_runtime_unavailable" });
   // Exercise the real startup path with no injected reachability service.
@@ -86,8 +91,11 @@ test("desktop host accepts the owned console port only with the current parent l
     asPort: 0, rsPort: 0, dbPath: ":memory:", bindHost: "127.0.0.1", quiet: true,
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    // With no password, nothing counts as this computer until the boot listing shows nothing is published.
+    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 10_000 },
   });
   try {
+    await startup.reachabilityRecoveryDone;
     const post = async (path: string, body: Record<string, string>) => (
       await fetch(`http://127.0.0.1:${startup.asPort}${path}`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -115,6 +123,85 @@ test("desktop host accepts the owned console port only with the current parent l
   proveIdentity = false;
   assert.equal(await host.service.hostSettings().then(value => value.known && value.value.target.known), false);
   host.service.closeObservers();
+});
+
+test("both supervised LAN pause reasons reach the host-settings read without becoming a saved preference", async (t) => {
+  const root = await scratch();
+  const dataDir = join(root, "unified");
+  const leases = join(root, "run");
+  const reasonEnv = "PDPP_DESKTOP_LAN_PAUSED";
+  const env = {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
+    PDPP_DATA_DIR: dataDir,
+    PDPP_MANAGED_DESKTOP_HOST: "1",
+    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+  };
+  const previous = Object.fromEntries([...Object.keys(env), reasonEnv].map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await Promise.all([mkdir(dataDir), mkdir(leases)]);
+  // Only the RI's real parent lease is needed. With no console lease this fixture makes no HTTP probe.
+  await writeFile(join(leases, "reference-implementation.json"), JSON.stringify({
+    label: "reference-implementation", pid: process.ppid, owner_pid: process.pid, owner_started_at_ticks: 123, port: 12345,
+  }));
+  const configPath = join(dataDir, "remote-access.json");
+  let previousRevision: string | undefined;
+  for (const reason of ["no_network", "public_address"] as const) {
+    await writeFile(configPath, JSON.stringify({ posture: "my_devices_only", console_port: null }));
+    process.env[reasonEnv] = reason;
+    const host = await startDesktopReachability({
+      dataDir, bindHost: "127.0.0.1", owner: "lan-pause-fixture", passwordConfigured: false,
+    });
+    assert.ok(host?.service);
+    try {
+      const observation = await host.service.hostSettings();
+      assert.ok(observation.known);
+      const projected = projectHostSettings(observation.value);
+      assert.equal(projected.mode, "lan");
+      assert.equal(projected.lanPaused, reason);
+      assert.deepEqual(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, host.readPausedLanReason), reason);
+      assert.notEqual(projected.revision, previousRevision);
+      previousRevision = projected.revision;
+      const saved = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+      assert.equal(saved.posture, "my_devices_only");
+      assert.equal(Object.hasOwn(saved, "lan_paused"), false);
+      await writeFile(configPath, JSON.stringify(offRemoteAccessConfig()));
+      const off = await host.service.hostSettings();
+      assert.ok(off.known);
+      assert.equal(Object.hasOwn(projectHostSettings(off.value), "lanPaused"), false);
+      assert.equal(await host.readPausedLanReason?.(), undefined);
+    } finally {
+      host.service.closeObservers();
+    }
+  }
+});
+
+test("an unrelated Connect address has no paused LAN reason", async () => {
+  for (const invalid of [undefined, "1", "0", "private", "no_network "]) {
+    assert.equal(parseDesktopLanPauseReason(invalid), undefined);
+  }
+  let reads = 0;
+  const read = async () => {
+    reads++;
+    return "public_address" as const;
+  };
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", true, read), undefined);
+  assert.equal(await readPausedSameWifiAddress("https://example.test/mcp", false, read), undefined);
+  assert.equal(await readPausedSameWifiAddress("http://192.168.1.9:12345/mcp", false, read), undefined);
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp?other=1", false, read), undefined);
+  assert.equal(await readPausedSameWifiAddress(null, false, read), undefined);
+  assert.equal(reads, 0);
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, undefined), undefined);
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, read), "public_address");
+  assert.equal(reads, 1);
 });
 
 test("desktop custody seals bytes, scopes access and survives reopening with the same key", async (t) => {
@@ -158,6 +245,10 @@ test("desktop host accepts an exec'd launcher whose lease names the server's own
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     PDPP_LAUNCHER_PID: String(process.pid),
@@ -210,6 +301,10 @@ test("desktop host reports loopback confinement once the service is created", as
   const dataDir = join(root, "unified");
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -264,6 +359,12 @@ test("desktop host repairs group- and other-writable state folders inside the da
 
   const env = {
     PDPP_DATA_DIR: dataDir,
+    // The account is the scratch folder: nothing here may resolve a path in the real home.
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
+    // Keeps the home under the scratch folder, not the account's real home.
+    PDPP_REACHABILITY_HOME: home,
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
     HOSTNAME: "127.0.0.1",
@@ -301,4 +402,5 @@ test("desktop host repairs group- and other-writable state folders inside the da
 
   const report = await host.statePaths.inspect();
   assert.deepEqual(report.paths, []);
+  assert.equal(report.home, home, "diagnostics name the home set by hand, not the default one");
 });

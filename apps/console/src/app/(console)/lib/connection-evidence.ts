@@ -1,6 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { isCancelledRunStatus, isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
+import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
+
 /**
  * Pure formatting helpers that turn the reference's projected
  * `connection_health` snapshot plus auxiliary evidence (last run, last
@@ -18,8 +22,10 @@
  * without a browser harness.
  */
 
+import { CONNECTOR_INSTALL_INVALID_CODE, connectorReinstallWords, manualStartNeedsInstall } from "./connector-implementation.ts";
+import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
-import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis } from "@pdpp/display";
+import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis, formatRelative } from "@pdpp/display";
 import type {
   DeviceSourceInstance,
   RefCollectionRateSnapshot,
@@ -27,6 +33,7 @@ import type {
   RefCoverageAsOf,
   RefForwardDisposition,
   RefLocalDeviceProgress,
+  RefManualStartAdmission,
   RefRenderedVerdict,
   RefRequiredAction,
   RefSchedule,
@@ -142,9 +149,9 @@ export function summarizeAxisChips(
     if (axes.outbox === "unknown") {
       out.push({
         ...outbox,
-        label: "Outbox · evidence unavailable",
+        label: "Saved uploads · evidence unavailable",
         title:
-          "This local collector's outbox evidence could not be read right now. It is not a current data-loss signal; retry, or open the connection's diagnostics for the device state.",
+          "The saved uploads on that computer could not be read right now. This does not mean data was lost. Try again, or open this source's technical details to see the computer's state.",
         value: "evidence unavailable",
       });
     } else {
@@ -182,7 +189,7 @@ export function withCoverageAsOf(
   return {
     ...chip,
     label: `${chip.label} as of ${committedAt}`,
-    title: `${chip.title} This is a fact about run ${asOf.run_id} (release ${asOf.artifact_digest}), committed at ${committedAt} as collection revision ${asOf.collection_revision}. A later run the reference has not heard about is not reflected.`,
+    title: `${chip.title} This comes from sync ${asOf.run_id} (version ${asOf.artifact_digest}), saved at ${committedAt} as revision ${asOf.collection_revision}. A newer sync that DataConnect has not heard about is not included.`,
     value: `${chip.value} as of ${committedAt}`,
   };
 }
@@ -225,7 +232,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "blocked on you",
     ownerActionNeeded: true,
     title:
-      "A coverage gap is blocked on open owner attention (such as re-auth or a prompt). A run cannot make progress until you act; open the connection's attention to resolve it.",
+      "Some data cannot be copied until you act, for example by signing in again. Open this source's alert to fix it.",
     tone: "warning",
     value: "awaiting_owner",
   },
@@ -233,7 +240,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "checking coverage",
     ownerActionNeeded: false,
     title:
-      "Active work is expected to produce coverage evidence. This is a checking state, not an owner-action prompt.",
+      "DataConnect is checking what it has. You do not need to do anything.",
     tone: "neutral",
     value: "checking",
   },
@@ -249,7 +256,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "refresh due",
     ownerActionNeeded: true,
     title:
-      "Coverage is complete but the retained data has gone stale, and this connection needs an owner-initiated run to refresh — either because it refreshes only when you run it, or because it refreshes on schedule but may need your bounded help to catch up. Start a run on your instance to bring it current. This is aged data, not missing data.",
+      "Everything was copied, but it is out of date. Start a sync to bring it up to date. This data is old, not missing.",
     tone: "warning",
     value: "owner_refresh_due",
   },
@@ -257,7 +264,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "resumes collection",
     ownerActionNeeded: false,
     title:
-      "There is outstanding work an ordinary future run is expected to pick up — an open boundary or retryable gap. Records already collected stay valid; no owner action is needed.",
+      "Some data is still to be copied. The next sync should pick it up. Records already copied stay valid. You do not need to do anything.",
     tone: "warning",
     value: "resumable",
   },
@@ -265,7 +272,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "won't backfill",
     ownerActionNeeded: false,
     title:
-      "An outstanding gap will not backfill on its own — the source or connector cannot recover it without a change. Records already collected stay valid and usable; open the latest run to see which streams are affected.",
+      "Some data will not be copied on its own. The source or connector needs a change first. Records already copied stay valid. Open the latest sync to see which types of data are affected.",
     tone: "danger",
     value: "terminal",
   },
@@ -273,7 +280,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "not measured",
     ownerActionNeeded: false,
     title:
-      "Coverage evidence is not available in the latest report. This is not an owner-action prompt and not an active checking state.",
+      "DataConnect cannot tell yet whether it copied everything. You do not need to do anything.",
     tone: "neutral",
     value: "unmeasured",
   },
@@ -290,7 +297,7 @@ export function formatForwardDisposition(
   disposition: RefForwardDisposition | null | string | undefined,
   options: { coverageReportedCollected?: boolean } = {}
 ): ForwardDispositionSummary | null {
-  if (disposition === null || disposition === undefined) {
+  if (disposition === null || disposition === undefined || disposition.trim().length === 0) {
     return null;
   }
   if (disposition === "complete" && options.coverageReportedCollected === true) {
@@ -298,17 +305,17 @@ export function formatForwardDisposition(
       ...FORWARD_DISPOSITION_LABELS.complete,
       label: "nothing owed (reported)",
       title:
-        "The connector reports it collected everything and nothing in the run contradicts that. PDP Connect has not independently checked coverage; a future run re-checks the source.",
+        "The connector says it copied everything, and nothing in the sync contradicts that. DataConnect has not checked this itself. A later sync checks the source again.",
       tone: "neutral",
     };
   }
-  if (disposition !== undefined && Object.hasOwn(FORWARD_DISPOSITION_LABELS, disposition)) {
+  if (Object.hasOwn(FORWARD_DISPOSITION_LABELS, disposition)) {
     return FORWARD_DISPOSITION_LABELS[disposition as RefForwardDisposition];
   }
   return {
     label: "unknown",
     ownerActionNeeded: false,
-    title: `The reference reported a forward disposition "${disposition}" this console does not recognize.`,
+    title: `Code: ${disposition.trim()}`,
     tone: "neutral",
     value: disposition as RefForwardDisposition,
   };
@@ -470,7 +477,7 @@ export function formatProjectionFreshness(
   }
   const humanized = reasons.map(humanizeReason);
   return {
-    detail: `Projection evidence missing: ${humanized.join(", ")}.`,
+    detail: `Projection evidence missing: ${joinList(humanized, DEFAULT_LANGUAGE)}.`,
     reasons: humanized,
     unreliable: true,
   };
@@ -538,19 +545,19 @@ function formatOutboxCountScale(counts: RefLocalDeviceProgress["outbox_counts"] 
   const deadLetter = counts.dead_letter ?? 0;
   const backlog = counts.backlog_open ?? 0;
   if (pending > 0) {
-    parts.push(`${pending.toLocaleString()} pending`);
+    parts.push(`${formatCount(pending, DEFAULT_LANGUAGE)} waiting`);
   }
   if (retrying > 0) {
-    parts.push(`${retrying.toLocaleString()} retrying`);
+    parts.push(`${formatCount(retrying, DEFAULT_LANGUAGE)} trying again`);
   }
   if (staleLeases > 0) {
-    parts.push(`${staleLeases.toLocaleString()} stale lease${staleLeases === 1 ? "" : "s"}`);
+    parts.push(`${countWords(staleLeases, { one: "upload", other: "uploads" }, DEFAULT_LANGUAGE)} started and not finished`);
   }
   if (deadLetter > 0) {
-    parts.push(`${deadLetter.toLocaleString()} failed upload${deadLetter === 1 ? "" : "s"}`);
+    parts.push(`${countWords(deadLetter, { one: "failed upload", other: "failed uploads" }, DEFAULT_LANGUAGE)}`);
   }
   if (backlog > 0) {
-    parts.push(`${backlog.toLocaleString()} backlog`);
+    parts.push(`${countWords(backlog, { one: "detail", other: "details" }, DEFAULT_LANGUAGE)} still to copy`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }
@@ -571,7 +578,7 @@ export function summarizeOutboxStallRemediation(
 
   // Render recovery only from the server-owned control action. A raw stalled
   // axis can lag terminal reconciliation and should not create a recovery loop.
-  const label = backlogCondition.remediation?.label ?? "Inspect the local collector backlog";
+  const label = backlogCondition.remediation?.label ?? "Look at what DataConnect on that computer has saved";
   return {
     label,
     reason: humanizeReason(backlogCondition.reason),
@@ -599,29 +606,31 @@ export function formatSourceHeartbeat(
   const observed = source.last_heartbeat_status ?? null;
   if (health === "stale") {
     return {
-      dimension: "Heartbeat",
-      label: "Heartbeat · stale",
+      dimension: "Check-in",
+      label: "Check-in · stale",
+      // A status with no name is not written into the sentence; the page keeps it as a labelled code.
       title: observed
-        ? `Last reported "${observed}", but that check-in is older than the ${formatLeaseWindow(source.heartbeat_lease_ms)} lease, so it no longer describes the collector's current state.`
-        : `No check-in within the ${formatLeaseWindow(source.heartbeat_lease_ms)} lease.`,
+        ? `DataConnect there last said ${enumLabel(observed) === null ? "something" : `“${enumLabel(observed)}”`}, but that is more than ${formatLeaseWindow(source.heartbeat_lease_ms)} old, so it may be out of date.`
+        : `No check-in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
       tone: "warning",
       value: "stale",
     };
   }
   if (health === "unknown") {
     return {
-      dimension: "Heartbeat",
-      label: "Heartbeat · unknown",
-      title: "No usable heartbeat has been recorded for this source.",
+      dimension: "Check-in",
+      label: "Check-in · unknown",
+      title: "No usable check-in has been recorded for this source.",
       tone: "neutral",
       value: "unknown",
     };
   }
   return {
-    dimension: "Heartbeat",
-    label: `Heartbeat · ${health}`,
-    title: `Reported within the ${formatLeaseWindow(source.heartbeat_lease_ms)} lease.`,
-    tone: health === "blocked" ? "danger" : "neutral",
+    dimension: "Check-in",
+    label: `Check-in · ${enumLabel(health) ?? "Reported"}`,
+    title: `Checked in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
+    // A health DataConnect has no name for could be a bad one a newer collector reports: warn, and the page shows its code.
+    tone: health === "blocked" ? "danger" : enumLabel(health) === null ? "warning" : "neutral",
     value: health,
   };
 }
@@ -633,9 +642,10 @@ function formatLeaseWindow(leaseMs: number | undefined): string {
   }
   const minutes = Math.round(leaseMs / 60_000);
   if (minutes < 60) {
-    return `${minutes}-minute`;
+    return countWords(minutes, { one: "minute", other: "minutes" }, DEFAULT_LANGUAGE);
   }
-  return `${Math.round(minutes / 60)}-hour`;
+  const hours = Math.round(minutes / 60);
+  return countWords(hours, { one: "hour", other: "hours" }, DEFAULT_LANGUAGE);
 }
 
 export function formatSourceOutboxState(
@@ -643,54 +653,55 @@ export function formatSourceOutboxState(
 ): AxisChip {
   const state = source.outbox_state ?? "unknown";
   const diagnostics = source.outbox_diagnostics ?? null;
+  const unreported = "not reported";
   const counts = diagnostics
     ? [
-        `pending ${diagnostics.pending ?? 0}`,
-        `retrying ${diagnostics.retrying ?? 0}`,
-        `stale ${diagnostics.stale_leases ?? 0}`,
-        `failed upload ${diagnostics.dead_letter ?? 0}`,
-        `backlog ${diagnostics.backlog_open ?? 0}`,
+        `waiting ${diagnostics.pending ?? unreported}`,
+        `trying again ${diagnostics.retrying ?? unreported}`,
+        `not finished ${diagnostics.stale_leases ?? unreported}`,
+        `failed ${diagnostics.dead_letter ?? unreported}`,
+        `details to copy ${diagnostics.backlog_open ?? unreported}`,
       ].join(" · ")
-    : "no granular outbox diagnostics reported";
+    : "No detailed count of saved uploads was reported.";
 
   switch (state) {
     case "dead_letter":
       return {
-        dimension: "Outbox",
-        label: "Outbox · failed uploads",
+        dimension: "Saved uploads",
+        label: "Saved uploads · failed",
         title: counts,
         tone: "danger",
         value: "failed uploads",
       };
     case "stale":
       return {
-        dimension: "Outbox",
-        label: "Outbox · stale lease",
+        dimension: "Saved uploads",
+        label: "Saved uploads · not finished",
         title: counts,
         tone: "danger",
-        value: "stale lease",
+        value: "not finished",
       };
     case "retrying":
-      return { dimension: "Outbox", label: "Outbox · retrying", title: counts, tone: "warning", value: "retrying" };
+      return { dimension: "Saved uploads", label: "Saved uploads · trying again", title: counts, tone: "warning", value: "retrying" };
     case "pending":
-      return { dimension: "Outbox", label: "Outbox · pending", title: counts, tone: "neutral", value: "pending" };
+      return { dimension: "Saved uploads", label: "Saved uploads · waiting", title: counts, tone: "neutral", value: "pending" };
     case "backlog":
-      return { dimension: "Outbox", label: "Outbox · backlog", title: counts, tone: "warning", value: "backlog" };
+      return { dimension: "Saved uploads", label: "Saved uploads · details to copy", title: counts, tone: "warning", value: "backlog" };
     case "drained":
-      return { dimension: "Outbox", label: "Outbox · drained", title: counts, tone: "success", value: "drained" };
+      return { dimension: "Saved uploads", label: "Saved uploads · all sent", title: counts, tone: "success", value: "drained" };
     // B2: "no evidence taken" uses ONE owner-facing word everywhere.
     case "unknown":
       return {
-        dimension: "Outbox",
-        label: "Outbox · not measured",
+        dimension: "Saved uploads",
+        label: "Saved uploads · not measured",
         title: counts,
         tone: "neutral",
         value: "not measured",
       };
     default:
       return {
-        dimension: "Outbox",
-        label: "Outbox · not measured",
+        dimension: "Saved uploads",
+        label: "Saved uploads · not measured",
         title: counts,
         tone: "neutral",
         value: "not measured",
@@ -726,7 +737,7 @@ export function summarizeSchedule(schedule: RefSchedule | null | undefined): Sch
     } else {
       const reason = backoff.reason_class ? ` (${backoff.reason_class.replace(/[_-]+/g, " ")})` : "";
       const failures = backoff.consecutive_failures;
-      backoffLabel = `Backoff applied${reason} · ${failures} consecutive failure${failures === 1 ? "" : "s"}`;
+      backoffLabel = `Backoff applied${reason} · ${countWords(failures, { one: "consecutive failure", other: "consecutive failures" }, DEFAULT_LANGUAGE)}`;
     }
   }
   return {
@@ -773,26 +784,18 @@ export function resolveRecordCountDisplay(overview: ConnectorOverview): RecordCo
     return {
       label: formatTotalRecordsLabel(overview.totalRecords, overview.totalRecordsState, "records"),
       reliable: false,
-      title: `Records count unverified: the latest snapshot is ${overview.totalRecordsState}`,
+      title: `Records are being recounted, so this figure may be behind (the latest snapshot is ${overview.totalRecordsState})`,
     };
   }
   return {
-    label: overview.totalRecords.toLocaleString(),
+    label: formatCount(overview.totalRecords, DEFAULT_LANGUAGE),
     reliable: true,
-    title: `${overview.totalRecords.toLocaleString()} records ingested`,
+    title: `${formatCount(overview.totalRecords, DEFAULT_LANGUAGE)} records ingested`,
   };
 }
 
-/**
- * The reason code the reference projects onto a `cooling_off` connection when
- * the pause is a cross-run **source-pressure cooldown** (the scheduler is
- * deferring the next automatic attempt because the connection still has pending
- * retryable source-pressure detail gaps), not a failure streak. It is the
- * `reason_class` the reference's `mergeBackoffAndCooldown` stamps when the
- * cooldown governor — not failure back-off — is the sole driver. Connector-
- * agnostic: any connector that defers work under upstream pressure surfaces it.
- */
-const SOURCE_PRESSURE_REASON_CODE = "source_pressure";
+/** The refusal code the controller gives a manual start while a provider-pressure cooldown holds (`ManualStartAdmission.reason`). */
+const PROVIDER_PRESSURE_REFUSAL = "provider_pressure_cooldown";
 
 /**
  * The honest primary action for a records row.
@@ -813,6 +816,7 @@ const SOURCE_PRESSURE_REASON_CODE = "source_pressure";
 export type PrimaryRowAction =
   | { kind: "sync" }
   | { kind: "cooldown_wait"; detail: string; label: string }
+  | { kind: "reinstall_needed"; detail: string }
   | { kind: "device_wait"; detail: string; label: string };
 
 export type SyncActionIdleLabel = "Retry sync" | "Sync now";
@@ -823,7 +827,7 @@ export type SyncActionIdleLabel = "Retry sync" | "Sync now";
  * fresh first-time action; the underlying endpoint is the same.
  */
 export function syncActionIdleLabel(lastRunStatus: string | null | undefined): SyncActionIdleLabel {
-  if (lastRunStatus === "failed" || lastRunStatus === "cancelled" || lastRunStatus === "canceled") {
+  if (lastRunStatus === "failed" || isCancelledRunStatus(lastRunStatus)) {
     return "Retry sync";
   }
   return "Sync now";
@@ -995,16 +999,16 @@ export function deriveStreakDots(
 ): StreakDot[] {
   return runs.slice(0, 14).map((r): StreakDot => {
     const s = r.status;
-    if (s === "succeeded_with_gaps") {
+    if (isFinishedWithGapsRunStatus(s)) {
       return { at: r.first_at, statusLabel: "Succeeded with gaps", symbol: "⚠", tone: "warning" };
     }
-    if (s === "succeeded" || s === "success" || s === "completed") {
+    if (isFinishedWellRunStatus(s)) {
       return { at: r.first_at, statusLabel: "Succeeded", symbol: "✓", tone: "success" };
     }
-    if (s === "failed" || s === "error") {
+    if (isFailedRunStatus(s)) {
       return { at: r.first_at, statusLabel: r.failure_reason ?? "Failed", symbol: "✕", tone: "danger" };
     }
-    if (s === "cancelled" || s === "canceled") {
+    if (isCancelledRunStatus(s)) {
       return { at: r.first_at, statusLabel: "Cancelled", symbol: "⊘", tone: "neutral" };
     }
     if (s === "paused" || s === "skipped") {
@@ -1024,10 +1028,10 @@ export function summarizeStreakDots(dots: readonly StreakDot[]): string {
   const partialCount = dots.filter((d) => d.tone === "warning").length;
   const parts: string[] = [];
   if (failureCount > 0) {
-    parts.push(`${failureCount} failure${failureCount === 1 ? "" : "s"}`);
+    parts.push(`${countWords(failureCount, { one: "failure", other: "failures" }, DEFAULT_LANGUAGE)}`);
   }
   if (partialCount > 0) {
-    parts.push(`${partialCount} with gaps`);
+    parts.push(`${formatCount(partialCount, DEFAULT_LANGUAGE)} with gaps`);
   }
   return parts.length > 0 ? parts.join(" · ") : "0 failures";
 }
@@ -1059,6 +1063,8 @@ export interface AutoPausedBanner {
 export function deriveAutoPausedBanner(
   schedule:
     | {
+        effective_mode: RefSchedule["effective_mode"];
+        enabled: boolean;
         scheduler_backoff: {
           backoff_applied: boolean;
           consecutive_failures: number;
@@ -1070,6 +1076,9 @@ export function deriveAutoPausedBanner(
     | null
     | undefined
 ): AutoPausedBanner | null {
+  if (!schedule?.enabled || schedule.effective_mode !== "automatic") {
+    return null;
+  }
   const backoff = schedule?.scheduler_backoff;
   if (!backoff?.backoff_applied) {
     return null;
@@ -1082,13 +1091,44 @@ export function deriveAutoPausedBanner(
   };
 }
 
+/**
+ * What the server's refusal of a manual start says, in plain words and the shared relative date: its own reason and the
+ * time it gives, or that the connector must be installed again. Null for an answer that is not a refusal and for a reason
+ * these pages have no plain words for. A cooldown with no time promises nothing about a retry.
+ */
+export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, person: { language: string; zone: PersonZone }, name?: string | null): string | null {
+  if (answer?.admitted !== false) return null;
+  if (answer.reason === "run_already_active") return "A sync is already running.";
+  if (manualStartNeedsInstall(answer)) {
+    return connectorReinstallWords(name ?? "This data source", answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
+  }
+  if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
+  const until = answer.until ? new Date(answer.until) : null;
+  return until && until.getTime() > now.getTime()
+    ? `DataConnect can sync it again ${formatRelative(until, now.getTime(), person)}.`
+    : "DataConnect can’t start a sync yet.";
+}
+
 export function derivePrimaryRowAction(input: {
   connectorId: string | null | undefined;
-  health?: RefConnectionHealthSnapshot | null;
+  /**
+   * The server's own admission answer (`ConnectorSummary.manual_start`). This helper infers nothing about a cooldown
+   * from health, backlog or time: it words the refusal the server gave. Absent or `null` is unknown: not a refusal, and
+   * not a promise that a start will work.
+   */
+  manualStart?: RefManualStartAdmission | null;
+  /** The time the refusal's words are said relative to. */
+  now?: Date;
+  /** The name the refusal's words use for the data source. */
+  displayName?: string | null;
+  /** The person's language and zone, for the time the refusal's words name. Left out: the default language and the server's own offset. */
+  language?: string;
+  zone?: PersonZone;
   /** True when the reference has a push-mode local-device progress row for this connection. */
   hasLocalDeviceProgress: boolean;
 }): PrimaryRowAction {
-  const { hasLocalDeviceProgress, health } = input;
+  const { hasLocalDeviceProgress, manualStart } = input;
+  const person = { language: input.language ?? DEFAULT_LANGUAGE, zone: input.zone ?? -(input.now ?? new Date()).getTimezoneOffset() };
   if (hasLocalDeviceProgress) {
     return {
       detail:
@@ -1098,23 +1138,16 @@ export function derivePrimaryRowAction(input: {
     };
   }
 
-  if (health?.state === "cooling_off" && health.reason_code === SOURCE_PRESSURE_REASON_CODE) {
-    return {
-      detail: health.next_attempt_at
-        ? `This source is throttling PDPP, so the next ordinary sync waits until ${health.next_attempt_at}. Captured progress is retained.`
-        : "This source is throttling PDPP, so ordinary sync is paused until the next scheduled retry. Captured progress is retained.",
-      kind: "cooldown_wait",
-      label: "Cooling off",
-    };
+  const reinstall = manualStartNeedsInstall(manualStart)
+    ? manualStartRefusalSentence(manualStart, input.now ?? new Date(), person, input.displayName)
+    : null;
+  if (reinstall) {
+    return { detail: reinstall, kind: "reinstall_needed" };
   }
 
-  const sourcePressureBacklog = health?.detail_gap_backlog;
-  if (sourcePressureBacklog && sourcePressureBacklog.pending > 0) {
-    const pending = `${sourcePressureBacklog.pending_is_floor ? "at least " : ""}${sourcePressureBacklog.pending.toLocaleString()}`;
+  if (manualStart?.admitted === false && manualStart.reason === PROVIDER_PRESSURE_REFUSAL) {
     return {
-      detail: `This connection has ${pending} pending provider-pressure gap${
-        sourcePressureBacklog.pending === 1 ? "" : "s"
-      }, so ordinary sync may be rejected by the provider-pressure cooldown. Captured progress is retained.`,
+      detail: manualStartRefusalSentence(manualStart, input.now ?? new Date(), person) ?? "DataConnect can’t start a sync yet.",
       kind: "cooldown_wait",
       label: "Cooling off",
     };
@@ -1124,8 +1157,10 @@ export function derivePrimaryRowAction(input: {
 }
 
 export interface CollectionRateReadout {
-  /** "last backed off to Xms (reason)" or null when no back-off has fired. */
+  /** Plain sentence, or null when the request rate was never lowered. */
   backoffLabel: string | null;
+  /** The source's own reason for the slowdown: shown as a labelled code beside the sentence, never inside it. */
+  backoffCode: string | null;
   /** "ceiling N/min" sub-line. */
   ceilingLabel: string;
   /** "current N/min" headline. */
@@ -1160,11 +1195,15 @@ export function formatCollectionRateReadout(
     typeof backoff.at_interval_ms === "number" &&
     Number.isFinite(backoff.at_interval_ms) &&
     typeof backoff.reason === "string"
-      ? `last backed off to ${backoff.at_interval_ms.toLocaleString()}ms (${backoff.reason})`
+      ? [
+          "DataConnect slowed down its requests to this source after it pushed back.",
+          `Interval at slowdown: ${formatCount(backoff.at_interval_ms, DEFAULT_LANGUAGE)}ms.`,
+        ].join(" ")
       : null;
   return {
+    backoffCode: backoffLabel === null ? null : backoff?.reason?.trim() || null,
     backoffLabel,
-    ceilingLabel: `ceiling ${rate.ceiling_rate_per_min.toLocaleString()}/min · interval ${rate.ceiling_interval_ms.toLocaleString()}ms`,
-    currentLabel: `${rate.effective_rate_per_min.toLocaleString()}/min · interval ${rate.current_interval_ms.toLocaleString()}ms`,
+    ceilingLabel: `ceiling ${formatCount(rate.ceiling_rate_per_min, DEFAULT_LANGUAGE)}/min · interval ${formatCount(rate.ceiling_interval_ms, DEFAULT_LANGUAGE)}ms`,
+    currentLabel: `${formatCount(rate.effective_rate_per_min, DEFAULT_LANGUAGE)}/min · interval ${formatCount(rate.current_interval_ms, DEFAULT_LANGUAGE)}ms`,
   };
 }

@@ -15,7 +15,7 @@ import { connectPageHref } from "./service-setup-href.ts";
  * just got.
  */
 export async function serviceReadinessAction(connectorKey: string): Promise<ReadinessCheck> {
-  await requireDashboardAccess("/sources/add");
+  await requireDashboardAccess("/data-sources/add");
   const read = await readAddSourceCatalog({ checkKeyStorage: true, connectorKey, withAccounts: false });
   const entry = findCatalogEntry(read, connectorKey);
   // A catalog read that failed for now lists no packages, so a service known only
@@ -24,10 +24,7 @@ export async function serviceReadinessAction(connectorKey: string): Promise<Read
   const { block, card } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
   if (block?.autoCheck) return { state: "waiting" };
   if (block) return { state: block.links.length ? "blocked" : "retry" };
-  if (card.setupAction) return { href: connectPageHref(entry, card.setupAction.href), state: "ready" };
-  const install = card.installModel;
-  if (install?.action?.kind === "install") {
-    return { state: "install", target: { connectorId: install.connectorId, digest: install.action.digest } };
-  }
+  if (card.state === "ready") return { href: connectPageHref(entry, card.setupAction.href), state: "ready" };
+  if (card.state === "needs_install") return { state: "install", target: card.install };
   return { state: "waiting" };
 }

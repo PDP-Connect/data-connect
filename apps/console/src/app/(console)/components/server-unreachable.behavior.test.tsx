@@ -3,16 +3,19 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { act, createElement } from "react";
+import React, { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CookieJar, JSDOM } from "jsdom";
 import { test } from "node:test";
 
+// The shared UI package is compiled outside this app's tsconfig, so its JSX reads a global React.
+Object.assign(globalThis, { React });
+
 const MARKER_KEY = "pdpp-server-unreachable-launch-v1";
 
 test("audit failure shows the server address, not the trace endpoint, and gives the desktop app no address", () => {
-  const page = readFileSync(new URL("../audit/[traceId]/page.tsx", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../activity/[traceId]/page.tsx", import.meta.url), "utf8");
   assert.match(page, /<ServerUnreachableView[\s\S]*?desktop=\{desktop\}[\s\S]*?url=\{desktop \? "" : getAsInternalUrl\(\)\}/);
 });
 
@@ -188,16 +191,16 @@ test("the unreachable view follows the existing desktop host signal", async () =
   const selfHosted = await renderDetectedHost(false);
   assert.match(selfHosted, /DataConnect can’t reach its server/);
   assert.match(selfHosted, /http:\/\/rs\.internal/);
-  assert.match(selfHosted, /Check that your server is running, then reload this page\./);
+  assert.match(selfHosted, /Check that your server is running, then try again\./);
 });
 
 test("self-hosted unreachable copy keeps the URL behind Technical details and links to Server checks", async () => {
   const { dom, root, text } = await mount({ desktop: false, launchId: "unused", url: "http://rs.internal" });
   assert.match(text(), /DataConnect can’t reach its server/);
   assert.match(text(), /http:\/\/rs\.internal/);
-  assert.match(text(), /Check that your server is running, then reload this page\./);
+  assert.match(text(), /Check that your server is running, then try again\./);
   assert.match(text(), /Technical details/);
-  assert.equal(dom.window.document.querySelector('a[href="/deployment"]')?.textContent, "Server checks");
+  assert.equal(dom.window.document.querySelector('a[href="/server-checks"]')?.textContent, "Server checks");
   await act(async () => root.unmount());
 });
 
@@ -309,4 +312,20 @@ test("copy failure shows a selectable report", async () => {
 test("the copied report includes what failed, the app version, and the operating system", async () => {
   const { unreachableReport } = await import("./server-unreachable-copy.ts");
   assert.equal(unreachableReport("0.7.63-test", "macOS"), "What failed: Part of the app stopped responding.\nApp version: 0.7.63-test\nOS: macOS");
+});
+
+test("the unreachable view is one shared notice whose Try again and Server checks look pressable", async () => {
+  const { buttonClass } = await import("./button.tsx");
+  const { dom, root } = await mount({ desktop: false, launchId: "", url: "http://rs.internal" });
+  const document = dom.window.document;
+  const notice = document.querySelector(".border-destructive\\/30");
+  assert.ok(notice, "drawn in the shared notice box, not its own bordered box");
+  const retry = [...document.querySelectorAll("button")].find((item) => item.textContent === "Try again");
+  assert.ok(retry, "a real Try again button");
+  assert.doesNotMatch(retry.className, /rr-g-btn--quiet/, "not faint text");
+  assert.ok(retry.className.includes(buttonClass({ tone: "outlined" })));
+  const serverChecks = document.querySelector('a[href="/server-checks"]');
+  assert.ok(serverChecks?.className.includes(buttonClass({ tone: "outlined" })), "the link to Server checks is drawn as a button");
+  await act(async () => root.unmount());
+  dom.window.close();
 });

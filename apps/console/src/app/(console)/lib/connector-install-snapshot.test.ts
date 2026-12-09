@@ -7,6 +7,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { WithConfirmedOwnerAccount } from "../components/confirmed-owner-account.tsx";
 import { buildAddSourceList } from "../sources/add/add-source-list-model.ts";
 import { AddSourceList } from "../sources/add/add-source-list.tsx";
 import { appleHealth, claudeCode } from "../sources/add/add-flow-fixtures.ts";
@@ -22,13 +23,23 @@ let failureBody = "not served";
 /** Milliseconds the fake server waits before answering a route suffix. */
 let routeDelays: Record<string, number> = {};
 let catalogFetch: ((path: string) => Promise<Response>) | undefined;
+let statusFetch: (() => Promise<Response>) | undefined;
+let responseFixtures: Readonly<Record<string, unknown>> = {};
+
+/** Headers each request carried, newest last, as `path -> headers`. */
+const sentHeaders: Array<{ path: string; headers: Record<string, string> }> = [];
 
 mock.module("server-only", { namedExports: {} });
+mock.module("next/headers", {
+  namedExports: { cookies: async () => ({ get: (name: string) => (name === "pdpp_owner_csrf" ? { value: "csrf-token" } : undefined) }) },
+});
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
 mock.module("./owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getOwnerToken: async () => "token",
-    getAsInternalUrl: () => "http://reference.invalid",
+    getOwnerSessionCookieHeader: async () => "pdpp_owner_session=session-value",
+    getAsInternalUrl: () => "http://authorization.invalid",
     withOwnerSessionCookie: async (init: RequestInit) => init,
     getRsInternalUrl: () => "http://reference.invalid",
     ReferenceServerUnreachableError: class extends Error {},
@@ -43,9 +54,11 @@ mock.module("./owner-token.ts", {
     },
   },
 });
-globalThis.fetch = (async (url: string | URL | Request) => {
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const path = String(url);
   if (catalogFetch && path.includes("/connector-install/catalog")) { return await catalogFetch(path); }
+  sentHeaders.push({ headers: Object.fromEntries(new Headers(init?.headers).entries()), path });
+  if (statusFetch && path.endsWith("/connector-install/status")) return statusFetch();
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -54,6 +67,8 @@ globalThis.fetch = (async (url: string | URL | Request) => {
   if (failing) {
     return new Response(failureBody, { status: failing[1] });
   }
+  const fixture = Object.entries(responseFixtures).find(([suffix]) => path.split("?", 1)[0]?.endsWith(suffix))?.[1];
+  if (fixture !== undefined) return Response.json(fixture);
   const body = path.endsWith("/status")
     ? statusPayload
     : path.endsWith("/catalog")
@@ -66,14 +81,65 @@ const client = import("./connector-install-client.ts");
 const CATALOG_ROWS = connectorInstallCatalogFixture.data;
 const STATUS_ROWS = connectorInstallStatusFixture.data;
 
+test("Add data can read the catalog before deferred status succeeds or fails", async () => {
+  const { startConnectorInstallCatalogAndStatus } = await client;
+  for (const statusResponse of [Response.json(connectorInstallStatusFixture), new Response("unavailable", { status: 503 })]) {
+    const held = Promise.withResolvers<Response>();
+    const statusStarted = Promise.withResolvers<void>();
+    const pending = Symbol("still waiting for catalog");
+    statusFetch = () => {
+      statusStarted.resolve();
+      return held.promise;
+    };
+    catalogPayload = connectorInstallCatalogFixture;
+    sentHeaders.length = 0;
+    const reads = startConnectorInstallCatalogAndStatus();
+    try {
+      const started = await Promise.race([statusStarted.promise.then(() => true), new Promise<boolean>((resolve) => setImmediate(resolve, false))]);
+      assert.equal(started, true, "status began without waiting for the catalog");
+      const catalog = await Promise.race([reads.catalog, new Promise<typeof pending>((resolve) => setImmediate(resolve, pending))]);
+      assert.ok(catalog !== pending && catalog, "catalog finishes without releasing the status read");
+      assert.deepEqual(catalog.catalog.map((row) => row.connector_id), CATALOG_ROWS.map((row) => row.connector_id));
+      assert.ok(!("status" in catalog), "a catalog does not assert an installed state");
+      assert.deepEqual(sentHeaders.map(({ path }) => path.split("/").at(-1)).sort(), ["catalog", "status"]);
+      held.resolve(statusResponse);
+      const status = await reads.status;
+      if (statusResponse.ok) assert.deepEqual(status?.map((row) => row.connector_id), STATUS_ROWS.map((row) => row.connector_id));
+      else assert.equal(status, null, "failed status stays unknown, not an empty list");
+    } finally {
+      held.resolve(statusResponse);
+      await Promise.allSettled([reads.catalog, reads.status]);
+      statusFetch = undefined;
+    }
+  }
+});
+
+test("Add data keeps deterministic status errors distinct from transient or unsupported reads", async () => {
+  const { startConnectorInstallCatalogAndStatus } = await client;
+  for (const status of [400, 401, 403, 409, 408, 429, 404, 405, 501]) {
+    statusFetch = async () => new Response("unavailable", { status });
+    try {
+      const reads = startConnectorInstallCatalogAndStatus();
+      const outcome = status === 400 || status === 401 || status === 403 || status === 409
+        ? assert.rejects(reads.status, (error: unknown) => (error as { status?: number }).status === status)
+        : reads.status.then((result) => assert.equal(result, null, `HTTP ${status} remains unknown`));
+      assert.ok(await reads.catalog);
+      await outcome;
+    } finally {
+      statusFetch = undefined;
+    }
+  }
+});
+
 test("a malformed status entry fails the snapshot instead of rendering its package as not installed", async () => {
   const { getConnectorInstallSnapshot, listConnectorInstallStatus } = await client;
   const [first] = STATUS_ROWS;
   assert.ok(first);
   catalogPayload = connectorInstallCatalogFixture;
-  statusPayload = { ...connectorInstallStatusFixture, data: [{ ...first, activated_at: "" }] };
-  await assert.rejects(getConnectorInstallSnapshot(), /status/i);
-  await assert.rejects(listConnectorInstallStatus(), /status/i);
+  const malformed = { ...first, activated_at: "" };
+  statusPayload = { ...connectorInstallStatusFixture, data: Array.from({ length: 1234 }, () => malformed) };
+  await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /1,234 malformed entries/);
+  await assert.rejects(listConnectorInstallStatus(), /1,234 malformed entries/);
 });
 
 test("a malformed catalog entry is skipped and counted without hiding the other packages", async () => {
@@ -82,7 +148,7 @@ test("a malformed catalog entry is skipped and counted without hiding the other 
   assert.ok(first);
   catalogPayload = { ...connectorInstallCatalogFixture, data: [{ ...first, digest: "sha256:not-a-digest" }, ...rest] };
   statusPayload = connectorInstallStatusFixture;
-  const snapshot = await getConnectorInstallSnapshot();
+  const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: true });
   assert.ok(snapshot);
   assert.equal(snapshot.catalog.length, rest.length);
   assert.equal(snapshot.skippedEntries, 1);
@@ -96,7 +162,7 @@ for (const route of ["/catalog", "/status"] as const) {
       statusPayload = connectorInstallStatusFixture;
       failingRoutes = { [route]: status };
       try {
-        assert.equal(await getConnectorInstallSnapshot(), null);
+        assert.equal(await getConnectorInstallSnapshot({ includeLocalSources: true }), null);
       } finally {
         failingRoutes = {};
       }
@@ -111,7 +177,7 @@ for (const status of [404, 405, 501]) {
     statusPayload = connectorInstallStatusFixture;
     failingRoutes = { "/local-sources": status };
     try {
-      const snapshot = await getConnectorInstallSnapshot();
+      const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: true });
       assert.ok(snapshot);
       assert.equal(snapshot.catalog.length, CATALOG_ROWS.length);
       assert.equal(snapshot.status.length, STATUS_ROWS.length);
@@ -127,7 +193,7 @@ for (const status of [401, 403, 500, 502]) {
     const { getConnectorInstallSnapshot } = await client;
     failingRoutes = { "/status": status };
     try {
-      await assert.rejects(getConnectorInstallSnapshot(), (err: unknown) => (err as { status?: number }).status === status);
+      await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === status);
     } finally {
       failingRoutes = {};
     }
@@ -149,7 +215,7 @@ for (const unavailableRoute of ["/catalog", "/status"] as const) {
         failingRoutes = { [unavailableRoute]: 405, [hardRoute]: 401 };
         routeDelays = { [second]: 25 };
         try {
-          await assert.rejects(getConnectorInstallSnapshot(), (err: unknown) => (err as { status?: number }).status === 401);
+          await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === 401);
         } finally {
           failingRoutes = {};
           routeDelays = {};
@@ -168,7 +234,7 @@ for (const [first, second] of [
     failingRoutes = { "/catalog": 404, "/status": 501 };
     routeDelays = { [second]: 25 };
     try {
-      assert.equal(await getConnectorInstallSnapshot(), null);
+      assert.equal(await getConnectorInstallSnapshot({ includeLocalSources: true }), null);
     } finally {
       failingRoutes = {};
       routeDelays = {};
@@ -185,7 +251,7 @@ for (const order of ["status first", "catalog first"]) {
     failingRoutes = { "/catalog": 405 };
     routeDelays = order === "status first" ? { "/catalog": 25 } : { "/status": 25 };
     try {
-      await assert.rejects(getConnectorInstallSnapshot(), /status/i);
+      await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /status/i);
     } finally {
       failingRoutes = {};
       routeDelays = {};
@@ -193,6 +259,40 @@ for (const order of ["status first", "catalog first"]) {
     }
   });
 }
+
+test("a person who is not an admin reads the package facts without touching the local sources route", async () => {
+  const { getConnectorInstallSnapshot } = await client;
+  catalogPayload = connectorInstallCatalogFixture;
+  statusPayload = connectorInstallStatusFixture;
+  failingRoutes = { "/local-sources": 500 };
+  try {
+    const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: false });
+    assert.ok(snapshot);
+    assert.equal(snapshot.catalog.length, CATALOG_ROWS.length);
+    assert.deepEqual(snapshot.localSources, []);
+    await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === 500);
+  } finally {
+    failingRoutes = {};
+  }
+});
+
+test("the local sources listing is read with the admin's session and CSRF pair, never a bearer token; the other reads keep the bearer", async () => {
+  const { getConnectorInstallSnapshot } = await client;
+  catalogPayload = connectorInstallCatalogFixture;
+  statusPayload = connectorInstallStatusFixture;
+  sentHeaders.length = 0;
+  await getConnectorInstallSnapshot({ includeLocalSources: true });
+  const local = sentHeaders.find((sent) => sent.path.endsWith("/local-sources"));
+  assert.ok(local, "the local sources listing was read");
+  assert.equal(local.headers.authorization, undefined, "no bearer token on the listing");
+  assert.match(local.headers.cookie ?? "", /pdpp_owner_session=session-value/);
+  assert.equal(local.headers["x-pdpp-csrf"], "csrf-token");
+  for (const route of ["/catalog", "/status"]) {
+    const sent = sentHeaders.find((entry) => entry.path.endsWith(route));
+    assert.equal(sent?.headers.authorization, "Bearer token", `${route} keeps the bearer token`);
+    assert.equal(sent?.headers.cookie, undefined, `${route} sends no session cookie`);
+  }
+});
 
 
 test("a busy catalog with successful status marks the list not fresh", async () => {
@@ -247,12 +347,12 @@ test("a busy catalog without saved results keeps known services and shows a fail
 });
 
 test("Add Source shows the internet instruction immediately when the registry is unreachable", async (t) => {
-  const { default: Page } = await import("../sources/add/page.tsx");
+  const { default: Page } = await import("../data-sources/add/page.tsx");
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   failingRoutes = { "/catalog?bounded=1": 503 };
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, await Page({ searchParams: Promise.resolve({}) }))));
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, await Page({ searchParams: Promise.resolve({}) })))));
     assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
     assert.ok(html.includes("Try again"));
   } finally { failingRoutes = {}; }
@@ -264,7 +364,7 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
   const { join } = await import("node:path");
   const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
   const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
-  const { default: Page } = await import("../sources/add/page.tsx");
+  const { default: Page } = await import("../data-sources/add/page.tsx");
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   const dir = mkdtempSync(join(tmpdir(), "catalog-page-deadline-"));
   let starts = 0;
@@ -282,7 +382,7 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
     }
   };
   const page = () => Page({ searchParams: Promise.resolve({}) });
-  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element))));
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const first = page();
@@ -325,7 +425,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
     const { join } = await import("node:path");
     const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
     const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
-    const { default: Page } = await import("../sources/add/page.tsx");
+    const { default: Page } = await import("../data-sources/add/page.tsx");
     const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
     const dir = mkdtempSync(join(tmpdir(), "catalog-page-clock-"));
     const fileStore = createFileConnectorInstallStore(dir);
@@ -344,7 +444,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
       }
     };
     const page = () => Page({ searchParams: Promise.resolve({}) });
-    const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+    const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element))));
     t.mock.timers.enable({ apis: ["setTimeout"] });
     try {
       if (scenario === "fresh-install") {
@@ -369,3 +469,101 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
     } finally { catalogFetch = undefined; rmSync(dir, { recursive: true, force: true }); }
   });
 }
+
+function addDataStatusFixtures() {
+  const registeredTemplate = {
+    connector_id: "known-files",
+    connector_key: "known-files",
+    connector_modality: "api_network",
+    display_name: "Known Files",
+    public_listing: { tier: "supported" },
+    registration_status: "registered",
+    setup_plan: {
+      catalog_disposition: "manual_upload_connect",
+      deployment_readiness: { blockers: [], guidance: null, state: "ready" },
+      next_step_kind: "provide_import_file",
+      owner_actionable: true,
+      setup_modality: "manual_or_upload",
+      support_state: "supported",
+    },
+    supported_actions: [{ family: "initiate_connection", method: "POST", status: "supported", url: "/v1/owner/connectors/known-files/connections" }],
+  };
+  const packageOnly = {
+    ...CATALOG_ROWS[1],
+    bindings: { browser: { available: true } },
+    catalog_connector_id: "https://example.invalid/connectors/published-browser",
+    connector_id: "published-browser",
+    connector_key: "published-browser",
+    display_name: "Published Browser",
+    setup_modality: "browser_bound",
+  };
+  return {
+    "/v1/owner/connector-install/catalog": { data: [packageOnly], fresh: true, object: "connector_install_catalog" },
+    "/v1/owner/connector-templates": { data: [registeredTemplate] },
+  };
+}
+
+test("Add data renders the catalog while package status is pending without reporting a failure", async () => {
+  const { default: Page } = await import("../data-sources/add/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  const held = Promise.withResolvers<Response>();
+  const waiting = Symbol("page still waiting for status");
+  const statusStarted = Promise.withResolvers<void>();
+  responseFixtures = addDataStatusFixtures();
+  statusFetch = () => {
+    statusStarted.resolve();
+    return held.promise;
+  };
+  const page = Page({ searchParams: Promise.resolve({}) });
+  try {
+    const started = await Promise.race([statusStarted.promise.then(() => true), new Promise<boolean>((resolve) => setImmediate(resolve, false))]);
+    assert.equal(started, true, "the page started its status read");
+    const view = await Promise.race([page, new Promise<typeof waiting>((resolve) => setImmediate(resolve, waiting))]);
+    assert.ok(view !== waiting, "the page renders before the status read is released");
+    const html = renderToStaticMarkup(createElement(
+      AppRouterContext.Provider,
+      { value: { refresh: () => undefined } as never },
+      createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, view)),
+    ));
+    assert.match(html, /Checking what can be installed/);
+    assert.match(html, /data-testid="add-source-row-published-browser"/);
+    assert.match(html, /href="\/data-sources\/add\/known-files"/);
+    assert.doesNotMatch(html, /Couldn&#x27;t check whether Published Browser|Check again|Not installed|href="\/data-sources\/add\/published-browser"/);
+  } finally {
+    held.resolve(new Response("unavailable", { status: 503 }));
+    await Promise.allSettled([page]);
+    statusFetch = undefined;
+    responseFixtures = {};
+  }
+});
+
+test("Add data keeps independent sources when install status fails and never offers an unverified install", async () => {
+  const { default: Page } = await import("../data-sources/add/page.tsx");
+  const { default: ConnectPage } = await import("../data-sources/add/[connector]/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(
+    AppRouterContext.Provider,
+    { value: { refresh: () => undefined } as never },
+    createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element)),
+  ));
+  responseFixtures = addDataStatusFixtures();
+  failingRoutes = { "/status": 503 };
+  sentHeaders.length = 0;
+  try {
+    const html = render(await Page({ searchParams: Promise.resolve({}) }));
+    assert.match(html, /data-testid="add-source-row-known-files"/);
+    assert.match(html, /href="\/data-sources\/add\/known-files"/);
+    assert.match(html, /data-testid="add-source-row-published-browser"/);
+    assert.match(html, /Couldn&#x27;t check whether Published Browser can be added/);
+    assert.doesNotMatch(html, /add-source-load-failed|Not installed|href="\/data-sources\/add\/published-browser"/);
+    const direct = render(await ConnectPage({ params: Promise.resolve({ connector: "published-browser" }) }));
+    assert.match(direct, /Couldn&#x27;t check whether Published Browser can be added/);
+    assert.match(direct, /Check again/);
+    assert.doesNotMatch(direct, /Not installed|Get Published Browser ready/);
+    assert.ok(sentHeaders.some(({ path }) => path.endsWith("/status")), "the real status read was attempted");
+    assert.ok(!sentHeaders.some(({ path }) => path.endsWith("/local-sources")), "Add data did not broaden the read");
+  } finally {
+    failingRoutes = {};
+    responseFixtures = {};
+  }
+});

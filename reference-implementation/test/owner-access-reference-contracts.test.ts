@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { readStoredTime } from "../vendor/display/src/time/read-stored-time.ts";
+
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
@@ -327,22 +329,22 @@ test("10.C.1 rename rejects empty names, cross-owner edits, and pre-registered c
     });
     assert.equal(scopeResp.status, 400);
 
-    // Anonymous client (registered by no owner) → 403 forbidden.
+    // Anonymous client (registered by no owner) → 404, matching an unknown client.
     const anon = await registerClient(asUrl, { client_name: "anon", token_endpoint_auth_method: "none" });
     const anonResp = await fetch(`${asUrl}/oauth/register/${encodeURIComponent(anon.body.client_id)}`, {
       body: JSON.stringify({ client_name: "stolen" }),
       headers: { "Content-Type": "application/json", Cookie: sessionCookie },
       method: "PATCH",
     });
-    assert.equal(anonResp.status, 403);
+    assert.equal(anonResp.status, 404);
 
-    // Pre-registered seed → 403 forbidden.
+    // Pre-registered seed → 404, matching an unknown client.
     const seedResp = await fetch(`${asUrl}/oauth/register/pdpp-web-dashboard`, {
       body: JSON.stringify({ client_name: "renamed seed" }),
       headers: { "Content-Type": "application/json", Cookie: sessionCookie },
       method: "PATCH",
     });
-    assert.equal(seedResp.status, 403);
+    assert.equal(seedResp.status, 404);
 
     // Unauthenticated → not 200 (owner-session-gated).
     const noAuthResp = await fetch(`${asUrl}/oauth/register/${encodeURIComponent(clientId)}`, {
@@ -380,6 +382,11 @@ test("10.C.2/10.C.3 per-client token listing exposes no bearer; per-token revoke
     assert.ok(clientRow, "expected the multi-token client to appear in the owner client list");
     assert.equal(clientRow.active_token_count, 2);
 
+    // Both rows denote the same instant. The legacy spelling came from the SQL default.
+    const createdAt = "2026-11-25T00:30:00.000Z";
+    getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run("2026-11-25 00:30:00", tokenA.access_token);
+    getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run(createdAt, tokenB.access_token);
+
     // Per-client token listing.
     const tokensResp = await fetch(`${asUrl}/_ref/clients/${encodeURIComponent(clientId)}/tokens?owner=true`, {
       headers: { Cookie: sessionCookie },
@@ -401,7 +408,8 @@ test("10.C.2/10.C.3 per-client token listing exposes no bearer; per-token revoke
       assert.ok(!("token_id" in row), "no raw token_id field may be present");
       assert.notEqual(row.token_id_public, tokenA.access_token);
       assert.notEqual(row.token_id_public, tokenB.access_token);
-      assert.ok("created_at" in row);
+      assert.equal(typeof row.created_at, "string");
+      assert.deepEqual(readStoredTime(row.created_at as string), readStoredTime(createdAt));
       assert.ok("expires_at" in row);
     }
 
@@ -467,13 +475,13 @@ test("10.C.2/10.C.3 token listing + revoke are owner-scoped (cross-owner and unk
     const listResp = await fetch(`${asUrl}/_ref/clients/${encodeURIComponent(anonClientId)}/tokens?owner=true`, {
       headers: { Cookie: sessionCookie },
     });
-    assert.equal(listResp.status, 403, "listing another owner's client tokens must be forbidden");
+    assert.equal(listResp.status, 404, "a client outside this session has the same response as an unknown client");
 
     const revokeResp = await fetch(`${asUrl}/_ref/clients/${encodeURIComponent(anonClientId)}/tokens/tok_whatever`, {
       headers: { Cookie: sessionCookie },
       method: "DELETE",
     });
-    assert.equal(revokeResp.status, 403);
+    assert.equal(revokeResp.status, 404);
 
     // Unknown client → 404.
     const unknownResp = await fetch(`${asUrl}/_ref/clients/cli_does_not_exist/tokens?owner=true`, {

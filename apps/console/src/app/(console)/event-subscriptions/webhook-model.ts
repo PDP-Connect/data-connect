@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 import type { ClientEventSubscriptionSummary } from "../lib/ref-client.ts"
 export function webhookState(
   row: Pick<ClientEventSubscriptionSummary, "status" | "last_attempt_ok">
@@ -49,5 +50,5 @@ export function practiceWebhookScope(index: number): NonNullable<WebhookScope> {
   return index === 1 ? { streams: [{ name: "messages" }] } : { streams: [{ name: "*" }] };
 }
 export function webhookHost(host: string) {
-  return /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])(?::\d+)?$/i.test(host) ? "An address on this computer" : host;
+  return isThisDeviceHost(URL.parse(`http://${host}`)?.hostname) ? "An address on this computer" : host;
 }

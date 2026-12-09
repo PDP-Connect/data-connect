@@ -15,6 +15,7 @@
 
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { listSpineEventsPage } from "../lib/spine.ts";
@@ -372,7 +373,7 @@ function captureAuditEvents(resp: Response) {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "capture response should carry a trace id");
   assert.ok(traceId);
-  return listSpineEventsPage("trace", traceId, { limit: 20 }).events.filter(
+  return listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
     (e) => e.event_type === "owner.connection.static_secret_credential.capture"
   );
 }
@@ -1040,10 +1041,12 @@ async function seedPausedHistoricalArchiveConnection({
   connectorId,
   connectorInstanceId,
   displayName,
+  recoveryReason = "connector_instances row missing; restored from record evidence",
 }: {
   connectorId: string;
   connectorInstanceId: string;
   displayName: string;
+  recoveryReason?: string;
 }) {
   const instanceStore = createSqliteConnectorInstanceStore();
   await instanceStore.upsert({
@@ -1055,7 +1058,7 @@ async function seedPausedHistoricalArchiveConnection({
     sourceBinding: {
       kind: "historical_archive",
       original_connector_instance_id: connectorInstanceId,
-      recovery_reason: "connector_instances row missing; restored from record evidence",
+      recovery_reason: recoveryReason,
     },
     sourceBindingKey: `historical_archive_${connectorInstanceId}`,
     sourceKind: "account",
@@ -1124,6 +1127,32 @@ test("a paused historical-archive connection is resumed and its first sync start
   });
 });
 
+test("a recovered fragment refuses a credential capture: nothing is stored, it stays paused, no run starts", async () => {
+  await withCredentialKey(TEST_KEY, async () => {
+    await withServer(async ({ asUrl }) => {
+      const manifest = syntheticNoProbeStaticSecretManifest();
+      await registerManifest(asUrl, manifest);
+      const cookie = await login(asUrl);
+      const connectionId = "cin_removed_source_fragment";
+      const instanceStore = await seedPausedHistoricalArchiveConnection({
+        connectorId: manifest.connector_key,
+        connectorInstanceId: connectionId,
+        displayName: "YNAB",
+        recoveryReason: "connection_metadata_missing",
+      });
+
+      const { status, body } = await capture(asUrl, cookie, connectionId, GOOD_SECRET, "personal_access_token");
+
+      assert.equal(status, 409);
+      assert.equal((body.error as { code?: string } | undefined)?.code, "connector_instance_archived");
+      assert.equal(await createSqliteConnectorInstanceCredentialStore().getMetadata(connectionId), null, "no credential is written");
+      assert.equal((await instanceStore.get(connectionId))?.status, "paused");
+      const runs = getDb().prepare("SELECT COUNT(*) AS n FROM run_history WHERE connector_instance_id = ?").get(connectionId) as { n: number };
+      assert.equal(runs.n, 0, "no run starts");
+    }, FIRST_SYNC_SERVER_OPTIONS);
+  });
+});
+
 // Production wires BOTH capture hooks to one controller (server/index.ts): the
 // auto-resume hook starts a confirming run once the saved credential satisfies
 // the repair action, and the archive-reconnect hook resumes the row and calls
@@ -1161,8 +1190,11 @@ async function captureOnPausedArchiveWithBothHooks(
   };
   let stored: Record<string, unknown> | null = null;
   let handler: ((req: unknown, res: unknown) => Promise<unknown>) | null = null;
+  const authorityGate = () => undefined;
   const app = {
-    post(_path: string, ...args: unknown[]) {
+    post(path: string, ...args: unknown[]) {
+      assert.equal(path, "/_ref/connections/:connectorInstanceId/static-secret-credential");
+      assert.equal(args.at(1), authorityGate);
       handler = args.at(-1) as typeof handler;
       return app;
     },
@@ -1203,7 +1235,6 @@ async function captureOnPausedArchiveWithBothHooks(
     createTraceContext: () => ({ scenario_id: null, trace_id: "trace_fake" }),
     emitSpineEvent: async () => undefined,
     ensureRequestId: () => "req_fake",
-    getOwnerSubjectId: () => OWNER_SUBJECT_ID,
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },
@@ -1213,7 +1244,12 @@ async function captureOnPausedArchiveWithBothHooks(
       code: string
     ) => errorRes.status(status).json({ error: { code } }),
     requireOwnerSession: () => undefined,
-    resolveOwnerConnectorNamespace: async () => ({ connectorId, connectorInstanceId: connectionId }),
+    requireReadAuthority: authorityGate,
+    resolveOwnerConnectorNamespace: (_req: unknown, _connector: unknown, namespace: { connectorInstanceId: string; ownerSubjectId: string }) => {
+      assert.equal(namespace.connectorInstanceId, connectionId);
+      assert.equal(namespace.ownerSubjectId, OWNER_SUBJECT_ID);
+      return Promise.resolve({ connectorId, connectorInstanceId: connectionId });
+    },
     resolveRegisteredConnectorManifest: async () => syntheticNoProbeStaticSecretManifest(),
     // Same shape as server/index.ts: resume the row, then `controller.runNow`.
     resumeHistoricalArchiveConnectionAndRunFirstSync: options.omitArchiveResumeHook
@@ -1244,7 +1280,8 @@ async function captureOnPausedArchiveWithBothHooks(
     {
       body: { credential_kind: "personal_access_token", secret: GOOD_SECRET },
       ownerSession: { sub: OWNER_SUBJECT_ID },
-      params: { connectorInstanceId: connectionId },
+      params: { connectorInstanceId: connectionId.replace("c", "%63") },
+      readAuthority: await mintReadAuthority("person_session", OWNER_SUBJECT_ID),
     },
     res
   );

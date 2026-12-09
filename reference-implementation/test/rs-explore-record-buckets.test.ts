@@ -19,6 +19,16 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
+
+// These fixtures place records by the dates they pass as emitted_at, so each is first copied at its emitted_at.
+__setFirstCopyClockForTest((emittedAt) => emittedAt);
+
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
+// The visibility cases below register their connections to the subject "owner".
+const FIXTURE_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner" } });
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -110,7 +120,7 @@ async function assertBucketBehavior(label: string, deps: ExploreRecordBucketsDep
 test("rs.explore.record_buckets: SQLite returns dense extent-aware exact buckets", async () => {
   initDb(":memory:");
   try {
-    await assertBucketBehavior("sqlite", buildSqliteExploreRecordBucketsDeps());
+    await assertBucketBehavior("sqlite", buildSqliteExploreRecordBucketsDeps(INSTALL_OWNER));
   } finally {
     closeDb();
   }
@@ -141,6 +151,8 @@ test("bucket visibility matches the original predicate for every source case", a
     }
     insertRecord.run("device", "declared", "offset", new Date("2026-01-02T20:00:00-05:00").toISOString(), "", 0);
     insertRecord.run("device", "declared", "deleted", "2026-01-02T02:00:00.000Z", "", 1);
+    // These rows declare no event time; they are placed at their first copy, as rows copied today are.
+    db.prepare("UPDATE records SET first_copied_at = emitted_at").run();
     const old = db.prepare(`SELECT count(*) AS n FROM records WHERE deleted = 0 AND NOT EXISTS (
       SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
       WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'
@@ -148,13 +160,13 @@ test("bucket visibility matches the original predicate for every source case", a
     )`).get() as { n: number };
     assert.equal(old.n, 1 + cases.reduce((sum, [, , visible]) => sum + visible, 0));
     for (const [instance, stream, visible] of cases) {
-      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildSqliteExploreRecordBucketsDeps());
+      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildSqliteExploreRecordBucketsDeps(FIXTURE_OWNER));
       assert.equal(one.extent.count, visible, `${instance}/${stream}`);
     }
     const actual = await executeExploreRecordBuckets({
       connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"],
       since: "2026-01-01", until: "2026-01-03", granularity: "day",
-    }, buildSqliteExploreRecordBucketsDeps());
+    }, buildSqliteExploreRecordBucketsDeps(FIXTURE_OWNER));
     assert.equal(actual.extent.count, old.n);
     assert.deepEqual(actual.buckets.map((bucket) => bucket.count), [old.n - 1, 1]);
   } finally {
@@ -181,6 +193,7 @@ test("Postgres bucket visibility matches the original predicate", { skip: POSTGR
     await postgresQuery(`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, semantic_time, deleted)
       VALUES ('registered', 'device', 'declared', 'offset', 'offset', '{}'::jsonb, $1, '', FALSE),
       ('registered', 'device', 'declared', 'deleted', 'deleted', '{}'::jsonb, $1, '', TRUE)`, [new Date("2026-01-02T20:00:00-05:00").toISOString()]);
+    await postgresQuery("UPDATE records SET first_copied_at = emitted_at");
     const old = await postgresQuery<{ n: string }>(`SELECT count(*) AS n FROM records WHERE deleted = FALSE AND NOT EXISTS (
       SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
       WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'
@@ -189,10 +202,10 @@ test("Postgres bucket visibility matches the original predicate", { skip: POSTGR
     const expected = Number(old.rows[0]?.n);
     assert.equal(expected, 1 + cases.reduce((sum, [, , visible]) => sum + visible, 0));
     for (const [instance, stream, visible] of cases) {
-      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildPostgresExploreRecordBucketsDeps());
+      const one = await executeExploreRecordBuckets({ connectionIds: [instance], streams: [stream], since: "2026-01-01", until: "2026-01-02", granularity: "day" }, buildPostgresExploreRecordBucketsDeps(FIXTURE_OWNER));
       assert.equal(one.extent.count, visible, `${instance}/${stream}`);
     }
-    const actual = await executeExploreRecordBuckets({ connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"], since: "2026-01-01", until: "2026-01-03", granularity: "day" }, buildPostgresExploreRecordBucketsDeps());
+    const actual = await executeExploreRecordBuckets({ connectionIds: cases.map(([instance]) => instance), streams: ["declared", "hidden"], since: "2026-01-01", until: "2026-01-03", granularity: "day" }, buildPostgresExploreRecordBucketsDeps(FIXTURE_OWNER));
     assert.equal(actual.extent.count, expected);
     assert.deepEqual(actual.buckets.map((bucket) => bucket.count), [expected - 1, 1]);
   });
@@ -228,7 +241,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     await cleanupPostgres();
     try {
-      await assertBucketBehavior("postgres", buildPostgresExploreRecordBucketsDeps());
+      await assertBucketBehavior("postgres", buildPostgresExploreRecordBucketsDeps(INSTALL_OWNER));
     } finally {
       await cleanupPostgres();
       await closePostgresStorage();

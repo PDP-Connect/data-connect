@@ -11,35 +11,30 @@
  * Consumers: explore-canvas.tsx (rendering) + explore-feed-grouping.test.ts
  */
 
+import { storedTimeSortKey } from "@pdpp/display/date-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { groupDateFallbackRuns, type FeedRowItem, type KindLabeler } from "./explore-presentation.ts";
+import { personDayHeading, relativeDayWord } from "../history/day-cut.ts";
 import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
 // ─── Day label ───────────────────────────────────────────────────────────────
 
-const DAY_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "long",
-  timeZone: "UTC",
-  weekday: "long",
-  year: "numeric",
-});
-
 export const MS_PER_DAY = 86_400_000;
 
 /**
- * Human-readable day label with relative names for recent days.
+ * Human-readable day label with localized relative names for nearby days.
  *
  * - "Today"     — if `day` matches today in the viewer’s zone
  * - "Yesterday" — if `day` matches yesterday in the viewer’s zone
  * - "Tomorrow"  — if `day` matches tomorrow in the viewer’s zone (future groups)
- * - "Thursday, June 19, 2026" (full weekday+year+month+date) — any other day. The
- *   YEAR is included: this is a multi-year personal corpus, so an unqualified
- *   "Monday, April 20" is ambiguous across years.
+ * - "Thursday, June 19" (full weekday, month and date, in the person's language) — any other day in
+ *   the current year; another year adds the year ("Thursday, June 19, 2025"), so a multi-year
+ *   corpus is never ambiguous.
  * - "Undated"   — for empty or unparseable day strings
  *
  * The `nowMs` parameter (default `Date.now()`) lets tests pin the clock.
  */
-export function dayLabel(day: string, nowMs: number = Date.now(), offset: ViewerTimeZone = 0): string {
+export function dayLabel(day: string, nowMs: number, offset: ViewerTimeZone, language: string): string {
   if (!day) {
     return "Undated";
   }
@@ -52,15 +47,15 @@ export function dayLabel(day: string, nowMs: number = Date.now(), offset: Viewer
   const yesterdayKey = calendarDayAt(today - MS_PER_DAY, 0);
   const tomorrowKey = calendarDayAt(today + MS_PER_DAY, 0);
   if (day === todayKeyValue) {
-    return "Today";
+    return relativeDayWord(0, language, true);
   }
   if (day === yesterdayKey) {
-    return "Yesterday";
+    return relativeDayWord(-1, language, true);
   }
   if (day === tomorrowKey) {
-    return "Tomorrow";
+    return relativeDayWord(1, language, true);
   }
-  return DAY_FMT.format(new Date(ms));
+  return personDayHeading(day, language, todayKeyValue.slice(0, 4));
 }
 
 /**
@@ -164,72 +159,28 @@ const partitionKey = (e: ExplorerFeedEntry): string => `${e.connectionId ?? e.co
  * newest-first; `null`-time units sort AFTER all dated units.
  */
 function entryLatestAt(e: ExplorerFeedEntry): string | null {
-  if (typeof e.displayAt !== "string" || e.displayAt === "") {
-    return null;
-  }
-  return Number.isNaN(Date.parse(e.displayAt)) ? null : e.displayAt;
+  const value = recordTimeValue(e);
+  return storedTimeSortKey(value) === null ? null : value;
 }
 
-/**
- * Sort entries newest-first by their representative time: dated descending, undated
- * (null-time) last, ties keep ORIGINAL order via a stable secondary index. Used to
- * make a burst's members newest-first INDEPENDENT of incoming order, so `latestAt`
- * (= entries[0]) and `preview` (= first PREVIEW_COUNT) are the actual newest members.
- */
+/** Newest first, with undated entries last and ties left in the incoming order. */
 function sortEntriesNewestFirst(entries: ExplorerFeedEntry[]): ExplorerFeedEntry[] {
   return entries
-    .map((entry, index) => ({ at: entryLatestAt(entry), entry, index }))
-    .sort((a, b) => {
-      if (a.at === b.at) {
-        return a.index - b.index;
-      }
-      if (a.at === null) {
-        return 1;
-      }
-      if (b.at === null) {
-        return -1;
-      }
-      return a.at > b.at ? -1 : 1;
-    })
+    .map((entry) => ({ entry, key: storedTimeSortKey(recordTimeValue(entry)) ?? -Infinity }))
+    .sort((a, b) => b.key - a.key)
     .map(({ entry }) => entry);
 }
 
-/**
- * Order a day's render units newest-first by `latestAt` (descending). Undated
- * units (`latestAt === null`) sort AFTER all dated units. Ties (equal `latestAt`,
- * or two undated units) preserve the ORIGINAL input order via a stable secondary
- * index — no jitter, deterministic. Comparing the raw ISO strings is sound because
- * within a single day bucket every timestamp shares the same date prefix and ISO-8601
- * is lexically chronological.
- */
+/** Newest first by the same time used to group records under their day. */
 function orderDayUnits(units: DayRenderUnit[]): DayRenderUnit[] {
   return units
-    .map((unit, index) => ({ index, unit }))
-    .sort((a, b) => {
-      const aAt = a.unit.latestAt;
-      const bAt = b.unit.latestAt;
-      if (aAt === bAt) {
-        return a.index - b.index; // stable tie-break: original feed order
-      }
-      if (aAt === null) {
-        return 1; // a undated → after b
-      }
-      if (bAt === null) {
-        return -1; // b undated → after a
-      }
-      if (aAt > bAt) {
-        return -1; // newer first (descending)
-      }
-      if (aAt < bAt) {
-        return 1;
-      }
-      return a.index - b.index;
-    })
+    .map((unit) => ({ key: storedTimeSortKey(unit.latestAt) ?? -Infinity, unit }))
+    .sort((a, b) => b.key - a.key)
     .map(({ unit }) => unit);
 }
 
 /** Split one day's entries into singles + burst groups (≥ BURST_THRESHOLD per partition). */
-function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts {
+function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): DayGroupWithBursts {
   const partitionCounts = new Map<string, number>();
   for (const e of entries) {
     partitionCounts.set(partitionKey(e), (partitionCounts.get(partitionKey(e)) ?? 0) + 1);
@@ -282,11 +233,11 @@ function splitDayBursts(day: string, entries: ExplorerFeedEntry[], nowMs: number
     }
   }
 
-  return { bursts, day, label: dayLabel(day, nowMs, offset), singles, units: orderDayUnits(orderedUnits) };
+  return { bursts, day, label: dayLabel(day, nowMs, offset, language), singles, units: orderDayUnits(orderedUnits) };
 }
 
 /** Group entries into ordered day buckets (insertion order preserved → already-sorted feed). */
-function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone): DayGroupWithBursts[] {
+function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
   for (const entry of feed) {
     const day = entryDay(entry, offset);
@@ -296,7 +247,7 @@ function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: Vi
   }
   const days: DayGroupWithBursts[] = [];
   for (const [day, entries] of dayMap) {
-    days.push(splitDayBursts(day, entries, nowMs, offset));
+    days.push(splitDayBursts(day, entries, nowMs, offset, language));
   }
   return days;
 }
@@ -307,10 +258,11 @@ function groupDays(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: Vi
  */
 export function groupFeedWithBursts(
   feed: readonly ExplorerFeedEntry[],
-  nowMs: number = Date.now(),
-  offset: ViewerTimeZone = 0
+  nowMs: number,
+  offset: ViewerTimeZone,
+  language: string
 ): DayGroupWithBursts[] {
-  return groupDays(feed, nowMs, offset);
+  return groupDays(feed, nowMs, offset, language);
 }
 
 /**
@@ -322,8 +274,9 @@ export function groupFeedWithBursts(
  */
 export function groupFeedDaysNoBursts(
   feed: readonly ExplorerFeedEntry[],
-  nowMs: number = Date.now(),
-  offset: ViewerTimeZone = 0
+  nowMs: number,
+  offset: ViewerTimeZone,
+  language: string
 ): DayGroupWithBursts[] {
   const dayMap = new Map<string, ExplorerFeedEntry[]>();
   for (const entry of feed) {
@@ -342,7 +295,7 @@ export function groupFeedDaysNoBursts(
       kind: "single",
       latestAt: entryLatestAt(entry),
     }));
-    days.push({ bursts: [], day, label: dayLabel(day, nowMs, offset), singles: entries, units });
+    days.push({ bursts: [], day, label: dayLabel(day, nowMs, offset, language), singles: entries, units });
   }
   return days;
 }
@@ -368,7 +321,7 @@ export interface PartitionedFeed {
  * rows move into a forward-chronological Upcoming bucket. Undated entries ("" day)
  * stay in `past` (they are not "future").
  */
-export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: number = Date.now(), offset: ViewerTimeZone = 0): PartitionedFeed {
+export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: number, offset: ViewerTimeZone, language: string): PartitionedFeed {
   const cutoff = todayKey(nowMs, offset);
   const futureEntries: ExplorerFeedEntry[] = [];
   const pastEntries: ExplorerFeedEntry[] = [];
@@ -387,7 +340,38 @@ export function partitionFeedByTime(feed: readonly ExplorerFeedEntry[], nowMs: n
   const dayOf = (e: ExplorerFeedEntry): string => (typeof e.displayAt === "string" ? e.displayAt : "");
   const upcomingSorted = [...futureEntries].sort((a, b) => dayOf(a).localeCompare(dayOf(b)));
 
-  const upcoming = groupDays(upcomingSorted, nowMs, offset);
-  const past = groupDays(pastEntries, nowMs, offset);
+  const upcoming = groupDays(upcomingSorted, nowMs, offset, language);
+  const past = groupDays(pastEntries, nowMs, offset, language);
   return { past, upcoming, upcomingCount: futureEntries.length };
+}
+
+/** What a day draws, in order: a burst, or a row (a record, or a run of records that would all read the same date fallback). */
+export type DayItem =
+  | { burst: BurstGroup; kind: "burst" }
+  | { item: FeedRowItem<ExplorerFeedEntry>; kind: "row" };
+
+/** The day's units with every stretch of consecutive single records grouped by `groupDateFallbackRuns`. */
+export function dayItems(
+  units: readonly DayRenderUnit[],
+  allowFallbackGrouping = true,
+  { kindOf, language }: { kindOf?: KindLabeler; language?: string } = {},
+): DayItem[] {
+  const items: DayItem[] = [];
+  let singles: ExplorerFeedEntry[] = [];
+  const flush = () => {
+    // With a kind chosen, every record keeps its own row: grouping them would hide the list behind one click.
+    const rows = allowFallbackGrouping ? groupDateFallbackRuns(singles, undefined, language, undefined, kindOf) : singles.map((entry) => ({ entry }));
+    items.push(...rows.map((item): DayItem => ({ item, kind: "row" })));
+    singles = [];
+  };
+  for (const unit of units) {
+    if (unit.kind === "single") {
+      singles.push(unit.entry);
+    } else {
+      flush();
+      items.push({ burst: unit.burst, kind: "burst" });
+    }
+  }
+  flush();
+  return items;
 }

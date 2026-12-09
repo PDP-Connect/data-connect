@@ -178,7 +178,7 @@ async function approveClientGrant(asUrl: string, sourceId: string): Promise<stri
   const approved = await fetchJson(`${asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: review.body.approval_review_revision,
-      request_uri: initiated.body.request_uri,
+      confirm_reviewed_decision: "1", request_uri: initiated.body.request_uri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
@@ -344,6 +344,7 @@ async function runScenario(backend: Backend): Promise<void> {
 
   try {
     server = (await startServer({
+    ownerAuthSubjectId: OWNER_ID,
       asPort: 0,
       ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" as const } : {}),
       dbPath: ":memory:",

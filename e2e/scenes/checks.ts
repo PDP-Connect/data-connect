@@ -126,7 +126,7 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       rgba(style.backgroundColor)[3] === 0 &&
       [style.borderLeftWidth, style.borderRightWidth, style.borderBottomWidth].every(edge => parseFloat(edge) === 0)
   }
-  const recordPath = (path: string) => /^\/sources\/[^/]+\/[^/]+\/[^/]+$/.test(path)
+  const recordPath = (path: string) => /^\/(?:data-)?sources\/[^/]+\/[^/]+\/[^/]+$/.test(path)
   const fullRecordTextAvailable = (el: Element) => {
     const link = el.matches(".rr-g-record-name") ? el.closest<HTMLAnchorElement>("a.rr-g-row[href]") : null
     if (link) {
@@ -221,6 +221,30 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
     if ((width < 24 || height < 24) && crowded) add("tap-target", "high", "L3", el, `${Math.round(width)}x${Math.round(height)} under 24x24 and crowded: "${text(el).slice(0, 40)}"`)
     else if (phone && drawnButton(el) && r.height < 44) add("button-height-phone", "medium", "L3", el, `drawn ${Math.round(r.width)}x${Math.round(r.height)}, under 44 high on the phone (an invisible hit area does not make a drawn button taller): "${text(el).slice(0, 40)}"`)
     else if (phone && (width < 44 || height < 44)) add("tap-target-phone", "low", "L3", el, `${Math.round(width)}x${Math.round(height)} under 44x44 on the phone: "${text(el).slice(0, 40)}"`)
+  }
+  // A drawn mark (an arrow, a dot, a border) that a control draws with ::before or ::after must not sit on that control's own
+  // words. Only a pulled-out (absolute) mark can: one in the flow has its own place. The invisible hit area is not drawn,
+  // so it is skipped. The box is the untransformed one; a rotation about the centre stays within it for a square mark.
+  for (const el of all.filter(e => e.matches("summary,button,a[href]"))) {
+    const words = [...el.querySelectorAll("*"), el].flatMap(n => [...n.childNodes].filter(c => c.nodeType === Node.TEXT_NODE && (c.textContent ?? "").trim()))
+      .flatMap(n => { const range = document.createRange(); range.selectNodeContents(n); return [...range.getClientRects()] })
+    let anchor: Element | null = el
+    while (anchor && getComputedStyle(anchor).position === "static") anchor = anchor.parentElement
+    const origin = anchor?.getBoundingClientRect()
+    if (!anchor || !origin || words.length === 0) continue
+    for (const which of ["::before", "::after"] as const) {
+      const mark = getComputedStyle(el, which)
+      if (mark.content === "none" || mark.content === "normal" || mark.position !== "absolute") continue
+      const edge = (side: "Top" | "Right" | "Bottom" | "Left") => Number.parseFloat(mark[`border${side}Width`]) > 0 && mark[`border${side}Style`] !== "none" && rgba(mark[`border${side}Color`])[3] > 0.1
+      const drawn = edge("Top") || edge("Right") || edge("Bottom") || edge("Left") || rgba(mark.backgroundColor)[3] > 0.1 || mark.content.replace(/["']/g, "").trim() !== ""
+      if (!drawn) continue
+      const left = origin.left + anchor.clientLeft + (Number.parseFloat(mark.left) || 0)
+      const top = origin.top + anchor.clientTop + (Number.parseFloat(mark.top) || 0)
+      const width = Number.parseFloat(mark.width) || 0
+      const height = Number.parseFloat(mark.height) || 0
+      const hit = words.find(w => Math.min(left + width, w.right) - Math.max(left, w.left) > 1 && Math.min(top + height, w.bottom) - Math.max(top, w.top) > 1)
+      if (hit) add("mark-over-text", "high", "L1", el, `a drawn mark ${Math.round(width)}x${Math.round(height)} at ${Math.round(left)},${Math.round(top)} sits on the words of the control it belongs to: "${text(el).slice(0, 40)}"`)
+    }
   }
   const actionName = (el: Element) => el.getAttribute("aria-label")?.trim() || text(el)
   for (let i = 0; i + 1 < interactive.length; i++) {
@@ -357,7 +381,9 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
     else if (el.scrollWidth > el.clientWidth + 2 && /hidden|clip/.test(cs.overflowX)) add("control-text-clipped", "high", "G5", el, `the words are cut off inside the control: "${text(el).slice(0, 60)}"`)
   }
   // One row-height family per list: wrapping only makes a row taller, so a row shorter than its list's usual row is another family.
-  const rowsOf = (list: Element) => [...list.children].filter(child => visible(child) && rectOf(child).height > 0)
+  // A real list's children are its rows. A block that merely holds a row among paragraphs ("Who is asking") is not a list.
+  const rowsOf = (list: Element) => [...list.children].filter(child =>
+    visible(child) && rectOf(child).height > 0 && (list.matches("ul, ol, [role=list]") || child.matches(".rr-g-row")))
   const lists = all.filter(el => el.matches("ul, ol, [role=list]") || (el.querySelector(":scope > .rr-g-row") !== null))
   for (const list of lists) {
     const rows = rowsOf(list)
@@ -405,6 +431,9 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       [...details.children].some(child => child !== summaryElement && visible(child))) continue
     const summary = text(summaryElement ?? details)
     if (details.closest(".rr-g-page__foot") || /^technical details/i.test(summary)) continue
+    // The shell's account menu (the signed-in person's name, opening onto Sign out) is a fold by the design lead's
+    // ruling. Only that component is exempt: it marks itself (shell-account.tsx), and a fold around it is not.
+    if (details.matches("[data-account-menu]")) continue
     add("fold-outside-technical", "medium", "G4", details, `a fold outside "Technical details": "${summary.slice(0, 60)}"`)
   }
 

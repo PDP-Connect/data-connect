@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Button } from "../../app/(console)/components/button.tsx";
 import { CopyReportButton } from "../copy-report-button.tsx";
 import { type Exchange, promptTokensWords } from "../../lib/ask/harness/exchange.ts";
 import { buildReport } from "../../lib/ask/harness/report.ts";
@@ -21,10 +22,10 @@ export function AnswerFooter({
 }) {
 	const { details } = exchange;
 	return (
-		<div className="mt-1 text-xs">
+		<div className="mt-1 text-sm">
 			<div className="flex flex-wrap items-center gap-x-5">
 				<details className="min-w-0">
-					<summary className="flex min-h-11 cursor-pointer items-center text-primary">
+					<summary className="flex min-h-11 min-w-11 cursor-pointer items-center text-primary">
 						Details
 					</summary>
 					<p className="pb-2 text-muted-foreground" data-ask-details="">
@@ -38,16 +39,16 @@ export function AnswerFooter({
 						</p>
 					) : null}
 				</details>
-				<button
+				<Button tone="link"
 					aria-pressed={exchange.marked}
-					className="min-h-11 text-primary"
+					className="min-h-11 min-w-11 text-primary"
 					onClick={() => onMark(!exchange.marked)}
 					type="button"
 				>
 					{exchange.marked ? "Marked as not right" : "Not right"}
-				</button>
+				</Button>
 				{exchange.marked ? (
-					<CopyReportButton className="min-h-11 text-primary" report={buildReport(exchange)} />
+					<CopyReportButton className="min-h-11 min-w-11 text-primary" report={buildReport(exchange)} />
 				) : null}
 			</div>
 		</div>

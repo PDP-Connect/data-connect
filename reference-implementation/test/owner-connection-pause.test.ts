@@ -185,7 +185,7 @@ async function approveClientGrant(
     await fetchJson(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.approval_review_revision,
-        request_uri: review.request_uri,
+        confirm_reviewed_decision: "1", request_uri: review.request_uri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
@@ -316,7 +316,7 @@ function findPauseAuditEvent(resp: Response): SpineEventRecord {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "pause response should carry an audit trace id");
   assert.ok(traceId, "trace id must be present");
-  const page = listSpineEventsPage("trace", traceId, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find((entry) => entry.event_type === "owner_agent.connection.pause");
   assert.ok(event, "expected owner_agent.connection.pause audit event");
   assert.equal(event.request_id, resp.headers.get("Request-Id"));

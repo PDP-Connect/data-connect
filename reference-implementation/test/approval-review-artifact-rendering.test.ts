@@ -231,7 +231,7 @@ async function finalizeJsonReview(
 
 async function approveJson(asUrl: string, requestUri: string, revision: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const response = await fetch(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ ...body, approval_review_revision: revision, request_uri: requestUri }),
+    body: JSON.stringify({ ...body, approval_review_revision: revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -408,8 +408,8 @@ test("resumed GET fails closed when the persisted artifact or digest is corrupt"
     assert.equal(digestMismatch.status, 400, await digestMismatch.text());
 
     getDb()
-      .prepare("UPDATE pending_consents SET approval_review_json = ? WHERE device_code = ?")
-      .run("{not-json", deviceCode);
+      .prepare("UPDATE pending_consents SET approval_review_json = ?, subject_id = ? WHERE device_code = ?")
+      .run("{not-json", "owner_local", deviceCode);
     const malformed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`, {
       headers: { Accept: "application/json" },
     });
@@ -450,7 +450,7 @@ test("client claims are frozen in final review evidence without becoming grant r
     assert.doesNotMatch(html, MUTABLE_CLAIM_DRIFT_RE);
 
     const staleApprove = await fetch(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: firstReview.revision, request_uri: firstRequestUri }),
+      body: JSON.stringify({ approval_review_revision: firstReview.revision, confirm_reviewed_decision: "1", request_uri: firstRequestUri }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     });
@@ -512,7 +512,7 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
-      assert.match(html, /From 1 Jan 2026 through 1 Jul 2026/);
+      assert.match(html, /From Jan 1, 2026 through Jul 1, 2026/);
       assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
       assert.doesNotMatch(html, /artist-frozen-42/);
       const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
@@ -542,12 +542,13 @@ test("default initial and final approval show duration and the app’s promise a
       assert.doesNotMatch(html, /Each record also shows its ID/);
       const facts = [
         ">Who is asking</h2>",
-        ">What it can read</h2>",
         ">For how long</h2>",
         "Until you remove it.",
         ">After you allow</h2>",
-        "Removing access stops new reads. Frozen approval client may keep what it has already read.",
-        "Frozen approval client promises to delete its copy after 30 days.",
+        // A pre-registered client proved no address, so the sentences about it say "This app", as the headline says "An app".
+        "Removing access stops new reads. This app may keep what it has already read.",
+        "This app promises to delete its copy after 30 days.",
+        ">What it can read</h2>",
         ">Allow</button>",
       ];
       let previous = -1;
@@ -643,7 +644,7 @@ test("missing, malformed and changed retained snapshots reject resumed pages and
         assert.equal(page.status, 400, html);
         assert.doesNotMatch(html, /action="\/consent\/approve"/);
         const approval = await fetch(`${asUrl}/consent/approve`, {
-          body: JSON.stringify({ request_uri: requestUri, approval_review_revision: reviewed.revision }),
+          body: JSON.stringify({ confirm_reviewed_decision: "1", request_uri: requestUri, approval_review_revision: reviewed.revision }),
           headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST",
         });
         assert.equal(approval.status, 400, await approval.text());
@@ -881,8 +882,8 @@ for (const batch of [false, true]) {
       const requestUri = await stage(asUrl, batch ? [selection("One"), selection("Two")] : [selection("One")]);
       await finalizeJsonReview(asUrl, requestUri, batch ? { approved_source_indexes: [0, 1] } : {});
       const html = await defaultPage(asUrl, requestUri);
-      const disclosure = buildHostedMcpHeldDataDisclosure("Frozen approval client", "");
-      assert.ok(!html.includes("Frozen approval client did not say how long"));
+      const disclosure = buildHostedMcpHeldDataDisclosure("This app", "");
+      assert.ok(!html.includes("This app did not say how long"));
       assert.ok(html.includes("<details><summary>What happens to data it has read</summary>"));
       for (const text of [...disclosure.summary, ...disclosure.details]) {
         assert.ok(html.includes(text), `Missing held-data disclosure: ${text}`);

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { acceptedFilesLine } from "../../../sources/add/connect-copy.ts";
 
 const COPY_FILE = fileURLToPath(new URL("../../../sources/add/connect-copy.ts", import.meta.url));
 const BODIES_FILE = fileURLToPath(new URL("../../../sources/add/connect-bodies.tsx", import.meta.url));
@@ -19,11 +20,15 @@ test("manual upload has two plain steps and no dead error query", async () => {
     readFile(COPY_FILE, "utf8"),
   ]);
   assert.match(page, /title=\{targetConnectionId \? `Import another \$\{name\} file` : undefined\}/);
-  assert.match(page, /description=\{fileCopy\.lead\(name\)\}/);
+  assert.match(page, /description=\{fileCopy\.lead\(words\)\}/);
+  // The label ("WhatsApp (chat export)") is the title's; every sentence names the service from the manifest once.
+  assert.match(page, /const words = service\.serviceName \?\? name;/);
+  assert.match(page, /const serviceName = setup\.service_name\?\.trim\(\) \|\| name;/);
+  assert.match(page, /name=\{serviceName\}\s+note=\{<NewServiceNote name=\{serviceName\}/);
   assert.match(copy, /DataConnect does not sign in to \$\{name\}\. You download an export from \$\{name\} and give the file to DataConnect\./);
   assert.match(copy, /exportStep: "Export your data"/);
   assert.match(copy, /chooseStep: "Choose the file"/);
-  assert.match(copy, /return `Accepted: \$\{accepted \|\| "the file the service exports"\}\$\{size\}\.`/);
+  assert.equal(acceptedFilesLine([], [], null), "Accepted: the file the data source exports.");
   assert.doesNotMatch(page, /resolvedSearchParams\.error|firstValue\(resolvedSearchParams\.error\)/);
   assert.match(form, /state\.ok === false && state\.message/);
   assert.match(page, /rel="noopener noreferrer"[\s\S]{0,40}target="_blank"/);

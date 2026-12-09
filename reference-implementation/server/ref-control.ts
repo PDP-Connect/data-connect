@@ -12,17 +12,20 @@
 // reference implementation exposes for its own dashboard. Clients must
 // not depend on the response shape.
 
-import { labelsForConnectionBindings } from "./account-labels.ts";
+import { isRecoveredFragmentBinding } from "./recovered-fragment.ts";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
+import { archivesForConnectionBindings, labelsForConnectionBindings } from "./account-labels.ts";
+import type { ArchivedEntryFacts } from "@pdpp/display";
+import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { resolveSyncCause } from "../lib/sync-cause.ts";
+import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
-import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
-import type { SpineSummary } from "../lib/spine.ts";
+import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
 import { normalizeTerminalCoverageFacts } from "../operations/local-device-terminal-collection.ts";
 import type { RefApprovalDetail } from "../operations/ref-approval-detail/index.ts";
 import type { RefApprovalClient } from "../operations/ref-approvals-list/index.ts";
@@ -83,6 +86,7 @@ import type {
   BrowserSurfaceRuntimeManagement,
   ConnectorImplementationState,
 } from "../runtime/controller.ts";
+import type { ManualStartAdmission } from "../runtime/manual-start-admission.ts";
 import type { ConnectionCoverageHorizon } from "../runtime/coverage-horizon.ts";
 import {
   type ClassifiedRunForOwnerState,
@@ -102,7 +106,7 @@ import {
   type RecoveryStallObservation,
   summarizeRecoveryAdmissionDiagnostics,
 } from "../runtime/recovery-decision.ts";
-import type { RenderedVerdict, ScheduleEvidence } from "../runtime/rendered-verdict.ts";
+import { type RenderedVerdict, type ScheduleEvidence, verdictPillIdentity } from "../runtime/rendered-verdict.ts";
 import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressure-cooldown.ts";
 import {
   classifyTerminalSetupDisposition,
@@ -110,12 +114,14 @@ import {
 } from "../runtime/static-secret-setup-status.ts";
 import { pickMostUrgentAttention } from "./attention-urgency.ts";
 import {
+  canReadPendingConsent,
+  getPersonalOwnerDeviceAuthorization,
+  getPersonalPendingConsent,
   getConnectorManifest,
-  getOwnerDeviceAuthRowByApprovalId,
   getPendingConsent,
-  getPendingConsentRowByApprovalId,
   getRegisteredClient,
   readPendingConsentRequest,
+  pendingOAuthReturnHost,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -129,6 +135,9 @@ import {
 } from "./browser-surface-selection.ts";
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
+import { getSavingStop, type NewestRunReader } from "./connector-run-evidence.ts";
+import { connectorInstanceWriteHoldLimitMs } from "./connector-instance-write-coordinator.ts";
+import { DEFAULT_INGEST_MAX_BUSY_WAIT_MS } from "../runtime/ingest-retry.ts";
 import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
@@ -172,13 +181,15 @@ import {
 } from "./connector-outbox-axis.ts";
 import { listConnectorSummaryEvidence } from "./connector-summary-read-model.ts";
 import { filterRunGapsProvenCompleteByReport } from "./continuation-proof.ts";
-import { getSqliteStoreCacheIdentity } from "./db.ts";
+import { getDb, getSqliteStoreCacheIdentity } from "./db.ts";
 import { fingerprintDeviceAttemptManifest } from "./device-ingest-attempt-context.ts";
 import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.ts";
 import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "./local-collection-scope.ts";
 import { readLocalCollectorRelease } from "./local-collector-profiles.ts";
 import { mapPendingPressureGaps } from "./pending-pressure-gap-map.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { getPostgresPool, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { readPostgresRecordLiveCountsBatch, readSqliteRecordLiveCountsBatch, type StreamLiveCount } from "./record-live-counts.ts";
 import {
   chooseDisplayTimestamp,
   compareTimestampValues,
@@ -217,10 +228,13 @@ import {
 } from "./stores/collection-revision-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ReadAuthority, readAuthorityCacheKey } from "./read-authority.ts";
 import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
 import {
   getDefaultConnectorDetailGapStore,
   type LatestPendingGapReason,
+  type OpenGapCountRow,
+  QUARANTINED_GAP_REASON,
   TERMINAL_REQUEUE_REASON_ALLOWLIST,
 } from "./stores/connector-detail-gap-store.ts";
 import {
@@ -234,6 +248,7 @@ import {
   isOwnerVisibleConnectorInstance,
   RETIRED_SETUP_SHELL_BINDING_KINDS,
 } from "./stores/connector-instance-store.ts";
+import type { PersonScope } from "./person-scope.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import {
   getDefaultDeviceExporterStore,
@@ -244,6 +259,7 @@ import {
   getDefaultSchedulerStore,
   type ProductRunHistoryRecord,
 } from "./stores/scheduler-store.ts";
+import { zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
 
@@ -339,6 +355,7 @@ type ConnectorManifest = {
   runtime_requirements?: {
     bindings?: Record<string, unknown>;
   };
+  source?: { display?: { name?: unknown } | null } | null;
   streams?: ManifestStream[];
   version?: string;
 } & Record<string, unknown>;
@@ -637,7 +654,20 @@ export interface ConnectorRunSummary {
     readonly collectionScope: unknown;
     readonly streams: unknown;
   } | null;
+  /**
+   * Records the server saved (committed) before the run ended: the terminal
+   * event's `records_accepted`. Unlike `records_emitted`, which counts records
+   * the connector handed over (some may still sit unsent in the runtime when a
+   * run fails), this is a floor of what a person's data now holds. Absent for a
+   * run whose terminal event carried no such count.
+   */
+  readonly records_accepted?: number;
   readonly records_emitted?: number | null;
+  /**
+   * Set while this run waits for DataConnect to finish saving (the server answered a batch busy); `since` is when
+   * the wait began. Absent otherwise, and always for a run that has ended.
+   */
+  readonly waiting_for_save?: { readonly since: string };
   /**
    * Whether this run was dispatched `recovery_only` (drains pending detail
    * gaps only; performs no forward/list-pass inventory scan). Read directly
@@ -671,10 +701,13 @@ export interface ConnectorRunSummary {
   readonly started_at: string;
   readonly status: string;
   readonly terminal_reason: string | null;
+  /** What started the run (`manual`, `scheduled`, `retry`, `webhook`), from the terminal event. Absent for runs recorded before it was kept. */
+  readonly trigger_kind?: string;
   readonly yield_counts_present?: boolean;
 }
 
 export interface PendingDetailGapSummary {
+  readonly display_waiting_count?: number;
   /**
    * Recovery-attempt count for the gap (`connector_detail_gaps.attempt_count`).
    * `rowToGap` returns it; the source-pressure backlog rollup reads it as the
@@ -683,6 +716,8 @@ export interface PendingDetailGapSummary {
    */
   readonly attempt_count?: unknown;
   readonly connector_instance_id?: unknown;
+  /** `connector_detail_gaps.created_at`: when the gap first failed. Read by the collection report's waiting-items grouping. */
+  readonly created_at?: unknown;
   /**
    * Durable `connector_detail_gaps.detail_locator_json`, as parsed by
    * `rowToGap`. Optional/`unknown` because not every gap projection populates
@@ -711,10 +746,18 @@ export interface PendingDetailGapSummary {
 interface TerminalGapStreamEvidence {
   readonly unfillableAccounted: boolean;
   readonly retryExhausted: boolean;
+  /** Open (terminal, not recovered, not removed) items DataConnect set aside on this stream. */
+  readonly setAside: number;
+  /** Open terminal items that cannot be copied: set aside, or lost for good. */
+  readonly permanentItems: number;
+  readonly permanentReasons: readonly PermanentReasonBucket[];
+  /** The terminal read stopped at its row cap, so these counts are a floor. */
+  readonly capped: boolean;
 }
 
 interface DetailGapProjection {
   readonly gaps: readonly PendingDetailGapSummary[];
+  readonly distinctWaitingGaps?: readonly PendingDetailGapSummary[] | null;
   /**
    * Per stream, the reason on its latest pending retryable gap, read straight
    * from the store (not from `gaps`, which is the recovery list: it omits a gap
@@ -743,6 +786,11 @@ interface DetailGapProjection {
    */
   readonly terminal: number | null;
   readonly terminalByStream: ReadonlyMap<string, number> | null;
+  /**
+   * Exact open-gap totals per stream from one GROUP BY, or null when that count could not be read (the
+   * store lacks it or it failed): the report then carries floors and the console says nothing about totals.
+   */
+  readonly openGapCounts: ReadonlyMap<string, OpenGapStreamCounts> | null;
   /** Durable terminal-row evidence, or null when the read was unavailable. */
   readonly terminalGapEvidence: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
   readonly unreliable: boolean;
@@ -753,6 +801,11 @@ export interface ConnectorDetailGapStoreLike {
     connectorId: string,
     options: { status: string; connectorInstanceId?: string | null }
   ) => Promise<readonly { stream?: unknown; count?: unknown }[]> | readonly { stream?: unknown; count?: unknown }[];
+  /** Exact open (pending and terminal) gap counts by stream, status, reason and retryable flag, per connection. */
+  countOpenGapsByStreamForConnectorInstanceIds?: (
+    scope: PersonScope,
+    connectorInstanceIds: readonly string[]
+  ) => Promise<Map<string, readonly OpenGapCountRow[]>> | Map<string, readonly OpenGapCountRow[]>;
   countGapsByStatusByStreamForConnectorInstanceIds?: (
     connectorInstanceIds: readonly string[],
     options: { status: string }
@@ -777,6 +830,10 @@ export interface ConnectorDetailGapStoreLike {
     limit?: number;
     now?: string;
   }) => Promise<readonly PendingDetailGapSummary[]> | readonly PendingDetailGapSummary[];
+  listOwnerDisplayPendingGaps?: (
+    scope: PersonScope,
+    options: { connectorId: string; connectorInstanceId: string; limit: number }
+  ) => Promise<readonly PendingDetailGapSummary[]>;
   listPendingGapsByConnectorInstanceIds?: (
     connectorInstanceIds: readonly string[],
     options?: { limit?: number; now?: string }
@@ -828,6 +885,10 @@ interface ScheduleLike {
 
 export interface ControllerLike {
   getBrowserSurfaceRuntimeAllocatorScopeId?: () => string | null;
+  /** See `Controller.manualStartAdmissions` in runtime/controller.ts. */
+  manualStartAdmissions?: (
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+  ) => Promise<ReadonlyMap<string, ManualStartAdmission | null>>;
   /** See `Controller.inspectConnectorImplementations` in runtime/controller.ts. */
   inspectConnectorImplementations?: (
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
@@ -940,6 +1001,8 @@ export interface ConnectorSummary {
   readonly connection_added_at?: string | null;
   readonly connection_account_identity?: string | null;
   readonly connection_account_label?: string;
+  /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
+  readonly archive?: ArchivedEntryFacts;
   readonly connector_display_name: string;
   readonly connector_id: string;
   /**
@@ -954,6 +1017,15 @@ export interface ConnectorSummary {
    */
   readonly connector_implementation: ConnectorImplementationSummary | null;
   readonly connector_instance_id: string;
+  /**
+   * Whether an ordinary manual start of this connection would be admitted now, from the controller's own
+   * `runNow` preconditions (`Controller.manualStartAdmissions`): `{ admitted: true }`, or `{ admitted: false,
+   * reason, until }` with the code `runNow` would refuse with and, when known, when the refusal ends. This is
+   * the only fact a surface may read to show or hide "Sync now"; the last run's stop is a suggestion, never a
+   * refusal. `null`: no answer (a device-backed or inactive connection, a controller that cannot answer, or a
+   * check that failed), which is unknown, not admitted and not refused.
+   */
+  readonly manual_start: ManualStartAdmission | null;
   /**
    * Provider coverage-horizon/provenance disclosures for this connection —
    * see `runtime/coverage-horizon.ts`. PURE PASS-THROUGH: this field is
@@ -980,6 +1052,23 @@ export interface ConnectorSummary {
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
+  /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
+  readonly scheduled_failure_streak_since?: string | null;
+  /**
+   * Which automatic try the newest settled run was (`getSavingStop`: 0 when a person or the schedule started it),
+   * sent only while that run stopped because DataConnect could not save. With `savingStopStep` it says whether an
+   * automatic try is still coming or the last one has failed. `null`: the newest run did not stop that way.
+   */
+  readonly saving_resume_tries?: number | null;
+  /**
+   * The newest run ended a chain of saving stops: the last automatic try (the third) either stopped because DataConnect
+   * could not save or was cut short when DataConnect closed, and none comes after it. Said as its own fact so the words
+   * never infer it from how the run ended: a run cut short reads as an interruption, which hides that saving stopped.
+   * Only a person can start the next sync.
+   */
+  readonly saving_chain_spent?: boolean;
+  /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`, so the words name the real limit. */
+  readonly saving_stalled_after_ms?: number | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -1083,8 +1172,10 @@ export interface ConnectorSummary {
    * active/promoted connection — is `"active"`.
    *
    * `"archived"` means PRESERVED BUT NOT COLLECTING: the records are real
-   * and readable, and no collection will ever resume for this row. It is
-   * NOT a hidden state. The Sources list renders these under their own
+   * and readable, and no collection will ever resume for this row: the
+   * connection store refuses every status write that would make it collect
+   * (`server/recovered-fragment.ts` decides what a fragment is, for both). It
+   * is NOT a hidden state. The Sources list renders these under their own
    * "Archived" group (`sources-view-model.ts`), because a record that
    * exists and is shown nowhere violates the standing principle that no
    * data known to the system may be invisible in the UI.
@@ -1168,6 +1259,8 @@ export interface ConnectorSummary {
  * interchangeably — both carry the same five identity fields plus `streams`.
  */
 export interface ConnectorIdentityInventorySummary {
+  /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
+  readonly archive?: ArchivedEntryFacts;
   readonly connection_account_label: string;
   readonly connection_id: string;
   readonly connector_display_name: string;
@@ -1176,6 +1269,8 @@ export interface ConnectorIdentityInventorySummary {
   readonly display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   readonly membership_state: "complete" | "pending";
+  /** See {@link ConnectorSummary.source_visibility}: an archived entry is named apart from connected accounts. */
+  readonly source_visibility: "active" | "archived" | "setup_failed";
   readonly streams: string[];
 }
 
@@ -1197,6 +1292,8 @@ export interface ConnectorRetainedCountSummary {
   readonly connector_instance_id: string;
   readonly display_name: string;
   readonly revoked_at: string | null;
+  /** See {@link ConnectorSummary.source_visibility}: an archived entry is no connected account. */
+  readonly source_visibility: "active" | "archived" | "setup_failed";
   readonly status: string;
   readonly total_records: number;
   readonly total_records_state: "known" | "known_zero" | "unobserved" | "stale" | "unknown";
@@ -1285,7 +1382,12 @@ interface PendingOwnerDeviceRow {
 }
 
 interface ConsentRequestEnvelope {
-  client?: { client_id?: string };
+  client?: {
+    client_display?: { name?: string | null } | null;
+    client_id?: string;
+    registration_mode?: string;
+    set_up_on_server?: true;
+  };
   entries?: unknown[];
   request_kind?: string;
   selection?: {
@@ -1345,6 +1447,12 @@ interface OwnerDeviceApproval {
 }
 
 type Approval = ConsentApproval | OwnerDeviceApproval;
+type PendingConsentApproval = ConsentApproval & {
+  /** The client the server validated and stored with this request; see `requestBoundClientFacts`. */
+  readonly requestClient: RequestClientFacts | null;
+  readonly setUpOnServer?: true;
+  readonly requestReturnHost: string | null;
+};
 
 export interface TimelineOptions {
   connectorId?: string | null;
@@ -1485,6 +1593,13 @@ function readLatestCollectionRateForRun(facts: Record<string, unknown> | null): 
     return null;
   }
   return parseCollectionRatePayload(facts.collection_rate);
+}
+
+/** When the run began waiting for DataConnect to finish saving, from the run's stored facts. */
+function readIngestWaitSince(facts: Record<string, unknown> | null): string | null {
+  const wait = facts?.ingest_wait;
+  const since = wait && typeof wait === "object" ? (wait as { since?: unknown }).since : null;
+  return typeof since === "string" && since.length > 0 ? since : null;
 }
 
 function isActiveRunSummaryStatus(status: string): boolean {
@@ -1632,7 +1747,7 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
  *                                  active lease)
  *   terminal row                -> stored status, unchanged
  */
-function productRunHistoryToConnectorRunSummary(
+export function productRunHistoryToConnectorRunSummary(
   history: ProductRunHistoryRecord | null,
   activeRun: ActiveRunRecord | null
 ): ConnectorRunSummary | null {
@@ -1667,6 +1782,10 @@ function productRunHistoryToConnectorRunSummary(
     first_at: history.startedAt,
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
+    ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
+    ...(isActiveRunSummaryStatus(status) && readIngestWaitSince(facts) !== null
+      ? { waiting_for_save: { since: readIngestWaitSince(facts) as string } }
+      : {}),
     records_emitted: yieldCounts.recordsEmitted,
     recovery_only: facts?.recovery_only === true,
     reported_records_emitted: yieldCounts.reportedRecordsEmitted,
@@ -1675,6 +1794,7 @@ function productRunHistoryToConnectorRunSummary(
     started_at: history.startedAt,
     status,
     terminal_reason: orphaned ? "orphaned_started_run" : history.terminalReason ?? null,
+    ...(typeof facts?.trigger_kind === "string" ? { trigger_kind: facts.trigger_kind } : {}),
     yield_counts_present: yieldCounts.present,
   };
 }
@@ -2046,12 +2166,14 @@ async function getConnectorDetailGapProjection(
     }
     return {
       gaps,
+      distinctWaitingGaps: null,
       latestGapReasons: await getLatestPendingGapReasons(store, connectorId, connectorInstanceId),
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
       terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
+      openGapCounts: null,
       unreliable: false,
     };
   } catch {
@@ -2062,10 +2184,61 @@ async function getConnectorDetailGapProjection(
       recovered: null,
       terminal: null,
       terminalByStream: null,
+      openGapCounts: null,
       terminalGapEvidence: null,
       unreliable: true,
     };
   }
+}
+
+/** Exact open-gap totals for one connection, or null when the count cannot be read: no floor is ever invented in its place. */
+async function getOpenGapCounts(
+  store: ConnectorDetailGapStoreLike,
+  scope: PersonScope,
+  connectorInstanceId: string
+): Promise<ReadonlyMap<string, OpenGapStreamCounts> | null> {
+  if (typeof store.countOpenGapsByStreamForConnectorInstanceIds !== "function") {
+    return null;
+  }
+  try {
+    const read = await Promise.resolve(store.countOpenGapsByStreamForConnectorInstanceIds(scope, [connectorInstanceId]));
+    return openGapCountsByStream(read.get(connectorInstanceId) ?? []);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What only the signed-in person may read about a connection's missing items: the exact open-gap totals and the
+ * waiting rows with each item counted once. Made by {@link ownerGapReaderFor} for the person the route resolved;
+ * background work has no signed-in person and passes none, so it never reads these.
+ */
+export interface OwnerGapReader {
+  /** One connection: exact totals per stream and the distinct waiting rows, each null when it cannot be read. */
+  readonly connection: (connectorId: string, connectorInstanceId: string) => Promise<{
+    readonly distinctWaitingGaps: readonly PendingDetailGapSummary[] | null;
+    readonly openGapCounts: ReadonlyMap<string, OpenGapStreamCounts> | null;
+  }>;
+  /** A page of connections: the exact open-gap rows per connection, or null when they cannot be read. */
+  readonly page: (connectorInstanceIds: readonly string[]) => Promise<ReadonlyMap<string, readonly OpenGapCountRow[]> | null>;
+}
+
+export function ownerGapReaderFor(scope: PersonScope): OwnerGapReader {
+  const store = () => getDefaultConnectorDetailGapStore() as ConnectorDetailGapStoreLike;
+  return {
+    connection: async (connectorId, connectorInstanceId) => {
+      const gaps = store();
+      const [distinctWaitingGaps, openGapCounts] = await Promise.all([
+        gaps.listOwnerDisplayPendingGaps
+          ? gaps.listOwnerDisplayPendingGaps(scope, { connectorId, connectorInstanceId, limit: DETAIL_GAP_PROJECTION_LIMIT }).catch(() => null)
+          : null,
+        getOpenGapCounts(gaps, scope, connectorInstanceId),
+      ]);
+      return { distinctWaitingGaps, openGapCounts };
+    },
+    page: (connectorInstanceIds) =>
+      Promise.resolve(store().countOpenGapsByStreamForConnectorInstanceIds?.(scope, connectorInstanceIds)).then((rows) => rows ?? null).catch(() => null),
+  };
 }
 
 /**
@@ -2211,13 +2384,13 @@ async function getTerminalGapEvidence(
     return null;
   }
   try {
-    return terminalGapEvidenceFromRows(
-      await Promise.resolve(
-        store.listTerminalGapsForConnector(connectorId, {
-          connectorInstanceId: connectorInstanceId ?? null,
-        })
-      )
+    const rows = await Promise.resolve(
+      store.listTerminalGapsForConnector(connectorId, {
+        connectorInstanceId: connectorInstanceId ?? null,
+      })
     );
+    // The store reads at most this many rows and says nothing when it stops there.
+    return terminalGapEvidenceFromRows(rows, rows.length >= TERMINAL_GAP_READ_ROWS);
   } catch {
     return null;
   }
@@ -2237,7 +2410,10 @@ async function getTerminalGapEvidence(
  * proven-only prefix claim `true` for a stream whose unproven row was past the
  * cap, so both callers must refuse to call it on a partial read.
  */
-function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): ReadonlyMap<string, TerminalGapStreamEvidence> {
+/** The default row cap of `listTerminalGapsForConnector`. */
+const TERMINAL_GAP_READ_ROWS = 500;
+
+function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[], capped = false): ReadonlyMap<string, TerminalGapStreamEvidence> {
   const byStream = new Map<string, PendingDetailGapSummary[]>();
   for (const row of rows) {
     const stream = typeof row?.stream === "string" ? row.stream : "";
@@ -2252,10 +2428,32 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): 
   for (const [stream, group] of byStream) {
     result.set(stream, {
       unfillableAccounted: isStreamFullyUnfillableAccounted(group),
+      // Three states of an item that did not copy. This is the one place they
+      // are told apart:
+      //   - retryable: still queued, or its tries ran out (`retry_exhausted`,
+      //     `run_cap_deferred`, `temporary_unavailable`). Another try can
+      //     work, so the owner is offered one (`retryExhausted`).
+      //   - set aside (`reason = quarantined`): it made no progress over
+      //     repeated tries. Another try cannot help it, so it is never
+      //     offered a retry and the owner's "retry older items" leaves it.
+      //     An operator requeue after a connector fix still takes it. It is
+      //     read as set aside here, not written into `retryable`.
+      //   - lost for good (`retryable = false`): a proven permanent loss.
+      //     Nothing retries it, and no connector claim marks it recovered.
+      // Rows written before this rule hold NULL `retryable` and need no
+      // migration: the reason alone decides. A newly quarantined row keeps
+      // its `retryable` (true or NULL), so a later legitimate copy can still
+      // recover it; a row already stored with `retryable = false` stays lost
+      // for good.
       retryExhausted: group.some(row =>
         row.status === "terminal" && typeof row.reason === "string" &&
-        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false
+        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false &&
+        row.reason !== QUARANTINED_GAP_REASON
       ),
+      setAside: group.filter(row => row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON).length,
+      permanentItems: group.filter(isPermanentTerminalRow).length,
+      permanentReasons: permanentReasonBuckets(group.filter(isPermanentTerminalRow)),
+      capped,
     });
   }
   return result;
@@ -2576,18 +2774,13 @@ export async function listOwnerVisibleConnectorInstancePage(
 }
 
 /**
- * Sources-page-only sibling of {@link listOwnerVisibleConnectorInstancePage}:
- * excludes a pure recovered historical fragment (a `historical_archive`
- * `source_binding` stamped `recovery_reason: "connection_metadata_missing"`
- * with no UAT-transfer marker) BEFORE `LIMIT`, so `hasMore`/the next cursor
- * are computed only over rows the Sources list will actually render — never
- * a post-LIMIT filter that would silently shrink a page or misreport
- * `hasMore`. A `historical_archive` row carrying a UAT-transfer marker (e.g.
- * a UAT-imported Google Maps/WhatsApp source) is NOT excluded. Every other
- * caller (Explore's connection-facet listing, Add Source, manual upload)
- * keeps using {@link listOwnerVisibleConnectorInstancePage} unchanged, so a
- * hidden fragment's connection facet and already-ingested records stay
- * reachable everywhere except this one list.
+ * The Sources page's identity page. It lists every connection the owner can
+ * see, recovered fragments included: `deriveSourceVisibility` classifies a
+ * fragment `"archived"` (server/recovered-fragment.ts decides what one is) and
+ * the Sources list shows it in its own group, never hidden. Account
+ * unification and spent setup shells are folded by the store
+ * (`listSourcesVisibleIdentityPage`), before `LIMIT`, so `hasMore` and the
+ * next cursor cover exactly the rows the page renders.
  */
 export async function listSourcesVisibleConnectorInstancePage(
   ownerSubjectId: string,
@@ -2824,7 +3017,12 @@ function hasPendingDetailGap(gaps: readonly PendingDetailGapSummary[] = []): boo
   return gaps.length > 0;
 }
 
-const OWNER_CANCEL_TERMINAL_REASONS: ReadonlySet<string> = new Set(["owner_cancel_forced", "owner_cancelled"]);
+// A cancelled run says nothing about the source, whoever stopped it: the owner's Stop, or a cancel DataConnect requested itself.
+const OWNER_CANCEL_TERMINAL_REASONS: ReadonlySet<string> = new Set([
+  "owner_cancel_forced",
+  "owner_cancelled",
+  "system_cancelled",
+]);
 
 function isOwnerCancelledRun(run: ConnectorRunSummary | null): boolean {
   const reason = run?.terminal_reason ?? run?.failure_reason ?? "";
@@ -3681,6 +3879,21 @@ export interface CollectionReportEntry {
   readonly freshness_strategy: FreshnessEvidenceStrategy | null;
   /** Current retry state from the durable gap store. Absent when no such state was observed. */
   readonly detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream (terminal `quarantined` rows). Absent when none or unmeasured. */
+  readonly set_aside_items?: number;
+  /** Open items that cannot be copied: set aside after repeated tries, or lost at the source. Absent when none or unmeasured. */
+  readonly permanent_items?: number;
+  /** Those items by recorded reason (`reason: null` holds the rows with none worded). Sums to `permanent_items`. */
+  readonly permanent_reasons?: readonly PermanentReasonBucket[];
+  /** True when a bounded read produced `permanent_items`, so it is a floor, not a count. */
+  readonly permanent_items_is_floor?: boolean;
+  /**
+   * Open retryable items, one per gap row read, oldest first, with when each first failed and the try
+   * evidence its row holds. The owner's day is cut by the reader. Rows read are bounded, so this can understate.
+   */
+  readonly waiting_items?: readonly WaitingItem[];
+  /** The owner-scoped distinct projection covers the exact pending count for this kind. */
+  readonly waiting_items_complete?: true;
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -3913,6 +4126,10 @@ export function buildCollectionReport(input: {
    */
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
   readonly pendingDetailGapsReadLimit?: number | null;
+  /** Exact pending (retryable) counts per stream from one count query; replaces the bounded-row count and clears the floor. */
+  readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
+  /** The exact count was asked for and could not be read: row and run counts are floors, never totals. */
+  readonly pendingGapCountUnavailable?: boolean;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   /**
    * Per-stream unfillable-accounted verdict (§10-A / `unfillableAccounted`),
@@ -4043,7 +4260,9 @@ interface IndexedCollectionReportInputs {
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
   readonly pendingGapCountByStream: ReadonlyMap<string, number>;
   readonly permanentGapCountByStream: ReadonlyMap<string, number>;
-  readonly pendingGapReadHitLimit: boolean;
+  readonly pendingGapCountIsFloor: boolean;
+  /** The pending counts are the exact current counts: they alone decide the number, zero included. */
+  readonly pendingGapCountsExact: boolean;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
@@ -4063,6 +4282,8 @@ function indexCollectionReportInputs(input: {
   readonly requiredCoverageEvidenceAuthoritative?: boolean;
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
   readonly pendingDetailGapsReadLimit?: number | null;
+  readonly exactPendingGapCountByStream?: ReadonlyMap<string, number> | null;
+  readonly pendingGapCountUnavailable?: boolean;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
 }): IndexedCollectionReportInputs {
@@ -4075,7 +4296,8 @@ function indexCollectionReportInputs(input: {
     input.pendingDetailGapsReadLimit > 0
       ? Math.floor(input.pendingDetailGapsReadLimit)
       : null;
-  const pendingGapCountByStream = pendingDetailGapCountsByStream(pendingDetailGaps);
+  const exactPending = input.exactPendingGapCountByStream ?? null;
+  const pendingGapCountByStream = exactPending ?? pendingDetailGapCountsByStream(pendingDetailGaps);
   const permanentGapCountByStream = pendingDetailGapCountsByStream(pendingDetailGaps, true);
   const terminalGapCountByStream = input.terminalDetailGapsByStream ?? new Map<string, number>();
   return {
@@ -4093,7 +4315,10 @@ function indexCollectionReportInputs(input: {
     manifestByStream,
     pendingGapCountByStream,
     permanentGapCountByStream,
-    pendingGapReadHitLimit: pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit,
+    pendingGapCountIsFloor:
+      exactPending === null &&
+      (input.pendingGapCountUnavailable === true || (pendingReadLimit !== null && pendingDetailGaps.length >= pendingReadLimit)),
+    pendingGapCountsExact: exactPending !== null,
     requiredCoverageEvidenceAuthoritative: input.requiredCoverageEvidenceAuthoritative !== false,
     terminalGapCountByStream,
     unfillableAccountedByStream: input.unfillableAccountedByStream ?? new Map<string, boolean>(),
@@ -4117,7 +4342,8 @@ function buildCollectionReportEntry(input: {
   readonly permanentGapCountByStream: ReadonlyMap<string, number>;
   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
-  readonly pendingGapReadHitLimit: boolean;
+  readonly pendingGapCountIsFloor: boolean;
+  readonly pendingGapCountsExact: boolean;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
   readonly freshness: FreshnessAxis;
@@ -4168,7 +4394,7 @@ function buildCollectionReportEntry(input: {
     forward_disposition: forwardDisposition,
     freshness_strategy: readFreshnessEvidenceStrategy(manifestStream),
     pending_detail_gaps: effectiveFact.pending_detail_gaps,
-    pending_detail_gaps_is_floor: effectiveFact.pending_detail_gaps > 0 && input.pendingGapReadHitLimit,
+    pending_detail_gaps_is_floor: effectiveFact.pending_detail_gaps > 0 && input.pendingGapCountIsFloor,
     required: isRequiredStream(manifestStream),
     skipped: effectiveFact.skipped,
     stream: input.stream,
@@ -4191,6 +4417,7 @@ function deriveCollectionReportEntryCoverage(input: {
   readonly terminalGapCountByStream: ReadonlyMap<string, number>;
   readonly unfillableAccountedByStream: ReadonlyMap<string, boolean>;
   readonly manifestByStream: ReadonlyMap<string, ManifestStream>;
+  readonly pendingGapCountsExact: boolean;
   readonly requiredCoverageEvidenceAuthoritative: boolean;
 }): CollectionReportEntryCoverage {
   const effective = input.factByStream.get(input.stream);
@@ -4210,7 +4437,11 @@ function deriveCollectionReportEntryCoverage(input: {
   );
   const fact: RuntimeCollectionFact = {
     ...baseFact,
-    pending_detail_gaps: Math.max(baseFact.pending_detail_gaps, input.pendingGapCountByStream.get(input.stream) ?? 0),
+    // The exact current count alone decides the number, zero included: a stale run that said
+    // 200 never outvotes a current 0. Without it, run and row counts stay floors (see the entry).
+    pending_detail_gaps: input.pendingGapCountsExact
+      ? input.pendingGapCountByStream.get(input.stream) ?? 0
+      : Math.max(baseFact.pending_detail_gaps, input.pendingGapCountByStream.get(input.stream) ?? 0),
     ...(permanentGaps > 0 ? { permanent_detail_gaps: permanentGaps } : {}),
   };
   const manifestStream = input.manifestByStream.get(input.stream);
@@ -4341,10 +4572,13 @@ export function projectCollectionReport(input: {
    */
   readonly requiredCoverageEvidenceAuthoritative?: boolean;
   readonly pendingDetailGaps?: readonly PendingDetailGapSummary[];
+  readonly distinctWaitingGaps?: readonly PendingDetailGapSummary[] | null;
   readonly pendingDetailGapsReadLimit?: number | null;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
   readonly terminalGapEvidence?: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
+  /** Exact open-gap totals per stream; when present they replace the bounded-read counts and no floor is flagged. */
+  readonly openGapCounts?: ReadonlyMap<string, OpenGapStreamCounts> | null;
   readonly refreshPolicy: unknown;
   readonly schedule?: { readonly enabled: boolean } | null;
   /**
@@ -4373,6 +4607,10 @@ export function projectCollectionReport(input: {
     manifestStreams: input.manifestStreams,
     pendingDetailGaps: input.pendingDetailGaps ?? [],
     pendingDetailGapsReadLimit: input.pendingDetailGapsReadLimit ?? null,
+    exactPendingGapCountByStream: input.openGapCounts
+      ? new Map([...input.openGapCounts].filter(([, counts]) => counts.pending > 0).map(([stream, counts]) => [stream, counts.pending]))
+      : null,
+    pendingGapCountUnavailable: input.openGapCounts === null,
     refresh: buildRefreshEvidence(input.refreshPolicy),
     requiredCoverageEvidenceAuthoritative:
       input.requiredCoverageEvidenceAuthoritative ??
@@ -4384,11 +4622,43 @@ export function projectCollectionReport(input: {
       ? new Map([...input.terminalGapEvidence].map(([stream, evidence]) => [stream, evidence.unfillableAccounted]))
       : input.unfillableAccountedByStream ?? null,
   });
+  const pendingDetails = pendingGapDetailsByStream(input.pendingDetailGaps ?? []);
+  const distinctWaitingDetails = input.distinctWaitingGaps
+    ? pendingGapDetailsByStream(input.distinctWaitingGaps)
+    : null;
+  const distinctWaitingTotals = new Map((input.distinctWaitingGaps ?? []).map(row => [row.stream, row.display_waiting_count]));
+  const pendingReadLimit = input.pendingDetailGapsReadLimit ?? null;
+  const pendingReadHitLimit = pendingReadLimit !== null && pendingReadLimit > 0 && (input.pendingDetailGaps ?? []).length >= pendingReadLimit;
   return report.map(entry => {
-    if (entry.coverage_condition === "terminal_gap" && input.terminalGapEvidence?.get(entry.stream)?.retryExhausted) {
-      return { ...entry, detail_gap_retry: "exhausted" };
-    }
-    return entry;
+    const evidence = input.terminalGapEvidence?.get(entry.stream);
+    // One exact count when the count query ran; otherwise the bounded rows, flagged as a floor where they stopped.
+    const exact = input.openGapCounts ? input.openGapCounts.get(entry.stream) ?? null : undefined;
+    const countUnavailable = input.openGapCounts === null;
+    const setAside = exact !== undefined ? exact?.setAside ?? 0 : countUnavailable ? 0 : evidence?.setAside ?? 0;
+    const withRetry =
+      entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
+        ? { ...entry, detail_gap_retry: "exhausted" as const }
+        : entry;
+    const pending = pendingDetails.get(entry.stream);
+    const waiting = distinctWaitingDetails ? distinctWaitingDetails.get(entry.stream)?.waiting : pending?.waiting;
+    const waitingComplete = distinctWaitingDetails !== null && waiting !== undefined &&
+      distinctWaitingTotals.get(entry.stream) === waiting.length && exact?.pending === waiting.length && withRetry.pending_detail_gaps === waiting.length &&
+      !withRetry.pending_detail_gaps_is_floor;
+    const terminalPermanent = evidence?.permanentItems ?? 0;
+    const pendingPermanent = pending?.permanent.length ?? 0;
+    const permanent = exact !== undefined ? exact?.permanentItems ?? 0 : terminalPermanent + pendingPermanent;
+    const permanentReasons = exact !== undefined
+      ? exact?.permanentReasons ?? []
+      : mergeReasonBuckets(evidence?.permanentReasons ?? [], permanentReasonBuckets(pending?.permanent ?? []));
+    const permanentIsFloor = exact === undefined && (countUnavailable || (terminalPermanent > 0 && evidence?.capped === true) || (pendingPermanent > 0 && pendingReadHitLimit));
+    return {
+      ...withRetry,
+      ...(setAside > 0 ? { set_aside_items: setAside } : {}),
+      ...(permanent > 0 ? { permanent_items: permanent, permanent_reasons: permanentReasons } : {}),
+      ...(permanent > 0 && permanentIsFloor ? { permanent_items_is_floor: true } : {}),
+      ...(waiting && waiting.length > 0 ? { waiting_items: waiting } : {}),
+      ...(waitingComplete ? { waiting_items_complete: true as const } : {}),
+    };
   });
 }
 
@@ -4927,7 +5197,7 @@ export async function getConnectorOutboxAxis(
  * bounded route to accidentally enumerate an owner or borrow a sibling's
  * connector-id facts.
  */
-async function loadPageProductEvidence(connectorInstanceIds: readonly string[]): Promise<{
+async function loadPageProductEvidence(scope: PersonScope, connectorInstanceIds: readonly string[], ownerGaps: OwnerGapReader | undefined): Promise<{
   readonly product: PageProductEvidence;
   readonly retainedSizeSnapshot: RetainedSizeProjectionSnapshot;
 }> {
@@ -4941,6 +5211,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     recovered,
     terminal,
     terminalByStream,
+    openGapRows,
     attention,
     acquisition,
     credentials,
@@ -4949,8 +5220,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     coverageHorizons,
     revisionFences,
   ] = await Promise.all([
-    listRetainedSizeConnectionsByInstanceIds(ids),
-    listRetainedSizeStreamsByInstanceIds(ids),
+    listRetainedSizeConnectionsByInstanceIds(scope, ids),
+    listRetainedSizeStreamsByInstanceIds(scope, ids),
     Promise.resolve(
       detailStore.listPendingGapsByConnectorInstanceIds?.(ids, { limit: DETAIL_GAP_PROJECTION_LIMIT, now: nowIso })
     ).catch(() => null),
@@ -4966,6 +5237,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     Promise.resolve(detailStore.countGapsByStatusByStreamForConnectorInstanceIds?.(ids, { status: "terminal" })).catch(
       () => null
     ),
+    ownerGaps ? ownerGaps.page(ids) : null,
     getDefaultConnectorAttentionStore()
       .listOpenAttentionByConnectorInstanceIds(ids, { limit: 50, now: nowIso })
       .catch(() => null),
@@ -5001,6 +5273,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
               recovered: recovered.get(id) ?? 0,
               terminal: terminal.get(id) ?? 0,
               terminalByStream: terminalByStream.get(id) ?? new Map(),
+              openGapCounts: openGapRows ? openGapCountsByStream(openGapRows.get(id) ?? []) : null,
               // The per-stream unfillable verdict needs the terminal-gap ROWS,
               // not the counts the line above reads, so this path takes its own
               // batched row read (`listTerminalGapsByConnectorInstanceIds`) and
@@ -6248,8 +6521,14 @@ export interface ListConnectorSummariesOptions {
   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
   /** Test hook: invoked whenever the in-flight worker count changes. */
   readonly onInFlightChange?: (inFlight: number) => void;
-  /** Owner whose configured, owner-visible connections are projected. */
-  readonly ownerSubjectId?: string;
+  /** Person whose configured, owner-visible connections are projected. */
+  readonly scope: PersonScope;
+  /**
+   * Who is reading and whose data it is (`read-authority.ts`). Concurrent reads are
+   * coalesced only when this is present, and only with an equal reader and data
+   * owner; a read without it always runs on its own.
+   */
+  readonly readAuthority?: ReadAuthority;
   /**
    * A previously read owner-visible inventory. Supplying it makes inventory
    * reconciliation and summary projection consume one exact visibility set.
@@ -6288,7 +6567,12 @@ export function decideConnectorSummariesCacheRead(
 function shouldCacheConnectorSummaries(options: ListConnectorSummariesOptions): boolean {
   // Coalesce only the all-list path. Hook/concurrency calls are explicit
   // diagnostics that must observe real worker behavior.
-  return isNullish(options.concurrency) && isNullish(options.onInFlightChange) && isNullish(options.visibleConnections);
+  return (
+    isNullish(options.concurrency) &&
+    isNullish(options.onInFlightChange) &&
+    isNullish(options.visibleConnections) &&
+    !isNullish(options.readAuthority)
+  );
 }
 
 function connectorSummariesCacheStorageKey(): string {
@@ -6314,8 +6598,8 @@ function controllerCacheScopeIdentity(controller: ControllerLike): string {
 }
 
 export function connectorSummariesCacheKey(
-  controller?: ControllerLike | null,
-  options: ListConnectorSummariesOptions = {}
+  controller: ControllerLike | null | undefined,
+  options: ListConnectorSummariesOptions
 ): string {
   const storageKey = connectorSummariesCacheStorageKey();
   const controllerKey =
@@ -6328,8 +6612,9 @@ export function connectorSummariesCacheKey(
   } else if (options.includeRunSummaries === "singleton-active") {
     runDepth = "singleton-active-runs";
   }
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
-  return `${storageKey}:${controllerKey}:${runDepth}:owner:${ownerSubjectId}`;
+  const authorityKey = options.readAuthority ? readAuthorityCacheKey(options.readAuthority) : "reader:none";
+  const listedOwner = options.scope.personId;
+  return `${storageKey}:${controllerKey}:${runDepth}:${authorityKey}:listed:${listedOwner}`;
 }
 
 /**
@@ -6365,7 +6650,11 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
-  readonly scheduledFailureStreaks: ReadonlyMap<string, number> | null;
+  /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
+  readonly savingResumeTries: ReadonlyMap<string, number>;
+  /** Per connection whose saving chain ended with its newest run: the last automatic try failed or was cut short, and none comes after it. */
+  readonly savingChainSpent: ReadonlySet<string>;
+  readonly scheduledFailureStreaks: ReadonlyMap<string, { readonly failures: number; readonly since: string | null; readonly latestRunId: string | null }> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
    * Which registered connectors the controller can run, read ONCE per
@@ -6714,8 +7003,19 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
   return { enabled: row.enabled };
 }
 
+/** How long a save may stall before a sync stops: the sooner of the storage hold limit and the saving wait's 20 minutes. */
+function savingStalledAfterMs(): number {
+  return Math.min(connectorInstanceWriteHoldLimitMs(), DEFAULT_INGEST_MAX_BUSY_WAIT_MS);
+}
+
 interface ConnectorSummarySynthesisInput {
+  readonly savingChainSpent: boolean;
+  readonly savingResumeTries: number | null;
+  readonly liveCounts: readonly StreamLiveCount[] | null;
   readonly scheduledFailureStreak: number | null;
+  /** When the current scheduled failure streak began, and the run it ends at; `null` when there is no streak. */
+  readonly scheduledFailureStreakSince: string | null;
+  readonly scheduledFailureStreakLatestRunId: string | null;
   readonly acquisitionCoverage: Awaited<ReturnType<typeof getAcquisitionCoverageSummary>>;
   readonly activeRun: ActiveRunRecord | null;
   readonly attention: Awaited<ReturnType<typeof getConnectorAttentionProjection>>;
@@ -6724,6 +7024,8 @@ interface ConnectorSummarySynthesisInput {
   /** Pre-resolved by the caller; see `ConnectorSummary.connector_implementation`. */
   readonly connectorImplementation: ConnectorImplementationSummary | null;
   readonly connectorInstanceId: string;
+  /** Pre-resolved by the caller; see `ConnectorSummary.manual_start`. */
+  readonly manualStart: ManualStartAdmission | null;
   /** Current owner boundary; null if the state read failed. */
   readonly declaredLocalCollectionScope: string | null;
   /** The connection's collection-revision fence; null off the local device path or when that read failed. */
@@ -6988,7 +7290,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ),
   };
   const initialConnectionHealth = projectConnectorSummaryConnectionHealth(healthInput);
-  const connectorDisplayName = manifest.display_name || connectorId;
+  const connectorDisplayName = dataSourceServiceName(manifest, connectorId);
   const baseCollectionReport = projectCollectionReport({
     connectionHealth: initialConnectionHealth,
     lastRun: authoritativeLastRun,
@@ -7007,6 +7309,8 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     schedule: localDeviceBacked ? null : normalizeScheduleEvidence(schedule),
     terminalDetailGapsByStream: detailGaps.terminalByStream,
     terminalGapEvidence: detailGaps.terminalGapEvidence,
+    openGapCounts: detailGaps.openGapCounts,
+    distinctWaitingGaps: "distinctWaitingGaps" in detailGaps ? detailGaps.distinctWaitingGaps ?? null : null,
   });
   const collectionReport = terminalCoverage
     ? baseCollectionReport.map((entry) => {
@@ -7067,10 +7371,13 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ? lastDeviceRecord
     : lastDeviceRun;
   const declaredDeviceKinds = deviceKindNames(instance, manifest);
+  const { liveCounts } = input;
+  const liveTotal = liveCounts?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? null;
+  const measuredOlderKinds = liveCounts?.map(({ stream, liveCount }) => ({ stream, record_count: liveCount }));
   const olderRecordKinds = declaredDeviceKinds
-    ? (recordSnapshotCurrent && evidence
+    ? (measuredOlderKinds ?? (recordSnapshotCurrent && evidence
       ? evidence.stream_records
-      : projectStreamRecordSummaries(live.byStream))
+      : projectStreamRecordSummaries(live.byStream)))
       .flatMap(({ stream, record_count }) => record_count && record_count > 0 && !declaredDeviceKinds.has(stream)
         ? [{ stream, record_count }]
         : [])
@@ -7099,12 +7406,12 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   const ownerLiveTotalRecords = localDeviceBacked && manifest.streams
     ? ownerLiveStreamRecords.reduce((count, kind) => count + (kind.record_count ?? 0), 0)
     : live.totalRecords;
-  const retainedRecordsForVerdict: number | null = evidence
+  const retainedRecordsForVerdict: number | null = liveTotal ?? (evidence
     ? // biome-ignore lint/style/noNestedTernary: Mirrors the protocol's compact value selection contract used throughout this projection.
       recordSnapshotCurrent
       ? evidence.total_records
       : null
-    : liveRetainedRecordsOrNull({ ...live, totalRecords: ownerLiveTotalRecords });
+    : liveRetainedRecordsOrNull({ ...live, totalRecords: ownerLiveTotalRecords }));
   const builtRenderedVerdict = buildRenderedVerdictForSummary({
     // Read exactly as the writer stamped it (owner ruling 2026-08-22, the same
     // discipline as `deriveSetupFailedReason` below): if no record exists this
@@ -7211,19 +7518,15 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // assertion depends on. Re-testing `known` here would downgrade real counts
   // for want of a denominator they never needed.
   const manifestStreamsByName = new Map((manifest.streams ?? []).map((stream) => [stream.name, stream]));
-  const observedCheckpointStreams = parseObservedCheckpointStreams(evidence?.record_checkpoint);
-  const retainsZeroProof = (stream: string): boolean =>
-    observedCheckpointStreams.has(stream) ||
-    persistedZeroRetainsCoverageProof(
-      authoritativeLatestStreamFacts?.get(stream)?.fact ?? null,
-      manifestStreamsByName.get(stream)
-    );
-  const streamRecords: readonly StreamRecordSummary[] = evidence
-    ? ownerStreamRecords(instance, manifest, evidence.stream_records).map((entry) => ({
+  const { streams: storedStreamRecords, retainsZeroProof, totalState: storedTotalState } =
+    projectStoredRecordCounts(evidence, manifest, instance);
+  const recordCountsCurrent = evidence ? recordCountsAreCurrent(evidence) : false;
+  const previousStreamRecords: readonly StreamRecordSummary[] = storedStreamRecords
+    ? storedStreamRecords.map((entry) => ({
         count_state: downgradePersistedCountState({
           countState: entry.count_state,
           recordCount: entry.record_count,
-          recordSnapshotCurrent,
+          recordSnapshotCurrent: recordCountsCurrent,
           retainsZeroProof,
           stream: entry.stream,
         }),
@@ -7234,25 +7537,33 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
         stream: entry.stream,
       }))
     : ownerLiveStreamRecords;
-  const totalRecords = evidence ? evidence.total_records : ownerLiveTotalRecords;
-  // Same downgrade `streamRecords` above already applies per-stream (Sol
-  // P1.3): a non-current record_snapshot means the stored `totalRecords`
-  // value predates the failure, so it must never read as an authoritative
-  // exact count alongside it. `unobserved` (no evidence row at all) is
-  // distinct from `stale` (an evidence row exists but its snapshot is not
-  // current) — both are non-authoritative, but `stale` additionally implies
-  // "we once knew a real value, unverified since." A zero total on a current
-  // snapshot additionally needs positive per-stream proof before it can claim
-  // `known_zero` — see `aggregateCountState`. It reads the READ-CORRECTED
-  // `streamRecords` rather than the raw `evidence.stream_records`, so a
-  // per-stream `known_zero` withdrawn for want of coverage proof cannot be
-  // re-asserted at the connection level by the aggregate.
-  const totalRecordsState: ConnectorSummary["total_records_state"] = evidence
-    ? // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
-      recordSnapshotCurrent
-      ? aggregateCountState(streamRecords, totalRecords)
-      : "stale"
-    : "unobserved";
+  const countsByStream = liveCounts === null ? null : new Map(liveCounts.map(({ stream, liveCount }) => [stream, liveCount]));
+  // A seeded connection's counts are exact now; a stream holding records the
+  // evidence row has not listed yet is added so the streams sum to the total.
+  const streamRecords = countsByStream === null
+    ? previousStreamRecords
+    : [
+        ...previousStreamRecords.map((entry) => {
+          const count = countsByStream.get(entry.stream) ?? 0;
+          return { ...entry, count_state: liveStreamCountState(count, entry.stream, retainsZeroProof), record_count: count };
+        }),
+        ...ownerStreamRecords(
+          instance,
+          manifest,
+          (liveCounts ?? []).filter(({ stream }) => !previousStreamRecords.some((entry) => entry.stream === stream))
+        ).map(({ stream, liveCount }): StreamRecordSummary => ({
+          count_state: "known",
+          declaration_state: manifestStreamsByName.has(stream) ? "declared" : "unexpected",
+          last_updated: null,
+          record_count: liveCount,
+          retained_record_count: null,
+          stream,
+        })),
+      ];
+  const totalRecords = liveTotal ?? (evidence ? evidence.total_records : ownerLiveTotalRecords);
+  const totalRecordsState = liveTotal === null
+    ? storedTotalState
+    : aggregateCountState(streamRecords, totalRecords);
   const retainedBytes = evidence ? evidence.retained_bytes : live.retainedBytes;
   let totalRetainedBytes: number | null;
   if (evidence) {
@@ -7273,6 +7584,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     connector_display_name: connectorDisplayName,
     connector_id: connectorId,
     connector_implementation: input.connectorImplementation,
+    manual_start: input.manualStart,
     connector_instance_id: connectorInstanceId,
     // Read from `ConnectorCoverageHorizonStore` by the caller
     // (`projectConnectorSummaryForInstance`/`loadPageProductEvidence`) and
@@ -7298,6 +7610,15 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     last_successful_run: authoritativeLastSuccessfulRun,
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
+    saving_resume_tries: input.savingResumeTries,
+    saving_chain_spent: input.savingChainSpent,
+    saving_stalled_after_ms: input.savingResumeTries === null ? null : savingStalledAfterMs(),
+    // The streak dates the need only when it is the streak behind it: the newest settled run is the streak's own last
+    // failure. A later manual run (a success that ended the need, or a separate failure) is not part of the streak.
+    scheduled_failure_streak_since:
+      input.scheduledFailureStreakSince !== null && authoritativeLatestSettledRun?.run_id === input.scheduledFailureStreakLatestRunId
+        ? input.scheduledFailureStreakSince
+        : null,
     local_device_progress: localDeviceProgress,
     // The parse-layer result is authoritative when it says `unavailable`:
     // it is known at parse time, independent of whether the observation
@@ -7331,7 +7652,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     source_visibility: sourceVisibility,
     source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
-    stream_count: evidence ? evidence.stream_count : streamRecords.length,
+    stream_count: liveCounts?.length ?? (evidence ? evidence.stream_count : streamRecords.length),
     stream_records: streamRecords,
     streams: (manifest.streams || []).map((stream) => stream.name),
     terminal_facts: evidence
@@ -7392,25 +7713,6 @@ function recordedAutoEnrollSkipReason(instance: ConnectorInstanceRow): string | 
   }
   const reason = (binding as Record<string, unknown>).auto_enroll_skip_reason;
   return typeof reason === "string" && reason.trim().length > 0 ? reason : null;
-}
-
-// A `historical_archive` binding recovered purely from record evidence (no
-// surviving connector_instances row) stamps this exact `recovery_reason`.
-// Kept as a named constant, not inlined, so the one production string this
-// predicate matches against is grep-able and can't silently drift from the
-// value the recovery path writes.
-const PURE_FRAGMENT_RECOVERY_REASON = "connection_metadata_missing";
-
-// Any of these on `source_binding` marks the row as a UAT-transferred/manual
-// import that happens to also carry a `historical_archive` binding — it must
-// stay visible on Sources even though its binding kind matches a pure
-// recovered fragment. Deliberately provider-neutral: this checks for the
-// PRESENCE of a transfer marker, never a specific connector/provider id.
-function hasUatTransferMarker(binding: Record<string, unknown>): boolean {
-  if (typeof binding.latest_uat_source_instance_id === "string" && binding.latest_uat_source_instance_id) {
-    return true;
-  }
-  return binding.recovery_reason === "uat_record_transfer";
 }
 
 /**
@@ -7476,7 +7778,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
       ...verdict,
       channel: "calm",
       forward_statement: "This source is archived. Its records are kept and stay searchable.",
-      pill: { label: "Archived", tone: "grey" },
+      pill: { ...verdictPillIdentity("archived"), tone: "grey" },
       progress: { ...verdict.progress, headline: "Collection has finished for this source." },
       required_actions: [],
     };
@@ -7502,7 +7804,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
         ...verdict,
         channel: "calm",
         forward_statement: `This setup attempt expired while waiting for you to finish signing in. No records were collected.${reportedAddendum}${restartAddendum} Start a fresh attempt when you're ready.`,
-        pill: { label: "Expired while waiting for you", tone: "grey" },
+        pill: { ...verdictPillIdentity("setup_expired"), tone: "grey" },
         progress: { ...verdict.progress, headline: "This connection attempt expired before you finished signing in." },
         required_actions: [],
       };
@@ -7511,7 +7813,7 @@ export function archiveRenderedVerdict<T extends RenderedVerdict>(
       ...verdict,
       channel: "calm",
       forward_statement: `Setup never finished for this source. No records were collected.${reportedAddendum}${restartAddendum}`,
-      pill: { label: "Setup never completed", tone: "grey" },
+      pill: { ...verdictPillIdentity("setup_incomplete"), tone: "grey" },
       progress: { ...verdict.progress, headline: "This connection attempt did not finish." },
       required_actions: [],
     };
@@ -7615,16 +7917,8 @@ function deriveSourceVisibility(instance: ConnectorInstanceRow): "active" | "arc
   ) {
     return "setup_failed";
   }
-  if (record.kind !== "historical_archive") {
-    return "active";
-  }
-  if (record.recovery_reason !== PURE_FRAGMENT_RECOVERY_REASON) {
-    return "active";
-  }
-  if (hasUatTransferMarker(record)) {
-    return "active";
-  }
-  return "archived";
+  // One predicate decides what a recovered fragment is, here and in the store's status writers.
+  return isRecoveredFragmentBinding(record) ? "archived" : "active";
 }
 
 function connectionIsBrowserSessionBound(instance: ConnectorInstanceRow): boolean {
@@ -7857,6 +8151,36 @@ function connectorImplementationForSummary(
   return { connector_id: state === "not_installed" ? currentConnectorInstallId(connectorId) : connectorId, state: state ?? "unknown" };
 }
 
+/**
+ * The connections' `manual_start` answers: the controller's own, read for every eligible connection at once (see
+ * `Controller.manualStartAdmissions`). A device that pushes its own data and a connection that is neither active nor a
+ * draft are not asked: the controller does not start them. A draft is asked, because its first sync (and each retry of
+ * it) is admitted through the setup capability by the same checks as an active connection's manual start. A controller without the seam, or a read that fails, gives no answer
+ * (`null`): never "admitted" and never "refused".
+ */
+async function readManualStartAdmissions(
+  controller: ControllerLike | null | undefined,
+  instances: readonly ConnectorInstanceRow[],
+  manifestsByConnectorId: ReadonlyMap<string, ConnectorManifest>
+): Promise<ReadonlyMap<string, ManualStartAdmission | null>> {
+  if (!controller?.manualStartAdmissions) {
+    return new Map();
+  }
+  const items = instances
+    .filter((instance) => (instance.status === "active" || instance.status === "draft") && !isLocalDeviceConnection(instance))
+    .map((instance) => {
+      const manifest = manifestsByConnectorId.get(instance.connectorId);
+      return manifest
+        ? { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId, manifest }
+        : { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId };
+    });
+  try {
+    return await controller.manualStartAdmissions(items);
+  } catch {
+    return new Map();
+  }
+}
+
 // Project one configured connection into its summary, or `null` when the
 // connection is not a public reference connector / has no registered manifest.
 // This is the single source of truth for a connection-summary item: both
@@ -7868,7 +8192,12 @@ async function projectConnectorSummaryForInstance(
   deps: ConnectorSummaryProjectionDeps,
   options: {
     readonly activeVisibleConnectionCount?: number;
+    readonly liveCounts?: readonly StreamLiveCount[] | null;
     readonly onRuntimeProjected?: (runtime: EphemeralBrowserRuntimeProjection | null) => void;
+    /** Owner-only gap reads for the signed-in person; background work passes none. */
+    readonly ownerGaps?: OwnerGapReader;
+    /** This connection's answer from `readManualStartAdmissions`; absent means no answer. */
+    readonly manualStart?: ManualStartAdmission | null;
   } = {}
 ): Promise<ConnectorSummary | null> {
   const {
@@ -7992,11 +8321,16 @@ async function projectConnectorSummaryForInstance(
             recovered: null,
             terminal: null,
             terminalByStream: null,
+            openGapCounts: null,
             terminalGapEvidence: null,
             unreliable: true,
           }
         )
-      : getConnectorDetailGapProjection(connectorId, connectorInstanceId),
+      : getConnectorDetailGapProjection(connectorId, connectorInstanceId).then(async (projection) =>
+          options.ownerGaps && !projection.unreliable
+            ? { ...projection, ...(await options.ownerGaps.connection(connectorId, connectorInstanceId)) }
+            : projection
+        ),
     pageProductEvidence
       ? Promise.resolve(
           pageProductEvidence.outboxByInstanceId?.get(connectorInstanceId) ?? {
@@ -8088,6 +8422,7 @@ async function projectConnectorSummaryForInstance(
   const connectorImplementation = localDeviceBacked
     ? null
     : connectorImplementationForSummary(deps.connectorImplementationStates, connectorId);
+  const manualStart = options.manualStart ?? null;
   // The revision fence retires a terminal proof that a later observed event has
   // superseded. Page callers batch it; a singleton read fails open, as the batch does.
   let localRevisionFence: LocalCoverageRevisionFence | null = null;
@@ -8104,6 +8439,7 @@ async function projectConnectorSummaryForInstance(
     collectionRate,
     connectorId,
     connectorImplementation,
+    manualStart,
     browserSurfaceRepair,
     connectorInstanceId,
     declaredLocalCollectionScope,
@@ -8117,10 +8453,15 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
-    scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId) ?? (deps.scheduledFailureStreaks ? 0 : null),
+    savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),
+    savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
+    scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
+    scheduledFailureStreakSince: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.since ?? null,
+    scheduledFailureStreakLatestRunId: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.latestRunId ?? null,
     latestSettledRun,
     latestStreamFacts: deps.latestStreamFactsByInstanceId.get(connectorInstanceId) ?? null,
     live,
+    liveCounts: options.liveCounts ?? null,
     manifest,
     manifestDeclaration,
     nowIso,
@@ -8133,6 +8474,16 @@ async function projectConnectorSummaryForInstance(
 }
 
 /**
+ * A read that names no person (the scheduler's owner-action check, a test) is
+ * about the install owner, as it always was. One place makes that scope.
+ * Interim: it goes away when the last scope wave folds the gap reader built
+ * from a required scope into these readers.
+ */
+function scopeOrInstallOwner(scope: PersonScope | undefined): PersonScope {
+  return scope ?? personScopeFromCheckedSubject(REFERENCE_OWNER_SUBJECT_ID, "owner_token");
+}
+
+/**
  * Result of the batched connector-summary evidence read used by
  * `loadConnectorSummaryProjectionDeps`. A total read failure (e.g. the
  * evidence table/connection is unreachable) is distinct from a genuine
@@ -8141,7 +8492,10 @@ async function projectConnectorSummaryForInstance(
  * observe anything," and it must not be silently indistinguishable from
  * "there is honestly nothing to observe yet." Design.md task 5.4.
  */
-async function readSummaryEvidenceRowsOrFailure(connectorInstanceIds: readonly string[] | null = null): Promise<{
+async function readSummaryEvidenceRowsOrFailure(
+  scope: PersonScope,
+  connectorInstanceIds: readonly string[] | null = null
+): Promise<{
   readonly failed: boolean;
   readonly rows: readonly Row[];
 }> {
@@ -8149,6 +8503,7 @@ async function readSummaryEvidenceRowsOrFailure(connectorInstanceIds: readonly s
     return {
       failed: false,
       rows: (await listConnectorSummaryEvidence(
+        scope,
         connectorInstanceIds === null ? {} : { connectorInstanceIds }
       )) as readonly Row[],
     };
@@ -8300,7 +8655,8 @@ function indexProductRunHistoryByInstanceId(
 }
 
 async function loadConnectorSummaryProjectionDeps(
-  controller?: ControllerLike | null,
+  controller: ControllerLike | null | undefined,
+  scope: PersonScope,
   options: {
     readonly includeRetainedSizeSnapshot?: boolean;
     readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
@@ -8318,7 +8674,9 @@ async function loadConnectorSummaryProjectionDeps(
     /** Connector ids belonging to the exact identity page.  Run correlation
      * hydration is one bounded page-scoped map, never a per-row fallback. */
     readonly connectorIds?: readonly string[];
-  } = {}
+    /** Reads one connection's newest run inside the asking person's own runs (see `getSavingStop`). */
+    readonly readNewestRun: NewestRunReader;
+  }
 ): Promise<ConnectorSummaryProjectionDeps> {
   const schedulerStore = getDefaultSchedulerStore();
   // Terminal-gate revision (2026-07-29): this used to call
@@ -8377,7 +8735,7 @@ async function loadConnectorSummaryProjectionDeps(
     // barrier above. A read failure degrades to no stored evidence (fail
     // closed downstream via `evidenceReadFailed`), never to a projection
     // error.
-    readSummaryEvidenceRowsOrFailure(options.connectorInstanceIds ?? null),
+    readSummaryEvidenceRowsOrFailure(scope, options.connectorInstanceIds ?? null),
     readLatestRunHistoryBatch(schedulerStore, runHistoryScopeIds, null),
     readLatestRunHistoryBatch(schedulerStore, runHistoryScopeIds, "succeeded"),
     // P1-1: the health/failure classification authority batch — newest
@@ -8452,9 +8810,42 @@ async function loadConnectorSummaryProjectionDeps(
     readBrowserSurfaceRuntimeInventory(controller),
     readConnectorImplementationStates(controller, connectorRows, manifestsByConnectorId),
   ]);
+  // A saving stop's automatic-try ordinal, read once per connection whose newest run may end a saving chain (rare): the
+  // same read the scheduler resumes from, so the page and the scheduler never count differently. Two kinds of run may:
+  // the newest settled run stopped for a saving reason, or the newest run was closed at boot (DataConnect closed under it),
+  // which `getSavingStop` reads as the end of the chain when it was an automatic try. The read stays inside the asking
+  // person's own runs (`options.readNewestRun`): which connections to ask about comes from rows, never who may be read.
+  const savingChainCandidates = new Map<string, string>();
+  for (const [instanceId, row] of latestSettledRunHistoryByInstanceId ?? []) {
+    if (SAVING_STOP_REASONS.includes(row.failureReason ?? "")) {
+      savingChainCandidates.set(instanceId, row.connectorId);
+    }
+  }
+  for (const [instanceId, row] of latestRunHistoryByInstanceId ?? []) {
+    // A run closed at boot is "abandoned". A running row with no live run is not asked about: a summary read stays free
+    // of spine reads while a run is going (active-run-summary-zero-spine.test.ts), and the boot sweep closes it next.
+    if (row.status === "abandoned") {
+      savingChainCandidates.set(instanceId, row.connectorId);
+    }
+  }
+  const savingResumeTries = new Map<string, number>();
+  const savingChainSpent = new Set<string>();
+  await Promise.all(
+    [...savingChainCandidates].map(async ([instanceId, connectorId]) => {
+      const stop = await getSavingStop(connectorId, instanceId, options.readNewestRun).catch(() => null);
+      if (stop) {
+        savingResumeTries.set(instanceId, stop.tries);
+        if (savingStopStep(stop.tries)?.final === true) {
+          savingChainSpent.add(instanceId);
+        }
+      }
+    })
+  );
   return {
     activeRunsByInstanceId,
-    scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, row.failures])) : null,
+    savingChainSpent,
+    savingResumeTries,
+    scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
     connectorImplementationStates,
     controller,
     evidenceByInstanceId,
@@ -8649,12 +9040,12 @@ function parseLatestStreamFactsMap(raw: unknown): Map<string, LatestStreamFactRe
  */
 async function listAllConnectorSummariesByPaging(
   controller: ControllerLike | null | undefined,
-  options: ListConnectorSummariesOptions = {}
+  options: ListConnectorSummariesOptions
 ): Promise<ConnectorSummary[]> {
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  const { scope } = options;
   const includeRunSummaries: ConnectorRunSummaryInclusion = options.includeRunSummaries ?? true;
   if (options.visibleConnections) {
-    if (options.visibleConnections.some((row) => row.ownerSubjectId !== ownerSubjectId)) {
+    if (options.visibleConnections.some((row) => row.ownerSubjectId !== scope.personId)) {
       throw new Error("Visible connector inventory contains a connection for a different owner.");
     }
     const summaries: ConnectorSummary[] = [];
@@ -8662,7 +9053,7 @@ async function listAllConnectorSummariesByPaging(
       // biome-ignore lint/performance/noAwaitInLoops: each bounded projection page owns a separate evidence batch.
       const page = await projectConnectorSummaryIdentityPage(controller, {
         includeRunSummaries,
-        ownerSubjectId,
+        scope,
         rows: options.visibleConnections.slice(offset, offset + CONNECTOR_SUMMARY_PAGE_LIMIT_MAX),
       });
       summaries.push(...page);
@@ -8678,7 +9069,7 @@ async function listAllConnectorSummariesByPaging(
       after,
       includeRunSummaries,
       limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
-      ownerSubjectId,
+      scope,
     });
     summaries.push(...page.data);
     if (!(page.has_more && page.next_cursor)) {
@@ -8688,7 +9079,7 @@ async function listAllConnectorSummariesByPaging(
       throw new Error("Connector summary pagination repeated a cursor.");
     }
     visitedCursors.add(page.next_cursor);
-    after = decodeConnectorSummaryPageCursor(page.next_cursor, ownerSubjectId);
+    after = decodeConnectorSummaryPageCursor(page.next_cursor, scope.personId);
   }
   return summaries;
 }
@@ -8701,8 +9092,8 @@ async function listAllConnectorSummariesByPaging(
  * compute path.
  */
 export function listConnectorSummaries(
-  controller?: ControllerLike | null,
-  options: ListConnectorSummariesOptions = {}
+  controller: ControllerLike | null | undefined,
+  options: ListConnectorSummariesOptions
 ): Promise<ConnectorSummary[]> {
   if (shouldCacheConnectorSummaries(options)) {
     const key = connectorSummariesCacheKey(controller, options);
@@ -8770,30 +9161,49 @@ function summaryAccountLabels(
   return labels;
 }
 
+/** The `archive` field: present only on an archived entry. */
+function archiveField(archive: ArchivedEntryFacts | undefined): { archive?: ArchivedEntryFacts } {
+  return archive ? { archive } : {};
+}
+
+/** Each archived entry's surviving facts among the person's `bindings`, told apart within its own service. */
+async function summaryArchives(
+  bindings: readonly ConnectorInstanceRow[],
+  serviceNames: ReadonlyMap<string, string>,
+  labels: ReadonlyMap<string, string>
+): Promise<Map<string, ArchivedEntryFacts>> {
+  const byService = new Map<string, ConnectorInstanceRow[]>();
+  for (const binding of bindings) byService.set(binding.connectorId, [...(byService.get(binding.connectorId) ?? []), binding]);
+  const archives = await Promise.all([...byService].map(([connectorId, accounts]) =>
+    archivesForConnectionBindings(serviceNames.get(connectorId) ?? connectorId, accounts, labels)));
+  return new Map(archives.flatMap((archive) => [...archive]));
+}
+
 async function projectConnectorIdentityInventoryPage(
   rows: readonly ConnectorInstanceRow[],
-  ownerSubjectId: string,
+  scope: PersonScope,
   complete: boolean
 ): Promise<readonly ConnectorIdentityInventorySummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
   const serviceIds = [...new Set(rows.map(row => row.connectorId))];
   const [connectorRows, summaryEvidenceRead, bindings] = await Promise.all([
     listRegisteredConnectorRows(),
-    readSummaryEvidenceRowsOrFailure(pageIds),
-    complete ? rows : getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, serviceIds),
+    readSummaryEvidenceRowsOrFailure(scope, pageIds),
+    complete ? rows : getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, serviceIds),
   ]);
   const manifestsByConnectorId = new Map(
     connectorRows.map((row) => [row.connector_id, resolveSummaryManifest(row.manifest).manifest])
   );
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
-  const serviceNames = new Map(serviceIds.map(id => [id, manifestsByConnectorId.get(id)?.display_name || id]));
+  const serviceNames = new Map(serviceIds.map(id => [id, dataSourceServiceName(manifestsByConnectorId.get(id), id)]));
   const accountLabels = summaryAccountLabels(bindings, serviceNames);
+  const archives = await summaryArchives(bindings, serviceNames, accountLabels);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
     if (!manifest) {
       return [];
     }
-    const connectorDisplayName = manifest.display_name || instance.connectorId;
+    const connectorDisplayName = dataSourceServiceName(manifest, instance.connectorId);
     const evidence = evidenceByInstanceId.get(instance.connectorInstanceId) ?? null;
     const streams = evidence
       ? [
@@ -8807,6 +9217,7 @@ async function projectConnectorIdentityInventoryPage(
     return [
       {
         connection_id: instance.connectorInstanceId,
+        ...archiveField(archives.get(instance.connectorInstanceId)),
         connection_account_label: accountLabels.get(instance.connectorInstanceId) ?? "",
         connector_display_name: connectorDisplayName,
         connector_id: instance.connectorId,
@@ -8818,6 +9229,7 @@ async function projectConnectorIdentityInventoryPage(
           storedDisplayName: instance.displayName,
         }),
         membership_state: evidence ? "complete" : "pending",
+        source_visibility: deriveSourceVisibility(instance),
         streams,
       },
     ];
@@ -8825,66 +9237,49 @@ async function projectConnectorIdentityInventoryPage(
 }
 
 /**
- * Project an already-authorized identity page under the `retained_count_summary`
- * profile (design doc add-source-perf-design-agy-0730.md; Fable ruling
- * terminal-read-architecture-fable-0730.md R4/R5): identity + the exact three
- * fields Add Source's existing-sources card renders — `total_records`,
- * `total_records_state`, and `acquisition_coverage.latest_batch`. Dependency
- * matrix: the identity page (already read by the caller) + one evidence-row
- * batch (canonical `total_records`/`record_snapshot.state`) + one
- * acquisition-batch-store batch (latest batch per instance, `limit: 1`) — the
- * SAME two page-scoped batch reads `loadPageProductEvidence` already proves
- * flat per page, minus the other nine families the full profile also loads.
- * Zero spine/runtime/browser-surface/schedule/run-history, zero writes.
- *
- * `total_records`/`total_records_state` mirror `projectConnectorSummaryForInstance`'s
- * evidence-first derivation exactly (ref-control.ts lines ~5142-5158): when an
- * evidence row exists, its canonical `total_records` is authoritative and
- * `total_records_state` is `known`/`known_zero` when the row's
- * `record_snapshot.state === "current"`, else `stale` (a non-authoritative
- * carried-over hint); no evidence row yet is `total_records: 0`,
- * `total_records_state: "unobserved"` — never a fabricated exact zero. This
- * profile does NOT fall back to the live per-connection record projection the
- * full profile uses when evidence is absent: that fallback is itself a
- * per-connection read this profile exists to avoid, and `unobserved` is
- * already the honest, typed answer for "no evidence yet."
+ * A stored record count is current only while its snapshot is current AND no write has marked the
+ * row for a recount. `dirty` is set the moment records change under a stored count and cleared only
+ * when the recount publishes, so a count behind a pending recount reads `stale`. Without this a
+ * source whose recount kept failing showed hours-old figures as current: its snapshot state stayed
+ * `current` because the recount never finished and so never wrote a failure either.
  */
-// Mirrors `projectConnectorSummaryForInstance`'s evidence-first total_records_state
-// derivation (ref-control.ts lines ~5142-5158) exactly, extracted so
-// `projectConnectorRetainedCountSummaryPage`'s per-row closure stays under the
-// cognitive-complexity budget.
-// The `known_zero` coverage-proof re-test applies here for the same reason it
-// applies in the full profile: this aggregate is built from persisted
-// per-stream states that were derived once at write time. The runtime facts it
-// needs (`stream_latest_facts`) live on the SAME evidence row this profile
-// already loads, so the correction costs no additional read and the profile's
-// flat-read-matrix guarantee is preserved. The manifest is deliberately not
-// loaded here, so streams are judged on their runtime facts alone — a stricter
-// test than the full profile's, never a laxer one.
-function deriveRetainedCountState(
+function recordCountsAreCurrent(evidence: ConnectorSummaryEvidenceRow): boolean {
+  return evidence.record_snapshot.state === "current" && evidence.dirty !== true;
+}
+
+function projectStoredRecordCounts(
   evidence: ConnectorSummaryEvidenceRow | null,
-  totalRecords: number
-): ConnectorRetainedCountSummary["total_records_state"] {
+  manifest: ConnectorManifest,
+  instance: ConnectorInstanceRow
+): {
+  readonly streams: ConnectorSummaryEvidenceRow["stream_records"] | null;
+  readonly retainsZeroProof: (stream: string) => boolean;
+  readonly totalState: CountStateValue;
+} {
   if (!evidence) {
-    return "unobserved";
+    return { streams: null, retainsZeroProof: () => false, totalState: "unobserved" };
   }
-  if (evidence.record_snapshot.state !== "current") {
-    return "stale";
-  }
-  const facts = parseLatestStreamFactsMap(evidence.stream_latest_facts);
-  const observedCheckpointStreams = parseObservedCheckpointStreams(evidence.record_checkpoint);
-  const corrected = evidence.stream_records.map((entry) => ({
+  const streams = ownerStreamRecords(instance, manifest, evidence.stream_records);
+  const declaredStreams = new Map((manifest.streams ?? []).map((stream) => [stream.name, stream]));
+  const observed = parseObservedCheckpointStreams(evidence.record_checkpoint);
+  // Scheduler run facts cannot prove counts for a local-device connection.
+  const facts = isLocalDeviceConnection(instance) ? null : parseLatestStreamFactsMap(evidence.stream_latest_facts);
+  const retainsZeroProof = (stream: string) => observed.has(stream) ||
+    persistedZeroRetainsCoverageProof(facts?.get(stream)?.fact ?? null, declaredStreams.get(stream));
+  // Judge the saved count before applying staleness. A pending recount can
+  // qualify an earlier measurement, but cannot establish one.
+  const corrected = streams.map((entry) => ({
     count_state: downgradePersistedCountState({
       countState: entry.count_state,
       recordCount: entry.record_count,
       recordSnapshotCurrent: true,
-      retainsZeroProof: (stream) =>
-        observedCheckpointStreams.has(stream) ||
-        persistedZeroRetainsCoverageProof(facts.get(stream)?.fact ?? null, undefined),
+      retainsZeroProof,
       stream: entry.stream,
     }),
   }));
-  return aggregateCountState(corrected, totalRecords);
+  const state = aggregateCountState(corrected, evidence.total_records);
+  const totalState = (state === "known" || state === "known_zero") && !recordCountsAreCurrent(evidence) ? "stale" : state;
+  return { streams, retainsZeroProof, totalState };
 }
 
 /**
@@ -8919,26 +9314,25 @@ function parseObservedCheckpointStreams(raw: unknown): ReadonlySet<string> {
  * a value derived once at write time and served verbatim ever since can
  * drift from what the run's own facts now prove, in EITHER direction.
  *
- *   1. The record snapshot is no longer `current`: any exact-count claim
- *      (`known`/`known_zero`) predates the failure, so it reads `stale` while
- *      the original count is kept as a non-authoritative hint.
- *   2. The claim is `known_zero` but its runtime facts no longer carry
+ *   1. The claim is `known_zero` but its evidence no longer carries
  *      positive coverage evidence: an exact-zero assertion with no proof —
  *      and, for a stream with no runtime fact at all, no observation
  *      whatsoever — is `unobserved`, the honest "no count claim".
+ *   2. The record snapshot is no longer `current`: a proven exact count
+ *      (`known`/`known_zero`) reads `stale` while the original number is kept.
  *   3. The claim is `unobserved` with a persisted zero record_count, but the
  *      run's own facts DO carry positive coverage evidence the write path
  *      never consulted (`buildRepairedRow` derives `observed` solely from
  *      the record-source checkpoint, which a stream that legitimately
  *      enumerated to zero never populates — see
  *      connector-summary-evidence-engine.ts's `deriveStreamCountState`).
- *      `retainsZeroProof` is the SAME predicate rule 2 uses to withdraw an
+ *      `retainsZeroProof` is the SAME predicate rule 1 uses to withdraw an
  *      unproven `known_zero`; used here to grant one a completed,
  *      zero-result requested enumeration already earned. A genuinely
  *      unrequested/never-run stream has no runtime fact at all, so
  *      `retainsZeroProof` returns false and it correctly stays `unobserved`.
  *
- * Rule 2 never touches `known`: a counted record is its own measurement.
+ * Rule 1 never touches `known`: a counted record is its own measurement.
  * Rule 3 never touches `known`/`stale`/`unknown`: it only ever upgrades the
  * specific "zero record_count, no count claim" combination `unobserved`
  * represents.
@@ -8956,11 +9350,11 @@ function downgradePersistedCountState({
   readonly retainsZeroProof: (stream: string) => boolean;
   readonly stream: string;
 }): CountStateValue {
-  if (!recordSnapshotCurrent && (countState === "known" || countState === "known_zero")) {
-    return "stale";
-  }
   if (countState === "known_zero" && !retainsZeroProof(stream)) {
     return "unobserved";
+  }
+  if (!recordSnapshotCurrent && (countState === "known" || countState === "known_zero")) {
+    return "stale";
   }
   if (countState === "unobserved" && recordCount === 0 && recordSnapshotCurrent && retainsZeroProof(stream)) {
     return "known_zero";
@@ -8996,13 +9390,47 @@ function aggregateCountState(
     : "unobserved";
 }
 
+function liveStreamCountState(
+  count: number,
+  stream: string,
+  retainsZeroProof: (stream: string) => boolean
+): CountStateValue {
+  if (count > 0) return "known";
+  return retainsZeroProof(stream) ? "known_zero" : "unobserved";
+}
+
+// The caller has already authorized these instance IDs (a bounded page or one resolved connection).
+async function readSummaryPageLiveCounts(pageIds: readonly string[]) {
+  const scope = systemScope("live record counts for an authorized Sources summary page");
+  return isPostgresStorageBackend()
+    ? readPostgresRecordLiveCountsBatch(scope, getPostgresPool(), pageIds)
+    : readSqliteRecordLiveCountsBatch(scope, getDb(), pageIds);
+}
+
+function seededRetainedCountState(
+  { streams, retainsZeroProof }: ReturnType<typeof projectStoredRecordCounts>,
+  totalRecords: number
+): ConnectorRetainedCountSummary["total_records_state"] {
+  if (totalRecords > 0) return "known";
+  return aggregateCountState(streams?.map(({ stream }) => ({
+    count_state: liveStreamCountState(0, stream, retainsZeroProof),
+  })), totalRecords);
+}
+
+/**
+ * The retained-count profile reads the manifest, saved evidence, live-count
+ * override and latest acquisition batch in page-wide batches. It shares the
+ * stored-count projection with the full profile.
+ */
 async function projectConnectorRetainedCountSummaryPage(
-  rows: readonly ConnectorInstanceRow[]
+  rows: readonly ConnectorInstanceRow[],
+  scope: PersonScope
 ): Promise<readonly ConnectorRetainedCountSummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
-  const [connectorRows, summaryEvidenceRead, latestBatchByInstanceIdRaw] = await Promise.all([
+  const [connectorRows, summaryEvidenceRead, liveCounts, latestBatchByInstanceIdRaw] = await Promise.all([
     listRegisteredConnectorRows(),
-    readSummaryEvidenceRowsOrFailure(pageIds),
+    readSummaryEvidenceRowsOrFailure(scope, pageIds),
+    readSummaryPageLiveCounts(pageIds),
     Promise.resolve(getAcquisitionBatchStore().listByConnectionIds(pageIds, { limit: 1 })).catch(
       () => new Map<string, AcquisitionBatchRow[]>()
     ),
@@ -9017,10 +9445,14 @@ async function projectConnectorRetainedCountSummaryPage(
     if (!manifest) {
       return [];
     }
-    const connectorDisplayName = manifest.display_name || instance.connectorId;
+    const connectorDisplayName = dataSourceServiceName(manifest, instance.connectorId);
     const evidence = evidenceByInstanceId.get(instance.connectorInstanceId) ?? null;
-    const totalRecords = evidence ? evidence.total_records : 0;
-    const totalRecordsState = deriveRetainedCountState(evidence, totalRecords);
+    const measured = liveCounts.get(instance.connectorInstanceId) ?? null;
+    const totalRecords = measured?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? evidence?.total_records ?? 0;
+    const storedCounts = projectStoredRecordCounts(evidence, manifest, instance);
+    const totalRecordsState = measured === null
+      ? storedCounts.totalState
+      : seededRetainedCountState(storedCounts, totalRecords);
     const latestBatch = latestBatchByInstanceId.get(instance.connectorInstanceId)?.[0] ?? null;
     return [
       {
@@ -9036,6 +9468,7 @@ async function projectConnectorRetainedCountSummaryPage(
           storedDisplayName: instance.displayName,
         }),
         revoked_at: instance.revokedAt ?? null,
+        source_visibility: deriveSourceVisibility(instance),
         status: instance.status,
         total_records: totalRecords,
         total_records_state: totalRecordsState,
@@ -9055,7 +9488,8 @@ async function projectConnectorSummaryIdentityPage(
   {
     includeRunSummaries,
     onProjectedSummary,
-    ownerSubjectId,
+    scope,
+    ownerGaps,
     rows,
   }: {
     readonly includeRunSummaries: ConnectorRunSummaryInclusion;
@@ -9064,24 +9498,33 @@ async function projectConnectorSummaryIdentityPage(
       readonly runtime: EphemeralBrowserRuntimeProjection | null;
       readonly summary: ConnectorSummary;
     }) => Promise<void>;
-    readonly ownerSubjectId: string;
+    readonly scope: PersonScope;
     readonly rows: readonly ConnectorInstanceRow[];
+    /** Owner-only gap reads for the signed-in person; background work passes none. */
+    readonly ownerGaps?: OwnerGapReader;
   }
 ): Promise<readonly ConnectorSummary[]> {
+  if (rows.some((row) => row.ownerSubjectId !== scope.personId)) {
+    throw new Error("Source summary page contains a connection outside its verified owner scope");
+  }
   const pageIds = rows.map((row) => row.connectorInstanceId);
-  const [pageEvidence, deps, activeConnectionCounts] = await Promise.all([
-    loadPageProductEvidence(pageIds),
-    loadConnectorSummaryProjectionDeps(controller, {
+  const [pageEvidence, liveCounts, deps, activeConnectionCounts] = await Promise.all([
+    loadPageProductEvidence(scope, pageIds, ownerGaps),
+    readSummaryPageLiveCounts(pageIds),
+    // The evidence is the owner's own: this page is already that owner's.
+    loadConnectorSummaryProjectionDeps(controller, scope, {
       connectorIds: rows.map((row) => row.connectorId),
       connectorInstanceIds: pageIds,
       includeRunSummaries,
+      readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scope.personId })).summaries[0],
     }),
     // The legacy connector-wide run fallback needs only active sibling
     // cardinality for connector ids represented on this page. Ask the store
     // for that aggregate directly; never walk the owner's full inventory.
     Promise.resolve(
       getConnectorInstanceStore().countActiveByOwnerConnectorIds(
-        ownerSubjectId,
+        scope.personId,
         rows.map((row) => row.connectorId)
       )
     ),
@@ -9105,11 +9548,14 @@ async function projectConnectorSummaryIdentityPage(
   // reporting a pre-filter `has_more`. The `.filter` below removes only rows
   // whose manifest is entirely absent — a projection that cannot be built at
   // all, not a visibility policy.
+  const manualStarts = await readManualStartAdmissions(controller, rows, pageDeps.manifestsByConnectorId);
   return (
     await runWithConcurrency(rows, LIST_CONNECTOR_SUMMARIES_CONCURRENCY, async (instance) => {
       let runtime: EphemeralBrowserRuntimeProjection | null = null;
       const summary = await projectConnectorSummaryForInstance(instance, pageDeps, {
         activeVisibleConnectionCount: activeConnectionCounts.get(instance.connectorId) ?? 0,
+        liveCounts: liveCounts.get(instance.connectorInstanceId) ?? null,
+        manualStart: manualStarts.get(instance.connectorInstanceId) ?? null,
         onRuntimeProjected: (projectedRuntime) => {
           runtime = projectedRuntime;
         },
@@ -9162,7 +9608,9 @@ interface ListConnectorSummaryPageOptions {
   readonly connectorId?: string | readonly string[] | null;
   readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
   readonly limit: number;
-  readonly ownerSubjectId: string;
+  readonly scope: PersonScope;
+  /** Owner-only gap reads for the signed-in person; background work passes none. */
+  readonly ownerGaps?: OwnerGapReader;
   /**
    * Named semantic profile (Fable ruling §8). `undefined` = the full
    * (`detail`-shaped) response, unchanged. `identity_inventory` = R8.1's
@@ -9173,6 +9621,15 @@ interface ListConnectorSummaryPageOptions {
    * a second projection implementation.
    */
   readonly profile?: ConnectorSummaryPageProfile;
+}
+
+interface ListConnectorSourcesSummaryPageOptions {
+  readonly after?: ConnectorIdentityPageBoundary | null;
+  readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
+  readonly limit: number;
+  readonly scope: PersonScope;
+  /** Owner-only gap reads for the signed-in person; background work passes none. */
+  readonly ownerGaps?: OwnerGapReader;
 }
 
 interface ListConnectorSummaryPageResult<TSummary> {
@@ -9203,7 +9660,8 @@ export async function listConnectorSummaryPage(
     connectorId = null,
     includeRunSummaries = "singleton-active",
     limit,
-    ownerSubjectId,
+    scope,
+    ownerGaps,
     profile,
   }: ListConnectorSummaryPageOptions
 ): Promise<
@@ -9211,20 +9669,21 @@ export async function listConnectorSummaryPage(
   | ListConnectorSummaryPageResult<ConnectorIdentityInventorySummary>
   | ListConnectorSummaryPageResult<ConnectorRetainedCountSummary>
 > {
-  const identityPage = await listOwnerVisibleConnectorInstancePage(ownerSubjectId, { after, connectorId, limit });
+  const identityPage = await listOwnerVisibleConnectorInstancePage(scope.personId, { after, connectorId, limit });
   let data:
     | readonly ConnectorSummary[]
     | readonly ConnectorIdentityInventorySummary[]
     | readonly ConnectorRetainedCountSummary[];
   if (profile === "identity_inventory") {
-    data = await projectConnectorIdentityInventoryPage(identityPage.rows, ownerSubjectId, !after && !identityPage.hasMore);
+    data = await projectConnectorIdentityInventoryPage(identityPage.rows, scope, !after && !identityPage.hasMore);
   } else if (profile === "retained_count_summary") {
-    data = await projectConnectorRetainedCountSummaryPage(identityPage.rows);
+    data = await projectConnectorRetainedCountSummaryPage(identityPage.rows, scope);
   } else {
     data = await projectConnectorSummaryIdentityPage(controller, {
       includeRunSummaries,
-      ownerSubjectId,
+      scope,
       rows: identityPage.rows,
+      ...(ownerGaps ? { ownerGaps } : {}),
     });
   }
   const last = identityPage.rows.at(-1);
@@ -9244,7 +9703,7 @@ export async function listConnectorSummaryPage(
               connectorInstanceId: last.connectorInstanceId,
               createdAt: last.createdAt,
             },
-            ownerSubjectId,
+            scope.personId,
             undefined,
             connectorId
           )
@@ -9267,32 +9726,29 @@ export async function listConnectorSummaryPage(
  */
 export async function listConnectorSourcesSummaryPage(
   controller: ControllerLike | null | undefined,
-  {
-    after = null,
-    includeRunSummaries = "singleton-active",
-    limit,
-    ownerSubjectId,
-  }: {
-    readonly after?: ConnectorIdentityPageBoundary | null;
-    readonly includeRunSummaries?: ConnectorRunSummaryInclusion;
-    readonly limit: number;
-    readonly ownerSubjectId: string;
-  }
+  { after = null, includeRunSummaries = "singleton-active", limit, scope, ownerGaps }: ListConnectorSourcesSummaryPageOptions
 ): Promise<ListConnectorSummaryPageResult<ConnectorSummary>> {
-  const identityPage = await listSourcesVisibleConnectorInstancePage(ownerSubjectId, { after, limit });
+  const identityPage = await listSourcesVisibleConnectorInstancePage(scope.personId, { after, limit });
   const data = await projectConnectorSummaryIdentityPage(controller, {
     includeRunSummaries,
-    ownerSubjectId,
+    scope,
     rows: identityPage.rows,
+    ...(ownerGaps ? { ownerGaps } : {}),
   });
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
-  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, [...serviceNames.keys()]);
+  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, [...serviceNames.keys()]);
   const labels = summaryAccountLabels(bindings, serviceNames);
+  const archives = await summaryArchives(bindings, serviceNames, labels);
   const last = identityPage.rows.at(-1);
   return {
     data: data.map(row => {
       const accountLabel = labels.get(row.connection_id);
-      return accountLabel === undefined ? row : { ...row, connection_account_label: accountLabel };
+      const archive = archives.get(row.connection_id);
+      return {
+        ...row,
+        ...(accountLabel === undefined ? {} : { connection_account_label: accountLabel }),
+        ...(archive ? { archive } : {}),
+      };
     }),
     has_more: identityPage.hasMore,
     inventory: identityPage.rows,
@@ -9304,7 +9760,7 @@ export async function listConnectorSourcesSummaryPage(
               connectorInstanceId: last.connectorInstanceId,
               createdAt: last.createdAt,
             },
-            ownerSubjectId,
+            scope.personId,
             undefined,
             null,
             true
@@ -9363,7 +9819,10 @@ function resolveUnambiguousConnectionForConnectorId(
  * merely to resolve one id — the same "read everything to find one thing"
  * anti-pattern the gate rejected for the unscoped list route.
  */
-async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<ConnectorIdResolution> {
+async function resolveOwnerVisibleConnectionForRoute(
+  routeId: string,
+  ownerSubjectId: string
+): Promise<ConnectorIdResolution> {
   const store = getConnectorInstanceStore();
   const exact = await Promise.resolve(store.get(routeId));
   // The exact-id fast path bypasses the paged listing query entirely, so it
@@ -9371,7 +9830,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
   // enforces (terminal-gate revision, 2026-07-29 fallout fix): a `revoked`
   // browser-enrollment-shell/static-secret-draft/manual-upload-draft row is
   // hidden from every owner-visible read surface, not just the list.
-  if (exact && exact.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance(exact)) {
+  if (exact && exact.ownerSubjectId === ownerSubjectId && isOwnerVisibleConnectorInstance(exact)) {
     // A grouped fragment's own source-detail route resolves to its canonical
     // sibling's row (one logical account, one detail page) rather than
     // rendering the fragment's own identity/evidence — mirrors the Sources
@@ -9379,14 +9838,14 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
     // typed `/sources/<fragment-id>` URL lands on the same connection Sources
     // shows, instead of a page Sources never links to.
     const groups = isPostgresStorageBackend()
-      ? await loadOwnerConnectorInstanceGroupsPostgres(REFERENCE_OWNER_SUBJECT_ID)
-      : loadOwnerConnectorInstanceGroupsSqlite(REFERENCE_OWNER_SUBJECT_ID);
+      ? await loadOwnerConnectorInstanceGroupsPostgres(ownerSubjectId)
+      : loadOwnerConnectorInstanceGroupsSqlite(ownerSubjectId);
     const canonicalId = resolveCanonicalConnectorInstanceId(exact.connectorInstanceId, groups);
     if (canonicalId !== exact.connectorInstanceId) {
       const canonical = await Promise.resolve(store.get(canonicalId));
       if (
         canonical &&
-        canonical.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID &&
+        canonical.ownerSubjectId === ownerSubjectId &&
         isOwnerVisibleConnectorInstance(canonical)
       ) {
         return { match: canonical as unknown as ConnectorInstanceRow, matchCount: 1 };
@@ -9398,7 +9857,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
   // never leak a match across owners). Fall back to the connector_id page,
   // filtered to exactly this id: bounded by however many connections share
   // this one connector_id (typically 0 or 1), never by fleet size.
-  const page = await listOwnerVisibleConnectorInstancePage(REFERENCE_OWNER_SUBJECT_ID, {
+  const page = await listOwnerVisibleConnectorInstancePage(ownerSubjectId, {
     connectorId: routeId,
     limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
   });
@@ -9412,53 +9871,64 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "identity_inventory" }
+  options: { readonly scope?: PersonScope; readonly profile: "identity_inventory" }
 ): Promise<ConnectorIdentityInventorySummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "retained_count_summary" }
+  options: { readonly scope?: PersonScope; readonly profile: "retained_count_summary" }
 ): Promise<ConnectorRetainedCountSummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options?: { readonly profile?: ConnectorSummaryPageProfile }
+  options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
 ): Promise<ConnectorSummary | null>;
 export async function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options: { readonly profile?: ConnectorSummaryPageProfile } = {}
+  options: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader } = {}
 ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
-  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId);
+  // The person whose connection this is. A caller with a request passes the
+  // read authority's data owner; a background caller without one keeps the
+  // install owner it always read.
+  const scope = scopeOrInstallOwner(options.scope);
+  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId, scope.personId);
   if (match === null) {
     return null;
   }
   if (options.profile === "identity_inventory") {
-    const rows = await projectConnectorIdentityInventoryPage([match], match.ownerSubjectId, false);
+    const rows = await projectConnectorIdentityInventoryPage([match], scope, false);
     return rows[0] ?? null;
   }
   if (options.profile === "retained_count_summary") {
-    const rows = await projectConnectorRetainedCountSummaryPage([match]);
+    const rows = await projectConnectorRetainedCountSummaryPage([match], scope);
     return rows[0] ?? null;
   }
   // Scoped to exactly the one resolved connection: by this point the
   // unambiguous match is already known, so the observation barrier must not
   // pay for a complete census of every other connection the owner has.
-  const deps = await loadConnectorSummaryProjectionDeps(controller, {
+  const deps = await loadConnectorSummaryProjectionDeps(controller, scope, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
+    readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scope.personId })).summaries[0],
   });
   // Bounded aggregate, scoped to exactly this one connector_id — the SAME
   // store call `listConnectorSummaryPage` already uses for every connector_id
   // on its page, never a fleet-wide in-memory count.
   const activeConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
   // Plain active sibling cardinality, ungated: `match` is a connection the owner
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
+  const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
   return projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
+    liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
+    manualStart: manualStarts.get(match.connectorInstanceId) ?? null,
+    ...(options.ownerGaps ? { ownerGaps: options.ownerGaps } : {}),
   });
 }
 
@@ -9527,8 +9997,12 @@ function buildUnresolvedConnectorDetail(
 
 export async function getConnectorDetail(
   connectorId: string,
-  controller?: ControllerLike | null
+  controller: ControllerLike | null | undefined,
+  options: { readonly scope?: PersonScope; readonly ownerGaps?: OwnerGapReader } = {}
 ): Promise<ConnectorDetail> {
+  // The person whose connection this is; a caller without a request keeps the
+  // install owner it always read.
+  const scope = scopeOrInstallOwner(options.scope);
   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
   if (!manifest) {
     throw new RefControlError(`Unknown connector: ${connectorId}`, "not_found");
@@ -9540,25 +10014,32 @@ export async function getConnectorDetail(
   // resolver rather than a divergent connector-wide read — bounded to a
   // point lookup plus (at most) one connector_id-filtered page, never the
   // full owner fleet.
-  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId);
+  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, scope.personId);
   if (match === null) {
     return buildUnresolvedConnectorDetail(connectorId, manifest, matchCount === 0 ? "unresolved" : "ambiguous");
   }
   // Scoped to exactly the one resolved connection, same rationale as
   // `getConnectorSummaryForRoute` above: the unambiguous match is already
   // known by this point, so the barrier must not census every connection.
-  const deps = await loadConnectorSummaryProjectionDeps(controller, {
+  const deps = await loadConnectorSummaryProjectionDeps(controller, scope, {
     connectorInstanceIds: [match.connectorInstanceId],
     includeRunSummaries: true,
+    readNewestRun: async (sourceId, instanceId) =>
+      (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scope.personId })).summaries[0],
   });
   // Bounded aggregate scoped to exactly this one connector_id: plain
   // `status === "active"` sibling cardinality, which is exactly what this store
   // aggregate counts. Never a fleet-wide in-memory count.
   const activeVisibleConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
+  const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
+    liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
+    manualStart: manualStarts.get(match.connectorInstanceId) ?? null,
+    ...(options.ownerGaps ? { ownerGaps: options.ownerGaps } : {}),
   });
   if (isNullish(summary)) {
     // The connection resolved unambiguously, but the barrier-backed
@@ -9620,9 +10101,11 @@ export async function getConnectorDetail(
 // needs a per-connection health primitive" / "Connection-scoped vs owner-wide
 // boundary").
 //
-// It is correct-by-construction connection-scoped: it derives entirely from the
-// ONE `ConnectorSummary` whose `connector_instance_id` matches the addressed
-// `connection_id`. `listConnectorSummaries` already projects per-configured-
+// It is connection-scoped: it derives entirely from the ONE `ConnectorSummary`
+// whose `connector_instance_id` matches the addressed `connection_id`, looked up
+// among the connections of the `scope` person the caller passes (the route has
+// already checked that person owns it; without one, the install owner's, which
+// is what a background caller reads). `listConnectorSummaries` already projects per-configured-
 // connection rows that carry no sibling-connection or device-exporter-subsystem
 // state, so selecting one row cannot leak another connection's diagnostics. This
 // is the structural distinction from `GET /_ref/device-exporters/diagnostics`,
@@ -9704,7 +10187,7 @@ function pendingGapToRecoveryRow(gap: PendingDetailGapSummary, connectorId: stri
     ...(typeof gap.retryable === "boolean" ? { retryable: gap.retryable } : {}),
     status: typeof gap.status === "string" ? gap.status : null,
     stream: typeof gap.stream === "string" ? gap.stream : null,
-    updated_at: typeof gap.updated_at === "string" ? gap.updated_at : null,
+    updated_at: zoneStoredUtcTimestamp(typeof gap.updated_at === "string" ? gap.updated_at : null),
   };
 }
 
@@ -9791,9 +10274,10 @@ function projectDiagnosticsSchedule(schedule: unknown): { enabled: boolean; inte
 
 export async function getOwnerConnectionDiagnostics(
   connectorInstanceId: string,
-  controller?: ControllerLike | null
+  controller: ControllerLike | null | undefined,
+  options: { readonly scope?: PersonScope }
 ): Promise<OwnerConnectionDiagnostics | null> {
-  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller);
+  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller, options);
   if (!summary) {
     return null;
   }
@@ -9836,7 +10320,7 @@ export async function getOwnerConnectionDiagnostics(
   };
 }
 
-function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
+async function buildConsentApproval(row: PendingConsentRow): Promise<PendingConsentApproval | null> {
   // approval_id is populated for every row created after the
   // device-code-exposure fix. Pre-existing rows from an older DB schema
   // have approval_id = NULL; we drop those from the projection rather
@@ -9845,7 +10329,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   if (!row.approval_id) {
     return null;
   }
-  // A damaged request is still listed (so it can be dismissed) without a client or a preview.
+  // A damaged request admitted to the waiting surface is listed without a client or a preview.
   // Fixed text: nothing from the row is logged.
   const stored = readPendingConsentRequest(row.params_json);
   if (!stored) {
@@ -9853,11 +10337,17 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   }
   const request = (stored ?? {}) as ConsentRequestEnvelope;
   const source = sourcePreviewFromConsentRequest(request);
+  const requestReturnHost = request.client?.client_id
+    ? await pendingOAuthReturnHost(row.device_code, request.client.client_id).catch(() => null)
+    : undefined;
   return {
     approval_id: row.approval_id,
     batch: request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries),
     client: null,
     client_id: request.client?.client_id || null,
+    ...(request.client?.set_up_on_server === true ? { setUpOnServer: true as const } : {}),
+    requestClient: requestClientFacts(request.client),
+    requestReturnHost: requestReturnHost ?? null,
     created_at: row.created_at,
     damaged: stored === null,
     grant_preview: {
@@ -9905,7 +10395,7 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
 interface RegisteredClientFacts {
   readonly client_id: string;
   readonly created_at: string | null;
-  readonly metadata: { client_name?: string | null; redirect_uris?: unknown };
+  readonly metadata: { client_name?: string | null };
   readonly registration_mode: string;
 }
 
@@ -9914,11 +10404,44 @@ export function projectRefApprovalClient(registered: RegisteredClientFacts): Ref
   return {
     display_name: registered.metadata.client_name?.trim() || null,
     registered_at: registered.created_at,
-    return_host: redirectHost(registered.metadata.redirect_uris),
+    return_host: null,
     verified_domain: resolveClientTrust({
       client_id: registered.client_id,
       registration_mode: registered.registration_mode,
     }).verifiedDomain,
+  };
+}
+
+/** What the server validated about the app when it stored this exact request. */
+interface RequestClientFacts {
+  readonly client_id: string;
+  readonly name: string | null;
+  readonly registration_mode: string;
+}
+
+/** The stored request's own client, or null when the request predates storing a registration mode. */
+function requestClientFacts(client: ConsentRequestEnvelope["client"]): RequestClientFacts | null {
+  if (!client?.client_id || typeof client.registration_mode !== "string" || client.registration_mode === "") return null;
+  return { client_id: client.client_id, name: client.client_display?.name?.trim() || null, registration_mode: client.registration_mode };
+}
+
+/**
+ * The one answer to "who is asking" for a request: the client the server stored with it, which is what the hosted
+ * review reads. The registered-client row is only a fallback for a request that stored none. A client the server
+ * resolved from its own metadata document has no registered row, and it must not read as unknown here.
+ * `created_at` still comes from the registered row when there is one.
+ */
+export function requestBoundClientFacts(
+  stored: RequestClientFacts | null,
+  registered: RegisteredClientFacts | null
+): RegisteredClientFacts | null {
+  if (!stored) return registered;
+  const sameClient = registered !== null && registered.client_id === stored.client_id;
+  return {
+    client_id: stored.client_id,
+    created_at: sameClient ? registered.created_at : null,
+    metadata: { client_name: stored.name ?? (sameClient ? registered.metadata.client_name ?? null : null) },
+    registration_mode: stored.registration_mode,
   };
 }
 
@@ -9943,17 +10466,18 @@ async function withLookupDeadline<T>(lookup: Promise<T>, deadlineMs: number): Pr
  * other pending approvals. `lookup` and `deadlineMs` are test seams.
  */
 export async function listPendingApprovals(
+  scope: PersonScope,
+  allowUnbound: boolean | "single-person",
   lookup: (clientId: string) => Promise<RegisteredClientFacts | null> = getRegisteredClient,
   deadlineMs = CLIENT_IDENTITY_LOOKUP_DEADLINE_MS
 ): Promise<Approval[]> {
-  const approvals = await readPendingApprovals();
+  const approvals = await readPendingApprovals(scope, allowUnbound);
   const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
-  const clients = new Map<string, RefApprovalClient | null>(
+  const registeredByClient = new Map<string, RegisteredClientFacts | null>(
     await Promise.all(
-      clientIds.map(async (clientId): Promise<[string, RefApprovalClient | null]> => {
+      clientIds.map(async (clientId): Promise<[string, RegisteredClientFacts | null]> => {
         try {
-          const registered = await withLookupDeadline(lookup(clientId), deadlineMs);
-          return [clientId, registered ? projectRefApprovalClient(registered) : null];
+          return [clientId, await withLookupDeadline(lookup(clientId), deadlineMs)];
         } catch {
           // Fixed text: nothing from the error or the client is written to the log.
           console.warn("[approvals] an app's identity could not be read; listing it without a name");
@@ -9962,11 +10486,43 @@ export async function listPendingApprovals(
       })
     )
   );
-  return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
+  return approvals.map((approval) => {
+    const registered = registeredByClient.get(approval.client_id ?? "") ?? null;
+    if (approval.kind !== "consent") return { ...approval, client: registered ? projectRefApprovalClient(registered) : null };
+    const { requestClient, requestReturnHost, setUpOnServer, ...row } = approval;
+    const facts = requestBoundClientFacts(requestClient, registered);
+    if (!facts) return { ...row, client: null };
+    const client = projectRefApprovalClient(facts);
+    return {
+      ...row,
+      client: {
+        ...client,
+        return_host: requestReturnHost,
+        ...(client.verified_domain && setUpOnServer ? { set_up_on_server: setUpOnServer } : {}),
+      },
+    };
+  });
 }
 
-function readPendingApprovals(): Promise<Approval[]> {
+function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
   const now = new Date().toISOString();
+  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
+    const [consentRows, deviceRows] = await Promise.all([
+      Promise.all(consents.map(async (row) =>
+        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null
+      )),
+      Promise.all(devices.map(async (row) => {
+        if (!row.approval_id) {
+          return null;
+        }
+        const visible = await getPersonalOwnerDeviceAuthorization({ approvalId: row.approval_id }, scope);
+        return visible ? buildOwnerDeviceApproval(row) : null;
+      })),
+    ]);
+    const approvals = [...consentRows, ...deviceRows].filter((approval) => approval !== null);
+    approvals.sort((left, right) => right.created_at.localeCompare(left.created_at));
+    return approvals;
+  }
   if (isPostgresStorageBackend()) {
     return Promise.all([
       postgresQuery(
@@ -9985,23 +10541,9 @@ function readPendingApprovals(): Promise<Approval[]> {
          ORDER BY created_at DESC`,
         [now]
       ),
-    ]).then(([pendingConsentsResult, pendingDevicesResult]) => {
-      const approvals: Approval[] = [
-        ...(pendingConsentsResult.rows as PendingConsentRow[])
-          .map(buildConsentApproval)
-          .filter((a): a is ConsentApproval => a !== null),
-        ...(pendingDevicesResult.rows as PendingOwnerDeviceRow[])
-          .map(buildOwnerDeviceApproval)
-          .filter((a): a is OwnerDeviceApproval => a !== null),
-      ];
-      approvals.sort((left, right) => {
-        if (left.created_at === right.created_at) {
-          return 0;
-        }
-        return left.created_at < right.created_at ? 1 : -1;
-      });
-      return approvals;
-    });
+    ]).then(([consents, devices]) =>
+      scopedApprovals(consents.rows as PendingConsentRow[], devices.rows as PendingOwnerDeviceRow[])
+    );
   }
   // REVIEWED-BOUNDED: pending consents form a human-driven queue trimmed by the
   // expires_at predicate; the table cannot meaningfully exceed dozens of rows.
@@ -10016,17 +10558,7 @@ function readPendingApprovals(): Promise<Approval[]> {
     referenceQueries.approvalsListPendingOwnerDevices,
     [now]
   );
-  const approvals: Approval[] = [
-    ...pendingConsents.map(buildConsentApproval).filter((a): a is ConsentApproval => a !== null),
-    ...pendingDevices.map(buildOwnerDeviceApproval).filter((a): a is OwnerDeviceApproval => a !== null),
-  ];
-  approvals.sort((left, right) => {
-    if (left.created_at === right.created_at) {
-      return 0;
-    }
-    return left.created_at < right.created_at ? 1 : -1;
-  });
-  return Promise.resolve(approvals);
+  return scopedApprovals([...pendingConsents], [...pendingDevices]);
 }
 
 /**
@@ -10034,27 +10566,29 @@ function readPendingApprovals(): Promise<Approval[]> {
  * deliberately allowlisted: no caller receives the persisted request blob or
  * the device-flow credentials it contains.
  */
-export async function getPendingApprovalDetail(approvalId: string): Promise<RefApprovalDetail | null> {
-  const consent = await getPendingConsentRowByApprovalId(approvalId);
+export async function getPendingApprovalDetail(approvalId: string, scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<RefApprovalDetail | null> {
+  const consent = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
   if (consent) {
-    return buildLiveConsentApprovalDetail(consent, await getPendingConsent(consent.device_code));
+    const pending = await getPendingConsent(consent.device_code, { personalScope: { allowUnbound, scope, surface: "link" } });
+    return pending ? buildLiveConsentApprovalDetail(consent, pending) : null;
   }
-  return buildOwnerDeviceApprovalDetail(await getOwnerDeviceAuthRowByApprovalId(approvalId));
+  return buildOwnerDeviceApprovalDetail(await getPersonalOwnerDeviceAuthorization({ approvalId }, scope));
 }
 
-export async function getConsentRequestOutcome(approvalId: string): Promise<{
+export async function getConsentRequestOutcome(approvalId: string, scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<{
   state: "waiting" | "approved" | "refused" | "expired";
   name: string | null;
   address: string | null;
   clientId: string | null;
   refusedByOwner?: true;
 } | null> {
-  const row = await getPendingConsentRowByApprovalId(approvalId);
+  const row = await getPersonalPendingConsent({ approvalId }, scope, { allowUnbound, surface: "waiting" });
   if (!row) return null;
   const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
   const clientId = request?.client?.client_id;
   const registered = clientId ? await getRegisteredClient(clientId) : null;
-  const client = registered ? projectRefApprovalClient(registered) : null;
+  const facts = requestBoundClientFacts(requestClientFacts(request?.client), registered);
+  const client = facts ? projectRefApprovalClient(facts) : null;
   let state: "waiting" | "approved" | "refused" | "expired";
   if (row.status === "approved") state = "approved";
   else if (row.status === "denied") state = "refused";
@@ -10113,12 +10647,18 @@ interface PairRow {
  */
 const TIMELINE_PAIR_ENUMERATION_LIMIT = 1024;
 
-function enumerateCandidatePairs(
+async function enumerateCandidatePairs(
   connectorId: string | null,
-  stream: string | null
-): { connectorId: string; stream: string }[] {
-  const where: string[] = ["deleted = 0"];
+  stream: string | null,
+  subjectId: string | null
+): Promise<{ connectorId: string; stream: string }[]> {
+  const postgres = isPostgresStorageBackend();
+  const where = [postgres ? "deleted = FALSE" : "deleted = 0"];
   const binds: (number | string)[] = [];
+  if (subjectId !== null) {
+    where.push("connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)");
+    binds.push(subjectId);
+  }
   if (connectorId) {
     where.push("connector_id = ?");
     binds.push(connectorId);
@@ -10137,11 +10677,18 @@ function enumerateCandidatePairs(
     WHERE ${where.join(" AND ")}
     LIMIT ?
   `;
-  const pairs: { connectorId: string; stream: string }[] = [];
-  for (const row of iterateDynamicSqlAcknowledged<PairRow>(sql, [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])) {
-    pairs.push({ connectorId: row.connector_id, stream: row.stream });
-  }
-  return pairs;
+  const rows = postgres
+    ? (await postgresQuery<PairRow>(postgresTimelinePlaceholders(sql), [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])).rows
+    : [...iterateDynamicSqlAcknowledged<PairRow>(sql, [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])];
+  return rows.map((row) => ({ connectorId: row.connector_id, stream: row.stream }));
+}
+
+function postgresTimelinePlaceholders(sql: string): string {
+  let index = 0;
+  return sql.replaceAll("?", () => {
+    index += 1;
+    return `$${index}`;
+  });
 }
 
 interface TimelineQueryRow {
@@ -10158,12 +10705,16 @@ function buildTimelineSql({
   timestampMode,
   since,
   until,
+  subjectId,
+  postgres,
   orderDir,
 }: {
   manifestStream: ManifestStreamLike | null;
   orderDir: "ASC" | "DESC";
   since: string | null;
   timestampMode: "emitted" | "native";
+  subjectId: string | null;
+  postgres: boolean;
   until: string | null;
 }): { sql: string; binds: (number | string)[]; semanticFieldPath: string | null; timestampExpr: string } {
   // Keep this dynamic SQL inline: optional time-window predicates, native
@@ -10171,13 +10722,23 @@ function buildTimelineSql({
   // statement shape in ways that are easier to audit beside the validation.
   const semanticField =
     timestampMode === "native" ? manifestStream?.consent_time_field || manifestStream?.cursor_field || null : null;
-  const semanticFieldPath = semanticField ? sqliteTopLevelJsonPath(semanticField, "semantic_time_field") : null;
+  const semanticFieldPath = semanticField && !postgres
+    ? sqliteTopLevelJsonPath(semanticField, "semantic_time_field")
+    : semanticField;
+  const extracted = postgres
+    ? "record_json ->> (SELECT path FROM semantic_path)"
+    : "json_extract(record_json, (SELECT path FROM semantic_path))";
   const timestampExpr = semanticFieldPath
-    ? "COALESCE(NULLIF(json_extract(record_json, (SELECT path FROM semantic_path)), ''), emitted_at)"
+    ? `COALESCE(NULLIF(${extracted}, ''), emitted_at)`
     : "emitted_at";
 
-  const where: string[] = ["connector_id = ?", "stream = ?", "deleted = 0"];
+  const where: string[] = ["connector_id = ?", "stream = ?", postgres ? "deleted = FALSE" : "deleted = 0"];
   const binds: (number | string)[] = [];
+
+  if (subjectId !== null) {
+    where.push("connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)");
+    binds.push(subjectId);
+  }
 
   if (since) {
     where.push(`${timestampExpr} >= ?`);
@@ -10196,13 +10757,13 @@ function buildTimelineSql({
 
   const sql = `
       ${semanticFieldPath ? "WITH semantic_path(path) AS (VALUES (?))" : ""}
-      SELECT connector_id, stream, record_key, record_json, emitted_at, version
+      SELECT connector_id, stream, record_key, ${postgres ? "record_json::text AS record_json" : "record_json"}, emitted_at, version
       FROM records
       WHERE ${where.join(" AND ")}
       ORDER BY ${timestampExpr} ${orderDir}, emitted_at ${orderDir}, record_key ${orderDir}
       LIMIT ?
     `;
-  return { binds, semanticFieldPath, sql, timestampExpr };
+  return { binds, semanticFieldPath, sql: postgres ? postgresTimelinePlaceholders(sql) : sql, timestampExpr };
 }
 
 function comparePrimaryDesc(order: "asc" | "desc", left: TimelineEntry, right: TimelineEntry): number {
@@ -10281,18 +10842,22 @@ async function collectPairEntries(
   opts: {
     orderDir: "ASC" | "DESC";
     perPairLimit: number;
+    subjectId: string | null;
     since: string | null;
     timestampMode: "emitted" | "native";
     until: string | null;
   }
 ): Promise<TimelineEntry[]> {
+  const postgres = isPostgresStorageBackend();
   const manifest = (await getConnectorManifest(pair.connectorId)) as ConnectorManifest | null;
   const manifestStream = manifest?.streams?.find((item) => item.name === pair.stream) ?? null;
 
   const { sql, binds, semanticFieldPath } = buildTimelineSql({
     manifestStream,
     orderDir: opts.orderDir,
+    postgres,
     since: opts.since,
+    subjectId: opts.subjectId,
     timestampMode: opts.timestampMode,
     until: opts.until,
   });
@@ -10310,7 +10875,10 @@ async function collectPairEntries(
     ...binds,
     opts.perPairLimit,
   ];
-  for (const row of iterateDynamicSqlAcknowledged<TimelineQueryRow>(sql, queryBinds)) {
+  const rows = postgres
+    ? (await postgresQuery<TimelineQueryRow>(sql, queryBinds)).rows
+    : iterateDynamicSqlAcknowledged<TimelineQueryRow>(sql, queryBinds);
+  for (const row of rows) {
     const entry = buildTimelineEntry(row, manifestStream, opts.timestampMode);
     if (!entry) {
       continue;
@@ -10342,13 +10910,13 @@ export async function collectRecordsTimelineEntries({
   limit = 50,
   order = "desc",
   timestampMode = "native",
-}: TimelineOptions = {}): Promise<TimelineEntry[]> {
-  const pairs = enumerateCandidatePairs(connectorId, stream);
+}: TimelineOptions = {}, subjectId: string | null = null): Promise<TimelineEntry[]> {
+  const pairs = await enumerateCandidatePairs(connectorId, stream, subjectId);
   const perPairLimit = Math.max(limit * 2, 10);
   const orderDir: "ASC" | "DESC" = order === "asc" ? "ASC" : "DESC";
 
   const perPair = await Promise.all(
-    pairs.map((pair) => collectPairEntries(pair, { orderDir, perPairLimit, since, timestampMode, until }))
+    pairs.map((pair) => collectPairEntries(pair, { orderDir, perPairLimit, since, subjectId, timestampMode, until }))
   );
   const collected = perPair.flat();
 

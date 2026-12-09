@@ -1,15 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { usePasswordGate } from "../settings/password-gate.ts";
-import { ConnectView } from "./connect-page.tsx";
+
+// The stay-on notice reads the same remote-access state as the password step and has its own tests
+// (settings/stay-on-status.test.tsx); here it would take the password step's answers, so it renders nothing.
+mock.module(new URL("../settings/stay-on-notice.tsx", import.meta.url).href, { namedExports: { StayOnNotice: () => null } });
 
 test("failed password read can be retried and the native window keeps the Connect URL", async () => {
-  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect?app=claude-code" });
+  const { ConnectView } = await import("./connect-page.tsx");
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect-an-app?app=claude-code" });
   const previousFetch = globalThis.fetch;
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   let reads = 0;
@@ -30,7 +34,7 @@ test("failed password read can be retried and the native window keeps the Connec
     assert.doesNotMatch(container.innerHTML, /aria-label="Command"/);
     const setPassword = [...container.querySelectorAll("button")].find(button => button.textContent === "Set password")!;
     await act(async () => { setPassword.click(); });
-    assert.equal(openedAt, "/connect?app=claude-code#connect-password-set");
+    assert.equal(openedAt, "/connect-an-app?app=claude-code#connect-password-set");
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = previousFetch;

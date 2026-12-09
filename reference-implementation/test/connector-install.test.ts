@@ -2464,6 +2464,166 @@ for (const path of ["first install", "update"] as const) {
   });
 }
 
+const NEWER_DIGEST = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+/** The catalog lists a retained older signed version and the current approved one. */
+const twoVersions: ConnectorCatalogEntry[] = [
+  { ...entry, version: "1.0.0" },
+  {
+    ...entry,
+    config_digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    digest: NEWER_DIGEST,
+    latest: true,
+    version: "2.0.0",
+  },
+];
+
+function twoVersionService(dataDir: string) {
+  return fixtureService(dataDir, {
+    catalogLoader: async () => twoVersions,
+    installArtifact: (root, target) => {
+      writeVersionedFixture(root, target.version ?? "0.0.0");
+    },
+  });
+}
+
+test("a queued non-admin update cannot replace a newer installed version", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const lockHeld = deferred();
+  const releaseLock = deferred();
+  const updatePicked = deferred();
+  const newer = twoVersions[1];
+  assert.ok(newer);
+  let current = newer;
+  let observeUpdate = false;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => {
+        const selected = current;
+        if (observeUpdate) updatePicked.resolve();
+        return [selected];
+      },
+      installArtifact: (root, target) => {
+        writeVersionedFixture(root, target.version ?? "0.0.0");
+      },
+    });
+    await service.install("github", NEWER_DIGEST);
+    const holding = withConnectorLifecycleLock(dataDir, "github", async () => {
+      lockHeld.resolve();
+      await releaseLock.promise;
+    });
+    await lockHeld.promise;
+    current = { ...entry, latest: true };
+    observeUpdate = true;
+    const updating = service.update("github", { currentVersionOnly: true });
+    const rejected = assert.rejects(updating, { code: "connector_version_not_current" });
+    await updatePicked.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    current = newer;
+    releaseLock.resolve();
+    await holding;
+    await rejected;
+    assert.equal((await service.status())[0]?.digest, NEWER_DIGEST);
+  } finally {
+    releaseLock.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a member's same-version install changes nothing and leaves the owner's update policy as it was", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    await service.install("github", NEWER_DIGEST);
+    const state = service.autoUpdateState;
+    assert.ok(state, "the service keeps update policy state");
+    const blocked = { at: "2026-12-01T00:00:00.000Z", reason: "admin_hold" };
+    await state.mutate("github", (current) => ({ ...current, blocked, previous: undefined }));
+    const member = { currentVersionOnly: true, keepActiveVersion: true };
+    for (const mode of ["pinned", "add"] as const) {
+      assert.equal((await service.install("github", NEWER_DIGEST, mode, member)).digest, NEWER_DIGEST);
+      assert.deepEqual((await state.connector("github")).blocked, blocked, `a member's ${mode} install of the same version keeps the hold`);
+    }
+    // Control: the admin's own install of the same version is the owner's decision and does lift the hold.
+    await service.install("github", NEWER_DIGEST, "pinned");
+    assert.equal((await state.connector("github")).blocked, undefined);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("an update stops inside the install lock when the person may no longer make it, even after a slow preparation", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    let admin = true;
+    let preparing = false;
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => {
+        // The demotion lands while the update prepares: the catalog read comes before the lock and the change.
+        if (preparing) admin = false;
+        return twoVersions;
+      },
+      installArtifact: (root, target) => {
+        writeVersionedFixture(root, target.version ?? "0.0.0");
+      },
+    });
+    await service.install("github", digest);
+    preparing = true;
+    await assert.rejects(
+      service.update("github", { mayChange: async () => admin }),
+      { code: "connector_change_not_allowed" }
+    );
+    assert.equal((await service.status())[0]?.digest, digest, "the package did not change");
+    assert.equal(existsSync(join(dataDir, "connectors", "github", NEWER_DIGEST)), false, "the newer version was not installed");
+    preparing = false;
+    admin = true;
+    assert.equal((await service.update("github", { mayChange: async () => admin })).digest, NEWER_DIGEST, "control: still allowed, it updates");
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a person who is not an admin cannot install an older catalog version over the current one", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    assert.equal((await service.install("github", NEWER_DIGEST, "pinned", { currentVersionOnly: true })).digest, NEWER_DIGEST);
+    await assert.rejects(
+      service.install("github", digest, "pinned", { currentVersionOnly: true }),
+      { code: "connector_version_not_current" }
+    );
+    assert.equal((await service.status())[0]?.digest, NEWER_DIGEST, "the active version stays on the newer one");
+    assert.equal(existsSync(join(dataDir, "connectors", "github", digest)), false, "the older version was not fetched");
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a person who is not an admin cannot install an older catalog version on a fresh install either", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    await assert.rejects(
+      service.install("github", digest, "pinned", { currentVersionOnly: true }),
+      { code: "connector_version_not_current" }
+    );
+    assert.deepEqual(await service.status(), []);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("an admin can still install an older catalog version over the current one", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    await service.install("github", NEWER_DIGEST);
+    assert.equal((await service.install("github", digest)).digest, digest);
+    assert.equal((await service.status())[0]?.digest, digest);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("derived-state repair runs after the install returns and its locks are released", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   const repairEntered = deferred();
@@ -2497,6 +2657,362 @@ test("derived-state repair runs after the install returns and its locks are rele
   }
 });
 
+test("repairs after installs of different connectors run one at a time, in install order", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion", "spotify"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const started: string[] = [];
+  const releases = new Map<string, () => void>();
+  let running = 0;
+  let mostRunning = 0;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: (root, target) => {
+        const id = target.connector_id;
+        mkdirSync(join(root, "profile"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: id, version: "1.0.0" }));
+        writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+        writeFileSync(join(root, "provenance.json"), "{}\n");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        running += 1;
+        mostRunning = Math.max(mostRunning, running);
+        const release = deferred();
+        releases.set(id, release.resolve);
+        await release.promise;
+        running -= 1;
+      },
+    });
+    // The installs return before their repairs, as in "Update all".
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => started.length === 1);
+    await delay(50);
+    assert.deepEqual(started, ["github"], "the second repair waits for the first");
+
+    releases.get("github")?.();
+    await waitFor(() => started.length === 2);
+    await delay(50);
+    assert.deepEqual(started, ["github", "notion"]);
+
+    releases.get("notion")?.();
+    await waitFor(() => started.length === 3);
+    releases.get("spotify")?.();
+    await waitFor(() => running === 0);
+    assert.deepEqual(started, ids);
+    assert.equal(mostRunning, 1);
+  } finally {
+    for (const release of releases.values()) release();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a repair that fails does not stop the next connector's repair", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const ran: string[] = [];
+  const reported: string[] = [];
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: (root, target) => {
+        const id = target.connector_id;
+        mkdirSync(join(root, "profile"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: id, version: "1.0.0" }));
+        writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+        writeFileSync(join(root, "provenance.json"), "{}\n");
+      },
+      onDerivedRepairError: (connectorId) => {
+        reported.push(connectorId);
+        throw new Error("the reporter itself failed");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        ran.push(String(manifest.connector_id));
+        throw new Error("derived repair failed");
+      },
+    });
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => ran.length === 2);
+    assert.deepEqual(ran, ids);
+    assert.deepEqual(reported, ids);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+function writeProfileInstaller(version: string) {
+  return (root: string, target: { connector_id: string; version?: string }) => {
+    mkdirSync(join(root, "profile"), { recursive: true });
+    mkdirSync(join(root, "dist"), { recursive: true });
+    writeFileSync(
+      join(root, "profile", "collection-profile.json"),
+      JSON.stringify({ connector_id: target.connector_id, version: target.version ?? version })
+    );
+    writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+    writeFileSync(join(root, "provenance.json"), "{}\n");
+  };
+}
+
+// A repair at the bound is told to stop, but one already inside a database statement cannot be cancelled from here
+// and may hold locks until the statement ends. The next connector's repair waits for the real end, not the timer.
+test("a repair stopped at its bound is waited for: the next connector's repair starts only after it has finished", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const signals = new Map<string, AbortSignal>();
+  const startedAt = new Map<string, number>();
+  const aborted = new Map<string, boolean>();
+  const finished = new Map<string, boolean>();
+  const reported: { connectorId: string; error: unknown }[] = [];
+  const insideStatement = deferred();
+  const BOUND_MS = 150;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      derivedRepairTimeoutMs: BOUND_MS,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId, error) => reported.push({ connectorId, error }),
+      repairManifestDerivedState: async (manifest, signal) => {
+        const id = String(manifest.connector_id);
+        startedAt.set(id, Date.now());
+        if (signal) signals.set(id, signal);
+        aborted.set(id, signals.get("github")?.aborted === true);
+        finished.set(`${id}-before-next`, finished.get("github") === true);
+        if (id === "github") {
+          // Already inside a database statement: it ignores the abort until the statement returns.
+          await insideStatement.promise;
+          finished.set("github", true);
+          signal?.throwIfAborted();
+        }
+        return id;
+      },
+    });
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => signals.get("github")?.aborted === true);
+    await delay(40);
+    assert.equal(startedAt.has("notion"), false, "the next repair does not start while the stopped one is still running");
+    insideStatement.resolve();
+    await waitFor(() => startedAt.has("notion"));
+    assert.equal(finished.get("notion-before-next"), true, "it starts after the stopped repair has finished");
+    assert.equal(aborted.get("notion"), true, "the stopped repair had been told to stop");
+    await waitFor(() => reported.length === 1);
+    assert.equal(reported[0]?.connectorId, "github");
+    assert.equal((reported[0]?.error as { code?: string } | undefined)?.code, "connector_derived_repair_timeout");
+  } finally {
+    insideStatement.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+// A repair callback that never acknowledges the abort is an operator fault, reported once at its own bound as such, not as
+// a stop. The chain still waits for it (storage may be held); nothing the caller does waits on the chain.
+test("a repair that never acknowledges its stop is reported as an operator fault, not as stopped, and the next repair keeps waiting", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const started: string[] = [];
+  const reported: { connectorId: string; error: unknown }[] = [];
+  const hung = deferred();
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      derivedRepairSettleBoundMs: 60,
+      derivedRepairTimeoutMs: 60,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId, error) => reported.push({ connectorId, error }),
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        if (id === "github") {
+          // Ignores the abort signal altogether.
+          await hung.promise;
+        }
+        return id;
+      },
+    });
+    for (const id of ids) {
+      // Installing and updating never wait on the blocked repair chain.
+      await service.install(id, digest);
+    }
+    await waitFor(() => reported.length === 1);
+    assert.equal(reported[0]?.connectorId, "github");
+    assert.equal((reported[0]?.error as { code?: string } | undefined)?.code, "connector_derived_repair_stuck");
+    assert.deepEqual(started, ["github"], "the next repair still waits: the hung one may hold storage");
+    hung.resolve();
+    await waitFor(() => started.length === 2);
+    await delay(40);
+    assert.equal(reported.length, 1, "once it ends it is not also reported as stopped");
+  } finally {
+    hung.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that throws while a repair is stuck does not crash the process or block installs", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => {
+    uncaught.push(error);
+  };
+  const reporterCalls: string[] = [];
+  const hung = deferred();
+  const loggedErrors: unknown[][] = [];
+  const realConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+  process.on("uncaughtException", onUncaught);
+  try {
+    const service = fixtureService(dataDir, {
+      derivedRepairSettleBoundMs: 40,
+      derivedRepairTimeoutMs: 40,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId) => {
+        reporterCalls.push(connectorId);
+        throw new Error("reporter is down");
+      },
+      repairManifestDerivedState: async () => {
+        // Ignores the abort signal altogether, so the stuck report fires from its timer.
+        await hung.promise;
+      },
+    });
+    await service.install("github", digest);
+    await waitFor(() => reporterCalls.length === 1);
+    await delay(30);
+    assert.deepEqual(uncaught, [], "a throwing reporter must not become an uncaught exception");
+    assert.ok(
+      loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
+      "the reporter failure is logged"
+    );
+  } finally {
+    hung.resolve();
+    process.off("uncaughtException", onUncaught);
+    console.error = realConsoleError;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that rejects while a repair is stuck does not crash the process or break the chain", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => {
+    uncaught.push(error);
+  };
+  const reporterCalls: string[] = [];
+  const started: string[] = [];
+  const hung = deferred();
+  const loggedErrors: unknown[][] = [];
+  const realConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+  process.on("uncaughtException", onUncaught);
+  process.on("unhandledRejection", onUncaught);
+  try {
+    const ids = ["github", "notion"];
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => ids.map((id) => ({ ...entry, connector_id: id, connector_key: id })),
+      derivedRepairSettleBoundMs: 40,
+      derivedRepairTimeoutMs: 40,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      // An async reporter fits the `void` type but rejects after the call returns.
+      onDerivedRepairError: async (connectorId) => {
+        reporterCalls.push(connectorId);
+        throw new Error("reporter is down");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        if (id === "github") await hung.promise;
+      },
+    });
+    for (const id of ids) await service.install(id, digest);
+    await waitFor(() => reporterCalls.length === 1);
+    await delay(30);
+    assert.deepEqual(uncaught, [], "a rejecting reporter must not become an unhandled rejection or uncaught exception");
+    assert.ok(
+      loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
+      "the reporter failure is logged"
+    );
+    // The stuck repair ends: a later repair still runs, and its own failure path also survives a rejecting reporter.
+    hung.resolve();
+    await waitFor(() => started.includes("notion"));
+  } finally {
+    hung.resolve();
+    process.off("uncaughtException", onUncaught);
+    process.off("unhandledRejection", onUncaught);
+    console.error = realConsoleError;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("sequential updates of the same connector keep their repair order", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const first = `sha256:${"c".repeat(64)}`;
+  const second = `sha256:${"d".repeat(64)}`;
+  const catalog = [
+    { ...entry, digest: first, version: "1.0.0" },
+    { ...entry, digest: second, version: "1.1.0" },
+  ];
+  const order: string[] = [];
+  const release = deferred();
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      repairManifestDerivedState: async (manifest) => {
+        order.push(String(manifest.version));
+        if (order.length === 1) await release.promise;
+      },
+    });
+    await service.install("github", first);
+    await service.install("github", second);
+    await waitFor(() => order.length === 1);
+    await delay(50);
+    assert.deepEqual(order, ["1.0.0"], "the update's repair waits for the earlier version's");
+    release.resolve();
+    await waitFor(() => order.length === 2);
+    assert.deepEqual(order, ["1.0.0", "1.1.0"]);
+  } finally {
+    release.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that throws is logged before it is swallowed", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+  try {
+    const service = fixtureService(dataDir, {
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: () => {
+        throw new Error("the reporter itself failed");
+      },
+      repairManifestDerivedState: async () => {
+        throw new Error("derived repair failed");
+      },
+    });
+    await service.install("github", digest);
+    await waitFor(() => logged.some((line) => line.includes("the reporter itself failed")));
+  } finally {
+    console.error = original;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("owner connector-install routes register both guards and reject missing install fields", async () => {
   type RegisteredHandler = (
     req: { body?: Record<string, unknown> },
@@ -2521,6 +3037,8 @@ test("owner connector-install routes register both guards and reject missing ins
   };
   const tokenGuard = () => undefined;
   const ownerGuard = () => undefined;
+  const adminGuard = () => undefined;
+  const personGuard = () => undefined;
   mountOwnerConnectorInstall(app as never, {
     readinessResolver: unusedReadinessResolver,
     handleError: () => assert.fail("unexpected error"),
@@ -2528,6 +3046,9 @@ test("owner connector-install routes register both guards and reject missing ins
       status = statusCode;
       body = { code, message, param };
     },
+    requireAdmin: adminGuard,
+    requirePerson: personGuard,
+    callerIsAdmin: async () => true,
     requireOwner: ownerGuard,
     requireToken: tokenGuard,
     service: {
@@ -2539,11 +3060,28 @@ test("owner connector-install routes register both guards and reject missing ins
       update: async () => assert.fail("should not update"),
     },
   });
-  assert.equal(registrations.size, 12, "the complete owner connector-install route set is registered");
+  assert.equal(registrations.size, 16, "the complete owner connector-install route set is registered");
   for (const [route, handlers] of registrations) {
-    assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
-    assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
-    assert.equal(handlers[1], ownerGuard, `${route} requires owner authorization`);
+    if (route.startsWith("POST ")) {
+      assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
+      // Install takes only verified catalog artifacts: any signed-in person.
+      // Update, update batches, uninstall and developer-local sources stay with an admin.
+      const person =
+        route === "POST /v1/owner/connector-install/install" ||
+        route === "POST /v1/owner/connector-install/install-for-add";
+      assert.equal(handlers[0], person ? personGuard : adminGuard, `${route} requires ${person ? "a signed-in person" : "an admin session"}`);
+    } else if (route === "GET /v1/owner/connector-install/update-batch") {
+      assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
+      assert.equal(handlers[0], adminGuard, `${route} requires an admin session`);
+    } else if (route === "GET /v1/owner/connector-install/local-sources") {
+      // The listing names server folders and artifact paths: an admin's own session, not a token kind.
+      assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
+      assert.equal(handlers[0], adminGuard, `${route} requires an admin session`);
+    } else {
+      assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
+      assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
+      assert.equal(handlers[1], ownerGuard, `${route} requires owner authorization`);
+    }
   }
   let status = 200;
   let body: unknown;
@@ -2594,7 +3132,7 @@ for (const tier of ["supported", "preview", "development"] as const) {
         handleError: (_res, error) => { throw error; },
         pdppError: (_res, httpStatus, code) => { status = httpStatus; errorCode = code; },
         readinessResolver: unusedReadinessResolver,
-        requireOwner: () => undefined,
+        callerIsAdmin: async () => true, requireAdmin: () => undefined, requirePerson: () => undefined, requireOwner: () => undefined,
         requireToken: () => undefined,
         service,
       });
@@ -2646,6 +3184,9 @@ test("owner uninstall route calls the service and returns the completed action",
     readinessResolver: unusedReadinessResolver,
     handleError: (_res, error) => assert.fail(String(error)),
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
+    requireAdmin: () => undefined,
+    requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2701,6 +3242,9 @@ test("owner update route reports an implementation change only after the update 
       changes += 1;
     },
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
+    requireAdmin: () => undefined,
+    requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2731,13 +3275,14 @@ test("owner update route reports an implementation change only after the update 
   assert.equal(changes, 1, "a failed update leaves the cached summaries alone");
 });
 
-test("owner uninstall route returns the source count refusal", async () => {
+test("owner uninstall route forwards an in-use refusal", async () => {
   type RegisteredHandler = (
     req: { body?: Record<string, unknown> },
     res: { json: (body: unknown) => unknown; status: (code: number) => unknown }
   ) => Promise<void>;
   let handler: RegisteredHandler | undefined;
   let seenError: unknown;
+  const refusal = Object.assign(new Error("Connector in use."), { code: "connector_in_use" });
   const app = {
     get() {
       return this;
@@ -2753,6 +3298,9 @@ test("owner uninstall route returns the source count refusal", async () => {
       seenError = error;
     },
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
+    requireAdmin: () => undefined,
+    requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2760,10 +3308,7 @@ test("owner uninstall route returns the source count refusal", async () => {
       catalog: async () => [],
       install: async () => assert.fail("unexpected install"),
       uninstall: async () => {
-        throw Object.assign(new Error("Cannot uninstall github: 3 sources still use this connector."), {
-          code: "connector_in_use",
-          connection_ids: ["source-1", "source-2", "source-3"],
-        });
+        throw refusal;
       },
       status: async () => [],
       update: async () => assert.fail("unexpected update"),
@@ -2781,8 +3326,7 @@ test("owner uninstall route returns the source count refusal", async () => {
       },
     }
   );
-  assert.equal((seenError as { code: string }).code, "connector_in_use");
-  assert.match((seenError as Error).message, /3 sources still use this connector/);
+  assert.equal(seenError, refusal);
 });
 
 test("owner catalog route returns the verified catalog projection", async () => {
@@ -2801,6 +3345,9 @@ test("owner catalog route returns the verified catalog projection", async () => 
     readinessResolver: unusedReadinessResolver,
     handleError: () => assert.fail("unexpected error"),
     pdppError: () => assert.fail("unexpected error"),
+    requireAdmin: () => undefined,
+    requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     setupAvailability: () => ({ browser: false, credential_storage: true }),
@@ -2868,7 +3415,7 @@ test("the catalog route says whether the list is fresh and when it was fetched",
     readinessResolver: unusedReadinessResolver,
     handleError: () => assert.fail("unexpected error"),
     pdppError: () => assert.fail("unexpected error"),
-    requireOwner: () => undefined,
+    callerIsAdmin: async () => true, requireAdmin: () => undefined, requirePerson: () => undefined, requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
       inspectSelected: async () => ({ status: "none" }),
@@ -2919,6 +3466,9 @@ test("an install or update that cannot reach the registry says so in plain words
     pdppError: (_res: unknown, status: number, code: string, message: string) => {
       sent.push({ code, message, status });
     },
+    callerIsAdmin: async () => true,
+    requireAdmin: () => undefined,
+    requirePerson: () => undefined,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {

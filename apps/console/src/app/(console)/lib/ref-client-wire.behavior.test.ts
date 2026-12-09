@@ -15,6 +15,7 @@ function loadRefClient(): Promise<typeof import("./ref-client.ts")> {
     });
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       exports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://as.example.test",
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
         ReferenceServerUnreachableError: class extends Error {},
@@ -32,6 +33,27 @@ function loadOperatorApprovals(): Promise<typeof import("./operator-approvals.ts
   })();
   return operatorApprovals;
 }
+
+test("partial grant revocation reports the grouped count and names every remaining authorization", async (t) => {
+  const { revokeGrantPackage } = await loadRefClient();
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    not_revoked_child_count: 2,
+    not_revoked_child_grants: [
+      { error: { code: "first_error", message: "First failure" }, grant_id: "first-grant" },
+      { error: { code: "second_error", message: "Second failure" }, grant_id: "second-grant" },
+    ],
+    object: "grant_package_revoke_result",
+    package_id: "package",
+    revoked_at: null,
+    revoked_child_count: 1234,
+    revoked_child_grants: [],
+    status: "partial_failure",
+  }, { status: 409 }));
+  await assert.rejects(revokeGrantPackage("package"), {
+    message: "Partial revoke: 1,234 source authorizations revoked; 2 not revoked: first-grant (first_error) and second-grant (second_error). Access remains active.",
+    name: "GrantPackageRevokePartialFailureError",
+  });
+});
 
 test("listConnectorSummaries sends a bounded page request and returns its response", async (t) => {
   const client = await loadRefClient();
@@ -65,8 +87,10 @@ test("listConnectorSummaries sends a bounded page request and returns its respon
       [["limit", "100"]],
     ]
   );
-  assert.deepEqual(result, responseBody);
-  assert.deepEqual(defaultPage, responseBody);
+  // Each row read by the owner's session is marked as read by the owner of its runs.
+  const owned = { ...responseBody, data: responseBody.data.map((row) => ({ ...row, viewer_is_run_owner: true })) };
+  assert.deepEqual(result, owned);
+  assert.deepEqual(defaultPage, owned);
 });
 
 test("listConnectorSummaries scopes a known route id without pagination parameters", async (t) => {
@@ -83,7 +107,32 @@ test("listConnectorSummaries scopes a known route id without pagination paramete
   const result = await client.listConnectorSummaries({ connectionRouteId: "route-id" });
 
   assert.equal(fetchMock.mock.callCount(), 1);
-  assert.deepEqual(result, responseBody);
+  assert.deepEqual(result, { data: [{ id: "connection-a", viewer_is_run_owner: true }] });
+});
+
+test("listConnectorSummaries keeps a server's explicit viewer_is_run_owner, and marks only rows that say nothing", async (t) => {
+  const client = await loadRefClient();
+  const rows = [
+    { id: "says-false", viewer_is_run_owner: false },
+    { id: "says-true", viewer_is_run_owner: true },
+    { id: "says-nothing" },
+    { id: "says-junk", viewer_is_run_owner: "no" },
+    { id: "says-null", viewer_is_run_owner: null },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: rows }));
+
+  for (const result of [
+    await client.listConnectorSummaries({ connectionRouteId: "route-id" }),
+    await client.listConnectorSummaries({ limit: 10 }),
+  ]) {
+    const byId = new Map((result.data as unknown as { id: string; viewer_is_run_owner?: unknown }[]).map((row) => [row.id, row.viewer_is_run_owner]));
+    assert.equal(byId.get("says-false"), false, "an explicit false is not overwritten");
+    assert.equal(byId.get("says-true"), true);
+    // Single-person fallback: the owner session owns a run the server did not attribute.
+    assert.equal(byId.get("says-nothing"), true);
+    assert.equal(byId.get("says-null"), true, "null is absent, not an invalid value");
+    assert.equal(byId.get("says-junk"), false, "a value that is not a boolean is unknown, which is not the viewer's run");
+  }
 });
 
 test("listConnectionsByConnector binds the full connector-scoped response", async (t) => {
@@ -164,11 +213,30 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
   assert.equal(init?.method, "POST");
   assert.deepEqual(JSON.parse(String(init?.body)), {
     approval_review_revision: "review-revision-2",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:9",
   });
 });
 
-test("approveConsentRequest reviews staged consent and approves only its revision and URI", async (t) => {
+test("an owner-device approval posts the code the owner typed, and sends nothing without one", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));
+
+  for (const userCode of [undefined, null, "", "   "]) {
+    await assert.rejects(approvals.approvePendingApproval({ approvalId: "approval-dev", kind: "owner_device", userCode }), /code/i);
+  }
+  assert.equal(fetchMock.mock.callCount(), 0, "no request is made without a code");
+
+  await approvals.approvePendingApproval({ approvalId: "approval-dev", kind: "owner_device", userCode: " WDJB-MJHT " });
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const [input, init] = fetchMock.mock.calls[0]?.arguments ?? [];
+  assert.equal(new URL(input instanceof Request ? input.url : String(input)).pathname, "/device/approve");
+  const sent = new URLSearchParams(String(init?.body));
+  assert.equal(sent.get("approval_id"), "approval-dev");
+  assert.equal(sent.get("user_code"), "WDJB-MJHT");
+});
+
+test("approveConsentRequest uses the signed-in owner for staged consent review", async (t) => {
   const approvals = await loadOperatorApprovals();
   const review = {
     approval_review: { client: { client_id: "client-staged" } },
@@ -182,7 +250,7 @@ test("approveConsentRequest reviews staged consent and approves only its revisio
     return requests.length === 1 ? Response.json(review) : Response.json({ ok: true });
   });
 
-  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged", "subject-7"), { ok: true });
+  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged"), { ok: true });
 
   assert.equal(fetchMock.mock.callCount(), 2);
   assert.deepEqual(requests.map(({ path, method }) => [path, method]), [
@@ -191,12 +259,103 @@ test("approveConsentRequest reviews staged consent and approves only its revisio
   ]);
   assert.deepEqual(JSON.parse(requests[0]?.body ?? "{}"), {
     request_uri: "urn:request:staged",
-    subject_id: "subject-7",
   });
   assert.deepEqual(JSON.parse(requests[1]?.body ?? "{}"), {
     approval_review_revision: "revision-staged",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:staged",
   });
+});
+
+test("staged consent review does not expose authorization-server error details", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { error_description: "Synthetic authorization-server detail" },
+      { status: 403 },
+    ),
+  );
+
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent review failed (403)." },
+  );
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("malformed staged consent review does not expose response text", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response('{"error_description":"Synthetic response excerpt', {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+  );
+
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent review returned an invalid response." },
+  );
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("staged consent approval and denial failures do not expose response text", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const review = {
+    approval_review: { client: { client_id: "client-staged" } },
+    approval_review_revision: "revision-staged",
+    request_uri: "urn:request:staged",
+  };
+  let responses: Response[] = [];
+  let requestIndex = 0;
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    const response = responses[requestIndex];
+    requestIndex += 1;
+    assert.ok(response);
+    return response;
+  });
+  const jsonFailure = (status: number) =>
+    Response.json(
+      { error_description: "Synthetic authorization-server detail" },
+      { status },
+    );
+  const malformedSuccess = () =>
+    new Response('{"error_description":"Synthetic response excerpt', {
+      headers: { "Content-Type": "application/json" },
+      status: 200,
+    });
+
+  responses = [Response.json(review), jsonFailure(403)];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent approval failed (403)." },
+  );
+
+  responses = [Response.json(review), malformedSuccess()];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent approval returned an invalid response." },
+  );
+
+  responses = [jsonFailure(403)];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.denyConsentRequest("urn:request:staged"),
+    { message: "Consent denial failed (403)." },
+  );
+
+  responses = [malformedSuccess()];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.denyConsentRequest("urn:request:staged"),
+    { message: "Consent denial returned an invalid response." },
+  );
+  assert.equal(fetchMock.mock.callCount(), 6);
 });
 
 test("listConnectorSummaries serializes scalar and large repeated connector scopes without a count cap", async (t) => {
@@ -228,4 +387,28 @@ test("owner client inventory rejects unexpected pagination and malformed envelop
   }
   body = { object: "list", has_more: false, data: [{ client_id: "active", active_token_count: 1 }] };
   assert.deepEqual((await client.listOwnerIssuedClients()).data, [{ client_id: "active", active_token_count: 1 }]);
+});
+
+test("getRunStatus keeps an unknown status; it is not read as a run still in progress", async (t) => {
+  const client = await loadRefClient();
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      completed_at: null,
+      connector_id: null,
+      connector_instance_id: null,
+      failure: null,
+      links: { timeline: "/_ref/runs/run_old/timeline" },
+      object: "run_status",
+      record_outcomes: { permanently_rejected: null, unaccounted_by_stream: {} },
+      run_id: "run_old",
+      started_at: "2026-06-10T19:05:40.000Z",
+      status: "unknown",
+      terminal_reason: null,
+      trace_id: null,
+    })
+  );
+
+  const status = await client.getRunStatus("run_old");
+
+  assert.equal(status?.status, "unknown");
 });

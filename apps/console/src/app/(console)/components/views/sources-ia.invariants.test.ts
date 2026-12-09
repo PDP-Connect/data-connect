@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { NAV_ITEMS } from "@pdpp/brand-react/navigation";
+import { productPageNames } from "@pdpp/display/product-words";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
@@ -16,9 +18,9 @@ Object.assign(globalThis, { React });
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SOURCES = `${HERE}../../sources/`;
-const RECORDS_ADD_PAGE_FILE = `${SOURCES}add/page.tsx`;
+const DATA_SOURCES = `${HERE}../../data-sources/`;
+const RECORDS_ADD_PAGE_FILE = `${DATA_SOURCES}add/page.tsx`;
 const ROUTES_FILE = fileURLToPath(new URL("../../../../../../../reference-implementation/vendor/operator-ui/src/components/views/routes.ts", import.meta.url));
-const NAV_FILE = fileURLToPath(new URL("../../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url));
 const CONNECT_PAGE_FILE = `${HERE}../../connect/connect-page.tsx`;
 const ADD_SUPPORT_FILE = `${HERE}../../lib/source-add-support.ts`;
 const SOURCE_SETUP_PRESENTATION_FILE = `${HERE}../../lib/source-setup-presentation.ts`;
@@ -39,9 +41,6 @@ const BUILD_CONNECTOR_CATALOG_RE = /buildOwnerConnectorCatalog\(manifests, templ
 const ADD_SOURCE_TITLE_RE = /title="Add a data source"/;
 const SOURCE_PROVIDER_SPECIFIC_COPY_RE = /\b(Amazon|Gmail|GitHub|Slack|ChatGPT|Chase|Notion|Spotify)\b|app password|personal access token/i;
 const FORBIDDEN_DEV_STRINGS_RE = /pnpm --dir|packages\/[a-z]|PDPP monorepo checkout|env var per account|pdpp owner-agent connectors|connector_instance_id|source_instance_id|device_token/;
-const NAV_SOURCES_RE = /\{\s*label: "Data sources",\s*href: "\/sources"/;
-const NAV_APPS_RE = /\{\s*label: "Apps",\s*href: "\/grants"/;
-const NAV_CONNECT_APP_CHILD_RE = /\{ label: "Connect an app", href: "\/connect" \}/;
 const CONNECT_PAGE_TITLE_RE = /title="Connect an app"/;
 // The heading subtitle left (it used banned words); the "Need more data first?" note now points setup to Sources.
 // DIRECTION.md Home: setup remains reachable from the app-read page's Add a data source link.
@@ -53,9 +52,9 @@ async function sourceFile(name: string): Promise<string> {
 
 // DIRECTION.md, “Data sources /sources”: title, empty state, add action, and the named empty update slot.
 test("Sources header and empty state use the specified copy and route", async () => {
-  const [page, view] = await Promise.all([sourceFile("page.tsx"), sourceFile("sources-view.tsx")]);
-  assert.match(page, /Data sources/);
-  assert.match(page, /href=\{`\$\{SOURCES_PATH\}\/add`\}>Add a data source/);
+  const [page, view] = await Promise.all([readFile(`${DATA_SOURCES}page.tsx`, "utf8"), sourceFile("sources-view.tsx")]);
+  assert.match(page, /title=\{productPageNames\.dataSources\}/);
+  assert.match(page, /href=\{`\$\{SOURCES_PATH\}\/add`\}>\{productPageNames\.addDataSource\}/);
   assert.match(view, /No data sources yet\./);
   // DIRECTION.md, “Data sources /sources”: only a truly empty first page uses the all-data-sources empty state.
   assert.match(view, /instances\.length === 0 && !pagingInPlay/);
@@ -68,10 +67,10 @@ test("Sources header and empty state use the specified copy and route", async ()
 test("each existing list control L1–L21 still has a visible destination", async () => {
   const [view, page, model, sourcePage, technicalPage] = await Promise.all([
     sourceFile("sources-view.tsx"),
-    sourceFile("page.tsx"),
+    readFile(`${DATA_SOURCES}page.tsx`, "utf8"),
     sourceFile("sources-view-model.ts"),
     readFile(`${SOURCES}[connector]/source-page.tsx`, "utf8"),
-    readFile(`${SOURCES}[connector]/technical/page.tsx`, "utf8"),
+    readFile(`${DATA_SOURCES}[connector]/technical/page.tsx`, "utf8"),
   ]);
   const evidence: Array<[string, RegExp]> = [
     ["L1/L2 add source", /Add a data source/],
@@ -99,14 +98,14 @@ test("each existing list control L1–L21 still has a visible destination", asyn
   for (const [control, pattern] of evidence) assert.match(corpus, pattern, `${control} is missing`);
   assert.match(technicalPage, /<SourceTechnicalDetails/);
   assert.match(sourcePage, /<ConnectionIdentityLine/);
-  assert.match(sourcePage, /technical=\{`\/sources\//);
+  assert.match(sourcePage, /technical=\{`\/data-sources\//);
   assert.match(page, /purgeRetryId/);
   assert.match(page, /SourcesPage error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the row action follows the shared table and the menu contains only remaining actions.
 test("status actions use their existing handlers and the remaining actions use a real menu", async () => {
-  const [view, page, model] = await Promise.all([sourceFile("sources-view.tsx"), sourceFile("page.tsx"), sourceFile("sources-view-model.ts")]);
+  const [view, page, model] = await Promise.all([sourceFile("sources-view.tsx"), readFile(`${DATA_SOURCES}page.tsx`, "utf8"), sourceFile("sources-view-model.ts")]);
   assert.match(view, /const action = instance\.statusWords\.action/);
   // The shared Needs you list assigns emphasis. RowAction uses it for the status action.
   assert.match(view, /const tone = useNeedActionTone\(\);/);
@@ -131,13 +130,13 @@ test("status actions use their existing handlers and the remaining actions use a
 test("filter, notices, loading shape, and pager remain in their specified positions", async () => {
   const [view, page, loading] = await Promise.all([
     sourceFile("sources-view.tsx"),
-    sourceFile("page.tsx"),
-    sourceFile("loading.tsx"),
+    readFile(`${DATA_SOURCES}page.tsx`, "utf8"),
+    readFile(`${DATA_SOURCES}loading.tsx`, "utf8"),
   ]);
   assert.match(view, /listRows\.length > 10/);
   assert.match(view, /onChange=\{setQuery\}/);
   // DIRECTION.md, “What must stay true” item 2: the note counts the rows the filter searches, not the folded ones.
-  assert.match(view, /Filtering the \$\{listRows\.length\.toLocaleString\(\)\} data sources on this page\./);
+  assert.match(view, /Filtering the \$\{formatCount\(listRows\.length, language\)\} data sources on this page\./);
   assert.match(page, /error && purgeRetryId/);
   assert.match(view, /sources-runtime-advisory/);
   assert.match(view, /sources-duplicate-review/);
@@ -154,18 +153,20 @@ test("the Add a data source route exists", async () => {
 
 // Add-page design "Page 1": one list of services that can be connected, found by search.
 test("the Add page builds one list of connectable services from the catalog", async () => {
-  const [page, read, list, header] = await Promise.all([
+  const [page, read, list, header, boundary] = await Promise.all([
     readFile(RECORDS_ADD_PAGE_FILE, "utf8"),
     readFile(`${SOURCES}add/add-source-catalog-read.ts`, "utf8"),
     readFile(`${SOURCES}add/add-source-list.tsx`, "utf8"),
     readFile(`${SOURCES}add/add-source-header.tsx`, "utf8"),
+    readFile(`${SOURCES}add/add-source-status-boundary.tsx`, "utf8"),
   ]);
   assert.match(read, LIST_CONNECTOR_MANIFESTS_RE);
   assert.match(read, LIST_OWNER_CONNECTOR_TEMPLATES_RE);
   assert.match(read, BUILD_CONNECTOR_CATALOG_RE);
-  assert.ok(page.includes("readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true, retryToken"));
+  assert.ok(page.includes("startAddSourceCatalogReads({ boundedCatalog: true, checkKeyStorage: true, retryToken"));
   assert.match(page, /buildAddSourceList\(/);
-  assert.match(page, /<AddSourceList /);
+  assert.match(page, /<AddSourceStatusBoundary /);
+  assert.match(boundary, /<AddSourceList /);
   assert.match(page, /<AddSourceTask>/);
   assert.match(header, /title=\{ADD_SOURCE_COPY\.heading\}/);
   assert.match(list, /name="source_q"/);
@@ -187,7 +188,7 @@ test("Sources still projects summary actionability without putting diagnostics o
 
 test("Sources still renders one global runtime notice from the bounded summary", async () => {
   const [page, view] = await Promise.all([
-    sourceFile("page.tsx"),
+    readFile(`${DATA_SOURCES}page.tsx`, "utf8"),
     sourceFile("sources-view.tsx"),
   ]);
   assert.match(page, RUNTIME_ADVISORY_MODEL_RE);
@@ -212,7 +213,7 @@ test("manual upload rows keep their import actions and existing-source route", a
 
 test("Sources keeps the summary projection separate from the Add catalog", async () => {
   const [page, view] = await Promise.all([
-    sourceFile("page.tsx"),
+    readFile(`${DATA_SOURCES}page.tsx`, "utf8"),
     sourceFile("sources-view.tsx"),
   ]);
   assert.match(page, /toSourcesView/);
@@ -238,19 +239,20 @@ test("Sources and source setup do not show developer-only strings", async () => 
 });
 
 // DIRECTION.md, shared shell and Connect pages: data-source setup and app read access remain separate destinations.
-test("shared navigation distinguishes Data sources from app access", async () => {
-  const shell = await readFile(NAV_FILE, "utf8");
+test("shared navigation distinguishes Data sources from app access", () => {
   // DIRECTION.md, “The frame and the menu”: the collection surface is Data sources and app access is under Apps.
-  assert.match(shell, NAV_SOURCES_RE);
-  assert.match(shell, NAV_APPS_RE);
-  assert.match(shell, NAV_CONNECT_APP_CHILD_RE);
+  assert.equal(NAV_ITEMS.find(item => item.href === "/data-sources")?.label, productPageNames.dataSources);
+  const apps = NAV_ITEMS.find(item => item.href === "/apps");
+  assert.ok(apps);
+  assert.equal(apps.label, productPageNames.apps);
+  assert.equal(apps.children?.find(item => item.href === "/connect-an-app")?.label, productPageNames.connectAnApp);
 });
 
 test("Connect apps stays a read-access page that points setup to Sources", async () => {
   const connect = await readFile(CONNECT_PAGE_FILE, "utf8");
-  const technical = await readFile(`${HERE}../../connect/technical/page.tsx`, "utf8");
+  const technical = await readFile(`${HERE}../../connect-an-app/technical/page.tsx`, "utf8");
   assert.match(connect, CONNECT_PAGE_TITLE_RE);
-  assert.match(connect, /technical="\/connect\/technical"/);
+  assert.match(connect, /technical="\/connect-an-app\/technical"/);
   assert.match(technical, /href=\{dashboardRoutes\.section\.addSource\}[\s\S]{0,50}Add a data source/);
   assert.doesNotMatch(connect, LIST_CONNECTOR_MANIFESTS_RE);
   assert.doesNotMatch(connect, ADD_SOURCE_TITLE_RE);

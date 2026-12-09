@@ -61,8 +61,9 @@ test("the server row declares what a headless host can honestly do", async () =>
     assert.deepEqual(host.usage("attached"), { kind: "attached" })
     assert.equal(host.usage("durable").kind, "durable")
     assert.throws(() => host.usage("session"), { code: "invalid_input" })
-    // The desktop-only bridges are absent: no settings bridge, no state-path report, no password hook.
-    assert.equal(host.passwordSet, undefined)
+    // The desktop-only bridges are absent: no settings bridge, no state-path report. The password hook reports
+    // that this server, started with none, has no password.
+    assert.equal(await host.passwordSet?.(), false)
     assert.equal(host.statePaths, undefined)
     assert.equal(typeof host.serviceVerifier, "function")
     assert.equal(host.service?.state().lifecycle.confinement.known, true)
@@ -111,6 +112,9 @@ test("the server answers the service challenge on its RS port only for an approv
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
+    // This test covers the listener and challenge route, not library recovery.
+    // Keep the detached scan from holding the test open for its production 60s deadline.
+    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
     reachabilityProfile: "server",
     rsPort,
   })

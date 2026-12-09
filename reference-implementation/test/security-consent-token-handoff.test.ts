@@ -7,6 +7,7 @@ const FORCED_ORDINARY_DENIAL_ROLLBACK_RE = /forced ordinary denial rollback/;
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -178,7 +179,7 @@ async function reviewConsent(asUrl: string, requestUri: string): Promise<string>
 async function approveReviewedHtml(asUrl: string, requestUri: string): Promise<Response> {
   const revision = await reviewConsent(asUrl, requestUri);
   return fetch(`${asUrl}/consent/approve`, {
-    body: new URLSearchParams({ approval_review_revision: revision, request_uri: requestUri }).toString(),
+    body: new URLSearchParams({ approval_review_revision: revision, confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
     headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -187,7 +188,7 @@ async function approveReviewedHtml(asUrl: string, requestUri: string): Promise<R
 async function approveReviewedJson(asUrl: string, requestUri: string): Promise<Response> {
   const revision = await reviewConsent(asUrl, requestUri);
   return fetch(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ approval_review_revision: revision, request_uri: requestUri }),
+    body: JSON.stringify({ approval_review_revision: revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -287,7 +288,7 @@ test("security: harden consent token handoff", async (t) => {
       const jsonResp = await fetch(`${asUrl}/consent/approve`, {
         body: JSON.stringify({
           approval_review_revision: jsonReview.approval_review_revision,
-          request_uri: initiateForJson.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiateForJson.request_uri,
         }),
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
@@ -316,7 +317,7 @@ test("security: harden consent token handoff", async (t) => {
       const htmlResp = await fetch(`${asUrl}/consent/approve`, {
         body: new URLSearchParams({
           approval_review_revision: revisionMatch[1],
-          request_uri: initiateForHtml.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiateForHtml.request_uri,
         }).toString(),
         headers: {
           // Negotiate HTML explicitly; the route uses
@@ -398,7 +399,7 @@ test("security: harden consent token handoff", async (t) => {
       const htmlResp = await fetch(`${asUrl}/consent/approve`, {
         body: new URLSearchParams({
           approval_review_revision: revisionMatch[1],
-          request_uri: initiate.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiate.request_uri,
         }).toString(),
         headers: {
           Accept: "text/html",
@@ -604,7 +605,7 @@ test("security: harden consent token handoff", async (t) => {
       const resumed = await fetch(`${asUrl}/consent/approve`, {
         body: new URLSearchParams({
           approval_review_revision: pending.reviewRevision as string,
-          request_uri: initiate.request_uri,
+          confirm_reviewed_decision: "1", request_uri: initiate.request_uri,
         }).toString(),
         headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
@@ -664,17 +665,15 @@ test("security: harden consent token handoff", async (t) => {
       });
       assert.ok(pending?.reviewRevision);
       const pause = createDecisionPause();
-      const denial = denyGrant(deviceCode, { beforeCasHook: pause.hook });
+      const denial = denyGrant(deviceCode, { scope: scopeFor("owner_local"), beforeCasHook: pause.hook });
       await pause.paused;
       const approved = await approveGrant(deviceCode, OWNER_SUBJECT_ID, {
         approval_review_revision: pending.reviewRevision,
       });
       pause.release();
 
-      await assert.rejects(
-        denial,
-        (err: unknown) => err instanceof Error && "code" in err && err.code === "approval_conflict"
-      );
+      // A person's denial that loses to an approval changes nothing and says so.
+      assert.equal(await denial, false);
       assert.equal((await introspect(approved.token)).active, true);
       assert.equal(countConsentEvents(deviceCode, "consent.approved"), 1);
       assert.equal(countConsentEvents(deviceCode, "consent.denied"), 0);
@@ -691,7 +690,7 @@ test("security: harden consent token handoff", async (t) => {
           throw new Error("forced ordinary denial rollback");
         }
       };
-      await assert.rejects(denyGrant(rollbackCode, { faultHook }), FORCED_ORDINARY_DENIAL_ROLLBACK_RE);
+      await assert.rejects(denyGrant(rollbackCode, { scope: scopeFor("owner_local"), faultHook }), FORCED_ORDINARY_DENIAL_ROLLBACK_RE);
       assert.ok(await getPendingConsent(rollbackCode), "rolled-back denial remains pending");
       assert.equal(countConsentEvents(rollbackCode, "consent.denied"), 0);
 
@@ -703,7 +702,7 @@ test("security: harden consent token handoff", async (t) => {
         subjectId: OWNER_SUBJECT_ID,
       });
       assert.ok(pending?.reviewRevision);
-      assert.equal(await denyGrant(deniedCode), true);
+      assert.equal(await denyGrant(deniedCode, { scope: scopeFor("owner_local") }), true);
       await assert.rejects(
         approveGrant(deniedCode, OWNER_SUBJECT_ID, { approval_review_revision: pending.reviewRevision }),
         (err: unknown) => err instanceof Error && "code" in err && err.code === "approval_conflict"
@@ -724,7 +723,7 @@ test("security: harden consent token handoff", async (t) => {
         Array.from({ length: 16 }, (_, index) =>
           index % 2 === 0
             ? approveGrant(deviceCode, OWNER_SUBJECT_ID, { approval_review_revision: pending.reviewRevision })
-            : denyGrant(deviceCode)
+            : denyGrant(deviceCode, { scope: scopeFor("owner_local") })
         )
       );
       let approvedToken: string | null = null;

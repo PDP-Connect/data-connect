@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Input } from "@pdpp/operator-ui/ui/input";
+import { formatCount, joinList } from "@pdpp/display/plain-words";
+import { readPersonLanguage } from "../history/server-day.ts";
 import { PendingButton } from "../components/pending-button.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
@@ -29,12 +32,12 @@ interface SearchResult {
 function exactMatchRedirectTarget(exact: { id: string; kind: "trace" | "grant" | "run" }): string {
   const { kind, id } = exact;
   if (kind === "trace") {
-    return `/audit/${encodeURIComponent(id)}`;
+    return `/activity/${encodeURIComponent(id)}`;
   }
   if (kind === "grant") {
-    return `/grants/${encodeURIComponent(id)}`;
+    return `/apps/${encodeURIComponent(id)}`;
   }
-  return `/syncs/${encodeURIComponent(id)}`;
+  return `/sync-history/${encodeURIComponent(id)}`;
 }
 
 interface LoadSearchOutput {
@@ -109,12 +112,12 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
 
   return (
     <RecordroomShellWithPalette>
-      <SearchPageView data={data} query={query} />
+      <SearchPageView data={data} language={await readPersonLanguage()} query={query} />
     </RecordroomShellWithPalette>
   );
 }
 
-function SearchPageView({ data, query }: { data: SearchResult | null; query: string }) {
+function SearchPageView({ data, language, query }: { data: SearchResult | null; language: string; query: string }) {
   const results = data ? data.traces.length + data.grants.length + data.runs.length + (data.exact ? 1 : 0) : 0;
   const foundSomething = Boolean(data && (data.exact || data.traces.length || data.grants.length || data.runs.length));
   let statusMessage: ReactNode = null;
@@ -149,14 +152,14 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
 
   return (
     <ListPage
-      intro={`Search for a sync, an app, or an activity entry by ID. Search record text in Explore.${query && data ? ` ${results.toLocaleString()} found.` : ""}`}
+      intro={`Search for a sync, an app, or an activity entry by ID. Search record text in Explore.${query && data ? ` ${formatCount(results, language)} found.` : ""}`}
       title="Search"
 
     >
 
       <form className="rr-g-form" method="get">
         <Field id="jump-q" label="Search by ID">
-          <input
+          <Input
             autoFocus
             defaultValue={query}
             id="jump-q"
@@ -196,7 +199,7 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
               <Link className="block px-2 py-2 hover:bg-muted/40" href={dashboardRoutes.trace(item.trace_id)}>
                 <span className="pdpp-caption break-all font-medium">{item.trace_id}</span>
                 <span className="pdpp-caption block text-muted-foreground">
-                  {item.status} · {item.event_count.toLocaleString()} events · {item.kinds.slice(0, 3).join(", ")}
+                  {item.status} · {formatCount(item.event_count, language)} events · {joinList(item.kinds.slice(0, 3), language)}
                 </span>
               </Link>
             )}

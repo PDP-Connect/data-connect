@@ -9,13 +9,17 @@
  * Server-only: do not import from client components.
  */
 import type { ConnectorIconLike } from "@pdpp/brand-react";
+import type { RecordPlacement } from "@pdpp/display";
+import { RECORD_ADDRESS_UNAVAILABLE } from "@pdpp/operator-ui/explore/peek-read-url";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
+import { type RecordRangeFilter, recordFilterParams } from "./record-filter-params.ts";
 import {
   getOwnerToken,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts";
@@ -61,7 +65,9 @@ export interface StreamRecord {
   display_name?: string;
   emitted_at: string;
   id: string;
+  instance_id?: string;
   object: "record";
+  placement?: RecordPlacement | null;
   expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
@@ -167,7 +173,7 @@ export interface ConnectorManifest {
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
   icon?: ConnectorIconLike | null;
   /** Server-side enrichment provenance; never read from or written to a manifest. */
-  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
+  resolvedIconSource?: "manifest" | "bundled";
   /**
    * Shipped manifests declare their brand glyph here as a relative path
    * under the connector-manifests directory (e.g. "icons/amazon.svg"), not
@@ -187,7 +193,7 @@ export interface ConnectorManifest {
    * the backend owner-agent intent route reads), so the manifest type must carry
    * it through the typed `listConnectorManifests()` path.
    */
-  runtime_requirements?: { bindings?: Record<string, unknown> | null } | null;
+  runtime_requirements?: (import("./collector-setup-requirements.ts").CollectorRuntimeRequirements & { bindings?: Record<string, unknown> | null }) | null;
   /**
    * Owner setup metadata. The Sources surface reads only the manual/upload
    * shape to decide whether an existing source can import another owner file.
@@ -205,13 +211,17 @@ export interface ConnectorManifest {
     } | null;
     modality?: string | null;
   } | null;
-  source?: { id?: string } | null;
-  streams?: Array<{ name: string; [k: string]: unknown }>;
+  source?: { id?: string; display?: { name?: string | null } | null } | null;
+  streams?: Array<{ name: string; coverage_policy?: string; [k: string]: unknown }>;
 }
 
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
-async function authedFetch(path: string, params?: Record<string, string | string[] | number | undefined | null>) {
+async function authedFetch(
+  path: string,
+  params?: Record<string, string | string[] | number | undefined | null>,
+  options: { browsePlacement?: boolean; browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
+) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
   await verifyDashboardSession();
@@ -228,11 +238,21 @@ async function authedFetch(path: string, params?: Record<string, string | string
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(options.browseText && { "x-dc-browse-text": "1" }),
+        ...(options.browsePlacement && { "x-dc-browse-placement": "1" }),
+      },
+      ...(options.redirect ? { redirect: options.redirect } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch (err) {
+    if (options.signal?.aborted) {
+      // The caller stopped the request; this is not a failure of the server.
+      throw err;
+    }
     // ReferenceServerUnreachableError already threads `err` through to
     // Error's native `cause` (see its constructor in owner-token.ts); Biome's
     // syntactic check doesn't look inside a custom class to see that.
@@ -249,6 +269,8 @@ async function authedFetch(path: string, params?: Record<string, string | string
 interface ConnectionReadOptions {
   connectionId?: string | null;
   connectorInstanceId?: string | null;
+  /** Ends the request when aborted. */
+  signal?: AbortSignal;
 }
 
 export async function listStreams(connectorId: string, opts: ConnectionReadOptions = {}): Promise<StreamSummary[]> {
@@ -271,13 +293,15 @@ export async function getStreamMetadata(
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
-  })) as StreamMetadata;
+  }, opts.signal ? { signal: opts.signal } : {})) as StreamMetadata;
 }
 
 export async function queryRecords(
   connectorId: string,
   stream: string,
   opts: {
+    browsePlacement?: boolean;
+    browseText?: boolean;
     connectionId?: string | null;
     connectorInstanceId?: string | null;
     cursor?: string;
@@ -289,17 +313,18 @@ export async function queryRecords(
      * top-level scalar fields are exact-filterable by the resource server.
      */
     filter?: Record<string, string>;
+    /** Range filters on declared range fields, encoded as `filter[field][op]=value`. */
+    range?: RecordRangeFilter;
     limit?: number;
     order?: "asc" | "desc";
+    /** Ends the request when aborted. */
+    signal?: AbortSignal;
+    /** Sort by this field (the stream's declared cursor field), ascending; sent as `sort=<field>`. */
+    sort?: string;
     window?: "exact" | "none";
   } = {}
 ): Promise<RecordsPage> {
-  const filterParams: Record<string, string> = {};
-  if (opts.filter) {
-    for (const [field, value] of Object.entries(opts.filter)) {
-      filterParams[`filter[${field}]`] = value;
-    }
-  }
+  const filterParams = recordFilterParams(opts);
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records`, {
     connection_id: opts.connectionId,
     connector_id: connectorId,
@@ -308,9 +333,10 @@ export async function queryRecords(
     cursor: opts.cursor,
     limit: opts.limit ?? 50,
     order: opts.order,
+    sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  })) as RecordsPage;
+  }, { browsePlacement: opts.browsePlacement === true, browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path
@@ -475,6 +501,53 @@ export async function listExploreRecordBuckets(opts: {
   };
 }
 
+/** The owner listing gave no handle for a live connection, so its records cannot be addressed right now. */
+export class OwnerRecordHandleUnavailableError extends Error {
+  constructor() {
+    super(RECORD_ADDRESS_UNAVAILABLE);
+  }
+}
+
+/** The owner listing shows the connection was revoked or is no longer active: its records are gone, not unavailable. */
+export class OwnerRecordConnectionEndedError extends Error {
+  constructor() {
+    super("The record's connection has ended.");
+  }
+}
+
+/** A single-record request must use the opaque handle the owner listing actually supplied. */
+async function lookupOwnerInstanceHandle(connectorId: string, connectionId: string, signal?: AbortSignal): Promise<string | undefined> {
+  let listing: unknown;
+  try {
+    listing = await authedFetch("/v1/owner/connections", { connector_id: connectorId }, { redirect: "manual", signal });
+  } catch (err) {
+    // The lookup itself going away is not evidence that this particular record is missing.
+    if (err instanceof ResourceServerHttpError && (err.status === 404 || err.status === 410)) {
+      throw new OwnerRecordHandleUnavailableError();
+    }
+    throw err;
+  }
+  const rows = (listing as { data?: unknown } | null)?.data;
+  if (!Array.isArray(rows)) {
+    return undefined;
+  }
+  for (const row of rows) {
+    if (row && typeof row === "object" && (row as { connection_id?: unknown }).connection_id === connectionId) {
+      const { status, revoked_at: revokedAt } = row as { status?: unknown; revoked_at?: unknown };
+      // Only active instances get handles, so an ended connection would otherwise look like a missing address.
+      if ((typeof status === "string" && status !== "active") || (revokedAt !== null && revokedAt !== undefined)) {
+        throw new OwnerRecordConnectionEndedError();
+      }
+      const handle = (row as { instance_id?: unknown }).instance_id;
+      // A handle is an opaque id the server issued; one with surrounding whitespace is malformed, not something to trim.
+      if (typeof handle === "string" && handle !== "" && handle === handle.trim()) {
+        return handle;
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * Fetch a single record by its envelope key.
  *
@@ -490,12 +563,16 @@ export async function getRecord(
   recordId: string,
   opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
+  const connectionId = opts.connectionId ?? opts.connectorInstanceId;
+  const handle = connectionId ? await lookupOwnerInstanceHandle(connectorId, connectionId, opts.signal) : undefined;
+  if (connectionId && !handle) {
+    throw new OwnerRecordHandleUnavailableError();
+  }
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
     "expand[]": opts.expand,
-    connection_id: opts.connectionId,
     connector_id: connectorId,
-    connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
-  })) as StreamRecord;
+    ...(handle ? { instance_id: handle } : {}),
+  }, { signal: opts.signal })) as StreamRecord;
   return {
     ...body,
     warnings: extractReadWarnings(body),
@@ -585,7 +662,7 @@ export async function searchRecordsLexical(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -648,7 +725,7 @@ export async function searchRecordsSemantic(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -677,7 +754,7 @@ export async function searchRecordsSemantic(
  */
 export async function isSemanticRetrievalAdvertised(): Promise<boolean> {
   try {
-    const res = await fetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
+    const res = await referenceFetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
       cache: "no-store",
     });
     if (!res.ok) {
@@ -697,7 +774,7 @@ export async function isSemanticRetrievalAdvertised(): Promise<boolean> {
  */
 export async function isHybridRetrievalAdvertised(): Promise<boolean> {
   try {
-    const res = await fetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
+    const res = await referenceFetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
       cache: "no-store",
     });
     if (!res.ok) {
@@ -738,7 +815,7 @@ export async function searchRecordsHybrid(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });

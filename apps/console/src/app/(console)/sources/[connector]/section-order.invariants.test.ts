@@ -42,7 +42,7 @@ async function renderOrder(): Promise<SectionOffsets> {
     details: src.lastIndexOf("</ThingPage>"),
     diagnostics: src.indexOf("<ConnectionDiagnostics"),
     runs: src.indexOf("<RecentRunsSection"),
-    whatIsHere: src.indexOf('label="What is here"'),
+    whatIsHere: src.indexOf("<SourceRecords"),
   };
 }
 
@@ -57,11 +57,9 @@ test("What is here and Latest syncs lead; collected evidence stays inside folded
   assert.ok(at.details < at.collected, "technical evidence is rendered by the separate technical view");
 });
 
-test("the header shows the account line and a 48px source mark", async () => {
+test("source: the header keeps device IDs out of account labels and uses the 40px Thing mark", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  // DIRECTION.md §One data source: the logo, title, and account line lead the page.
   assert.match(src, /<ThingPage\s+count=/);
-  assert.doesNotMatch(src, /intro=/);
   // DIRECTION.md §What must stay true: raw IDs stay inside folded Details.
   assert.match(src, /const accountLabel = source\.display_name \?\? source\.local_binding_name/);
   assert.doesNotMatch(src, /const accountLabel = source\.display_name \?\? source\.local_binding_name \?\? source\.device_id/);

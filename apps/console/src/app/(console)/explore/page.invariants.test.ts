@@ -3,6 +3,10 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { JSDOM } from "jsdom";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -39,7 +43,7 @@ const INLINE_FEED_LOADER_RE =
   /\bfunction\s+loadEmptyQueryFeed\b|\bfunction\s+loadTimeRangeFeed\b|\bfunction\s+loadSearchFeed\b/;
 const OWNER_FACING_DEMO_COPY_RE =
   /jump to an id|same call any client makes|window capped|names overlap across connections/i;
-const ACTIVE_RANGE_HELPER_RE = /activeRangeKey\(\{\s*since:\s*data\.since,\s*until:\s*data\.until\s*\}\)/;
+const ACTIVE_RANGE_HELPER_RE = /activeRangeKey\(\{\s*since:\s*data\.since,\s*until:\s*data\.until\s*\},\s*exploreNow,\s*timeZone\)/;
 const STREAM_RECORDS_HREF_HELPER_RE = /function buildStreamRecordsHref\(\s*recordsBasePath: string,/;
 const LIVE_PAGE_ROUTE_MAP_RECORDS_BASE_RE = /recordsBasePath=\{dashboardRoutes\.section\.records\}/g;
 const CANVAS_RECORDS_BASE_PROP_RE = /recordsBasePath: string;/;
@@ -55,14 +59,13 @@ const RECORD_DETAIL_IMPORTS_HELPER_RE =
 const RECORD_DETAIL_NO_STREAM_HREF_APPEND_RE =
   /const streamHref = buildStreamRecordsHref\(recordsBasePath, entry\);\s*return \[streamHref, encodeURIComponent\(entry\.recordId\)\]\.join\("\/"\);/;
 const INSPECTOR_STREAM_HREF_RE =
-  /streamRecordsHref=\{!feedStateOnly && data\.peek \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
+  /streamRecordsHref=\{!feedStateOnly && data\.peek\?\.readUrl \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
 const INSPECTOR_STREAM_LINK_RE =
   /<a className="rr-x-stream-all" href=\{streamRecordsHref\}>\{browseKindLinkText\(streamLabel \?\? humanizeFieldLabel\(record\.stream\)\)\}<\/a>/;
 const CANVAS_PASSES_RECORDS_BASE_RE =
   /<RecordInspector[\s\S]*record=\{feedStateOnly \? null : data\.peek\}[\s\S]*relationships=\{peekRelationships\}/;
 const HEADER_FULL_STREAM_USES_HELPER_RE =
   /const fullListHref =[\s\S]*buildCompleteStreamHref\(\s*recordsBasePath,[\s\S]*connectionId: scopedConnection\.connectionId,[\s\S]*connectorId: scopedConnection\.connectorId,[\s\S]*stream: selectedStreams\[0\] \?\? ""[\s\S]*fullListHref=\{fullListHref\}/;
-const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\} · \{sourceName\}<\/div>/;
 // R2: feed rows MUST render a per-record time-of-day in the LIVE FeedRow (the
 // console renders explore-canvas.tsx FeedRow, not the operator-ui card). Pin the
 // semantic contract: the row carries the time wrapper, labels non-semantic rows
@@ -128,7 +131,7 @@ const GO_TO_RECORD_UNSCOPED_RE =
 const GO_TO_RECORD_FEEDBACK_RE =
   /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
-  /The full list opens the whole kind; text search, date range, and local filters stay in Explore/;
+  /The full list opens every record of this type; text search, date range, and local filters stay in Explore/;
 const HEADER_FULL_LIST_DETAILS_RE =
   /<details className="rr-x-technical-details rr-x-explore-details">[\s\S]*fullListHref[\s\S]*<Link className="rr-link" href=\{fullListHref\}>Open the full list →/;
 const SEARCH_HAS_MORE_RE =
@@ -147,7 +150,7 @@ const SORT_NEWEST_ARIA_RE = /aria-pressed=\{order === "newest"\}/;
 const SORT_OLDEST_ARIA_RE = /aria-pressed=\{order === "oldest"\}/;
 const DATE_PRESET_ARIA_CHECKED_RE = /aria-checked=\{selected\}/;
 const RAW_JSON_DISCLOSURE_RE =
-  /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>Raw JSON<\/summary>[\s\S]*<pre>\{record\.bodyJson\}<\/pre>/;
+  /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>\{anyHidden \? RAW_JSON_NORMALIZED_LABEL : RAW_JSON_LABEL\}<\/summary>[\s\S]*<pre>\{rawJson\}<\/pre>/;
 const INSPECTOR_OPEN_FULL_RECORD_TOP_RE = /<SheetHead>[\s\S]*recordHref \? <a href=\{recordHref\}>Open full record →<\/a>/;
 const CANVAS_RECORD_HREF_RE = /recordHref=\{!feedStateOnly && data\.peek \? buildRecordDetailHref\(recordsBasePath, data\.peek\) : null\}/;
 const CANVAS_COUNT_LINE_RE = /<ExploreScopeLine[\s\S]*countLine=\{exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\) : null\}/;
@@ -174,7 +177,7 @@ const GENERIC_KV_CSS_RE = /\.rr-x-kv\s*\{/;
 // role is parsed via parseFieldRole (unknown roles drop → generic fallback).
 const ASSEMBLER_ROLES_SEAM_RE =
   /function declaredRolesFromCapabilities\([\s\S]*\):\s*DeclaredFieldRoles\s*\{[\s\S]*parseFieldRole\(cap\.role\)/;
-const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles\)/;
+const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles(?:, [^)]*\)?)?\)/;
 // The live feed uses one shared presentation rule for its title and context.
 const CANVAS_RECORD_ROW_HELPER_RE = /const \{ title, source: sourceName, kind, time \} = exploreRecordRow\(entry, useExploreNow\(\)\);/;
 const CANVAS_ROW_CONTEXT_RE = /<span className="rr-x-row__meta">\{kind\} · \{sourceName\}<\/span>/;
@@ -362,21 +365,38 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
-  assert.ok(row.includes("href={`/sources/"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
-test("Explore burst headers humanize stream keys without changing stream identity", async () => {
-  const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-
-  assert.match(
-    src,
-    BURST_STREAM_LABEL_RE,
-    "burst headers must render a human label instead of exposing a raw stream key"
-  );
+test("Explore burst headers humanize stream keys without changing stream identity", () => {
+  const entry = {
+    stream: "raw_record_kind",
+    connectionId: "connection-2",
+    connectionDisplayName: "work@example.com",
+    sourceName: "Example service",
+  };
+  const calls: Array<[string, string | null | undefined]> = [];
+  const html = renderToStaticMarkup(createElement(ExploreBurstHeading, {
+    entry,
+    kindOf: (stream, connectionId) => {
+      calls.push([stream, connectionId]);
+      return stream === "raw_record_kind" && connectionId === "connection-2" ? "Messages" : "Other content";
+    },
+  }));
+  const dom = new JSDOM(html);
+  try {
+    const heading = dom.window.document.querySelector(".rr-x-burst__head");
+    assert.deepEqual(calls, [["raw_record_kind", "connection-2"]], "lookup uses the exact stream and connection identity");
+    assert.equal(heading?.textContent, "Messages · work@example.com");
+    assert.equal(heading?.querySelectorAll("wbr").length, 2);
+    assert.doesNotMatch(heading?.textContent ?? "", /raw_record_kind/u);
+  } finally {
+    dom.window.close();
+  }
 });
 
 test("Explore rows omit retrieval labels and match excerpts", async () => {
@@ -480,7 +500,7 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
 test("Explore rows use Today's relative time and amount presentation", async () => {
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(row.includes("recordTimeValue(entry)"));
-  assert.ok(row.includes("formatRelative(new Date(displayAt), now)"));
+  assert.ok(row.includes("formatReadRelativeTime(displayTime, { language, now, zone })"));
   assert.ok(row.includes("rr-g-record-figure"));
   assert.ok(row.includes("entry.preview.amount"));
 });
@@ -490,8 +510,8 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
-  assert.ok(row.includes("href={`/sources/"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));

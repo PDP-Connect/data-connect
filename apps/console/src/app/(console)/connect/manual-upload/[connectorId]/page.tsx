@@ -4,6 +4,7 @@
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { FileConnectBody } from "../../../sources/add/connect-bodies.tsx";
+import { uploadFileLabel } from "../../../sources/add/connect-copy.ts";
 import { NewServiceNote } from "../../../sources/add/connect-parts.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { existingSourcesForConnector as fetchExistingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
@@ -59,7 +60,9 @@ export default async function ManualUploadConnectPage({
     ? (resolvedSearchParams.connection_id[0] ?? null)
     : (resolvedSearchParams.connection_id ?? null);
   const context = await loadServiceContext(setup.connector_id, setup.display_name);
+  // The connector's label ("WhatsApp (chat export)") is the page title; the words use the service.
   const name = context.displayName;
+  const serviceName = setup.service_name?.trim() || name;
 
   // EXACT per-connector lookup (existing-sources-by-connector.ts) — never a
   // fleet page filtered client-side. No incompleteness signal to surface:
@@ -73,14 +76,15 @@ export default async function ManualUploadConnectPage({
         form={
           <ManualUploadForm
             existingSources={existingSources}
-            name={name}
-            note={<NewServiceNote name={name} tier={context.tier} />}
+            fileLabel={uploadFileLabel(context.manifest, serviceName)}
+            name={serviceName}
+            note={<NewServiceNote name={serviceName} tier={context.tier} />}
             setup={setup}
             targetConnectionId={targetConnectionId}
           />
         }
         instructions={instructions}
-        service={{ accounts: context.accounts, connectorKey: setup.connector_id, icon: context.icon, name, tier: context.tier }}
+        service={{ accounts: context.accounts, connectorKey: setup.connector_id, definition: context.definition, icon: context.icon, name, serviceName, tier: context.tier }}
         title={targetConnectionId ? `Import another ${name} file` : undefined}
       />
     </RecordroomShellWithPalette>

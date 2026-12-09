@@ -123,6 +123,47 @@ interface ConnectorFixture {
   startPath: string;
 }
 
+interface StartEnvelopeWriter {
+  writeFileSync: (path: string, text: string) => void;
+  renameSync: (from: string, to: string) => void;
+}
+
+// The test runner watches start.json while the child is writing. Publish that
+// name only after the complete message is written to a sibling file.
+function publishStartEnvelope(startPath: string, envelope: object, writer: StartEnvelopeWriter): void {
+  const pending = `${startPath}.${process.pid}.tmp`;
+  writer.writeFileSync(pending, JSON.stringify(envelope));
+  writer.renameSync(pending, startPath);
+}
+
+test("the START envelope is readable only after its complete write", () => {
+  const startPath = join("fixture", "start.json");
+  const envelope = { type: "START", scope: { streams: [] } };
+  const files = new Map<string, string>();
+  let observedDuringWrite = false;
+
+  publishStartEnvelope(startPath, envelope, {
+    writeFileSync(path, text) {
+      // Interrupt a write in the same way a reader can observe another process.
+      files.set(path, "");
+      observedDuringWrite = true;
+      const visible = files.get(startPath);
+      assert.equal(visible === undefined ? undefined : JSON.parse(visible), undefined);
+      files.set(path, text);
+    },
+    renameSync(from, to) {
+      assert.equal(dirname(from), dirname(to), "the rename stays in one directory");
+      const text = files.get(from);
+      assert.ok(text);
+      files.delete(from);
+      files.set(to, text);
+    },
+  });
+
+  assert.equal(observedDuringWrite, true);
+  assert.deepEqual(JSON.parse(files.get(startPath) ?? ""), envelope);
+});
+
 // A connector that completes immediately on START so run-now returns a 202
 // handle and the run drains without lingering on teardown.
 function buildImmediateConnectorFixture(tmpDir: string, emitRecord = false): ConnectorFixture {
@@ -134,15 +175,17 @@ function buildImmediateConnectorFixture(tmpDir: string, emitRecord = false): Con
   writeFileSync(
     path,
     `
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'readline';
+
+const publishStartEnvelope = ${publishStartEnvelope.toString()};
 
 const rl = createInterface({ input: process.stdin, terminal: false });
 rl.on('line', (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
   if (msg.type === 'START') {
-    writeFileSync(${JSON.stringify(startPath)}, JSON.stringify(msg));
+    publishStartEnvelope(${JSON.stringify(startPath)}, msg, { writeFileSync, renameSync });
     ${record}
     process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: ${emitRecord ? 1 : 0} }) + '\\n');
     rl.close();
@@ -270,7 +313,7 @@ async function approveClientGrant(
     await fetchJson(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.approval_review_revision,
-        request_uri: review.request_uri,
+        confirm_reviewed_decision: "1", request_uri: review.request_uri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
@@ -399,7 +442,7 @@ interface RunAuditData {
 function findRunAuditEvent(resp: Response): SpineEventRecord & { data: RunAuditData | null } {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "run response should carry an audit trace id");
-  const page = listSpineEventsPage("trace", traceId as string, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find((entry) => entry.event_type === "owner_agent.connection.run");
   assert.ok(event, "expected owner-agent run audit event");
   assert.equal(event.request_id, resp.headers.get("Request-Id"));
@@ -502,7 +545,8 @@ test("connector run ingests its record when remote access is enabled", async () 
         const deadline = Date.now() + 5_000;
         let terminal = null;
         while (Date.now() < deadline && !terminal) {
-          terminal = await getRunTerminalEvent(runId as string);
+          // biome-ignore lint/performance/noAwaitInLoops: Polling observes the terminal event after the runtime writes it.
+          terminal = await getRunTerminalEvent(runId as string, OWNER_SUBJECT_ID);
           if (!terminal) {
             await new Promise((resolve) => setTimeout(resolve, 25));
           }

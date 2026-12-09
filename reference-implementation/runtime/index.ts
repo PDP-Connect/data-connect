@@ -21,7 +21,7 @@ import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
   type ConnectorProtocolCapability,
   HOST_BLOB_CAPABILITY,
-  isConnectorProtocolCapabilityArray,
+  capabilityListProblem,
   PERMANENT_DETAIL_GAP_REASON,
   RETRYABLE_DETAIL_GAP_REASONS,
   unsupportedRequiredProtocolCapabilities,
@@ -98,7 +98,8 @@ import { declaredReasonTokensFor } from "./declared-reason-tokens.ts";
 import { createDetailGapPageReader, validateDetailGapsPageRequest } from "./detail-gap-paging.ts";
 import { normalizeBindingDeclarations, planBindingPlacement, startBindingsFor } from "./binding-declarations.ts";
 import {
-  collectionProfileDeclarationProblem,
+  collectionProfileDeclarationRefusal,
+  declarationFailureReason,
   PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON,
   readCollectionProfileDeclaration,
   REFERENCE_COLLECTION_PROFILE_SUPPORT,
@@ -128,9 +129,13 @@ import {
   buildIngestHttpFailure,
 } from "./ingest-failures.ts";
 import {
+  DEFAULT_INGEST_MAX_BUSY_WAIT_MS,
   DEFAULT_INGEST_RETRY_POLICY,
-  INGEST_SATURATED_FAILURE_REASON,
+  INGEST_RETRIES_EXHAUSTED_FAILURE_REASON,
+  INGEST_STORAGE_STALLED_FAILURE_REASON,
   type IngestRetryPolicy,
+  isBusySavingAnswer,
+  isStorageStalledAnswer,
   isRetryableFetchError,
   isRetryableIngestStatus,
   nextIngestRetryDelayMs,
@@ -533,6 +538,11 @@ export type LaunchAuthority = <T>(launch: () => T) => Promise<T>;
 export const launchBundledFixture: LaunchAuthority = async (launch) => launch();
 
 export interface RuntimeRunConnectorOptions {
+  /** Timer seam for interaction deadlines; production uses the global timer functions. */
+  interactionTimeoutTimers?: {
+    clearTimeout: (timer: unknown) => void;
+    setTimeout: (callback: () => void, delayMs: number) => unknown;
+  };
   /**
    * Trusted run-creation admission. It must validate or materialize one exact
    * owner-owned configured instance before this runtime emits `run.started`.
@@ -581,7 +591,9 @@ export interface RuntimeRunConnectorOptions {
    * The runtime records a non-terminal `run.cancel_requested` event, terminates
    * the connector child via the graceful-then-`SIGKILL` escalation, and (when
    * the child exits without `DONE`) resolves the run terminal as
-   * `run.cancelled` with `owner_cancelled` / `owner_cancel_forced`. Abort after
+   * `run.cancelled` with `owner_cancelled` / `owner_cancel_forced`, or
+   * `system_cancelled` when the signal's reason is `"system_cancelled"` (a cancel
+   * DataConnect requested itself, not the owner's Stop). Abort after
    * a terminal event is recorded is a no-op.
    * A signal reason of `"run_timed_out"` is recorded as a runtime timeout
    * rather than owner cancellation.
@@ -627,6 +639,8 @@ export interface RuntimeRunConnectorOptions {
    * Test seam for ingest-retry backoff jitter. Defaults to `Math.random`.
    */
   ingestRetryRandom?: () => number;
+  /** Test seam for the clock the busy-wait ceiling is read from. Defaults to `Date.now`. */
+  ingestRetryNow?: () => number;
   /**
    * Test seam for the ingest-retry backoff. Defaults to a real timer. Injected
    * so a test can prove the retry SEQUENCE (attempt counts, delays honored,
@@ -637,8 +651,12 @@ export interface RuntimeRunConnectorOptions {
   manifest: ConnectorManifest;
   onInteraction?: ((interaction: ConnectorMessage) => unknown) | null;
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
+  /** Test-visible signal after the run.assistance_requested event is recorded. */
+  onAssistanceRequestRecordedForTest?: (input: { runId: string; assistanceRequestId: string }) => void;
   onProgress?: (message: unknown) => void;
   onStarted?: ((info: { run_id: string; scenario_id?: string; trace_id: string }) => void) | null;
+  /** Test-only notification when Node reports that the connector child spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   /**
    * Run-scoped credential for `POST /v1/blobs`, minted by the controller.
    * Forwarded to the child as `PDPP_BLOB_UPLOAD_TOKEN`, and as
@@ -656,6 +674,12 @@ export interface RuntimeRunConnectorOptions {
    * detail gaps and returns before ordinary forward/list collection.
    */
   recoveryOnly?: boolean;
+  /**
+   * Set only on a run the scheduler started by itself to resume a sync that stopped because DataConnect could not
+   * save: which automatic try this run is (1, 2, 3...). It is written on the run's first event, and is how a later
+   * run of the same source knows how many tries a chain has used. A run a person or the schedule started has none.
+   */
+  savingResumeTry?: number;
   /**
    * Mode-A streaming-target registration: AS base URL the spawned
    * connector child should POST to. Forwarded as
@@ -2621,16 +2645,20 @@ function isObservationMessage(value: unknown): boolean {
  * name fails closed, and so does a required capability this runtime does not
  * implement. An advisory capability never blocks the run.
  */
-function protocolCapabilityRefusal(message: string): Error {
-  return Object.assign(new Error(message), { failure_reason: PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON });
+function protocolCapabilityRefusal(
+  message: string,
+  failureReason: string = PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON
+): Error {
+  return Object.assign(new Error(message), { failure_reason: failureReason });
 }
 
 function validateRequiredProtocolCapabilities(manifest: ConnectorManifest): void {
   const declared = manifest.protocol_capabilities === undefined ? [] : manifest.protocol_capabilities;
-  if (!isConnectorProtocolCapabilityArray(declared)) {
-    throw protocolCapabilityRefusal("Connector manifest protocol_capabilities must be an array of known capability names");
+  const listProblem = capabilityListProblem(declared);
+  if (listProblem !== null) {
+    throw protocolCapabilityRefusal(`Connector manifest ${listProblem.message}`, declarationFailureReason(listProblem.kind));
   }
-  const unsupported = unsupportedRequiredProtocolCapabilities(declared, RUNTIME_PROTOCOL_CAPABILITIES);
+  const unsupported = unsupportedRequiredProtocolCapabilities(declared as readonly ConnectorProtocolCapability[], RUNTIME_PROTOCOL_CAPABILITIES);
   if (unsupported.length > 0) {
     throw protocolCapabilityRefusal(
       `Connector requires protocol capabilities this runtime does not support: ${unsupported.join(", ")}`
@@ -2986,6 +3014,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     rsUrl = process.env.RS_URL || "http://localhost:7663",
     onInteraction = defaultInteractionHandler,
     onInteractionTerminal = null,
+    onAssistanceRequestRecordedForTest,
     onProgress = defaultOnProgress,
     onStarted = null,
     // Mode-A streaming registration: per-run shared secret the parent
@@ -3023,11 +3052,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // detail gaps then returns before any forward walk / list-phase fetches.
     // Threaded from the scheduler's recoveryOnly decision into the START message.
     recoveryOnly = false,
+    savingResumeTry = null,
     // Bounded ingest-retry policy plus its clock/jitter seams. See
     // runtime/ingest-retry.ts for why the runtime retries a 503 at all.
     ingestRetryPolicy = DEFAULT_INGEST_RETRY_POLICY,
     ingestRetrySleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     ingestRetryRandom = Math.random,
+    ingestRetryNow = Date.now,
     testOnlyTerminalProcessingFaultInjector = null,
     testOnlyStreamEvidenceAfterClaimFaultInjector = null,
   } = opts;
@@ -3054,9 +3085,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const declaredHumanInteraction: ReadonlySet<unknown> = new Set(
     Array.isArray(declaredHumanInteractionValues) ? declaredHumanInteractionValues : []
   );
-  const declarationProblem = collectionProfileDeclarationProblem(manifest as unknown as Record<string, unknown>);
+  const declarationProblem = collectionProfileDeclarationRefusal(manifest as unknown as Record<string, unknown>);
   if (declarationProblem !== null) {
-    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem}`);
+    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem.message}`, declarationFailureReason(declarationProblem.kind));
   }
   validateRequiredProtocolCapabilities(manifest);
   const profileDeclaration = readCollectionProfileDeclaration(manifest as unknown as Record<string, unknown>);
@@ -3263,6 +3294,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }),
       stdio: ["pipe", "pipe", "pipe"],
     });
+
+    if (opts.onConnectorSpawnedForTest) {
+      proc.once("spawn", () => {
+        const { pid } = proc;
+        if (typeof pid !== "number") return;
+        try {
+          opts.onConnectorSpawnedForTest?.(pid);
+        } catch {
+          // A test observer must not change the run's outcome.
+        }
+      });
+    }
 
     // Register terminal observation immediately after spawn, before any of the
     // asynchronous pre-START work below. A fast connector can consume START,
@@ -3727,6 +3770,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       state_commit_intent: persistState ? "commit_on_success" : "do_not_persist",
       ...(triggerKind ? { trigger_kind: triggerKind } : {}),
       ...(automationMode ? { automation_mode: automationMode } : {}),
+      // The scheduler's own resume of a saving stop says which try it is, from the run's first record on, so a run
+      // cut short before it ends still counts as that try.
+      ...(typeof savingResumeTry === "number" && savingResumeTry > 0 ? { saving_resume_try: savingResumeTry } : {}),
       bindings: availableBindings,
       boot_epoch: _bootEpoch.boot_epoch,
       controller_id: _bootEpoch.controller_id,
@@ -3789,6 +3835,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let observationDiagnosisWrite: Promise<void> | null = null;
   let runTimedOut = false;
   let ownerCancelForced = false;
+  // The cancel was DataConnect's own request (signal reason `system_cancelled`),
+  // not the owner's Stop. The run is recorded `system_cancelled` either way it ends.
+  let cancelledBySystem = false;
+  const cancelTerminalReason = (): "owner_cancel_forced" | "owner_cancelled" | "system_cancelled" =>
+    cancelledBySystem ? "system_cancelled" : ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
   const terminalStopRequested = (): boolean => ownerCancelRequested || runTimedOut;
   const knownGaps: Record<string, unknown>[] = [];
   // Streams whose batch ingest was rejected as not_found for a stream the runtime
@@ -4596,8 +4647,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
    * runtime/ingest-retry.ts for the full idempotency argument, including why an
    * accepted-prefix of a partially-committed batch does not duplicate.
    *
-   * Bounded by construction: at most `maxAttempts` requests and
-   * `maxAttempts - 1` sleeps, each sleep individually capped. It cannot spin.
+   * Bounded by construction for every retryable answer except one: at most `maxAttempts` requests
+   * and `maxAttempts - 1` sleeps, each sleep individually capped. The exception is the server saying
+   * it is busy saving (`isBusySavingAnswer`): that wait has no attempt bound, because it always ends
+   * and a sync must not stop and ask the person to do DataConnect's waiting. Each sleep is still
+   * capped, so it cannot spin, and a cancel or the run's time limit still ends it.
    *
    * A NON-retryable status returns its response unchanged on the first
    * attempt, so `readIngestResponse` shapes the same terminal error a 4xx
@@ -4606,6 +4660,30 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
    * and returns the last response rather than continuing to retry work whose
    * outcome is already terminal.
    */
+  /**
+   * Store that this run is waiting for DataConnect to finish saving (`since`) or that it is not any more
+   * (`null`), on the run's own progress record, where the source page reads it. Only the two edges are
+   * written, never one per attempt. Best-effort: a failed write must not end the run.
+   */
+  async function recordIngestWait(stream: string, was: string | null, now: string | null): Promise<void> {
+    if (was === null && now === null) {
+      return;
+    }
+    await emitSpineEventTracked({
+      actor_id: connectorId,
+      actor_type: "runtime",
+      data: { ingest_wait: now === null ? null : { since: now }, message: null, source: runSource, stream },
+      event_type: "run.progress_reported",
+      object_id: runId,
+      object_type: "run",
+      run_id: runId,
+      scenario_id: traceContext.scenario_id,
+      status: "in_progress",
+      stream_id: stream,
+      trace_id: traceContext.trace_id,
+    }).catch(() => null);
+  }
+
   async function postIngestBatchWithRetry(
     url: string,
     ndjson: string,
@@ -4622,7 +4700,20 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // Read here rather than at the throw site because a `Response` body can
     // only be consumed once, and a retried response is otherwise discarded.
     let lastRetryableBody = "";
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // "Busy saving" never ends a run: while the server answers that, the sync waits and goes on (the
+    // attempts already saved part of the batch, so each one moves forward). Only cancellation or the
+    // run's own time limit ends the wait. The fact is stored so the page can say so.
+    let waitingSince: string | null = null;
+    let firstBusyAt: number | null = null;
+    // Set when the sync must stop because DataConnect's storage stopped finishing writes, not because it is busy.
+    let stalled = false;
+    const maxBusyWaitMs = ingestRetryPolicy.maxBusyWaitMs ?? DEFAULT_INGEST_MAX_BUSY_WAIT_MS;
+    // Two separate counts: busy answers are the expected wait and never spend the attempt budget; any other
+    // retryable answer spends it, and its backoff grows from its own count, not from the busy waits before it.
+    let busyAnswers = 0;
+    let otherFailures = 0;
+    let requests = 0;
+    for (;;) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's status and wait out its backoff before the next.
       response = await fetchWithNetworkRetry(
         url,
@@ -4638,11 +4729,63 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         stream,
         "ingest_retry"
       );
+      requests += 1;
+      if (!response.ok) {
+        // A rejected HTTP attempt is diagnostic only; keep the retry and
+        // terminal behavior unchanged if event storage is also unavailable.
+        await emitRunSpineEvent({
+          actor_id: connectorId,
+          actor_type: "runtime",
+          data: {
+            attempt: requests,
+            batch_size: batchSize,
+            http_status: response.status,
+            source: runSource,
+          },
+          event_type: "run.batch_rejected",
+          object_id: runId,
+          object_type: "run",
+          request_id: response.headers.get("Request-Id"),
+          run_id: runId,
+          scenario_id: traceContext.scenario_id,
+          status: "in_progress",
+          stream_id: stream,
+          trace_id: traceContext.trace_id,
+        }).catch(() => null);
+      }
       if (response.ok || !isRetryableIngestStatus(response.status)) {
+        await recordIngestWait(stream, waitingSince, null);
         return response;
       }
       lastRetryableBody = await response.text().catch(() => "");
-      if (attempt >= maxAttempts) {
+      const busySaving = isBusySavingAnswer(response.status, lastRetryableBody);
+      if (busySaving) {
+        busyAnswers += 1;
+      } else {
+        otherFailures += 1;
+        if (waitingSince !== null) {
+          // The wait is over: the server answered something else. Say so now, so the page does not keep
+          // saying "waiting for saving" through this failure's backoff, and start a fresh wait if busy returns.
+          await recordIngestWait(stream, waitingSince, null);
+          waitingSince = null;
+          firstBusyAt = null;
+        }
+      }
+      if (busySaving && waitingSince === null) {
+        waitingSince = new Date().toISOString();
+        firstBusyAt = ingestRetryNow();
+        await recordIngestWait(stream, null, waitingSince);
+      }
+      // Busy answers mean a live writer holds the gate, so waiting ends. If they last past the ceiling, the
+      // server's own stall answer did not reach us; stop rather than wait for ever.
+      if (busySaving && firstBusyAt !== null && ingestRetryNow() - firstBusyAt >= maxBusyWaitMs) {
+        stalled = true;
+        break;
+      }
+      if (isStorageStalledAnswer(response.status, lastRetryableBody)) {
+        stalled = true;
+      }
+      if (!busySaving && otherFailures >= maxAttempts) {
         break;
       }
       // Cancellation/timeout already owns this run's terminal outcome; don't
@@ -4657,6 +4800,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           status: response.status,
         });
       }
+      const attempt = busySaving ? busyAnswers : otherFailures;
       const delayMs = nextIngestRetryDelayMs({
         attempt,
         policy: ingestRetryPolicy,
@@ -4666,10 +4810,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       onProgress({
         attempt,
         delay_ms: delayMs,
-        max_attempts: maxAttempts,
+        max_attempts: busySaving ? null : maxAttempts,
         status: response.status,
         stream,
         type: "ingest_retry",
+        waiting: busySaving,
       });
       await ingestRetrySleep(delayMs);
     }
@@ -4681,8 +4826,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // The last response's body is folded in so the server's own diagnosis
     // (`ingest_batch_storage_error`, `connector_instance_busy`, `run_terminal`)
     // survives into the terminal message alongside the saturation framing.
+    await recordIngestWait(stream, waitingSince, null);
     const exhausted = buildIngestHttpFailure(
-      `Ingest for ${stream} exhausted ${maxAttempts} attempts against a retryable ingest endpoint`,
+      stalled
+        ? `Ingest for ${stream} stopped: DataConnect's storage did not finish a write in time`
+        : `Ingest for ${stream} exhausted ${maxAttempts} attempts against a retryable ingest endpoint`,
       stream,
       batchSize,
       // `response` is non-null here: the loop only breaks after an assignment.
@@ -4690,8 +4838,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       lastRetryableBody,
       (response as Response).headers.get("content-type")
     );
-    exhausted.failure_reason = INGEST_SATURATED_FAILURE_REASON;
-    exhausted.pdpp_error_code = INGEST_SATURATED_FAILURE_REASON;
+    const exhaustedReason = stalled ? INGEST_STORAGE_STALLED_FAILURE_REASON : INGEST_RETRIES_EXHAUSTED_FAILURE_REASON;
+    exhausted.failure_reason = exhaustedReason;
+    exhausted.pdpp_error_code = exhaustedReason;
     throw exhausted;
   }
 
@@ -4835,7 +4984,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // status within a bounded budget, so a transient saturation of the global
     // writer-admission gate resolves instead of killing the run. Only when that
     // budget is exhausted does it throw — with failure_reason
-    // `ingest_endpoint_saturated`, naming the saturation rather than implying
+    // `ingest_retries_exhausted`, naming the exhausted retries rather than implying
     // the RS rejected the data. A non-retryable non-2xx returns straight
     // through to `readIngestResponse`, whose `!resp.ok` branch throws a
     // terminal failure via buildIngestHttpFailure exactly as before.
@@ -5231,11 +5380,15 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (!runTimedOut) {
         ownerCancelRequested = true;
+        // Owner attribution needs the owner's own tag (`owner_cancelled`, sent by the controller's cancelRun). A
+        // system cancel, a signal with no reason and one with an unknown reason all stop the run without claiming that
+        // the owner did: the audit event is the runtime's and the terminal is not an owner stop.
+        cancelledBySystem = cancelSignal?.reason !== "owner_cancelled";
         // Emit the audit marker without blocking the terminate path; the terminal
         // `run.cancelled` event is emitted later by the close handler.
         emitRunSpineEvent({
           actor_id: connectorId,
-          actor_type: "owner",
+          actor_type: cancelledBySystem ? "runtime" : "owner",
           data: { source: runSource, ...(triggerKind ? { trigger_kind: triggerKind } : {}) },
           event_type: "run.cancel_requested",
           object_id: runId,
@@ -5381,7 +5534,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.type === "DONE") {
         const doneError = validateDoneError(msg.status, msg.error as Parameters<typeof validateDoneError>[1]);
         if (doneError && !(doneError instanceof Error)) {
-          const { recovery_hint: _droppedRecoveryHint, ...connectorError } = doneError;
+          const connectorError = { ...doneError };
+          delete connectorError.recovery_hint;
           violation.connector_error = connectorError;
         }
       }
@@ -5738,6 +5892,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
       scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.timeout_seconds as number | null | undefined);
       onProgress(assistanceMsg);
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's assistance handling.
+      }
     }
 
     async function handleStateMessage(msg: ConnectorMessage): Promise<void> {
@@ -6538,7 +6697,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       violation: Promise<InteractionResponse>,
       autoResolve: Promise<InteractionResponse>
     ): Promise<InteractionResponse> {
-      let timeoutHandle: NodeJS.Timeout | null = null;
+      let timeoutHandle: unknown = null;
       try {
         const responsePromise = Promise.resolve(
           interactionHandler(interaction) as InteractionResponse | Promise<InteractionResponse>
@@ -6549,9 +6708,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         }));
         const waitForResponse: Promise<InteractionResponse>[] = [responsePromise];
         if (Number.isFinite(timeoutSeconds) && (timeoutSeconds as number) > 0) {
+          const setInteractionTimeout = opts.interactionTimeoutTimers?.setTimeout ?? setTimeout;
           waitForResponse.push(
             new Promise<InteractionResponse>((resolveResponse) => {
-              timeoutHandle = setTimeout(
+              timeoutHandle = setInteractionTimeout(
                 () =>
                   resolveResponse({
                     request_id: requestId,
@@ -6568,7 +6728,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return await Promise.race(waitForResponse);
       } finally {
         if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
+          if (opts.interactionTimeoutTimers) {
+            opts.interactionTimeoutTimers.clearTimeout(timeoutHandle);
+          } else {
+            clearTimeout(timeoutHandle as ReturnType<typeof setTimeout>);
+          }
         }
       }
     }
@@ -6745,6 +6909,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       await attentionWriter.recordInteractionRequest(
         msg as unknown as Parameters<typeof attentionWriter.recordInteractionRequest>[0]
       );
+      try {
+        onAssistanceRequestRecordedForTest?.({ assistanceRequestId: interactionRequestId, runId });
+      } catch {
+        // A test observer cannot change the run's interaction handling.
+      }
 
       const response = await waitForInteractionResponse(
         msg,
@@ -7118,7 +7287,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return "connector_reported_failed";
       }
       if (status === "cancelled") {
-        return ownerCancelRequested ? "owner_cancelled" : "connector_reported_cancelled";
+        return ownerCancelRequested ? cancelTerminalReason() : "connector_reported_cancelled";
       }
       return null;
     }
@@ -7239,11 +7408,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // The owner cancelled this run and the connector child exited without
       // DONE. Keep this intentional stop distinct from connector failure.
       finalStatus = "cancelled";
-      const cancelReason = ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+      const cancelReason = cancelTerminalReason();
       await closeOpenStructuredAssistance("cancelled", { reason: cancelReason });
       await emitRunSpineEvent({
         actor_id: connectorId,
-        actor_type: "owner",
+        actor_type: cancelledBySystem ? "runtime" : "owner",
         data: buildRunTerminalData({
           connectorError: null,
           exitCode: code,
@@ -7332,7 +7501,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (runTimedOut) {
         closeTerminalReason = runtimeTimeoutReason || "run_timed_out";
       } else if (finalStatus === "cancelled" && ownerCancelRequested) {
-        closeTerminalReason = ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+        closeTerminalReason = cancelTerminalReason();
       }
       const closeTerminalPhase = derivedTerminal.phase;
       const exposeConnectorExitDiagnostic = finalStatus === "failed" && !doneMessage;

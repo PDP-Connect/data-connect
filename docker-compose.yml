@@ -55,9 +55,8 @@ services:
       PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-}
       AS_PUBLIC_URL: ${AS_PUBLIC_URL:-}
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-}
-      # Explicit internal RS base for server-internal hosted-MCP self-calls.
-      # Keep this distinct from RS_PUBLIC_URL so the adapter does not hairpin
-      # PATCH/GET/POST/DELETE self-calls through the public reverse proxy.
+      # Internal RS base, distinct from RS_PUBLIC_URL, for connector runs and
+      # the console to reach the reference server without the public edge.
       PDPP_RS_URL: ${PDPP_RS_URL:-http://127.0.0.1:7663}
       AS_ISSUER: ${AS_ISSUER:-}
       PDPP_WEB_BASE_URL: ${PDPP_WEB_BASE_URL:-}
@@ -88,6 +87,8 @@ services:
       PDPP_DEPLOYMENT_STORAGE_CONTRACT: postgres
       PDPP_STORAGE_BACKEND: ${PDPP_STORAGE_BACKEND:-}
       PDPP_DATABASE_URL: ${PDPP_DATABASE_URL:-}
+      # Where free disk space is measured for the relationship-key index build.
+      PDPP_PG_DISK_PATH: /var/lib/pdpp-postgres-volume
       PDPP_EMBEDDING_CACHE_DIR: ${PDPP_EMBEDDING_CACHE_DIR:-/var/cache/pdpp/transformers}
       PDPP_EMBEDDING_DOWNLOAD_ALLOWED: ${PDPP_EMBEDDING_DOWNLOAD_ALLOWED:-1}
       # This is a server deployment even when the console is used through
@@ -182,8 +183,8 @@ services:
       # This browser-free reference service cannot run browser-backed
       # collection inside the container. Run them via the workspace collector
       # on a host that can render a visible Chromium:
-      #   npm exec pdpp collector enroll --base-url <url> --code <code>
-      #   npm exec pdpp collector run    --base-url <url> --connector <id> ...
+      #   pnpm exec pdpp collector enroll --base-url <url> --code <code>
+      #   pnpm exec pdpp collector run    --base-url <url> --connector <id> ...
       # The public @pdpp/local-collector package currently ships the
       # filesystem-class Claude Code / Codex collectors, not browser-backed
       # Patchright connectors.
@@ -205,6 +206,10 @@ services:
       - pdpp-data:/var/lib/pdpp
       - pdpp-transformers:/var/cache/pdpp/transformers
       - pdpp-home:/root/.pdpp
+      # Read-only view of the database volume, only so the background index
+      # builder can read its free space (statfs) before it starts a build.
+      # It reads no file from it. Without it the builder skips and says why.
+      - pdpp-postgres-data:/var/lib/pdpp-postgres-volume:ro
       # File connector imports. Override the host-side paths with
       # PDPP_DOCKER_CLAUDE_CODE_HOME / PDPP_DOCKER_CODEX_HOME when running
       # claude-code or codex inside this Docker service.

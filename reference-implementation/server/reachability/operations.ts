@@ -45,6 +45,8 @@ export type OperationRecord = {
     expectedOrigin: string | null;
     ownership?: Route["ownership"];
     consentFactsDigest: string;
+    /** "forward": the route belongs to the library's managed run (stay-on.ts), which brings it back after a restart. */
+    manager?: "forward";
   } | null;
   operationId: string;
   kind: "start" | "stop" | "check";
@@ -65,11 +67,15 @@ export type OperationRecord = {
   } | null;
 };
 
+/** The folder, inside the data folder, that holds the operation journal. */
+export const OPERATIONS_FOLDER = "reachability-operations";
+
 // Only non-secret operation metadata is journaled here. Gozar retains its own
 // receipts. The host never scans or rewrites the library's private home.
 export class ReachabilityOperations {
   private readonly root: string;
   private readonly running = new Set<string>();
+  private readonly effects = new Set<Promise<void>>();
   // Tail of the write chain per record. Every read-modify-write of one record queues here,
   // so independent writers (boot pass, owner retry, shutdown) cannot interleave.
   private readonly tails = new Map<string, Promise<unknown>>();
@@ -97,16 +103,12 @@ export class ReachabilityOperations {
     });
     return run;
   }
-  /**
-   * Resolves once every serialized() write chain has settled: those queued so far, and any
-   * queued behind one while waiting. It never rejects. A failed settlement is recorded by
-   * the failure path in start(), so a failed chain only counts as finished here.
-   * Not covered: writes outside serialized() (start()'s initial intent write and the stop
-   * tombstone, both awaited by their callers), and a start whose effect has not returned,
-   * because it has not queued its settlement yet.
-   */
+  /** Resolves when every started effect and serialized() write chain has settled. */
   async idle(): Promise<void> {
-    while (this.tails.size > 0) await Promise.all(this.tails.values());
+    while (this.effects.size > 0 || this.tails.size > 0) {
+      // biome-ignore lint/performance/noAwaitInLoops: resample both queues after each completion.
+      await Promise.all([...this.effects, ...this.tails.values()]);
+    }
   }
   private async write(record: OperationRecord): Promise<void> {
     await mkdir(this.root, { mode: 0o700, recursive: true });
@@ -214,8 +216,15 @@ export class ReachabilityOperations {
     const prior = await this.read(next.operationId).catch(() => null);
     if (!prior || prior.operationId !== next.operationId) return next;
     if (prior.handle && next.handle && !sameHandle(prior.handle, next.handle)) return next;
-    if (prior.cleanupConfirmed === true) return { ...prior, handle: prior.handle ?? next.handle };
-    if (prior.cleanupConfirmed === false && next.cleanupConfirmed !== true) return prior;
+    // Cleanup evidence recorded first (shutdown closed the route, or its deadline wrote the route
+    // as owed) stays, but the effect's own failure says how the start ended and replaces any code
+    // written before it: the owed-route default ("reachability_unavailable") only stands in for
+    // a cause the effect had not yet reported. A start that failed is not a start that turned on.
+    const failureCode = next.failureCode ?? prior.failureCode;
+    if (prior.cleanupConfirmed === true) {
+      return { ...prior, failureCode, handle: prior.handle ?? next.handle };
+    }
+    if (prior.cleanupConfirmed === false && next.cleanupConfirmed !== true) return { ...prior, failureCode };
     return next;
   }
   async list(): Promise<OperationRecord[]> {
@@ -293,7 +302,7 @@ export class ReachabilityOperations {
       this.running.delete(operationId);
       throw error;
     }
-    void (async () => {
+    const startedEffect = (async () => {
       // Set once the effect has returned: a later settlement-write failure must
       // not drop the handle the effect already allocated.
       let allocated: Handle | null = null;
@@ -326,6 +335,7 @@ export class ReachabilityOperations {
           "unsupported",
           "provider_unavailable",
           "operation_conflict",
+          "operation_superseded",
         ]);
         const supplied = error && typeof error === "object" && "code" in error ? error.code : null;
         const failureCode = typeof supplied === "string" && known.has(supplied) ? supplied : "reachability_unavailable";
@@ -369,6 +379,8 @@ export class ReachabilityOperations {
     })().catch(() => {
       this.running.delete(operationId);
     });
+    this.effects.add(startedEffect);
+    startedEffect.then(() => this.effects.delete(startedEffect));
     return { operationId };
   }
 }

@@ -8,6 +8,8 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+# Dependency pool of scripts/dev/link-dependencies.sh (main clone only)
+/.pool/
 src-tauri/binaries/pdpp-node-*
 src-tauri/binaries/pdpp-node-LICENSE
 dist
@@ -44,9 +46,12 @@ id_ed25519
 credentials.json
 service-account*.json
 
-# Local dev databases (`npm run dev` writes .pdpp-data/pdpp.sqlite) hold
+# Local dev databases (`pnpm run dev` writes .pdpp-data/pdpp.sqlite) hold
 # personal data.
 .pdpp-data/
+# Default server data dir when PDPP_DATA_DIR is unset (tests that pair a desktop
+# write instance-identity.json here); nothing in it is tracked.
+reference-implementation/data/
 *.sqlite
 *.sqlite-*
 *.sqlite3

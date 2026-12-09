@@ -130,6 +130,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" as const } : {}),
       dbPath: ":memory:",
       nativeManifest: fulfillment,
+      ownerAuthSubjectId: OWNER_ID,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
       reconcilePolyfillManifests: false,
@@ -177,6 +178,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       status: "succeeded",
     });
     const schemaBuilderEvidence = await getSchemaBuilderFreshnessEvidence({
+      ownerSubjectId: OWNER_ID,
       manifest: runtimeManifest(connectorKey),
       storageBinding: { connector_id: connectorKey },
     });
@@ -241,7 +243,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
     const approved = await fetchJson(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.body.approval_review_revision,
-        request_uri: initiated.body.request_uri,
+        confirm_reviewed_decision: "1", request_uri: initiated.body.request_uri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
@@ -366,7 +368,7 @@ async function approveConfiguredDefault(backend: Backend, kind: SourceKind): Pro
     const approved = await fetchJson(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.body.approval_review_revision,
-        request_uri: initiated.body.request_uri,
+        confirm_reviewed_decision: "1", request_uri: initiated.body.request_uri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",

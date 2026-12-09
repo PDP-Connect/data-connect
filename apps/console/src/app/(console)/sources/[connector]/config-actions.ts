@@ -26,7 +26,7 @@ import {
   proposeConnectionConfig,
 } from "../../lib/connection-config-client.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
-import type { ConfigRevisionWire } from "./connection-config-view-model.ts";
+import { CONFIG_CHANGE_REASON_REQUIRED, type ConfigRevisionWire } from "./connection-config-view-model.ts";
 
 /**
  * A refused write, typed by what the owner can do about it.
@@ -66,8 +66,8 @@ function classify(err: unknown): { failure: ConfigWriteFailure; message: string 
 }
 
 function revalidateSource(connectorId: string): void {
-  revalidatePath(`/sources/${connectorId}`);
-  revalidatePath("/sources");
+  revalidatePath(`/data-sources/${connectorId}`);
+  revalidatePath("/data-sources");
 }
 
 /**
@@ -88,12 +88,12 @@ export async function proposeConfigAction(input: {
   connectorId: string;
   sourceOfChange: string;
 }): Promise<ProposeConfigResult> {
-  await requireDashboardAccess(`/sources/${encodeURIComponent(input.connectorId)}#configuration`);
+  await requireDashboardAccess(`/data-sources/${encodeURIComponent(input.connectorId)}#configuration`);
   const reason = input.sourceOfChange.trim();
   if (!reason) {
     return {
       failure: "unavailable",
-      message: "Say why you are changing this, so the record explains itself later.",
+      message: CONFIG_CHANGE_REASON_REQUIRED,
       ok: false,
     };
   }
@@ -127,7 +127,7 @@ export async function confirmConfigAction(input: {
   connectorId: string;
   revision: number;
 }): Promise<ConfirmConfigResult> {
-  await requireDashboardAccess(`/sources/${encodeURIComponent(input.connectorId)}#configuration`);
+  await requireDashboardAccess(`/data-sources/${encodeURIComponent(input.connectorId)}#configuration`);
   try {
     const revision = await confirmConnectionConfigRevision(input.connectionId, input.revision);
     revalidateSource(input.connectorId);

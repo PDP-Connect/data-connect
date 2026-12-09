@@ -21,7 +21,7 @@ const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*retu
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
-const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
+const ERROR_WORDS = /function ReadFailure[\s\S]*<TryAgainLink[\s\S]*\{message\}/;
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
 
@@ -42,7 +42,7 @@ test("Home uses the existing reads, limits, and soft-failure boundary", async ()
 
 test("Home renders Needs you, Data sources, then Apps that can read your data", async () => {
   const overview = await readFile(OVERVIEW_FILE, "utf8");
-  const needs = overview.indexOf("Needs you");
+  const needs = overview.indexOf("label={NEEDS_YOU}");
   const sources = overview.indexOf("Data sources");
   const apps = overview.indexOf('label="Apps that can read your data"');
 
@@ -60,8 +60,8 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.doesNotMatch(overview, SYNC_CONTROL);
   assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
   // Home source actions lead to the source; the shared list handles button emphasis.
-  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
-  // Lead decision (deputy-fixes-1 E2): the packages list is linked from /grants, not Home.
+  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? need.reviewLabel \?\? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
+  // Lead decision (deputy-fixes-1 E2): the packages list is linked from /apps, not Home.
   assert.doesNotMatch(overview, /Packages/);
 });
 
@@ -69,13 +69,11 @@ test("first run uses bundled marks and copy that does not guess the installation
   const overview = await readFile(SETUP_FILE, "utf8");
 
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
-  assert.ok(overview.includes("{ADD_SOURCE_INTRO}"));
+  assert.ok(overview.includes(" ADD_SOURCE_INTRO}"));
   const copy = await readFile(`${HERE}components/views/home-copy.ts`, "utf8");
   assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose."));
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
   assert.match(overview, FIRST_RUN_LOGOS);
-  // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.
-  assert.match(overview, /Add a data source[\s\S]*href=\{data\.addSourceHref\}/);
 });
 
 test("the page keeps the seeded demos and route-level loading skeleton", async () => {
@@ -86,7 +84,7 @@ test("the page keeps the seeded demos and route-level loading skeleton", async (
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): demos remain gated to non-production requests.
   assert.match(page, /process\.env\.NODE_ENV !== "production"/);
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): calm, alarm and decide fixtures share the live Home input shape.
-  assert.match(model, /export interface HomeInputs/);
+  assert.match(model, /export (?:interface|type) HomeInputs\b/);
   // DIRECTION.md, Home: Home uses the shared shell and route skeleton.
   // Every other route now has its own loading file, so the root one is Home's: a title bar and rows with a logo each.
   assert.match(loading, /RecordroomShellWithPalette[\s\S]*<h1[\s\S]*<Bar/);

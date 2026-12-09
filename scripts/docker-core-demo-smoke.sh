@@ -33,6 +33,9 @@ cleanup() {
   local exit_code=$?
   trap - EXIT
   if (( exit_code != 0 )); then
+    if [[ -n "${PDPP_CORE_SMOKE_TRACE_OUT:-}" ]]; then
+      docker cp "$CORE_CONTAINER:/tmp/pdpp-core-smoke-add-source-trace.json" "$PDPP_CORE_SMOKE_TRACE_OUT" 2>/dev/null || true
+    fi
     echo "docker-core-demo-smoke: Core logs before cleanup:" >&2
     docker logs --tail=100 "$CORE_CONTAINER" 2>&1 | sed -E 's/(setupToken["=: ]+)[^ ,"]+/\1[redacted]/g' >&2 || true
   fi
@@ -164,6 +167,7 @@ docker run --detach --name "$PROXY_CONTAINER" --log-driver none \
 setup_token="$(wait_for_setup_token)"
 # The helper lives in /app so ESM resolves the image's own Patchright package.
 docker cp "$REPOSITORY_ROOT/scripts/docker-core-demo-smoke-browser.mjs" "$CORE_CONTAINER:/app/scripts/docker-core-demo-smoke-browser.mjs"
+docker cp "$REPOSITORY_ROOT/scripts/docker-core-add-source-trace.mjs" "$CORE_CONTAINER:/app/scripts/docker-core-add-source-trace.mjs"
 docker cp "$REPOSITORY_ROOT/scripts/fixtures/docker-core-smoke-private-key.pem" "$CORE_CONTAINER:/app/scripts/fixtures/docker-core-smoke-private-key.pem"
 docker exec \
   --env "PDPP_CORE_SMOKE_ORIGIN=$ORIGIN" \

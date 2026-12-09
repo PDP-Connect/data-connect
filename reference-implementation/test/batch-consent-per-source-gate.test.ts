@@ -14,11 +14,13 @@ import {
   parsePendingConsentRequestUri,
   revokeGrantPackage,
 } from "../server/auth.ts";
+import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { deriveDeviceAuditId } from "../lib/postgres-spine.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 // server-consent.md #1: the batch screen uses the console's plain source-choice heading.
 const REGEXP_1 = /Choose data sources/;
@@ -29,7 +31,6 @@ const REGEXP_5 = /I confirm allowing all/;
 const REGEXP_6 = /Approve-all is not available/;
 const REGEXP_7 = /sensitive_no_time_bound/;
 const REGEXP_8 = /three_or_more_sensitive_sources/;
-const REGEXP_9 = /requires (?:a re-asserting )?confirmation/;
 const REGEXP_10 = /out-of-range/;
 const REGEXP_11 = /Broad setup/;
 const REGEXP_12 = /reference warning threshold/;
@@ -430,14 +431,12 @@ test("batch consent terminal decision is exclusive across approval and denial", 
     assert.equal(review.status, 200);
     const revision = ((await review.json()) as { approval_review_revision: string }).approval_review_revision;
     const pause = createDecisionPause();
-    const denial = denyGrant(code, { beforeCasHook: pause.hook });
+    const denial = denyGrant(code, { scope: scopeFor("owner_local"), beforeCasHook: pause.hook });
     await pause.paused;
     const approval = await approveGrant(code, "owner_local", { approval_review_revision: revision });
     pause.release();
-    await assert.rejects(
-      denial,
-      (error: unknown) => error instanceof Error && "code" in error && error.code === "approval_conflict"
-    );
+    // A person's denial that loses to an approval changes nothing and says so.
+    assert.equal(await denial, false);
     assert.equal(typeof approval.token, "string");
     assert.equal(countConsentEvents(code, "consent.denied"), 0);
     assert.equal(countRows("SELECT COUNT(*) AS n FROM grant_packages"), 1);
@@ -460,7 +459,7 @@ test("batch consent terminal decision is exclusive across approval and denial", 
       method: "POST",
     });
     const revision2 = ((await review2.json()) as { approval_review_revision: string }).approval_review_revision;
-    assert.equal(await denyGrant(code2), true);
+    assert.equal(await denyGrant(code2, { scope: scopeFor("owner_local") }), true);
     await assert.rejects(
       approveGrant(code2, "owner_local", { approval_review_revision: revision2 }),
       (error: unknown) => error instanceof Error && "code" in error && error.code === "approval_conflict"
@@ -509,6 +508,23 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i,
       "server-consent.md #2: protocol terms stay folded under Details"
     );
+  });
+});
+
+test("batch consent gate: the note that approve-all is withheld says types of data, not streams", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    const body = unwrapBody(
+      await par(asUrl, [
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+      ])
+    );
+    const html = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(body.request_uri))}`)).text();
+    const note = html.match(/<div class="hosted-ui-warning" role="note">[\s\S]*?Per-source confirmation required[\s\S]*?<\/div>/)?.[0];
+    assert.ok(note, "the page says why one approve-all is withheld");
+    const words = note.replace(/<[^>]*>/g, " ");
+    assert.match(words, /continuous access to all types of data/);
+    assert.doesNotMatch(words, /\bstreams?\b/i, "`stream` is a protocol noun the person never agreed to learn");
   });
 });
 
@@ -666,7 +682,7 @@ test("batch consent gate: approved sources become independent child grants under
     assert.equal(new Set(members.map((member) => member.token_id)).size, 2);
     assert.ok(!members.some((member) => member.token_id === unwrapBody(approved).token));
 
-    const owned = (await listGrantPackagesForOwner({ limit: 50 })) as {
+    const owned = (await listGrantPackagesForOwner({ scope: scopeFor("owner_local"), limit: 50 })) as {
       data: { package_id: string; member_count: number }[];
     };
     const listed = owned.data.find((entry) => entry.package_id === unwrapBody(approved).package_id);
@@ -772,7 +788,8 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
       { confirmReviewedDecision: false }
     );
     assert.equal(missingConfirmation.status, 400);
-    assert.match(unwrapBody(missingConfirmation).error?.message ?? "", REGEXP_9);
+    // The same refusal every approval path gives without the person's confirmation.
+    assert.deepEqual([unwrapBody(missingConfirmation).error?.code, unwrapBody(missingConfirmation).error?.message], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
 
     const second = await par(asUrl, entries);
     const approved = await approve(asUrl, {

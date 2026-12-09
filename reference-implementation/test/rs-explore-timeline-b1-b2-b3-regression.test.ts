@@ -47,6 +47,14 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
+
+// These fixtures place records by the dates they pass as emitted_at, so each is first copied at its emitted_at.
+__setFirstCopyClockForTest((emittedAt) => emittedAt);
+
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -318,7 +326,7 @@ async function assertBothIdentitiesReturned(deps: ExploreTimelineDependencies, l
 test("B1 (sqlite): records in partitions beyond 1024 are reachable (no silent cap)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     await assertAllPartitionsReachable(deps, "sqlite");
   } finally {
     closeDb();
@@ -328,7 +336,7 @@ test("B1 (sqlite): records in partitions beyond 1024 are reachable (no silent ca
 test("B2 (sqlite): backfill record with old emitted_at does not leak onto page 2 (ingest-seq snapshot)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     await assertBackfillExcludedFromPage2(deps, "sqlite");
   } finally {
     closeDb();
@@ -338,7 +346,7 @@ test("B2 (sqlite): backfill record with old emitted_at does not leak onto page 2
 test("B3 (sqlite): merged feed returns distinct connector_id (type) and connector_instance_id (instance)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     await assertBothIdentitiesReturned(deps, "sqlite");
   } finally {
     closeDb();
@@ -348,7 +356,7 @@ test("B3 (sqlite): merged feed returns distinct connector_id (type) and connecto
 test("REWIND (sqlite): re-fetching page 1 pins to the original snapshot, not emitted_at (Load-more displacement)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     await assertRewindPinsOriginalPage1(deps, "sqlite");
   } finally {
     closeDb();
@@ -385,7 +393,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgresB1B2B3();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       await assertAllPartitionsReachable(deps, "postgres");
     } finally {
       await cleanupPostgresB1B2B3();
@@ -399,7 +407,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgresB1B2B3();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       await assertBackfillExcludedFromPage2(deps, "postgres");
     } finally {
       await cleanupPostgresB1B2B3();
@@ -413,7 +421,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgresB1B2B3();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       await assertBothIdentitiesReturned(deps, "postgres");
     } finally {
       await cleanupPostgresB1B2B3();

@@ -3,7 +3,7 @@ name: local-collector pack-install-run
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -13,8 +13,14 @@ on:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
+  # Required on main, so it must also report on merge-queue commits.
+  merge_group: {}
   push:
     branches: [main]
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('local-collector-pack-install-run-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('local-collector-pack-install-run-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -32,23 +38,44 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+      - name: Restore pnpm store downloads and connector release archives
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install workspace dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
+
+      - name: Save missing pnpm store downloads and connector release archives
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
 
       # Runs before pack-install-run so an undeclared bare specifier fails at the
       # guard that names it rather than as an opaque resolution error at install.
       - name: Validate @pdpp/local-collector package manifest
         working-directory: packages/local-collector
-        run: npm run validate:package
+        run: pnpm run validate:package
 
       - name: Pack, install, and run @pdpp/local-collector in a clean project
         working-directory: packages/local-collector
-        run: npm run pack-install-run
+        run: pnpm run pack-install-run
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: local-collector pack-install-run passed
+    needs:
+      - pack-install-run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

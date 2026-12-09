@@ -359,6 +359,15 @@
   }
 }
 
+/* A narrow window is a phone whatever its pointer reports: the row menu is a 44 px target there too. */
+@media (max-width: 560px) {
+  .rr-s-menu-trigger {
+    width: var(--scale-44);
+    height: var(--scale-44);
+    margin-top: 0;
+  }
+}
+
 .rr-s-confirm__actions {
   display: flex;
   flex-wrap: wrap;
@@ -499,3 +508,61 @@
 .rr-s-row__label { display: block; }
 
 .rr-s-banner { margin: 0 0 var(--pad-block); }
+
+/* Keep the desktop count in the usual right-hand Row slot without a second copy. */
+@media (width > 600px) {
+  .rr-s-count-row[data-time-flow] {
+    grid-template-rows: auto auto;
+    align-content: center;
+  }
+
+  .rr-s-count-row[data-time-flow] > .rr-g-row__text,
+  .rr-s-count-row[data-time-flow] .rr-g-row__details {
+    display: contents;
+  }
+
+  .rr-s-count-row[data-time-flow] > .rr-g-row__mark {
+    grid-area: 1 / 1 / span 2 / 2;
+  }
+
+  .rr-s-count-row[data-time-flow] .rr-g-row__name { grid-area: 1 / 2 / 2 / 3; }
+  .rr-s-count-row[data-time-flow] .rr-g-row__second { grid-area: 2 / 2 / 3 / 3; }
+  .rr-s-count-row[data-time-flow] .rr-g-row__trail { grid-area: 1 / 3 / span 2 / 4; }
+}
+
+/* R6: Data sources only */
+@media (max-width: 600px) {
+  .rr-s-count-row[data-time-flow] {
+    grid-template-columns: var(--row-mark) minmax(0, 1fr);
+  }
+
+  .rr-s-count-row[data-time-flow] .rr-g-row__details {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    column-gap: var(--gap-inline);
+  }
+
+  .rr-s-count-row[data-time-flow] .rr-g-row__trail {
+    justify-content: flex-start;
+    line-height: var(--leading-second);
+  }
+
+  .rr-s-update-notice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rr-s-update-notice > .rr-g-row__trail {
+    justify-content: flex-start;
+    margin-top: var(--scale-4);
+  }
+
+  .rr-s-banner > .rr-s-notice__link,
+  .rr-s-row__toast > a,
+  .rr-s-update-read-failed > a,
+  .rr-s-sync-started > a {
+    display: block;
+    width: fit-content;
+    margin-top: var(--scale-4);
+  }
+}

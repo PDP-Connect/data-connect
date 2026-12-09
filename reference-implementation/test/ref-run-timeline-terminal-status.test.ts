@@ -20,8 +20,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { emitSpineEvent, getRunTerminalStatus, listSpineEventsPage } from "../lib/spine.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { MountRefSpineTimelinesContext } from "../server/routes/ref-spine-timelines.ts";
 import { mountRefRunTimeline } from "../server/routes/ref-spine-timelines.ts";
 
@@ -37,6 +39,7 @@ interface TimelineBody {
 
 async function withSpine(fn: () => Promise<void>): Promise<void> {
   initDb();
+  await createPeopleStore().adoptInstallOwner("owner_local");
   try {
     await fn();
   } finally {
@@ -71,7 +74,7 @@ function buildHarness(ctx: MountRefSpineTimelinesContext): {
           return body;
         },
       };
-      await handler({ params: { runId: encodeURIComponent(runId) }, query }, res);
+      await handler({ params: { runId: encodeURIComponent(runId) }, query, readAuthority: await mintReadAuthority("person_session", "owner_local") }, res);
       if (!recorder.body || typeof recorder.body !== "object") {
         throw new Error("expected timeline response body");
       }
@@ -82,12 +85,12 @@ function buildHarness(ctx: MountRefSpineTimelinesContext): {
 
 function makeCtx(): MountRefSpineTimelinesContext {
   return {
-    getRunTerminalStatus: (runId) => getRunTerminalStatus(runId),
+    getRunTerminalStatus: (runId) => getRunTerminalStatus(runId, "owner_local"),
     handleError(_res, err) {
       throw err;
     },
     listSpineEventsPage: (kind, id, opts) => {
-      const page = listSpineEventsPage(kind, id, opts);
+      const page = listSpineEventsPage(kind, id, { subjectId: "owner_local", cursor: opts.cursor, limit: opts.limit });
       return { ...page, events: page.events.map((event) => ({ ...event })) };
     },
     pdppError(res, status, code, message) {
@@ -95,6 +98,7 @@ function makeCtx(): MountRefSpineTimelinesContext {
         res.json({ error: { code, message, status }, object: "error" });
       }
     },
+    requireReadAuthority: () => undefined,
     requireOwnerSession: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
   };
 }
@@ -131,14 +135,14 @@ test("getRunTerminalStatus resolves the tail terminal event independent of page 
     await seedRunWithTerminalTail(runId, 12, "run.cancelled");
 
     // First page with a tiny limit: the terminal event is NOT in this window.
-    const firstPage = listSpineEventsPage("run", runId, { limit: 3 });
+    const firstPage = listSpineEventsPage("run", runId, { subjectId: "owner_local", limit: 3 });
     assert.equal(firstPage.events.length, 3);
     assert.ok(
       firstPage.events.every((e) => e.event_type !== "run.cancelled"),
       "precondition: terminal event must be beyond the first page"
     );
 
-    const status = await getRunTerminalStatus(runId);
+    const status = await getRunTerminalStatus(runId, "owner_local");
     assert.equal(status, "cancelled", "terminal status comes from the tail, not the page window");
   });
 });

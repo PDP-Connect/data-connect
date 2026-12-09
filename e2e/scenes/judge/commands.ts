@@ -42,7 +42,7 @@ async function pageCases(context: JudgeContext, kind: "truth" | "alike") {
   const out = at(cli, cli.flag("out") ?? "judge-cases")
   const dials = context.dialsFor(scene)
   const label = dialLabel(dials)
-  const pages = cli.flags.get("pages") ?? scene.pages.map(page => page.path).filter(path => kind === "truth" || /packages|^\/sources$|provider-apps|\/grants$/.test(path))
+  const pages = cli.flags.get("pages") ?? scene.pages.map(page => page.path).filter(path => kind === "truth" || /packages|^\/sources$|provider-apps|\/apps$/.test(path))
   const world = await startWorld({ codeRoot: context.codeRoot, dials, scene: scene.id })
   const written: string[] = []
   const skipped: { page: string; why: string }[] = []
@@ -265,7 +265,7 @@ export async function ledgerCommand(context: JudgeContext) {
     const only = cli.flags.get("id")
     const { observe, NOT_REPLAYED } = await import("../ledger/verify.ts")
     const { modelConfig } = await import("../walk/model.ts")
-    let config: ReturnType<typeof modelConfig> | null = null
+    let config: ReturnType<typeof modelConfig> | null
     try {
       config = modelConfig()
     } catch {

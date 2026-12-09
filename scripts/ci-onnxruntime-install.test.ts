@@ -6,37 +6,52 @@ import { load } from "js-yaml"
 import { describe, expect, it } from "vitest"
 
 /**
- * `npm ci` runs dependency lifecycle scripts. onnxruntime-node's install script
+ * `pnpm install --frozen-lockfile` runs dependency lifecycle scripts. onnxruntime-node's install script
  * (node ./script/install) is one of them, and on linux/x64 its default manifest
  * is the CUDA 12 provider package, which it downloads from nuget.org. Hosted
  * runners are CPU-only, that download timed out (`AggregateError [ETIMEDOUT]`
- * connecting to api.nuget.org) and failed `npm ci` five times on 2026-10-21,
+ * connecting to api.nuget.org) and failed `pnpm install --frozen-lockfile` five times on 2026-10-21,
  * and nothing in this repo selects the CUDA execution provider -- the CPU
  * binding ships inside the package tarball.
  *
- * Every workflow that lets npm run lifecycle scripts therefore sets
+ * Every workflow that lets pnpm run lifecycle scripts therefore sets
  * ONNXRUNTIME_NODE_INSTALL=skip (onnxruntime-node's own supported switch, read
  * by script/install-utils.js). This test keeps that true for workflows added
  * later, so a new lane cannot quietly reintroduce the download.
  */
 
 const workflowDir = resolve(process.cwd(), ".github/workflows")
+const referenceDependencies = resolve(
+  process.cwd(),
+  ".github/actions/reference-dependencies/action.yml"
+)
 
 type WorkflowEnv = Record<string, unknown> | undefined
 type WorkflowStep = { name?: string; run?: string; env?: WorkflowEnv }
 type WorkflowJob = { env?: WorkflowEnv; steps?: WorkflowStep[] }
-type Workflow = { env?: WorkflowEnv; jobs?: Record<string, WorkflowJob> }
+type Workflow = {
+  env?: WorkflowEnv
+  jobs?: Record<string, WorkflowJob>
+  runs?: WorkflowJob
+}
 
-function workflowPaths(): string[] {
-  return readdirSync(workflowDir)
+function installDefinitions(): string[] {
+  const workflows = readdirSync(workflowDir)
     .filter(name => name.endsWith(".yml") || name.endsWith(".yaml"))
     .map(name => join(workflowDir, name))
     .sort()
+  return [...workflows, referenceDependencies]
+}
+
+function readJobs(path: string) {
+  const workflow = load(readFileSync(path, "utf8")) as Workflow
+  const jobs = workflow.jobs ?? { composite: workflow.runs ?? {} }
+  return { workflow, jobs }
 }
 
 /** True when a `run` script installs dependencies without --ignore-scripts. */
 function runsInstallLifecycleScripts(run: string): boolean {
-  const installs = /\bnpm (?:ci|install)\b/.test(run)
+  const installs = /\bpnpm (?:--dir \S+ )?install\b/.test(run)
   return installs && !/--ignore-scripts\b/.test(run)
 }
 
@@ -54,11 +69,11 @@ function installSkipValue(
 
 describe("CI installs skip onnxruntime-node's CUDA download", () => {
   // The scan is only meaningful if it still finds installs to check.
-  it("finds the npm ci steps this guard covers", () => {
+  it("finds the pnpm install --frozen-lockfile steps this guard covers", () => {
     const covered: string[] = []
-    for (const path of workflowPaths()) {
-      const workflow = load(readFileSync(path, "utf8")) as Workflow
-      for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+    for (const path of installDefinitions()) {
+      const { jobs } = readJobs(path)
+      for (const [jobId, job] of Object.entries(jobs)) {
         for (const [index, step] of (job.steps ?? []).entries()) {
           if (step.run && runsInstallLifecycleScripts(step.run)) {
             covered.push(`${path}:${jobId}:${step.name ?? index}`)
@@ -68,20 +83,20 @@ describe("CI installs skip onnxruntime-node's CUDA download", () => {
     }
     expect(covered.length).toBeGreaterThan(0)
     expect(
-      covered.some(entry => entry.includes("reference-implementation.yml"))
+      covered.some(entry => entry.startsWith(`${referenceDependencies}:`))
     ).toBe(true)
   })
 
-  it("sets ONNXRUNTIME_NODE_INSTALL=skip wherever npm runs lifecycle scripts", () => {
+  it("sets ONNXRUNTIME_NODE_INSTALL=skip wherever pnpm runs lifecycle scripts", () => {
     const offenders: string[] = []
-    for (const path of workflowPaths()) {
-      const workflow = load(readFileSync(path, "utf8")) as Workflow
-      for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+    for (const path of installDefinitions()) {
+      const { workflow, jobs } = readJobs(path)
+      for (const [jobId, job] of Object.entries(jobs)) {
         for (const [index, step] of (job.steps ?? []).entries()) {
           if (!step.run || !runsInstallLifecycleScripts(step.run)) continue
           if (installSkipValue(workflow, job, step) !== "skip") {
             offenders.push(
-              `${path.slice(workflowDir.length + 1)} job ${jobId} step ${step.name ?? index}`
+              `${path} job ${jobId} step ${step.name ?? index}`
             )
           }
         }

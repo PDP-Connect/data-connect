@@ -6,7 +6,8 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   countFileOutcomes,
   drainFileQueue,
@@ -15,13 +16,18 @@ import {
   type NodeTestResult,
   superviseFileChild,
 } from "./file-outcome.ts";
+import { ProcessLedger, sigtermProofSupervisor } from "./test-process-groups.ts";
+
+// Every group this file spawns, so a failed or interrupted test cannot leave a SIGTERM-proof process running.
+const spawned = new ProcessLedger();
+after(() => spawned.reapAndAssertNoneAlive());
 
 const HUNG_CHILD =
   "process.stdout.write('before-hang\\n'); process.stderr.write('stderr-before-hang\\n'); setInterval(() => {}, 1000);";
 
 function spawnNode(source: string) {
   // Detached, like the runner's children: the child leads its own process group.
-  return spawn(process.execPath, ["-e", source], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  return spawned.trackGroup(spawn(process.execPath, ["-e", source], { detached: true, stdio: ["ignore", "pipe", "pipe"] }));
 }
 
 function result(filePath: string, exitCode: number, killed?: boolean): NodeTestResult {
@@ -54,7 +60,7 @@ async function readRawTail(dir: string, output: string) {
   };
 }
 
-function killedResult(output: string, rawTailDir?: string) {
+function killedResult(output: string, rawTailDir?: string, accountingOutput?: string) {
   return fileResultFromClose({
     code: null,
     durationMs: 1234,
@@ -62,6 +68,7 @@ function killedResult(output: string, rawTailDir?: string) {
     hardDeadlineMs: 20_000,
     idleBudgetMs: 400,
     output,
+    ...(accountingOutput === undefined ? {} : { accountingOutput }),
     rawTailDir,
     signal: "SIGKILL",
     timeoutReason: "idle",
@@ -146,7 +153,7 @@ test("the private file, not the result, names the last test the reporter announc
     .map((json) => `PDPP_TEST_ACCOUNTING_EVENT ${json}\n`)
     .join("");
   await withScratch(async (dir) => {
-    const outcome = await killedResult(events, dir);
+    const outcome = await killedResult("ordinary diagnostic text\n", dir, events);
     assert.doesNotMatch(outcome.output, /last test started|the one that hung/);
     const raw = await readRawTail(dir, outcome.output);
     assert.ok(raw.text.startsWith('last test started: "the one that hung"\n'), raw.text);
@@ -222,13 +229,7 @@ test("a timeout kills the whole process group before the result resolves", async
   // Both the child and its grandchild ignore SIGTERM, so only the SIGKILL
   // escalation can end them. The grandchild has no stdio, so `close` alone
   // would not wait for it.
-  const supervisor = [
-    "const { spawn } = require('node:child_process');",
-    "const grandchild = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);\"], { stdio: 'ignore' });",
-    "process.on('SIGTERM', () => {});",
-    "process.stdout.write('GRANDCHILD_PID=' + grandchild.pid + '\\n');",
-    "setInterval(() => {}, 1000);",
-  ].join("\n");
+  const supervisor = sigtermProofSupervisor(fileURLToPath(new URL("./test-process-groups.ts", import.meta.url)));
   const root = await mkdtemp(join(tmpdir(), "file-outcome-test-"));
   const dir = join(root, "run-test");
   const outcome = await superviseFileChild({
@@ -239,19 +240,15 @@ test("a timeout kills the whole process group before the result resolves", async
     killGraceMs: 200,
     rawTailDir: dir,
   });
-  // The grandchild's pid is raw output, so it is read from the private file.
-  const pid = Number(/GRANDCHILD_PID=(\d+)/.exec((await readRawTail(dir, outcome.output)).text)?.[1]);
+  // The grandchild's pid and start time are raw output, so they are read from the private file. The supervisor read
+  // the start time while it held the grandchild.
+  const report = /GRANDCHILD=(\{.*\})/.exec((await readRawTail(dir, outcome.output)).text)?.[1];
   await rm(root, { force: true, recursive: true });
+  const { pid, token } = JSON.parse(report ?? "{}") as { pid: number; token: string };
   assert.ok(Number.isInteger(pid) && pid > 0, `the grandchild reported its pid\n${outcome.output}`);
-  try {
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the grandchild must be gone when the result resolves");
-  } finally {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
+  spawned.trackPid(pid, token);
+  // If it is still alive, the after hook ends it, and only while it is still the process recorded above.
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the grandchild must be gone when the result resolves");
   assert.equal(outcome.killed, true);
 });
 

@@ -16,6 +16,7 @@ import {
 } from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 test("password-enabled consent challenges enforce CSRF for browser form media types and accept owner JSON", async (t) => {
   const password = "consent-csrf-test-password";
@@ -105,7 +106,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
-        body: JSON.stringify({ ...Object.fromEntries(authorize.searchParams), consent_challenge: challenge }),
+        body: JSON.stringify({ confirm_reviewed_decision: true, ...Object.fromEntries(authorize.searchParams), consent_challenge: challenge }),
       });
       assert.equal(fallback.status, 400);
       assert.match(await fallback.text(), /Each record also shows its ID, its type and which data source it came from, even when you hide fields\./);
@@ -131,7 +132,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       assert.match((unnamedModel.client as { nameNotice?: string | null }).nameNotice ?? "", /did not provide a name/);
       const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
-        body: JSON.stringify({ ...Object.fromEntries(unnamedAuthorize.searchParams), consent_challenge: unnamedChallenge }),
+        body: JSON.stringify({ confirm_reviewed_decision: true, ...Object.fromEntries(unnamedAuthorize.searchParams), consent_challenge: unnamedChallenge }),
       });
       assert.equal(fallback.status, 400);
       assert.match(await fallback.text(), /did not provide a name/);
@@ -153,7 +154,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       source_id: [source.id],
       stream: [stream.id],
     };
-    const initialCount = await countGrantPackagesForOwner();
+    const initialCount = await countGrantPackagesForOwner(scopeFor("owner_local"));
 
     await t.test("tampered decision digests cannot issue grants or consume the challenge", async () => {
       for (const decision of [
@@ -163,14 +164,14 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const response = await fetch(`${endpoint}/accept`, {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json", cookie: session },
-          body: JSON.stringify({
+          body: JSON.stringify({ confirm_reviewed_decision: true,
             ...body,
             decision_digest: computeHostedMcpDecisionDigest({ clientId: client.client_id, grantExpiry: model.grantExpiry.defaultId, ...decision }),
           }),
         });
         assert.equal(response.status, 400);
         assert.match(await response.text(), /This request changed since you reviewed it/);
-        assert.equal(await countGrantPackagesForOwner(), initialCount);
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount);
         assert.equal(getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status, "pending");
       }
     });
@@ -180,7 +181,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const response = await fetch(`${endpoint}/accept`, {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json", cookie: session },
-          body: JSON.stringify({
+          body: JSON.stringify({ confirm_reviewed_decision: true,
             ...body,
             access_mode: accessMode,
             decision_digest: computeHostedMcpDecisionDigest({
@@ -195,7 +196,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const error = await response.json() as { error: string; error_description: string };
         assert.equal(error.error, "invalid_request");
         assert.equal(error.error_description, "access_mode must be 'single_use' or 'continuous'");
-        assert.equal(await countGrantPackagesForOwner(), initialCount);
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount);
         assert.equal(
           getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status,
           "pending",
@@ -227,7 +228,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
             assert.equal(response.status, 403, await response.clone().text());
             const error = (await response.json()) as { error: { code: string } };
             assert.equal(error.error.code, "csrf_token_invalid");
-            assert.equal(await countGrantPackagesForOwner(), initialCount);
+            assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount);
             assert.equal(
               getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)
                 ?.status,
@@ -257,7 +258,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         const response = await fetch(`${endpoint}/accept`, {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json", cookie: session },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, confirm_reviewed_decision: true }),
         });
         assert.equal(response.status, 200, await response.clone().text());
         const result = (await response.json()) as { redirect_url: string };
@@ -265,7 +266,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         assert.equal(callback.origin, "https://client.example");
         assert.equal(callback.searchParams.get("state"), "consent-csrf-state");
         assert.ok(callback.searchParams.get("code"));
-        assert.equal(await countGrantPackagesForOwner(), initialCount + 1);
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), initialCount + 1);
         assert.equal(
           getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)
             ?.status,

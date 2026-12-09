@@ -29,6 +29,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
+import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import type { ConnectorEnvironmentBinding } from "../connector-child-environment.ts";
@@ -92,6 +93,8 @@ export interface RunExecutorDeps {
    * Absent, 0 or infinite: unbounded, as for the pre-launch gate.
    */
   dispatchLivenessCeilingMs?: number;
+  /** Test-only clock seam for token-renewal deadlines; production keeps Node timers. */
+  dispatchLivenessTimers?: WatchdogTimers;
   admitRunConnection:
     | ((input: {
         connectorId: string;
@@ -102,6 +105,8 @@ export interface RunExecutorDeps {
   approvedEnvironmentBindings?: readonly ConnectorEnvironmentBinding[];
   approvedProxyConnectorIds?: readonly string[];
   blobUploadCredentialHooks?: import("../scheduler-domain-types.ts").SchedulerOptions["blobUploadCredentialHooks"];
+  /** Test-only runtime ingest backoff; production keeps the runtime's real delay. */
+  ingestRetrySleepForTest?: (ms: number) => Promise<void>;
   /** Optional launch seam for bounded executor tests; production uses the runtime. */
   runConnectorImpl?: typeof invokeRunConnector;
   getState: GetStateHandler;
@@ -121,6 +126,14 @@ export interface RunExecutorDeps {
   markNeedsHuman: NeedsHumanHandler;
   maxRunWallClockMs: number;
   onInteraction: InteractionHandler;
+  /** Test-only completion signal for the durable local-only phase event. */
+  onLocalOnlyPhaseLatchedForTest?: () => void;
+  /** Test-only observer for the actual connector-child spawn event. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
+  /** Test-only clock seam for retry backoff; production keeps the configured delay. */
+  retryBackoffForTest?: (ms: number) => Promise<void>;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
   onRunComplete: RunCompleteHandler;
   persistLastRunTime: (connectorId: string, connectorInstanceId: string, lastRunTimeMs: number) => void;
   recordAndNotify: (record: RunRecord) => RunRecord;
@@ -158,13 +171,13 @@ export interface RunExecutor {
       schedule: ConnectorSchedule,
       isManual: boolean,
       automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-      options?: { recoveryOnly?: boolean }
+      options?: { recoveryOnly?: boolean; savingResumeTry?: number }
     ): Promise<RunRecord>;
     (
       schedule: ConnectorSchedule,
       isManual: boolean,
       automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-      options: { recoveryOnly?: boolean; ticket: DispatchTicket }
+      options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket: DispatchTicket }
     ): Promise<RunRecord | null>;
   };
 }
@@ -346,6 +359,7 @@ interface RunConnectorCall {
   connectorId: string;
   connectorInstanceId?: string;
   connectorPath: string;
+  ingestRetrySleep?: (ms: number) => Promise<void>;
   manifest: SchedulerManifest;
   onInteraction: InteractionHandler;
   // `runtime/index.ts` (still JS) always calls this with the connector's raw
@@ -356,12 +370,15 @@ interface RunConnectorCall {
   // which narrows before use.
   onProgress: (msg?: unknown) => void;
   onStarted?: (run: { run_id?: string | null; scenario_id?: string | null; trace_id?: string | null }) => void;
+  onConnectorSpawnedForTest?: (pid: number) => void;
   ownerSubjectId: string;
   ownerToken: string;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   rsUrl: string;
   runId?: string;
+  /** Which automatic try at resuming a sync that DataConnect could not save this run is; absent for any other run. */
+  savingResumeTry?: number;
   state: Record<string, unknown> | null;
   staticSecretEnv?: Record<string, string> | null;
   traceContext?: SpineTraceContext;
@@ -614,7 +631,10 @@ function buildSuccessOrFailureRecord({
     // report the same fact twice while erasing "there was no distinct
     // message." See `describeFailedRunResult` above for why the same
     // collapse is additionally unsafe on the retry-classification path.
-    failureReason: result.failure_message || null,
+    failureReason: result.status === "failed" &&
+      (isSignInPageUnexpected(result.connector_error?.code, result.connector_error?.message) ||
+       isSignInPageUnexpected(result.connector_error?.code, result.failure_message))
+        ? SIGN_IN_PAGE_UNEXPECTED : result.failure_message || null,
     knownGaps: result.known_gaps || [],
     recordsEmitted: result.records_emitted || 0,
     reportedRecordsEmitted: result.reported_records_emitted ?? null,
@@ -646,7 +666,9 @@ function buildExhaustedFailureRecord({
     connectorId,
     connectorInstanceId: connectorInstanceId ?? null,
     error: lastError?.message || "unknown",
-    failureReason: lastError?.failure_reason || null,
+    failureReason: isSignInPageUnexpected(lastError?.connector_error?.code, lastError?.connector_error?.message) ||
+      isSignInPageUnexpected(lastError?.connector_error?.code, lastError?.failure_reason)
+      ? SIGN_IN_PAGE_UNEXPECTED : lastError?.failure_reason || null,
     knownGaps: lastError?.known_gaps || [],
     recordsEmitted: lastError?.records_emitted ?? 0,
     reportedRecordsEmitted: lastError?.reported_records_emitted ?? null,
@@ -840,10 +862,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     admitLaunch,
     refreshOwnerToken = null,
     dispatchLivenessCeilingMs = Number.POSITIVE_INFINITY,
+    dispatchLivenessTimers,
     admitRunConnection,
     approvedEnvironmentBindings,
     approvedProxyConnectorIds,
     blobUploadCredentialHooks,
+    ingestRetrySleepForTest,
     getState,
     runConnectorImpl = invokeRunConnector,
     dispatchStillValid,
@@ -852,6 +876,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     markNeedsHuman,
     maxRunWallClockMs,
     onInteraction,
+    onConnectorSpawnedForTest,
     onRunComplete,
     persistLastRunTime,
     recordAndNotify,
@@ -1042,6 +1067,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     watchdog: AttemptWatchdog,
     connectorId: string,
     connectorInstanceId: string,
+    ownerSubjectId: string,
     unregisterCancellationBox: { value: (() => void) | null }
   ): NonNullable<RunConnectorCall["onStarted"]> {
     return (run) => {
@@ -1058,6 +1084,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           cancel: () => watchdog.cancel(),
           connectorId,
           connectorInstanceId,
+          ownerSubjectId,
           runId: startedRun.runId,
         }) ?? null;
     };
@@ -1075,8 +1102,16 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorInstanceId: string,
     runId: string,
     traceContext: SpineTraceContext,
-    startedAt: string
+    startedAt: string,
+    onAttemptSettled?: () => void
   ): void {
+    const notifyAttemptSettled = () => {
+      try {
+        onAttemptSettled?.();
+      } catch {
+        // The test observer must not affect the run's outcome.
+      }
+    };
     emitSpineEvent({
       actor_id: connectorId,
       actor_type: "runtime",
@@ -1094,14 +1129,18 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       source_id: connectorId,
       source_kind: "connector",
       trace_id: traceContext.trace_id,
-    }).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] failed to emit local_only_phase_started spine event for ${connectorId}: ${message}`);
-      createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
-        `failed to emit local_only_phase_started spine event: ${message}`,
-        { phase: "local_only_phase_started" }
-      );
-    });
+    }).then(
+      notifyAttemptSettled,
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[scheduler] failed to emit local_only_phase_started spine event for ${connectorId}: ${message}`);
+        createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
+          `failed to emit local_only_phase_started spine event: ${message}`,
+          { phase: "local_only_phase_started" }
+        );
+        notifyAttemptSettled();
+      }
+    );
   }
 
   // Per-attempt blob upload credential for runs this scheduler launches through
@@ -1186,9 +1225,21 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       onProgress: (msg) => {
         const suppressedWallClock = watchdog.markProgress(extractPhaseBoundary(msg));
         if (suppressedWallClock) {
-          emitLocalOnlyPhaseLatchedEvent(connectorId, connectorInstanceId, runId, traceContext, startedAt);
+          emitLocalOnlyPhaseLatchedEvent(
+            connectorId,
+            connectorInstanceId,
+            runId,
+            traceContext,
+            startedAt,
+            deps.onLocalOnlyPhaseLatchedForTest
+          );
         }
         originalOnProgress(msg);
+        try {
+          deps.onProgressForTest?.();
+        } catch {
+          // A test observer cannot change scheduler behavior.
+        }
         if (suppressedWallClock) {
           // The run just disarmed its own wall-clock watchdog. Record it through
           // the SAME progress channel the timeline already persists, so the
@@ -1206,6 +1257,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         watchdog,
         connectorId,
         connectorInstanceId,
+        schedule.ownerSubjectId,
         unregisterCancellationBox
       ),
       runId,
@@ -1257,7 +1309,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (!refreshOwnerToken || ownerSubjectId === undefined) {
       return null;
     }
-    let timer: NodeJS.Timeout | undefined;
+    let cancelTimer: (() => void) | undefined;
     try {
       const renewal = Promise.resolve(refreshOwnerToken(ownerSubjectId));
       const next =
@@ -1265,8 +1317,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ? await Promise.race([
               renewal,
               new Promise<null>((resolve) => {
-                timer = setTimeout(() => resolve(null), dispatchLivenessCeilingMs);
-                timer.unref?.();
+                cancelTimer = (dispatchLivenessTimers ?? GLOBAL_WATCHDOG_TIMERS).setTimeout(
+                  () => resolve(null),
+                  dispatchLivenessCeilingMs
+                );
               }),
             ])
           : await renewal;
@@ -1274,7 +1328,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      cancelTimer?.();
     }
   }
 
@@ -1442,7 +1496,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         }
         attemptCall = { ...attemptCall, ownerToken: nextOwnerToken };
       }
-      await sleep(backoffDelayMs(attempt));
+      await (deps.retryBackoffForTest ?? sleep)(backoffDelayMs(attempt));
     }
 
     if (attempt === 0 && admission.ticket) {
@@ -1529,6 +1583,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     options: {
       maxRetries?: number;
       recoveryOnly?: boolean;
+      savingResumeTry?: number;
       stillAdmitted: () => Promise<boolean>;
       ticket?: DispatchTicket;
     }
@@ -1557,6 +1612,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ownerToken: attemptOwnerToken,
           priorityClass: "background",
           recoveryOnly: options.recoveryOnly === true,
+          ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl,
           rsUrl,
           ...(options.ticket ? { scheduleGeneration: options.ticket.generation } : {}),
@@ -1637,7 +1693,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         // not start another run: record the attempt that already ran instead of
         // retrying. The controller admits the retry again at its own start.
         if (nextOwnerToken !== null) {
-          await sleep(backoffDelayMs(attempt));
+          await (deps.retryBackoffForTest ?? sleep)(backoffDelayMs(attempt));
           if (await options.stillAdmitted()) {
             attemptOwnerToken = nextOwnerToken;
             continue;
@@ -1781,7 +1837,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const { connectorId, connectorInstanceId = connectorId, ownerSubjectId } = schedule;
     if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
@@ -1815,10 +1871,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const recoveryOnly = options.recoveryOnly === true;
-    const { ticket } = options;
+    const { savingResumeTry, ticket } = options;
     // Each await below is a gap in which the scheduler may be stopped or
     // replaced; an invalidated automatic dispatch is dropped with no run, no
     // record and no retry.
@@ -1923,6 +1979,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (runManagedConnectorViaController && !isManual) {
       // Null return means connector is not managed — fall through to runWithRetries.
       const managedRunOptions: Parameters<typeof routeScheduledManagedRun>[5] = { recoveryOnly, stillAdmitted };
+      if (savingResumeTry) {
+        managedRunOptions.savingResumeTry = savingResumeTry;
+      }
       if (ticket) {
         managedRunOptions.ticket = ticket;
       }
@@ -1954,6 +2013,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorId,
       connectorInstanceId,
       connectorPath,
+      ...(ingestRetrySleepForTest ? { ingestRetrySleep: ingestRetrySleepForTest } : {}),
       manifest,
       onInteraction: wrappedInteraction,
       onProgress: () => {
@@ -1962,11 +2022,13 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       onStarted: (run) => {
         currentRunIdBox.value = typeof run?.run_id === "string" ? run.run_id : null;
       },
+      ...(onConnectorSpawnedForTest ? { onConnectorSpawnedForTest } : {}),
       ownerSubjectId,
       ownerToken,
       recoveryOnly,
       referenceBaseUrl,
       rsUrl,
+      ...(savingResumeTry ? { savingResumeTry } : {}),
       state,
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,

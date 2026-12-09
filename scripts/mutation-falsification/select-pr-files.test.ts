@@ -7,6 +7,7 @@ import {
   classifyForCohort,
   type CohortDefinition,
   escapesCohortRoot,
+  importsEscapingCohortRoot,
   type ExecutionInputs,
   freezeIntent,
   type LineRange,
@@ -50,7 +51,7 @@ const inputs: ExecutionInputs = {
   configDigest: "sha256:config",
   toolVersion: "10.0.0",
   runtimeVersion: "v22.23.1",
-  lockfileDigests: [{ path: "package-lock.json", digest: "sha256:lock" }],
+  lockfileDigests: [{ path: "pnpm-lock.yaml", digest: "sha256:lock" }],
 }
 
 describe("parseNameStatusZ", () => {
@@ -190,34 +191,6 @@ describe("classifyForCohort", () => {
     expect(
       classifyForCohort(
         { status: "M", path: "scripts/mutation-falsification/select-pr-files.ts" },
-        scriptsCohort
-      )
-    ).toEqual({ selected: false, reason: "excluded_tooling" })
-  })
-
-  // The stryker-js#6210 repair is part of that same machinery: the setup file
-  // rewrites the coverage keys a trial is measured through, and the plugin
-  // rewrites the ids those keys are joined against. Mutating either one breaks
-  // the attribution every trial depends on -- the mutant loses its per-test
-  // filter, re-runs the whole suite and times out into `inconclusive`. Both
-  // live under the excluded prefix, so the existing carve-out covers them and
-  // no second exclusion list is needed.
-  it("carves the test-identity repair out with the rest of the harness", () => {
-    expect(
-      classifyForCohort(
-        {
-          status: "M",
-          path: "scripts/mutation-falsification/test-identity-setup.ts",
-        },
-        scriptsCohort
-      )
-    ).toEqual({ selected: false, reason: "excluded_tooling" })
-    expect(
-      classifyForCohort(
-        {
-          status: "M",
-          path: "scripts/mutation-falsification/vitest-runner-plugin.mjs",
-        },
         scriptsCohort
       )
     ).toEqual({ selected: false, reason: "excluded_tooling" })
@@ -700,6 +673,75 @@ describe("freezeIntent line-range scope", () => {
     })
     expect(verifyIntentDigest(narrow)).toBe(true)
     expect(narrow.intentDigest).not.toBe(wide.intentDigest)
+  })
+})
+
+describe("importsEscapingCohortRoot", () => {
+  const files = (tree: Record<string, string>) => (path: string) => tree[path]
+
+  it("finds the helper that reads the console above the reference root (PR #1342)", () => {
+    // Shapes taken from reference-implementation/test/people-access-replay.test.ts
+    // and test/helpers/people/console-harness.ts.
+    const read = files({
+      "test/people-access-replay.test.ts": `import { startConsoleHarness } from "./helpers/people/console-harness.ts";`,
+      "test/helpers/people/console-harness.ts": `import type { PeopleWorld } from "./world.ts";
+const CONSOLE_LIB = new URL("../../../../apps/console/src/app/(console)/lib/", import.meta.url);`,
+      "test/helpers/people/world.ts": `export interface PeopleWorld {}`,
+    })
+    expect(escapesCohortRoot("test/people-access-replay.test.ts", read("test/people-access-replay.test.ts") as string)).toBe(false)
+    expect(importsEscapingCohortRoot("test/people-access-replay.test.ts", read)).toBe(true)
+  })
+
+  it("follows imports more than one level deep", () => {
+    const read = files({
+      "test/a.test.ts": `import "./helpers/one.ts"`,
+      "test/helpers/one.ts": `export * from "./two.ts"`,
+      "test/helpers/two.ts": `const x = await import("../../../outside.ts")`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(true)
+  })
+
+  it("judges each helper by its own depth, so a climb that stays inside the root is fine", () => {
+    const read = files({
+      "test/a.test.ts": `import { x } from "./helpers/people/x.ts"`,
+      "test/helpers/people/x.ts": `export const root = new URL("../../../", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
+  })
+
+  it("follows import specifiers, not paths quoted in comments or strings", () => {
+    const read = files({
+      "test/a.test.ts": `// e.g. import { x } from "./helpers/leaky.ts"
+const example = 'import("./helpers/leaky.ts")'
+/* export * from "./helpers/leaky.ts" */`,
+      "test/helpers/leaky.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
+    const real = files({
+      "test/a.test.ts": `import type { Leak } from "./helpers/leaky.ts"`,
+      "test/helpers/leaky.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", real)).toBe(true)
+  })
+
+  it("follows only imports that land under test/, not production modules or paths above the root", () => {
+    const read = files({
+      "test/a.test.ts": `import { x } from "../server/reads.ts"
+import { y } from "../../elsewhere/test/helpers/leaky.ts"`,
+      "server/reads.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+      "elsewhere/test/helpers/leaky.ts": `export const root = new URL("../../../../outside", import.meta.url)`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
+  })
+
+  it("ignores package imports, missing files and import cycles", () => {
+    const read = files({
+      "test/a.test.ts": `import ts from "typescript"
+import { b } from "./b.ts"
+import { gone } from "./gone.ts"`,
+      "test/b.ts": `import { a } from "./a.test.ts"`,
+    })
+    expect(importsEscapingCohortRoot("test/a.test.ts", read)).toBe(false)
   })
 })
 

@@ -26,9 +26,11 @@ mock.module("../../components/recordroom-shell-with-palette.tsx", {
 });
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     ReferenceServerUnreachableError: class extends Error {},
   },
 });
+mock.module("../../history/server-day.ts", { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module("../load-server-address.ts", { namedExports: { loadServerAddress: async () => serverAddress } });
 mock.module("../../lib/ref-client.ts", {
   namedExports: {
@@ -42,13 +44,13 @@ mock.module("../../lib/ref-client.ts", {
     }] }),
   },
 });
-mock.module("../../grants/load-source-names.ts", {
+mock.module("../../apps/load-source-names.ts", {
   namedExports: { loadSourceNames: async () => new Map() },
 });
 
 async function renderTechnical() {
   Object.assign(globalThis, { React });
-  const { default: ConnectTechnicalPage } = await import("./page.tsx");
+  const { default: ConnectTechnicalPage } = await import("../../connect-an-app/technical/page.tsx");
   const page = await ConnectTechnicalPage({ searchParams: Promise.resolve({}) });
   copied.clear();
   return renderToStaticMarkup(page);
@@ -79,6 +81,18 @@ test("technical details copy the shown address unchanged in every command", asyn
     assert.equal(copied.get("Copy Claude Code CIMD command"), `claude mcp add --transport http --client-id ${quotedClient} 'dataconnect' ${quoted}`);
     assert.equal(copied.get("Copy Codex CIMD command"), `codex mcp add 'dataconnect' --url ${quoted} --oauth-resource ${quoted} --oauth-client-id ${quotedClient}`);
   }
+});
+
+test("technical details explain an unusable Same Wi-Fi address without offering an address or command", async () => {
+  serverAddress = classifyServerAddress({ same_wifi_paused: "public_address" });
+  const html = await renderTechnical();
+
+  assert.match(html, />Paused</);
+  assert.ok(
+    html.includes("“Same Wi-Fi only” works only with an address on your own network. The address DataConnect found is not one.")
+  );
+  assert.doesNotMatch(html, /public address|Add a custom app and paste/);
+  assert.deepEqual([...copied], []);
 });
 
 test("technical details offer no command for unsupported declared addresses", async () => {

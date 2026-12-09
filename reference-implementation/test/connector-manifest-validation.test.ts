@@ -862,8 +862,8 @@ test("validateConnectorManifest accepts a manifest with no credential_capture at
 const REGISTRY_URL_PREFIX = "https://registry.pdpp.dev/connectors/";
 
 function manifestWithIdentity(identity: { connector_id?: string; connector_key?: string }) {
-  const { connector_key: _key, ...rest } = manifestWithStream();
-  return { ...rest, ...identity };
+  const { streams } = manifestWithStream();
+  return { streams, ...identity };
 }
 
 test("a registry-URL connector_id whose slug equals connector_key validates, shipped or not", () => {

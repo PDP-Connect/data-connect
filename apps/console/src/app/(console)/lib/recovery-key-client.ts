@@ -1,18 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Server-only client for the owner recovery-kit export route
- * (`/v1/owner/recovery-kit/export`, reference-implementation/server/routes/
- * owner-recovery-kit.ts). Same owner-bearer pattern as
- * `owner-token.ts`: mint the owner token from the dashboard's
- * session cookie, then call the resource server directly.
- */
+/** Server-only client for the owner recovery-kit export route. */
 
+import { cookies } from "next/headers"
 import { describeErrorText } from "./describe-error.ts"
 import {
-  getOwnerToken,
+  getAsInternalUrl,
+  getOwnerSessionCookieHeader,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts"
@@ -43,13 +40,24 @@ function errorCodeOf(body: string): string | null {
 /** The owner types the password again for every export; it is sent once and not kept. */
 export async function exportRecoveryKitCode(password: string): Promise<string> {
   await verifyDashboardSession()
-  const token = await getOwnerToken()
+  const session = await getOwnerSessionCookieHeader()
+  // Refuse before any request: the typed password must not leave without an owner session.
+  if (!session) throw new Error("Could not obtain a CSRF token for recovery kit export.")
+  let csrf = (await cookies()).get("pdpp_owner_csrf")?.value
+  if (!csrf) {
+    const page = await referenceFetch(`${getAsInternalUrl()}/owner/login`, {
+      cache: "no-store", headers: { Cookie: session },
+    })
+    const cookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))
+    csrf = cookie?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length)
+    if (!csrf) throw new Error("Could not obtain a CSRF token for recovery kit export.")
+  }
   let response: Response
   try {
-    response = await fetch(`${getRsInternalUrl()}/v1/owner/recovery-kit/export`, {
+    response = await referenceFetch(`${getRsInternalUrl()}/v1/owner/recovery-kit/export`, {
       cache: "no-store",
-      body: JSON.stringify({ password }),
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ password, _csrf: csrf }),
+      headers: { "Content-Type": "application/json", Cookie: `${session}; pdpp_owner_csrf=${csrf}` },
       method: "POST",
     })
   } catch (err) {

@@ -25,7 +25,7 @@
  */
 
 import { getOne, transaction } from "../lib/db.ts";
-import { ConnectorInstanceAdmissionError } from "./connector-instance-write-coordinator.ts";
+import { ConnectorInstanceAdmissionError, ConnectorInstanceStalledError } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
   assertConnectorManifestStreamAbsentWithClient,
@@ -350,11 +350,16 @@ const scopesInFlight = new Set<string>();
  * after an install published a new manifest. Throws when any scope failed;
  * the failure is already recorded on the scope with its backoff.
  */
-export async function reconcileConnectorSearchIndexScopes(connectorId: string): Promise<ReconcileScopeResult[]> {
+export async function reconcileConnectorSearchIndexScopes(
+  connectorId: string,
+  signal?: AbortSignal
+): Promise<ReconcileScopeResult[]> {
   const generation = currentStorageGeneration();
   const results: ReconcileScopeResult[] = [];
   for (const scope of await listDirtySearchIndexScopes(10_000, { connectorId })) {
-    results.push(await reconcileSearchIndexDirtyScope(scope, generation));
+    // A stopped repair starts no further scope; the scopes left stay dirty for the sweep.
+    signal?.throwIfAborted();
+    results.push(await reconcileSearchIndexDirtyScope(scope, generation, signal));
   }
   const failed = results.filter((result) => result.outcome === "failed");
   if (failed.length > 0) {
@@ -370,6 +375,7 @@ export async function reconcileConnectorSearchIndexScopes(connectorId: string): 
 function neverRanThisScopesWork(err: unknown): boolean {
   return (
     err instanceof ConnectorInstanceAdmissionError ||
+    err instanceof ConnectorInstanceStalledError ||
     // Refused before any embedding started: the shared embedding slot was full.
     err instanceof SemanticWorkAdmissionError ||
     (err instanceof LocalTransformerExecutorError &&

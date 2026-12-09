@@ -4,8 +4,8 @@
 import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
-import { LivePoller } from "../../../components/live-poller.tsx";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import {
   getConnectionSetupStatus,
   getConnectorSchedule,
@@ -14,6 +14,7 @@ import {
   listAppAccess,
   listConnectorSummaries,
   RefNotFoundError,
+  type RefManualStartAdmission,
   RefRequestError,
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
@@ -25,14 +26,18 @@ import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts"
 import { type RunNowResult, runConnectorNowAction } from "../../../sources/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kinds.ts";
+import { mapRunHandleStatusToDisplay } from "../../../syncs/[runId]/run-terminal-status.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
+import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
+import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
-import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { noAppConnected } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +65,17 @@ async function hasRetainedRecords(connectionId: string): Promise<boolean> {
   return Boolean(row && isTotalRecordsAuthoritative(row.total_records_state) && row.total_records > 0);
 }
 
+/**
+ * The server's answer to "would a manual start be admitted now?" for this connection, from the same summary the source
+ * page and the list read. `null` when it could not be read or the server gave none: unknown, and no retry is offered
+ * on it. The caller passes `undefined` (not this) for an outcome that offers no retry.
+ */
+async function readManualStart(connectionId: string): Promise<RefManualStartAdmission | null> {
+  const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId }));
+  if (!read.available) return null;
+  return read.data.data.find((record) => record.connection_id === connectionId)?.manual_start ?? null;
+}
+
 /** The registrations, or null when the server could not give them. */
 async function readRegistrations() {
   const read = await readResult(listAppAccess());
@@ -67,9 +83,14 @@ async function readRegistrations() {
 }
 
 async function readFacts(
-  status: Awaited<ReturnType<typeof getConnectionSetupStatus>>
-): Promise<FirstSyncFacts & { scheduleUnavailable: boolean }> {
+  status: Awaited<ReturnType<typeof getConnectionSetupStatus>>,
+  requestedRunId?: string,
+): Promise<FirstSyncFacts & {
+  scheduleUnavailable: boolean;
+  pollEvidence: Parameters<typeof resolveConnectionSetupPolling>[0];
+}> {
   const runId = status.run?.run_id;
+  const selectedRunId = !requestedRunId || requestedRunId === runId ? runId : undefined;
   // The schedule endpoint only accepts active connections. A draft can already be syncing.
   const scheduleReadPromise = scheduleReadApplies(status)
     ? readResult(
@@ -82,9 +103,9 @@ async function readFacts(
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
-    readResult(runId ? getRunTimeline(runId) : Promise.resolve(null)),
+    readResult(selectedRunId ? getRunTimeline(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
     scheduleReadPromise,
-    readResult(runId ? getRunStatus(runId) : Promise.resolve(null)),
+    readResult(selectedRunId ? getRunStatus(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
   const runStatus = runStatusRead.available ? runStatusRead.data : null;
@@ -118,6 +139,7 @@ async function readFacts(
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
     connectorError: terminalConnectorError(terminal) ?? runStatus?.failure?.connector_error_message,
     runStatus: runStatus?.status,
+    timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
     signedIn: hasResolvedBrowserSurfaceAssistance(signInEvents),
     pendingSignIn,
     recordOutcomes: runStatus?.record_outcomes,
@@ -125,6 +147,18 @@ async function readFacts(
       ? terminal.data.records_emitted
       : null,
     copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
+    pollEvidence: {
+      setupRunId: runId,
+      snapshotStatus: runStatus?.status ?? status.run?.status,
+      snapshotFinished: Boolean(runStatus?.completed_at || status.run?.finished_at ||
+        mapRunHandleStatusToDisplay(runStatus?.status ?? null)),
+      timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
+      hasTerminalEvent: Boolean(terminal),
+      truncated: Boolean(timeline?.truncated || timeline?.next_cursor),
+      runningStatusConfirmed: Boolean(runStatus?.started_at && !runStatus.completed_at &&
+        !isRetryableAttempt(runStatus.status) && !mapRunHandleStatusToDisplay(runStatus.status)),
+      runReadsUnavailable: !runStatusRead.available,
+    },
     timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
@@ -169,6 +203,7 @@ export default async function ConnectionSetupStatusPage({
       : undefined;
     return (
       <RecordroomShellWithPalette>
+        <ConnectionStatusPoller key={runId ?? connectionId} decision={{ enabled: true, ended: false, unavailable: true }} />
         <FirstSyncBody
           connectionId={connectionId}
           name={NO_NAME_FALLBACK}
@@ -180,24 +215,32 @@ export default async function ConnectionSetupStatusPage({
   }
 
   const status = statusRead.data;
-  const [manifestRead, facts] = await Promise.all([readResult(listConnectorManifests()), readFacts(status)]);
+  const [manifestRead, facts] = await Promise.all([readResult(listConnectorManifests()), readFacts(status, runId)]);
   const manifest = manifestRead.available ? findManifestForConnectorId(manifestRead.data, status.connector_id) : undefined;
   const shouldCheckRetained = !(facts.kinds || status.running) &&
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
-  const [nameRead, retained, noApp] = await Promise.all([
+  // Only an outcome that may offer a retry needs to know whether the server would admit one.
+  const mayOfferRetryNow = mayOfferRetry(status);
+  const [nameRead, retained, noApp, manualStart] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
-    shouldCheckRetained ? hasRetainedRecords(status.connection_id) : false,
+    shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
     facts.kinds?.length ? noAppConnected(readRegistrations) : false,
+    mayOfferRetryNow ? readManualStart(status.connection_id) : undefined,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;
   const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
+    manualStart,
+    now: new Date(),
+    language: await readPersonLanguage(),
+    zone: await readPersonZone(),
     hasRetainedRecords: retained,
     noAppConnected: noApp,
     streams: manifest?.streams as FirstSyncFacts["streams"],
   }, runId);
+  const decision = resolveConnectionSetupPolling({ ...facts.pollEvidence, requestedRunId: runId }, outcome.kind, status);
   const { connection_id: accountId, connector_id: connectorId } = status;
   async function retryAction() {
     "use server";
@@ -215,13 +258,10 @@ export default async function ConnectionSetupStatusPage({
 
   return (
     <RecordroomShellWithPalette>
+      <ConnectionStatusPoller key={runId ?? connectionId} decision={decision} />
       {facts.scheduleUnavailable && !facts.resultUnavailable ? (
-        <p role="alert">Couldn’t load all sync details. Reload to try again.</p>
+        <p role="alert">Couldn’t load all sync details. <TryAgain /></p>
       ) : null}
-      <LivePoller enabled={
-        outcome.kind === "running" || outcome.kind === "needs-you" ||
-        (outcome.kind === "unavailable" && (status.running || status.pending))
-      } />
       <FirstSyncBody
         connectionId={accountId}
         connectorId={connectorId}

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { BlockList, isIP } from "node:net";
 
 /**
@@ -72,14 +73,18 @@ export interface OwnerLoginRateLimiter {
    * `null` if the attempt is allowed. Every check counts as an attempt
    * toward the window regardless of outcome — callers should call this once
    * per POST, before checking the password.
+   *
+   * With a `signInName` the attempt also counts against that name from any
+   * address, at the remote ceiling, so guesses spread over many addresses
+   * still hit a wall. The wait is the longer of the two.
    */
-  check: (req: OwnerLoginRateLimitRequest) => number | null;
+  check: (req: OwnerLoginRateLimitRequest, signInName?: string) => number | null;
   /**
    * Clears the throttle state for the key a successful login came from, so a
    * legitimate owner who mistyped a few times is not left waiting out the
    * rest of the window after they get it right.
    */
-  recordSuccess: (req: OwnerLoginRateLimitRequest) => void;
+  recordSuccess: (req: OwnerLoginRateLimitRequest, signInName?: string) => void;
 }
 
 export const OWNER_LOGIN_RATE_LIMIT_DEFAULT_WINDOW_MS = 10 * 60 * 1000;
@@ -94,7 +99,7 @@ function peerAddress(req: OwnerLoginRateLimitRequest): string {
 }
 
 function isLoopbackAddress(address: string): boolean {
-  return address === "::1" || address === "127.0.0.1" || address === "localhost" || address.startsWith("127.");
+  return isThisDeviceHost(address);
 }
 
 type TrustedProxy = {
@@ -148,18 +153,10 @@ function forwardedClientIp(req: OwnerLoginRateLimitRequest): string | null {
 
 function isPrivateNetworkHostname(hostname: string): boolean {
   const normalized = hostname.trim().toLowerCase();
-  if (
-    normalized === "localhost" ||
-    normalized === "::1" ||
-    normalized.startsWith("127.") ||
-    normalized === "0.0.0.0"
-  ) {
+  if (isThisDeviceHost(normalized)) {
     return true;
   }
-  if (normalized.endsWith(".local")) {
-    return true;
-  }
-  const ipv4 = normalized.match(IPV4_RE);
+  const ipv4 = isIP(normalized) === 4 ? normalized.match(IPV4_RE) : null;
   if (ipv4) {
     const first = Number(ipv4[1]);
     const second = Number(ipv4[2]);
@@ -170,7 +167,7 @@ function isPrivateNetworkHostname(hostname: string): boolean {
       (first === 169 && second === 254)
     );
   }
-  return normalized.startsWith("fc") || normalized.startsWith("fd") || normalized.startsWith("fe80:");
+  return isIP(normalized) === 6 && (normalized.startsWith("fc") || normalized.startsWith("fd") || normalized.startsWith("fe80:"));
 }
 
 function requestKey(req: OwnerLoginRateLimitRequest, trustedProxies: readonly TrustedProxy[]): string {
@@ -216,6 +213,11 @@ function isLocalOrPrivateOwnerLoginRequest(
   return isPrivateNetworkHostname(normalizedKey);
 }
 
+/** Names share the counter map with addresses; the prefix keeps them apart. */
+function nameKey(signInName: string): string {
+  return `name:${signInName.trim().toLowerCase()}`;
+}
+
 interface AttemptWindow {
   count: number;
   resetAt: number;
@@ -251,11 +253,16 @@ export function createOwnerLoginRateLimiter(config: OwnerLoginRateLimitConfig = 
     }
   }
 
-  function check(req: OwnerLoginRateLimitRequest): number | null {
+  function check(req: OwnerLoginRateLimitRequest, signInName?: string): number | null {
     const now = Date.now();
     pruneIfLarge(now);
-    const key = requestKey(req, trustedProxies);
-    const limit = isLocalOrPrivateOwnerLoginRequest(req, trustedProxies) ? maxLocal : max;
+    const byAddress = checkKey(requestKey(req, trustedProxies), isLocalOrPrivateOwnerLoginRequest(req, trustedProxies) ? maxLocal : max, now);
+    const byName = signInName ? checkKey(nameKey(signInName), max, now) : null;
+    if (byAddress === null) return byName;
+    return byName === null ? byAddress : Math.max(byAddress, byName);
+  }
+
+  function checkKey(key: string, limit: number, now: number): number | null {
     const current = attempts.get(key);
     if (!current || current.resetAt <= now) {
       attempts.set(key, { count: 1, resetAt: now + windowMs });
@@ -275,8 +282,9 @@ export function createOwnerLoginRateLimiter(config: OwnerLoginRateLimitConfig = 
     return null;
   }
 
-  function recordSuccess(req: OwnerLoginRateLimitRequest): void {
+  function recordSuccess(req: OwnerLoginRateLimitRequest, signInName?: string): void {
     attempts.delete(requestKey(req, trustedProxies));
+    if (signInName) attempts.delete(nameKey(signInName));
   }
 
   return { check, recordSuccess };

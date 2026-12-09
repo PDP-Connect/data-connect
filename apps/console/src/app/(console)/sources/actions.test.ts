@@ -11,7 +11,7 @@ const revalidated: string[] = [];
 const action = (async () => {
   mock.module("next/cache", { exports: { revalidatePath: (path: string) => revalidated.push(path) } });
   mock.module("../lib/owner-token.ts", {
-    exports: { ReferenceServerUnreachableError: FakeUnreachableError },
+    exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError: FakeUnreachableError },
   });
   mock.module("../lib/operator-runs.ts", {
     exports: {
@@ -41,7 +41,7 @@ test("run-now action sends force and setup admission through the connection help
     trace_id: "trace_1",
   });
   assert.deepEqual(calls, [["cin/1", { force: true, runAdmission: "setup" }]]);
-  assert.deepEqual(revalidated, ["/sources", "/sources/cin%2F1"]);
+  assert.deepEqual(revalidated, ["/data-sources", "/data-sources/cin%2F1"]);
 });
 
 test("run-now distinguishes transport failure from a server rejection", async () => {

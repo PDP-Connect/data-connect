@@ -7,7 +7,7 @@
 // individual files from apps/**, packages/**, and reference-implementation/**
 // by literal path (for Docker layer caching) — a rename in those trees
 // without a matching Dockerfile update silently breaks the image build only
-// at `docker build` time, not at `npm install`/`tsc`/lint time. This is the
+// at `docker build` time, not at `pnpm install`/`tsc`/lint time. This is the
 // class of drift a cross-branch rename integration can introduce.
 //
 // Ported from PDP-Connect/pdpp's own scripts/check-dockerfile-copy-paths.ts
@@ -72,8 +72,73 @@ export function checkDockerfile(relativePath: string, repoRoot = REPO_ROOT): Vio
   return violations;
 }
 
+const ROOT_INSTALL_PATTERN = /^RUN\s+(?:--\S+\s+)*pnpm\s+install\b/;
+const PRODUCTION_ONLY_PATTERN = /\s(?:--prod|--production|-P)(?:\s|$)/;
+const FROM_INSTRUCTION_PATTERN = /^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i;
+
+function globToRegExp(glob: string): RegExp {
+  const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
+  return new RegExp(`^${escaped}$`);
+}
+
+/**
+ * The first root `pnpm install` in a Dockerfile resolves the root
+ * package.json's `file:` dependencies (dev ones too, unless it passes
+ * `--prod`), so each must be COPY'd into that install's stage before it.
+ * Copies are tracked per build stage: a stage starts with what its base stage
+ * had (`FROM deps AS source`) and nothing from unrelated stages.
+ */
+export function checkLocalFileDependencies(relativePath: string, repoRoot = REPO_ROOT): Violation[] {
+  const fullPath = join(repoRoot, relativePath);
+  const manifestPath = join(repoRoot, "package.json");
+  if (!(existsSync(fullPath) && existsSync(manifestPath))) {
+    return [];
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const lines = readFileSync(fullPath, "utf8").split("\n");
+  const stages = new Map<string, RegExp[]>();
+  let copied: RegExp[] = [];
+  for (const [index, rawLine] of lines.entries()) {
+    const line = rawLine.trim();
+    const from = FROM_INSTRUCTION_PATTERN.exec(line);
+    if (from) {
+      copied = [...(stages.get((from[1] ?? "").toLowerCase()) ?? [])];
+      if (from[2]) {
+        stages.set(from[2].toLowerCase(), copied);
+      }
+      continue;
+    }
+    const copy = COPY_INSTRUCTION_PATTERN.exec(line);
+    if (copy) {
+      const tokens = (copy[1] ?? "").trim().split(WHITESPACE_PATTERN);
+      for (const source of tokens.slice(0, -1).filter((token) => !token.startsWith("--"))) {
+        copied.push(source === "." ? /.*/ : globToRegExp(source.replace(/^\.\//, "")));
+      }
+      continue;
+    }
+    const install = ROOT_INSTALL_PATTERN.exec(line);
+    if (!install) {
+      continue;
+    }
+    const devIncluded = !PRODUCTION_ONLY_PATTERN.test(line);
+    const specs = { ...manifest.dependencies, ...(devIncluded ? manifest.devDependencies : {}) };
+    return Object.values(specs)
+      .filter((spec) => spec.startsWith("file:"))
+      .map((spec) => spec.slice("file:".length).replace(/^\.\//, ""))
+      .filter((localPath) => !copied.some((pattern) => pattern.test(localPath)))
+      .map((localPath) => ({ dockerfile: relativePath, line: index + 1, path: localPath }));
+  }
+  return [];
+}
+
 function main(): void {
-  const violations = DOCKERFILES.flatMap((dockerfile) => checkDockerfile(dockerfile));
+  const violations = DOCKERFILES.flatMap((dockerfile) => [
+    ...checkDockerfile(dockerfile),
+    ...checkLocalFileDependencies(dockerfile),
+  ]);
   if (violations.length > 0) {
     console.error(`check-dockerfile-copy-paths: ${violations.length} stale COPY source path(s)`);
     for (const violation of violations) {

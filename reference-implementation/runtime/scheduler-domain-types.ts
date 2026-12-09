@@ -52,6 +52,7 @@ export type TerminalReason =
   | "controller_terminated_before_run_finished"
   | "owner_cancel_forced"
   | "owner_cancelled"
+  | "system_cancelled"
   | "run_timed_out"
   | "scheduler_dispatch_wedged"
   | "permission_error";
@@ -172,6 +173,7 @@ export interface RunCancellationRegistration {
   readonly cancel: () => void;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  readonly ownerSubjectId: string;
   readonly runId: string;
 }
 
@@ -263,6 +265,13 @@ export type GetForwardEvidenceDebtHandler = (
   scheduleIntervalMs: number
 ) => Promise<boolean> | boolean;
 
+/** The saving stop that ends a source's history, with its automatic-try ordinal (see `getSavingStop`), or null when there is none. */
+export type GetSavingStopHandler = (
+  connectorId: string,
+  connectorInstanceId: string,
+  ownerSubjectId: string
+) => Promise<{ readonly endedAt: number; readonly tries: number } | null> | { readonly endedAt: number; readonly tries: number } | null;
+
 /**
  * Returns the epoch ms of the most recent GENUINELY-SUCCESSFUL run for this
  * connection from a durable cross-path projection (the spine run timeline),
@@ -277,7 +286,8 @@ export type GetForwardEvidenceDebtHandler = (
  */
 export type GetLastSuccessfulRunAtHandler = (
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string,
+  ownerSubjectId: string
 ) => Promise<number | null> | number | null;
 
 export type HasLegacySchedulerEventMarkerHandler = (
@@ -444,6 +454,8 @@ export type RunManagedConnectorViaController = (
     ownerToken: string;
     priorityClass: "background";
     recoveryOnly?: boolean;
+    /** Which automatic try at resuming a sync that DataConnect could not save this run is; absent for any other run. */
+    savingResumeTry?: number;
     /**
      * The schedule generation the dispatch was admitted under. The adapter passes
      * it to `controller.runNow`, which refuses to start the run (`not_started`)
@@ -459,6 +471,29 @@ export type RunManagedConnectorViaController = (
 ) => ManagedConnectorRun | null | Promise<ManagedConnectorRun | null>;
 
 export interface SchedulerOptions {
+  /** Test clock hooks for periodic dispatch; production defaults to Node timers. */
+  setInterval?: typeof globalThis.setInterval;
+  clearInterval?: typeof globalThis.clearInterval;
+  /** Test clock for the schedule due/backoff decision; defaults to Date.now. */
+  now?: () => number;
+  /** Test observer for a dispatch tick after its async work settles. */
+  onDispatchSettled?: () => void;
+  /** Test observer after an admitted run clears its active-run guard. */
+  onRunSettledForTest?: (connectorInstanceId: string) => void;
+  /** Test observer for whether start() found the scheduler already running. */
+  onStartDecisionForTest?: (alreadyRunning: boolean) => void;
+  /** Test-only clock seam for retry backoff; production keeps the configured delay. */
+  retryBackoffForTest?: (ms: number) => Promise<void>;
+  /** Test-only clock seam for token-renewal deadlines; production keeps Node timers. */
+  dispatchLivenessTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
+  /** Test-only runtime ingest backoff; production keeps the runtime's real delay. */
+  ingestRetrySleepForTest?: (ms: number) => Promise<void>;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
+  /** Test-only watchdog timer seam; production keeps the executor's Node timer. */
+  watchdogTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
+  /** Test-only notification when a directly launched connector child has spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   admitRunConnection?: (input: {
     connectorId: string;
     connectorInstanceId: string | null;
@@ -487,6 +522,7 @@ export interface SchedulerOptions {
    * failure. Optional: defaults to "no external success known" (legacy
    * in-history-only streak walk).
    */
+  getSavingStop?: GetSavingStopHandler;
   getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;

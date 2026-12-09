@@ -10,6 +10,7 @@ import { JSDOM } from "jsdom";
 import test from "node:test";
 import { isCurrentBrowserSubscriptionRegistered, WebPushSettings } from "./web-push-settings.tsx";
 import { describeWebPushUnavailable } from "../lib/web-push-availability.ts";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
 import type { WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 
 const HERE = new URL(".", import.meta.url).pathname;
@@ -21,19 +22,19 @@ const SERVICE_WORKER_PENDING_TYPE_ALLOWED_PATTERN = /pdpp\.pending_interaction/;
 const SERVICE_WORKER_TEST_TYPE_ALLOWED_PATTERN = /pdpp\.test_notification/;
 const SERVICE_WORKER_SKIP_WAITING_PATTERN = /self\.skipWaiting\(\)/;
 const SERVICE_WORKER_CLIENTS_CLAIM_PATTERN = /self\.clients\.claim\(\)/;
-// The SW allows the overview root plus clean owner-section prefixes at segment
-// boundaries.
+// The SW rejects paths outside the overview root and clean owner-section
+// prefixes at segment boundaries.
 const SERVICE_WORKER_DASHBOARD_URL_ALLOWLIST_PATTERN =
-  /url === "\/"[\s\S]*PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => url === prefix \|\| url\.startsWith\(`\$\{prefix\}\/`\)\)/;
-const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/sources"/;
-const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/syncs"/;
+  /path !== "\/"[\s\S]*!PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => path === prefix \|\| path\.startsWith\(`\$\{prefix\}\/`\)\)/;
+const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/data-sources"/;
+const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/sync-history"/;
 const SERVICE_WORKER_ALLOWLIST_HAS_NOTIFICATIONS = /"\/notifications"/;
-const SERVICE_WORKER_DASHBOARD_URL_HELPER_USE_PATTERN = /pdppIsAllowedDashboardUrl\(rawUrl\)/;
-const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /rawUrl\.startsWith\("\/"\)/;
+const SERVICE_WORKER_DASHBOARD_URL_HELPER_USE_PATTERN = /pdppAllowedDashboardUrl\(rawUrl\)/;
+const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /path\.startsWith\(prefix\)/;
 const SERVICE_WORKER_UNIQUE_TEST_TAG_PATTERN = /pdpp-test-notification-\$\{suffix\}/;
 const SERVICE_WORKER_TEST_RENOTIFY_PATTERN = /renotify:\s*isTestNotification/;
 const SERVICE_WORKER_MATCH_CLIENTS_PATTERN = /clients\.matchAll/;
-const SERVICE_WORKER_OPEN_WINDOW_PATTERN = /clients\.openWindow\(url\)/;
+const SERVICE_WORKER_OPEN_WINDOW_PATTERN = /clients\.openWindow\(url\.href\)/;
 const SENSITIVE_WORD_PATTERN = /password|cookie|token|otp|answer/i;
 const SERVICE_WORKER_REGISTER_PATTERN = /navigator\.serviceWorker\.register\("\/pdpp-dashboard-sw\.js"\)/;
 const SERVICE_WORKER_LOOKUP_PATTERN = /navigator\.serviceWorker\.getRegistration\("\/"\)/;
@@ -46,7 +47,7 @@ const FIRST_SAVED_ENDPOINT_PATTERN = /subscriptions\[0\]\?\.endpoint/;
 const DIAGNOSTICS_TOGGLE_SHOW_PATTERN = /Show diagnostics/;
 const DIAGNOSTICS_TOGGLE_HIDE_PATTERN = /Hide diagnostics/;
 const DIAGNOSTICS_ARIA_LABEL_PATTERN = /aria-label="Web Push diagnostics"/;
-const DIAGNOSTICS_PWA_INSTALL_PATTERN = /installing the PWA alone does not subscribe/;
+const DIAGNOSTICS_PWA_INSTALL_PATTERN = /Installing the app alone does not set it up/;
 const DIAGNOSTICS_PER_DEVICE_ENABLE_PATTERN = /Each phone, tablet, and browser profile must be enabled separately/;
 const DIAGNOSTICS_SETUP_STEP_DEVICE_PATTERN = /Open the right device/;
 const DIAGNOSTICS_SETUP_STEP_PERMISSION_PATTERN = /Allow notifications/;
@@ -54,8 +55,8 @@ const DIAGNOSTICS_SETUP_STEP_SUBSCRIBE_PATTERN = /Subscribe this device/;
 const DIAGNOSTICS_SETUP_STEP_TEST_PATTERN = /Send a test/;
 const DIAGNOSTICS_INSTALL_DISTINCT_FROM_SUBSCRIBE_PATTERN = /A PWA install is not enough/;
 const DIAGNOSTICS_DEVICE_SUBSCRIBED_PATTERN = /This device is subscribed/;
-const DIAGNOSTICS_SERVER_UNRECOGNIZED_PATTERN = /server does not list it/;
-const DIAGNOSTICS_DEVICE_DISPLAY_CONFIRMATION_PATTERN = /Only the device can confirm whether it displayed/;
+const DIAGNOSTICS_SERVER_UNRECOGNIZED_PATTERN = /server does not know it/;
+const DIAGNOSTICS_DEVICE_DISPLAY_CONFIRMATION_PATTERN = /Only the device can confirm that it showed/;
 // history-pages brief, decision 4: the one enable control reads "Turn on notifications".
 const DIAGNOSTICS_ENABLE_DEVICE_BUTTON_PATTERN = />\s*Turn on notifications\s*</;
 const DIAGNOSTICS_TURN_OFF_BUTTON_PATTERN = />Turn off</;
@@ -69,7 +70,7 @@ const DIAGNOSTICS_TEST_PUSH_PATTERN = /fetch\("\/_ref\/web-push\/test"/;
 const DIAGNOSTICS_TEST_PUSH_METHOD_PATTERN = /method:\s*"POST"/;
 const DIAGNOSTICS_SEND_TEST_BUTTON_PATTERN = />\s*Send test notification\s*</;
 const DIAGNOSTICS_SEND_DISABLED_PATTERN = /disabled=\{busy \|\| !endpoint \|\| Boolean\(unavailable\)\}/;
-const DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN = /No active subscriptions for this owner/;
+const DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN = /No devices are set up for notifications yet/;
 const WEB_PUSH_RESPONSE_ERROR_HELPER_PATTERN =
   /async function webPushResponseError\(response: Response, fallbackAction: string\)/;
 const WEB_PUSH_RESPONSE_ERROR_MESSAGE_PATTERN = /body\.error\?\.message \|\| body\.message \|\| body\.error\?\.code/;
@@ -99,6 +100,23 @@ const WEB_PUSH_DETAIL_LIVE_REGION_PATTERN =
   /<div aria-atomic="true" aria-live="polite" role="status">[\s\S]*?Last check: \{status\}[\s\S]*?\{testStatus \? <p/;
 const BANNED_VISIBLE_WORDS = /\b(verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server|vapid|push api)\b/i;
 
+const subscriptionFixture: WebPushSubscriptionSummary = {
+  created_at: "2026-01-01T00:00:00Z",
+  device_label: "Desk computer",
+  endpoint: "https://push.example/one",
+  endpoint_redacted: null,
+  id: "one",
+  last_failure_at: null,
+  last_failure_reason: null,
+  last_success_at: null,
+  last_used_at: null,
+  owner_subject_id: "owner",
+  platform: null,
+  revoked_at: null,
+  updated_at: "2026-01-01T00:00:00Z",
+  user_agent: null,
+};
+
 function visibleNotificationText(config: { enabled: boolean; object: "web_push_config"; public_key: string | null; unavailable_reason: string | null }, subscriptions: WebPushSubscriptionSummary[]) {
   const markup = renderToStaticMarkup(createElement(WebPushSettings, { config, subscriptions }));
   const document = new JSDOM(markup).window.document;
@@ -113,7 +131,7 @@ test("WebPushSettings renders unsupported, denied-permission, insecure-context, 
     "serviceWorker",
     "PushManager",
     "Notification",
-    'Notification.permission === "denied"',
+    'Notification.permission = denied',
     "Mobile browsers may require opening the installed DataConnect app before notifications can arrive",
     "Installing the PWA only adds the app icon",
   ]) {
@@ -150,7 +168,23 @@ test("notification server environment is hidden when the server is ready", () =>
   assert.doesNotMatch(markup, /Server setting:|PDPP_WEB_PUSH_VAPID_(?:PUBLIC|PRIVATE)_KEY|PDPP_CREDENTIAL_ENCRYPTION_KEY/);
 });
 
-test("dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
+test("Web Push details group saved subscriptions using the request language", () => {
+  const config = { enabled: true, object: "web_push_config" as const, public_key: "key", unavailable_reason: null };
+  const subscriptions = Array.from({ length: 1_234 }, (_, index) => ({
+    ...subscriptionFixture,
+    id: String(index),
+    endpoint: `https://push.example/${index}`,
+    web_origin: "https://console.example",
+  }));
+  const markup = renderToStaticMarkup(createElement(PersonDateProvider, {
+    settings: { language: "de-DE", zone: 0 },
+    children: createElement(WebPushSettings, { config, subscriptions }),
+  }));
+  const count = />([\d.,]+) saved browser subscriptions\./u.exec(markup)?.[1];
+  assert.equal(count, "1.234");
+});
+
+test("source: dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
   const src = await readFile(join(APP_ROOT, "public", "pdpp-dashboard-sw.js"), "utf8");
   assert.match(src, SERVICE_WORKER_KNOWN_TYPES_PATTERN);
   assert.match(src, SERVICE_WORKER_ASSISTANCE_TYPE_ALLOWED_PATTERN);
@@ -205,6 +239,9 @@ test("dashboard test notification button posts to /_ref/web-push/test and gates 
   assert.match(src, DIAGNOSTICS_SEND_TEST_BUTTON_PATTERN);
   assert.match(src, DIAGNOSTICS_SEND_DISABLED_PATTERN);
   assert.match(src, DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN);
+  assert.match(src, /failed\?: boolean/);
+  assert.match(src, /else if \(body\.failed\)\s*\{\s*setTestStatus\("Push provider did not accept the test notification/);
+  assert.ok(src.indexOf("else if (body.failed)") < src.indexOf("else if ((body.attempted ?? 0) === 0)"));
 });
 
 // After a successful send-test, the status line would otherwise read
@@ -237,7 +274,7 @@ test("dashboard Web Push status changes are announced as live status regions", a
 test("browser support details are folded under Details", async () => {
   const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
   // DIRECTION.md, Notifications: browser support details are folded under Details.
-  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics<\/summary>/);
+  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Your notification devices and details for someone helping you<\/summary>/);
 });
 
 test("notification list states keep visible words plain and show only receiving devices", () => {
@@ -246,22 +283,7 @@ test("notification list states keep visible words plain and show only receiving 
   assert.match(emptyText, /Checking this device/);
   assert.doesNotMatch(emptyText, BANNED_VISIBLE_WORDS);
 
-  const subscription: WebPushSubscriptionSummary = {
-    created_at: "2026-01-01T00:00:00Z",
-    device_label: "Desk computer",
-    endpoint: "https://push.example/one",
-    endpoint_redacted: null,
-    id: "one",
-    last_failure_at: null,
-    last_failure_reason: null,
-    last_success_at: null,
-    last_used_at: null,
-    owner_subject_id: "owner",
-    platform: null,
-    revoked_at: null,
-    updated_at: "2026-01-01T00:00:00Z",
-    user_agent: null,
-  };
+  const subscription = subscriptionFixture;
   const revoked = { ...subscription, endpoint: "https://push.example/revoked", id: "revoked", revoked_at: "2026-01-02T00:00:00Z" };
   const rowsMarkup = renderToStaticMarkup(createElement(WebPushSettings, { config, subscriptions: [subscription, revoked] }));
   const rowsDocument = new JSDOM(rowsMarkup).window.document;
@@ -331,7 +353,7 @@ test("dashboard exposes diagnostic checklist covering every web push preconditio
     "Service worker registered",
     "Notification permission granted",
     "Browser push subscription active",
-    "Server-tracked subscriptions for this owner",
+    "Notification devices the server has for you",
     "Last delivery health",
   ]) {
     assert.ok(src.includes(label), `diagnostics missing label: ${label}`);

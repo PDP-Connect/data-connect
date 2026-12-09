@@ -3,10 +3,13 @@
 
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { JSDOM } from "jsdom";
+import React from "react";
 import { connectorInstallStatusFixture } from "../../lib/connector-install-fixtures.ts";
 
 const installed = connectorInstallStatusFixture.data[0];
 const staleDigest = `sha256:${"1".repeat(64)}`;
+const revision = `sha256:${"a".repeat(64)}`;
 
 let denyAccess = false;
 mock.module("next/cache", { namedExports: { revalidatePath() {} } });
@@ -20,8 +23,17 @@ mock.module("../../lib/dashboard-access.ts", {
   },
 });
 mock.module("../../lib/verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
+// Installs are writes: they carry the admin's own session cookie and CSRF pair, never the owner bearer.
+mock.module("next/headers", {
+  namedExports: {
+    cookies: async () => ({ get: (name: string) => (name === "pdpp_owner_csrf" ? { value: "fixture-csrf" } : undefined) }),
+  },
+});
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
+    getAsInternalUrl: () => "http://as.invalid",
+    getOwnerSessionCookieHeader: async () => "pdpp_owner_session=fixture-session",
     getOwnerToken: async () => "fixture-owner",
     getRsInternalUrl: () => "http://rs.invalid",
     ReferenceServerUnreachableError: class extends Error {},
@@ -31,6 +43,88 @@ mock.module("../../lib/owner-token.ts", {
   },
 });
 const actions = import("./connector-install-actions.ts");
+const definitionActions = import("./connector-definition-actions.ts");
+
+test("remove definition sends the browser admin session and the exact id and revision", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ object: "connector_definition_removal", data: { connector_id: "practice" } }));
+  const { removeConnectorDefinitionAction } = await definitionActions;
+  assert.deepEqual(await removeConnectorDefinitionAction("practice", revision), { ok: true });
+  const [url, init] = request.mock.calls[0]!.arguments;
+  assert.ok(init);
+  assert.equal(url, "http://rs.invalid/v1/owner/connector-install/definitions/remove");
+  assert.equal(init.method, "POST");
+  assert.deepEqual(JSON.parse(String(init.body)), { connector_id: "practice", definition_revision: revision });
+  const headers = new Headers(init.headers);
+  assert.equal(headers.get("authorization"), null);
+  assert.equal(headers.get("x-pdpp-csrf"), "fixture-csrf");
+  assert.equal(headers.get("cookie"), "pdpp_owner_session=fixture-session; pdpp_owner_csrf=fixture-csrf");
+});
+
+test("remove definition reports when a data source began using it", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { code: "connector_definition_in_use", message: "Fixture refusal." } }, { status: 409 }));
+  const { removeConnectorDefinitionAction } = await definitionActions;
+  assert.deepEqual(await removeConnectorDefinitionAction("practice", revision), { ok: false, reason: "in_use" });
+});
+
+test("colliding added definition rows post their own id and revision and show a stale choice honestly", async (t) => {
+  const [{
+    buildAddSourceList,
+  }, { AddSourceList }, { installed: installedSource, ynab }, { createRoot }] = await Promise.all([
+    import("./add-source-list-model.ts"), import("./add-source-list.tsx"), import("./add-flow-fixtures.ts"), import("react-dom/client"),
+  ]);
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/data-sources/add" });
+  const globals = { React, self: dom.window, window: dom.window, document: dom.window.document, Event: dom.window.Event, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  });
+  const fixtures = [
+    { id: "practice-source", name: "First Archive", origin: "added_on_server" as const, revision },
+    { id: "practice_source", name: "Second Archive", origin: "added_on_server" as const, revision: `sha256:${"b".repeat(64)}` },
+  ];
+  const model = buildAddSourceList({
+    catalog: fixtures.map((fixture) => ({ ...ynab, connectorKey: fixture.id, displayName: fixture.name,
+      definition: { connectorId: fixture.id, origin: fixture.origin, removal: "available", revision: fixture.revision } })),
+    existingAccountsUnavailable: false,
+    catalogTransientlyUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installedSource(entry.connectorKey),
+  });
+  let attempt = 0;
+  const request = t.mock.method(globalThis, "fetch", async () => ++attempt === 1
+    ? Response.json({ error: { code: "connector_definition_changed", message: "fixture" } }, { status: 409 })
+    : Response.json({ object: "connector_definition_removal", data: {} }));
+  await React.act(async () => root.render(React.createElement(AddSourceList, { model, query: "" })));
+  const [first, second] = fixtures.map(({ id }) => container.querySelector(`[data-testid="add-source-row-${id}"]`)!);
+  assert.equal(first?.querySelector('[data-testid="definition-origin"]')?.textContent, "Added on this server. Not checked by DataConnect.");
+  assert.equal(second?.querySelector('[data-testid="definition-origin"]')?.textContent, "Added on this server. Not checked by DataConnect.");
+  for (const [index, row] of [first, second].entries()) {
+    const fixture = fixtures[index]!;
+    assert.equal(row?.querySelector("a")?.getAttribute("href"), `/data-sources/add/${fixture.id}`);
+    const form = row?.querySelector("form");
+    assert.ok(form);
+    assert.equal(form.querySelector("button")?.getAttribute("aria-label"), `Remove definition: ${fixture.name}`);
+    // biome-ignore lint/performance/noAwaitInLoops: Submit and observe each row independently in the same mounted list.
+    await React.act(async () => { form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+    assert.deepEqual(JSON.parse(String(request.mock.calls[index]?.arguments[1]?.body)), {
+      connector_id: fixture.id, definition_revision: fixture.revision,
+    });
+  }
+  assert.equal(request.mock.callCount(), 2);
+  assert.equal(first?.querySelector("[role=alert]")?.textContent, "This definition changed. Open this page again to see the current definition.");
+  assert.equal(first?.querySelector("button")?.disabled, true);
+  assert.equal(second?.querySelector("[role=status]")?.textContent, "Definition removed.");
+});
 
 test("the Add action sends only the chosen digest to the guarded install operation", async (t) => {
   const request = t.mock.method(globalThis, "fetch", async () =>
@@ -43,7 +137,11 @@ test("the Add action sends only the chosen digest to the guarded install operati
     {
       body: JSON.stringify({ connector_id: "github", digest: installed.digest }),
       cache: "no-store",
-      headers: { Authorization: "Bearer fixture-owner", "content-type": "application/json" },
+      headers: {
+        Cookie: "pdpp_owner_session=fixture-session; pdpp_owner_csrf=fixture-csrf",
+        "content-type": "application/json",
+        "x-pdpp-csrf": "fixture-csrf",
+      },
       method: "POST",
     },
   ]);
@@ -65,6 +163,7 @@ test("an update refused over the source's identity returns its own reason, match
   const cases: { body: unknown; status: number; reason: string; message: string }[] = [
     { body: { error: { code: "connector_source_identity_refused", message: "wording that must not matter" } }, status: 409, reason: "source_identity", message: "wording that must not matter" },
     { body: { error: { code: "connector_source_identity_collision", message: "wording that must not matter" } }, status: 409, reason: "source_collision", message: "wording that must not matter" },
+    { body: { error: { code: "connector_update_release_changed", message: "wording that must not matter" } }, status: 409, reason: "release_changed", message: "wording that must not matter" },
     // An unknown or missing code is not proof of either refusal, so it keeps the neutral reason.
     { body: { error: { code: "some_future_conflict", message: "future wording" } }, status: 409, reason: "unknown", message: "future wording" },
     { body: { error: { message: "no code at all" } }, status: 409, reason: "unknown", message: "no code at all" },
@@ -74,12 +173,29 @@ test("an update refused over the source's identity returns its own reason, match
   for (const { body, status, reason, message } of cases) {
     const request = t.mock.method(globalThis, "fetch", async () => Response.json(body, { status }));
     try {
-      assert.deepEqual(await updateConnectorAction("chatgpt"), { message, ok: false, reason });
+      assert.deepEqual(await updateConnectorAction("chatgpt", installed.digest), { message, ok: false, reason });
       assert.equal(request.mock.callCount(), 1);
     } finally {
       request.mock.restore();
     }
   }
+});
+
+test("an update carries the release the person saw, so the server can refuse a different one", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: installed, object: "connector_install" }, { status: 200 }));
+  const { updateConnectorAction } = await actions;
+  assert.deepEqual(await updateConnectorAction("github", installed.digest), { ok: true, version: installed.version });
+  const init = request.mock.calls[0]?.arguments[1] as { body: string };
+  assert.deepEqual(JSON.parse(init.body), { connector_id: "github", digest: installed.digest });
+});
+
+test("an update that names no release is refused before any request: every offer shows a version", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ data: installed, object: "connector_install" }));
+  const { updateConnectorAction } = await actions;
+  const result = await updateConnectorAction("github", "");
+  assert.equal(result.ok, false);
+  assert.equal(request.mock.callCount(), 0);
 });
 
 test("the action returns an install failure when the server cannot register the manifest", async (t) => {

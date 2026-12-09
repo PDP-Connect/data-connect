@@ -59,7 +59,7 @@ export async function firstTreeDifference(expectedRoot, actualRoot) {
 /**
  * Make `target` resolve to the package at `source`. A symlink is created when
  * nothing is there. An existing entry (for example a real directory left by
- * `npm ci`) is accepted only when its file tree has the same relative paths and
+ * `pnpm install --frozen-lockfile`) is accepted only when its file tree has the same relative paths and
  * SHA-256 digests as `source`. Returns how the package is installed.
  */
 export async function linkInstalledPackage(source, target) {

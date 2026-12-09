@@ -26,9 +26,12 @@
  * guarantees.
  */
 
+import { isLiveRun } from "./current-runs.ts";
+import { readPersonLanguage } from "../history/server-day.ts";
 import { historyHref } from "../history/day-cut.ts";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { TechnicalPage } from "../components/page-kinds.tsx";
+import { COULD_NOT_BE_LOADED } from "../components/load-failure-words.ts";
 import { redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
@@ -48,7 +51,7 @@ import { buildSyncsViewModel } from "./syncs-model.ts";
 import { loadSourceFilterOptions } from "./source-filter-options.ts";
 import { SyncsView } from "./syncs-view.tsx";
 
-const SYNCS_PATH = "/syncs";
+const SYNCS_PATH = "/sync-history";
 
 export const dynamic = "force-dynamic";
 const SYNCS_OVERVIEW_RUN_LIMIT = 25;
@@ -86,15 +89,13 @@ function runListQuery(params: Params) {
   };
 }
 
-function isLiveRun(run: RunSummary): boolean {
-  return !["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"].includes(run.status);
-}
-
 export default async function RunsPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
   if (params.peek) {
     redirect(dashboardRoutes.run(params.peek));
   }
+
+  const language = await readPersonLanguage();
 
   // Dev/screenshot affordance: `?demo=...` renders a deterministic seeded model
   // (incl. a source-pressure WAIT card and a genuine reconnect card) so the
@@ -103,7 +104,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (process.env.NODE_ENV !== "production" && params.demo) {
     return (
       <RecordroomShellWithPalette>
-        <SyncsView title="Technical details for data sources" model={DEMO_SYNCS_MODEL} seeded />
+        <SyncsView title="Technical details for data sources" language={language} model={DEMO_SYNCS_MODEL} seeded />
       </RecordroomShellWithPalette>
     );
   }
@@ -130,9 +131,9 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Technical details for sync history">
+          <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">
             <p className="rr-g-text-body text-muted-foreground">
-              This could not be loaded. <a className="text-primary underline" href={historyHref("/sources/technical/history", params, {})}>Try again</a>.
+              {COULD_NOT_BE_LOADED}{" "}<a className="text-primary underline" href={historyHref("/data-sources/technical/history", params, {})}>Try again</a>.
             </p>
             <details className="mt-4">
               <summary className="rr-g-text-small min-h-11 cursor-pointer py-2 text-muted-foreground">Server connection help</summary>
@@ -145,10 +146,11 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     throw err;
   }
 
-  if (connectorsPage.kind === "error") {
+  // "unreachable" is shown as "error" here: this page already showed that for any failed read.
+  if (connectorsPage.kind !== "ok") {
     return (
       <RecordroomShellWithPalette>
-        <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Technical details for sync history">
+        <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">
           <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} subject="data sources" />
         </TechnicalPage>
       </RecordroomShellWithPalette>
@@ -162,7 +164,8 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     firstFilterPage,
     (cursor) =>
       cursor === pageState.cursor ? Promise.resolve(connectorsPage) : fetchSyncsConnectorsPage({ cursor }),
-    params.connector_id
+    params.connector_id,
+    language
   );
 
   const connectorDisplayNames = new Map<string, string>();
@@ -186,6 +189,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
       <SyncsView
           title="Technical details for data sources"
         connectorIcons={connectorIcons}
+        language={language}
         model={model}
         sourceSummaries={connectorsPage.items}
         sourcePager={

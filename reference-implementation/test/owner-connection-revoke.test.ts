@@ -261,7 +261,7 @@ async function approveClientGrant(
     await fetchJson(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.approval_review_revision,
-        request_uri: review.request_uri,
+        confirm_reviewed_decision: "1", request_uri: review.request_uri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
@@ -385,7 +385,7 @@ interface RevokeAuditData {
 function findRevokeAuditEvent(resp: Response): SpineEventRecord & { data: RevokeAuditData | null } {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "revoke response should carry an audit trace id");
-  const page = listSpineEventsPage("trace", traceId as string, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find((entry) => entry.event_type === "owner_agent.connection.revoke");
   assert.ok(event, "expected owner-agent revoke audit event");
   assert.equal(event.request_id, resp.headers.get("Request-Id"));

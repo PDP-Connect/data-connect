@@ -26,7 +26,11 @@ function contrast(a: [number, number, number], b: [number, number, number]): num
   return (hi + 0.05) / (lo + 0.05);
 }
 function token(scope: string, name: string): [number, number, number] {
-  const block = tokens.slice(tokens.indexOf(scope));
+  const start = tokens.indexOf(`\n${scope} {`);
+  assert.ok(start >= 0, `theme block for ${scope}`);
+  const end = tokens.indexOf("\n}", start);
+  assert.ok(end > start, `theme block closes for ${scope}`);
+  const block = tokens.slice(start, end);
   const alias = new RegExp(`--${name}:\\s*var\\(--([a-z-]+)\\)`).exec(block);
   if (alias) return token(scope, alias[1] as string);
   const match = new RegExp(`--${name}:\\s*oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`).exec(block);
@@ -70,7 +74,7 @@ test("the sidebar search button and raw selects draw their edge with the control
   const read = (rel: string) => readFileSync(resolve(here, rel), "utf8");
   const shell = read("../../../../reference-implementation/vendor/brand-react/src/shell.css");
   assert.match(/\.rr-search-button \{[^}]*\}/.exec(shell)?.[0] ?? "", /border: 1px solid var\(--control-border, var\(--border\)\)/);
-  for (const rel of ["(console)/audit/activity-view.tsx", "(console)/syncs/daily-syncs-view.tsx"]) {
+  for (const rel of ["(console)/activity/activity-view.tsx", "(console)/syncs/daily-syncs-view.tsx"]) {
     const source = read(rel);
     for (const select of source.match(/<select[^>]*className="[^"]*"/g) ?? []) assert.doesNotMatch(select, /border-border\b/, rel);
   }
@@ -84,4 +88,39 @@ test("Explore's toolbar buttons, query chevron and lens buttons, and the sources
   for (const selector of [".rr-lens", ".rr-x-queryinput__chevron"]) {
     assert.match(new RegExp(`^\\${selector} \\{[^}]*\\}`, "m").exec(components)?.[0] ?? "", /var\(--control-border/, selector);
   }
+});
+
+// The People "…" buttons were painted with the divider token (1.46:1 on the page). Read the colours from the rules that draw them, so going back to a divider colour fails here.
+test("the People row '…' button's edge and focus ring reach 3:1 on the page, card and popover in both themes", () => {
+  const css = readFileSync(resolve(here, "(console)/settings/people/people-roster.module.css"), "utf8");
+  const edge = /\.menuTrigger \{[^}]*\}/.exec(css)?.[0] ?? "";
+  const focus = /\.menuTrigger:focus-visible,[^{]*\{[^}]*\}/.exec(css)?.[0] ?? "";
+  const painted = (rule: string, property: string) => new RegExp(`${property}:[^;]*var\\(--([a-z-]+)\\)`).exec(rule)?.[1] as string;
+  assert.equal(painted(edge, "border"), "control-border");
+  const ring = painted(focus, "outline");
+  assert.equal(ring, "ring");
+  for (const scope of [":root", '[data-theme="dark"]']) {
+    for (const surface of ["background", "card", "popover"]) {
+      for (const name of ["control-border", ring]) {
+        const ratio = contrast(oklchToLinear(token(scope, name)), oklchToLinear(token(scope, surface)));
+        assert.ok(ratio >= 3, `${scope} ${name} on ${surface}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+});
+
+// The row popup is page-local; the shared menu styles are unchanged.
+test("the People row menu popup edge separates it from the page in both themes", () => {
+  const css = readFileSync(resolve(here, "(console)/settings/people/people-roster.module.css"), "utf8");
+  const popup = /\.menuPopup \{[^}]*\}/.exec(css)?.[0] ?? "";
+  const match = /border:\s*[^;]*var\(--([a-z-]+)\)/.exec(popup);
+  assert.ok(match, "the People row menu popup has a visible border token");
+  const edge = match[1] as string;
+  for (const scope of [":root", '[data-theme="dark"]']) {
+    for (const surface of ["background", "card", "popover"]) {
+      const ratio = contrast(oklchToLinear(token(scope, edge)), oklchToLinear(token(scope, surface)));
+      assert.ok(ratio >= 3, `${scope} popup edge on ${surface}: ${ratio.toFixed(2)}`);
+    }
+  }
+  assert.equal(edge, "control-border");
 });

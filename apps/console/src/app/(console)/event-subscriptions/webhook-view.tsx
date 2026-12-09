@@ -5,11 +5,13 @@ import { PendingButton } from "../components/pending-button.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react"
+import { personDateTime } from "../history/day-cut.ts"
+import { usePersonDate } from "../history/person-date-context.tsx"
 import type {
   ClientEventSubscriptionSummary,
   ClientEventSubscriptionDetail,
 } from "../lib/ref-client.ts"
-import { pendingApprovalAppName } from "../grants/app-access.ts"
+import { pendingApprovalAppName } from "../apps/app-access.ts"
 import { disableSubscriptionAction } from "./disable-action.ts"
 import { webhookHost, webhookNotice, type WebhookScope, webhookState } from "./webhook-model.ts"
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx"
@@ -41,8 +43,8 @@ export function WebhookList({
         <Row
           href={
             practice
-              ? `/event-subscriptions?demo=states&peek=${encodeURIComponent(row.subscription_id)}`
-              : `/event-subscriptions/${encodeURIComponent(row.subscription_id)}`
+              ? `/webhooks?demo=states&peek=${encodeURIComponent(row.subscription_id)}`
+              : `/webhooks/${encodeURIComponent(row.subscription_id)}`
           }
           key={row.subscription_id}
           label="webhook"
@@ -69,6 +71,7 @@ export function WebhookDetail({
   returnTo?: "detail" | "list"
 }) {
   const [confirm, setConfirm] = useState(false)
+  const dates = usePersonDate()
   const canStop =
     row.status === "active" || row.status === "pending_verification"
   return (
@@ -138,7 +141,7 @@ export function WebhookDetail({
             <Row
               key={attempt.attempt_id}
               name={attempt.ok ? "Delivered" : <StateMark tone="attention">Delivery failed</StateMark>}
-              time={new Date(attempt.attempted_at).toLocaleString()}
+              time={personDateTime(attempt.attempted_at, dates.zone, dates.language)}
             >
               {!attempt.ok ? (
                 <SupportCopy kind="action_failed" />

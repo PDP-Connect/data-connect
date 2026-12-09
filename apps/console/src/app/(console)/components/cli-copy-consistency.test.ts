@@ -30,12 +30,12 @@ const LEGACY_TRACE_SHOW = /`pdpp trace show|>pdpp trace show/;
 // Files in my ownership scope that surface CLI copy. The public site
 // (apps/site) lives outside this repository, so it is not scanned here.
 const SURFACED_FILES = [
-  "apps/console/src/app/(console)/syncs/page.tsx",
-  "apps/console/src/app/(console)/syncs/[runId]/page.tsx",
-  "apps/console/src/app/(console)/grants/page.tsx",
-  "apps/console/src/app/(console)/grants/[grantId]/page.tsx",
-  "apps/console/src/app/(console)/audit/page.tsx",
-  "apps/console/src/app/(console)/audit/[traceId]/page.tsx",
+  "apps/console/src/app/(console)/sync-history/page.tsx",
+  "apps/console/src/app/(console)/sync-history/[runId]/page.tsx",
+  "apps/console/src/app/(console)/apps/page.tsx",
+  "apps/console/src/app/(console)/apps/[grantId]/page.tsx",
+  "apps/console/src/app/(console)/activity/page.tsx",
+  "apps/console/src/app/(console)/activity/[traceId]/page.tsx",
   "reference-implementation/vendor/operator-ui/src/components/peek.tsx",
   "reference-implementation/vendor/operator-ui/src/components/views/timeline-detail-view.tsx",
   "reference-implementation/README.md",

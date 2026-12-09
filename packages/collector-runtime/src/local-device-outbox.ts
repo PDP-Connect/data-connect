@@ -197,12 +197,14 @@ export interface LocalDeviceOutboxPruneSentInput {
    * Pass `false` to actually delete (caller must backup the DB first).
    */
   dryRun?: boolean;
+  /** Also cap the stored payload bytes of eligible recent rows. Requires `keepCount`. */
+  keepBytes?: number;
   /**
    * Keep only the most-recent `keepCount` succeeded rows per
    * `source_instance_id`, deleting all older ones. This bounds the
    * maximum retained-sent row count regardless of run history length.
    *
-   * Must be a positive integer.
+   * Must be a non-negative safe integer.
    */
   keepCount?: number;
   /**
@@ -944,9 +946,8 @@ export class LocalDeviceOutbox {
   }
 
   /**
-   * Delete succeeded (sent) rows that are older than a retention boundary
-   * or exceed a per-source count cap. Never touches `pending`, `leased`,
-   * `retrying`, or `dead_letter` rows.
+   * Delete succeeded (sent) rows outside the requested age or retention bounds.
+   * Never touches `ready`, `leased`, `retrying`, or `dead_letter` rows.
    *
    * Safety invariants:
    * - Only rows with `status = 'succeeded'` and a non-gap kind are ever considered.
@@ -954,7 +955,8 @@ export class LocalDeviceOutbox {
    *   without an explicit acknowledged timestamp still age out correctly.
    * - `keepCount` uses a `NOT IN (SELECT id … ORDER BY rowid DESC LIMIT n)`
    *   sub-select scoped per source instance to retain the newest N rows.
-   * - Both predicates are ANDed when both are supplied.
+   * - With `keepBytes`, retain only the newest prefix inside both caps.
+   * - If an age limit is also supplied, candidates must be older than it.
    * - When `dryRun` is true (the default) the matched count is returned
    *   without any DELETE — no write lock is acquired.
    * - Deleting a succeeded row also deletes its observed-stream index
@@ -963,10 +965,24 @@ export class LocalDeviceOutbox {
    *   updated on error.
    */
   pruneSent(input: LocalDeviceOutboxPruneSentInput = {}): LocalDeviceOutboxPruneSentResult {
-    if (input.keepCount !== undefined && (!Number.isSafeInteger(input.keepCount) || input.keepCount < 0)) {
-      throw new Error("pruneSent keepCount must be a non-negative safe integer");
+    validatePruneSent(input);
+    const { whereClause, params } = this.#pruneSentWhere(input);
+
+    const countRow = this.#db
+      .prepare(`SELECT COUNT(*) AS total FROM local_device_outbox WHERE ${whereClause}`)
+      .get(...params);
+    const matched = isRecord(countRow) ? numberFrom(countRow.total) : 0;
+
+    if (input.dryRun !== false || matched === 0) {
+      return { matched, pruned: 0 };
     }
 
+    const ids = this.#selectPruneSentIds(whereClause, params);
+    const pruned = ids.length === 0 ? 0 : this.#deletePruneSentIds(ids);
+    return { matched, pruned };
+  }
+
+  #pruneSentWhere(input: LocalDeviceOutboxPruneSentInput): { whereClause: string; params: (string | number)[] } {
     // A delivered gap is still open for its lane until recovery deletes it (see
     // `deleteSucceeded`). Pruning it would close a failure barrier the server
     // still holds open, so gap rows are never prune candidates.
@@ -984,52 +1000,55 @@ export class LocalDeviceOutbox {
     }
 
     if (input.keepCount !== undefined) {
-      // Retain the most-recent `keepCount` succeeded rows per source instance.
-      // Rows NOT in that retained set (ordered by insertion rowid descending)
-      // are candidates for pruning. Scoped per-source when sourceInstanceId is
-      // set, otherwise applied across all source instances.
-      const scopeClause = input.sourceInstanceId
-        ? "source_instance_id = ? AND status = 'succeeded'"
-        : "status = 'succeeded'";
-      const scopeParams = input.sourceInstanceId ? [input.sourceInstanceId] : [];
-      clauses.push(
-        `id NOT IN (
+      const retention = this.#sentRetention(input.keepCount, input.keepBytes, input.sourceInstanceId);
+      clauses.push(retention.clause);
+      params.push(...retention.params);
+    }
+
+    return { whereClause: clauses.join(" AND "), params };
+  }
+
+  #sentRetention(
+    keepCount: number,
+    keepBytes: number | undefined,
+    sourceInstanceId: string | undefined
+  ): { clause: string; params: (string | number)[] } {
+    // Retain the most-recent `keepCount` succeeded rows, scoped per-source
+    // when sourceInstanceId is set, otherwise across all source instances.
+    const scopeClause = sourceInstanceId ? "source_instance_id = ? AND status = 'succeeded'" : "status = 'succeeded'";
+    const params: (string | number)[] = sourceInstanceId ? [sourceInstanceId] : [];
+    const byteCutoff = keepBytes === undefined ? null : this.#sentByteCutoff(keepBytes, keepCount, sourceInstanceId);
+    const byteClause = byteCutoff === null ? "" : " AND rowid > ?";
+    if (byteCutoff !== null) {
+      params.push(byteCutoff);
+    }
+    params.push(keepCount);
+    return {
+      clause: `id NOT IN (
            SELECT id FROM local_device_outbox
-            WHERE ${scopeClause}
+            WHERE ${scopeClause}${byteClause}
             ORDER BY rowid DESC
             LIMIT ?
-         )`
-      );
-      params.push(...scopeParams, input.keepCount);
-    }
+         )`,
+      params,
+    };
+  }
 
-    const whereClause = clauses.join(" AND ");
-
-    const countRow = this.#db
-      .prepare(`SELECT COUNT(*) AS total FROM local_device_outbox WHERE ${whereClause}`)
-      .get(...params);
-    const matched = isRecord(countRow) ? numberFrom(countRow.total) : 0;
-
-    if (input.dryRun !== false || matched === 0) {
-      return { matched, pruned: 0 };
-    }
-
+  #selectPruneSentIds(whereClause: string, params: readonly (string | number)[]): string[] {
     // Collect the ids to delete so we can cascade to the observed-stream
     // index in the same transaction without a declared foreign key.
     const idRows = this.#db
       .prepare(`SELECT id FROM local_device_outbox WHERE ${whereClause} ORDER BY rowid`)
       .all(...params);
-    const ids = idRows.map((row) => {
+    return idRows.map((row) => {
       if (!isRecord(row) || typeof row.id !== "string") {
         throw new Error("local outbox prune-sent id query returned an invalid row");
       }
       return row.id;
     });
+  }
 
-    if (ids.length === 0) {
-      return { matched, pruned: 0 };
-    }
-
+  #deletePruneSentIds(ids: readonly string[]): number {
     // Delete in bounded id-chunks. A single `DELETE ... WHERE id IN (...)`
     // over the full set would exceed SQLite's per-statement variable limit
     // (~32k) — the exact failure an operator hits pruning the live 169k-row
@@ -1049,11 +1068,49 @@ export class LocalDeviceOutbox {
         pruned += Number(result.changes);
       }
       this.#db.exec("COMMIT");
-      return { matched, pruned };
+      return pruned;
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /** The first eligible row that cannot fit; all older rows are outside the retained prefix. */
+  #sentByteCutoff(keepBytes: number, keepCount: number, sourceInstanceId: string | undefined): number | null {
+    if (keepCount === 0) {
+      return null;
+    }
+    // Live database pages upper-bound the stored payload bytes. If they already
+    // fit, keep the count-only query and do not touch payload pages.
+    const { freelistPages, pageCount, pageSizeBytes } = this.pageStats();
+    if ((pageCount - freelistPages) * pageSizeBytes <= keepBytes) {
+      return null;
+    }
+
+    const scope = sourceInstanceId ? " AND source_instance_id = ?" : "";
+    const params = sourceInstanceId ? [sourceInstanceId, keepCount] : [keepCount];
+    // SQLite text length counts characters; the BLOB length counts stored bytes.
+    // Use the count policy's insertion ordering, not the acknowledgment clock.
+    const rows = this.#db
+      .prepare(
+        `SELECT rowid AS insert_order, length(CAST(payload_json AS BLOB)) AS payload_bytes
+           FROM local_device_outbox
+          WHERE status = 'succeeded' AND kind != 'gap'${scope}
+          ORDER BY rowid DESC
+          LIMIT ?`
+      )
+      .iterate(...params);
+    let remainingBytes = keepBytes;
+    for (const row of rows) {
+      if (typeof row.payload_bytes !== "number" || typeof row.insert_order !== "number") {
+        throw new Error("local outbox succeeded-byte query returned an invalid row");
+      }
+      if (row.payload_bytes > remainingBytes) {
+        return row.insert_order;
+      }
+      remainingBytes -= row.payload_bytes;
+    }
+    return null;
   }
 
   /**
@@ -1854,13 +1911,15 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 const DEAD_LETTER_SECRET_RE =
-  /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/gi;
-const DEAD_LETTER_OTP_RE = /\b\d{6}\b/g;
-const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/g;
-const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/g;
-const DEAD_LETTER_URL_RE = /https?:\/\/[^\s"',)]+/gi;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/gi;
+const DEAD_LETTER_OTP_RE = /\b\d{6}\b/gu;
+const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
+const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/gu;
+const DEAD_LETTER_URL_RE = /https?:\/\/[^\s"',)]+/giu;
+// biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
 const DEAD_LETTER_HEX_ID_RE = /\b[0-9a-f]{8,}\b/gi;
-const DEAD_LETTER_NUMBER_RE = /\b\d{4,}\b/g;
+const DEAD_LETTER_NUMBER_RE = /\b\d{4,}\b/gu;
 const DEAD_LETTER_MAX_LENGTH = 160;
 
 /**
@@ -1876,12 +1935,12 @@ export function classifyDeadLetterError(raw: string): string {
   let s = raw.split("\n", 1)[0] ?? "";
   s = s.replace(DEAD_LETTER_PATH_RE, "[PATH]");
   s = s.replace(DEAD_LETTER_URL_RE, "[URL]");
-  s = s.replace(DEAD_LETTER_SECRET_RE, (_match, marker: string) => `${marker}=[REDACTED]`);
+  s = s.replace(DEAD_LETTER_SECRET_RE, "$<marker>=[REDACTED]");
   s = s.replace(DEAD_LETTER_OTP_RE, "[REDACTED_OTP]");
   s = s.replace(DEAD_LETTER_LONG_OPAQUE_RE, "[REDACTED]");
   s = s.replace(DEAD_LETTER_HEX_ID_RE, "[ID]");
   s = s.replace(DEAD_LETTER_NUMBER_RE, "[N]");
-  s = s.replace(/\s+/g, " ").trim();
+  s = s.replace(/\s+/gu, " ").trim();
   if (s === "") {
     return "(unclassified)";
   }
@@ -1962,4 +2021,16 @@ function isOutboxKind(value: unknown): value is LocalDeviceOutboxKind {
 
 function isOutboxStatus(value: unknown): value is LocalDeviceOutboxStatus {
   return value === "ready" || value === "leased" || value === "succeeded" || value === "dead_letter";
+}
+
+function validatePruneSent(input: LocalDeviceOutboxPruneSentInput): void {
+  if (input.keepCount !== undefined && (!Number.isSafeInteger(input.keepCount) || input.keepCount < 0)) {
+    throw new Error("pruneSent keepCount must be a non-negative safe integer");
+  }
+  if (input.keepBytes !== undefined && (!Number.isSafeInteger(input.keepBytes) || input.keepBytes < 0)) {
+    throw new Error("pruneSent keepBytes must be a non-negative safe integer");
+  }
+  if (input.keepBytes !== undefined && input.keepCount === undefined) {
+    throw new Error("pruneSent keepBytes requires keepCount");
+  }
 }

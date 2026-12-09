@@ -11,8 +11,9 @@
  * the existing owner-session + CSRF gate; the dashboard never sees those
  * bearer-equivalent values.
  */
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 import { describeError } from "./describe-error.ts";
-import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
+import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { requireOneClickConsentApproval } from "./pending-consent-review.ts";
 
 function asForm(body: Record<string, string>): string {
@@ -25,6 +26,14 @@ function readBody(res: Response): Promise<unknown> {
     return res.json();
   }
   return res.text();
+}
+
+async function readStagedConsentBody(res: Response, step: string): Promise<unknown> {
+  try {
+    return await readBody(res);
+  } catch {
+    throw new Error(`${step} returned an invalid response.`);
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,7 +69,7 @@ function readConsentReview(
 
 async function fetchAs(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",
@@ -82,32 +91,35 @@ async function fetchAs(path: string, init: RequestInit): Promise<Response> {
  * `request_uri` it received back. Distinct from the /_ref/approvals path,
  * which projects only the opaque `approval_id`.
  */
-export async function approveConsentRequest(requestUri: string, subjectId = "owner_local") {
+export async function approveConsentRequest(requestUri: string) {
   const reviewResponse = await fetchAs("/consent/review", {
-    body: JSON.stringify({ request_uri: requestUri, subject_id: subjectId }),
+    body: JSON.stringify({
+      request_uri: requestUri,
+    }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
-  const reviewBody = await readBody(reviewResponse);
   if (!reviewResponse.ok) {
-    throw new Error(describeError(reviewBody, `consent review failed (${reviewResponse.status})`));
+    throw new Error(`Consent review failed (${reviewResponse.status}).`);
   }
+  const reviewBody = await readStagedConsentBody(reviewResponse, "Consent review");
   const review = readConsentReview(reviewBody, requestUri);
   requireOneClickConsentApproval(review);
 
   const response = await fetchAs("/consent/approve", {
     body: JSON.stringify({
       approval_review_revision: review.revision,
+      // The owner asked for this grant from the console; the AS refuses an approval without this confirmation.
+      confirm_reviewed_decision: true,
       request_uri: review.requestUri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
-  const body = await readBody(response);
   if (!response.ok) {
-    throw new Error(describeError(body, `consent approval failed (${response.status})`));
+    throw new Error(`Consent approval failed (${response.status}).`);
   }
-  return body;
+  return readStagedConsentBody(response, "Consent approval");
 }
 
 export async function denyConsentRequest(requestUri: string) {
@@ -118,16 +130,10 @@ export async function denyConsentRequest(requestUri: string) {
     headers: { "Content-Type": "application/json" },
     method: "POST",
   });
-  const body = await readBody(response);
   if (!response.ok) {
-    throw new Error(describeError(body, `consent denial failed (${response.status})`));
+    throw new Error(`Consent denial failed (${response.status}).`);
   }
-  return body;
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return host === "localhost" || host === "::1" || host.startsWith("127.");
+  return readStagedConsentBody(response, "Consent denial");
 }
 
 /**
@@ -145,7 +151,7 @@ export function appAuthorizationResponse(location: string | null): string {
   } catch {
     throw new Error("consent approval redirected without an absolute address");
   }
-  const allowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+  const allowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isThisDeviceHost(url.hostname));
   if (!(allowedScheme && url.searchParams.get("code"))) {
     throw new Error("consent approval redirected somewhere other than the app's authorization response");
   }
@@ -176,6 +182,8 @@ export async function approvePendingApproval(input: {
     const response = await fetchAs("/consent/approve", {
       body: JSON.stringify({
         approval_review_revision: input.approvalReviewRevision,
+        // The person pressed Allow on the reviewed request; the AS refuses an approval without this confirmation.
+        confirm_reviewed_decision: true,
         request_uri: input.requestUri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -192,10 +200,16 @@ export async function approvePendingApproval(input: {
     return body;
   }
 
+  // An owner-device request is allowed by the code the person typed from their device, which the server
+  // checks against this exact request. Without one there is nothing to send.
+  if (!input.userCode?.trim()) {
+    throw new Error("Enter the code your device shows to allow this request");
+  }
   const response = await fetchAs("/device/approve", {
     body: asForm({
       approval_id: input.approvalId,
       subject_id: subjectId,
+      user_code: input.userCode.trim(),
     }),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",

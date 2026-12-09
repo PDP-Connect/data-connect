@@ -34,7 +34,7 @@ test("JSONL rejects when an accepted write later fails its callback", async () =
 
 test("JSONL rejects on close before completion without waiting for drain", async () => {
   const fake = heldSink(false);
-  const pending = assert.rejects(emitToStdout({ type: "fixture" }, fake.sink), /closed before JSONL write completed/);
+  const pending = assert.rejects(emitToStdout({ type: "fixture" }, fake.sink), /closed before JSONL write completed/u);
   fake.sink.emit("close");
   await pending;
   assert.equal(fake.sink.listenerCount("error"), 0);
@@ -61,7 +61,7 @@ for (const accepted of [true, false]) {
 test("stringifyForJsonl leaves no raw U+2028 or U+2029 and round-trips", () => {
   const msg = { text: "a\u2028b\u2029c" };
   const line = stringifyForJsonl(msg);
-  assert.equal(/[\u2028\u2029]/.test(line), false);
+  assert.equal(/[\u2028\u2029]/u.test(line), false);
   assert.deepEqual(JSON.parse(line), msg);
 });
 

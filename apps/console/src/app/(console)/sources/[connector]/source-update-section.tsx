@@ -3,85 +3,125 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { joinList } from "@pdpp/display/plain-words";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
+import type { HeldUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { HELD_UPDATE_BUTTON, heldUpdateSentence, UPDATE_NEEDS_REVIEW } from "../../lib/connector-auto-update-words.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Button } from "../../components/button.tsx";
+import { TryAgain } from "../../components/try-again.tsx";
 
 export interface SourceUpdateModel {
+  /** False when the offer comes from a kept list that DataConnect has not re-checked: the newest version is not confirmed. */
+  confirmed: boolean;
   connectorKey: string;
-  currentVersion: string;
+  currentVersion: string | null;
+  /** The update waits for the person: why. Absent when updates are not automatic. */
+  held?: HeldUpdateView | null;
+  blocked?: boolean;
   otherSources: string[];
+  /** The release the person is shown. The update is refused if the current target differs. */
+  targetDigest: string;
   targetVersion: string;
+}
+
+type Offer = SourceUpdateModel | null | "unavailable";
+/**
+ * The offer the server refused. It lives in the slot, which stays on the page when the offer goes away. It is tied to
+ * that one reading of the catalog (`offer`): a newer, confirmed reading that shows the same release clears it.
+ */
+type Refused = { digest: string; offer: SourceUpdateModel } | null;
+
+/** The refusal that still applies to what the page shows now. */
+function activeRefusal(refused: Refused, model: SourceUpdateModel | null): Refused {
+  const confirmedAgain = refused && model && model !== refused.offer && model.confirmed && model.targetDigest === refused.digest;
+  return confirmedAgain ? null : refused;
 }
 
 export function SourceUpdateSlot({
   demoModel,
   displayName,
+  mayFix = false,
   updates,
   version,
 }: {
-  demoModel: SourceUpdateModel | null | "unavailable";
+  demoModel: Offer;
   displayName: string;
-  updates?: Promise<SourceUpdateModel | null | "unavailable">;
+  /** The last sync could not run because of the connector: say an update may fix it, and name the button after the source. */
+  mayFix?: boolean;
+  updates?: Promise<Offer>;
   version: string | null;
 }) {
-  if (demoModel === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
-  if (demoModel) {
-    return <SourceUpdateSection displayName={displayName} model={demoModel} />;
-  }
-  if (!updates) return null;
-  return <ResolvedSourceUpdate displayName={displayName} updates={updates} version={version} />;
+  // The notice for a refused release belongs to the slot, not to the offer: a refresh can leave no offer at all
+  // (the release was withdrawn), and the person must still read that nothing was updated.
+  const [refused, setRefused] = useState<Refused>(null);
+  const shared = { displayName, mayFix, onRefused: setRefused, refused };
+  if (demoModel) return <SourceUpdateOffer {...shared} model={demoModel} />;
+  if (!updates) return <SourceUpdateOffer {...shared} model={null} />;
+  return <ResolvedSourceUpdate {...shared} updates={updates} version={version} />;
 }
 
-function ResolvedSourceUpdate({
-  displayName,
-  updates,
-  version,
-}: {
+interface Shared {
   displayName: string;
-  updates: Promise<SourceUpdateModel | null | "unavailable">;
-  version: string | null;
-}) {
-  return <SourceUpdateSlotResolved displayName={displayName} model={use(updates)} version={version} />;
+  mayFix: boolean;
+  onRefused: (refused: Refused) => void;
+  refused: Refused;
 }
 
-function SourceUpdateSlotResolved({
+function ResolvedSourceUpdate({ updates, ...shared }: Shared & { updates: Promise<Offer>; version: string | null }) {
+  return <SourceUpdateOffer {...shared} model={use(updates)} />;
+}
+
+function SourceUpdateOffer({ model, ...unchecked }: Shared & { model: Offer }) {
+  const shared = { ...unchecked, refused: activeRefusal(unchecked.refused, model === "unavailable" ? null : model) };
+  // A failed update check says nothing here: the check runs again with the page, and its failure is shown in Settings > Data source updates.
+  if (model === "unavailable") return shared.refused ? <p role="status">{RELEASE_CHANGED_NOTICE}</p> : null;
+  return model || shared.refused ? <SourceUpdateSection {...shared} model={model} /> : null;
+}
+
+function SourceUpdateSection({
   displayName,
+  mayFix,
   model,
-}: {
-  displayName: string;
-  model: SourceUpdateModel | null | "unavailable";
-  version: string | null;
-}) {
-  if (model === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
-  return model ? <SourceUpdateSection displayName={displayName} model={model} /> : null;
-}
-
-function SourceUpdateSection({ displayName, model }: { displayName: string; model: SourceUpdateModel }) {
+  onRefused,
+  refused,
+}: Shared & { model: SourceUpdateModel | null }) {
+  const { language } = usePersonDate();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [updated, setUpdated] = useState(false);
+  // Until the page shows a different, confirmed release than the refused one, the button would ask for the refused
+  // release again, or for one nobody has confirmed: it waits.
+  const awaitingCurrentOffer = model !== null && refused !== null && (model === refused.offer || !model.confirmed);
   return (
-    <div className="mb-6">
-      <p className="pdpp-body text-muted-foreground">
-        An update for {displayName} is ready.
+    <div className="mb-6 pdpp-body text-muted-foreground">
+      <p>
+        {refused ? <span role="status">{RELEASE_CHANGED_NOTICE} </span> : null}
+        {model === null ? null : awaitingCurrentOffer ? <>{waitingSentence(model, refused)}{refused?.offer === model ? null : <> <TryAgain /></>}</> : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
       </p>
-      {model.otherSources.length > 0 ? (
-        <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
+      {model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
+        <p className="mt-1">It also updates {joinList(model.otherSources, language)}.</p>
       ) : null}
-      <div className="mt-3 flex flex-col items-start gap-2">
+      {model ? <div className="mt-3 flex flex-col items-start gap-2">
         <Button tone="outlined"
           aria-label={`Update ${displayName}`}
-          disabled={pending}
+          disabled={pending || awaitingCurrentOffer}
           onClick={() => {
             setError(null);
+            onRefused(null);
             setUpdated(false);
             startTransition(async () => {
-              const result = await updateConnectorAction(model.connectorKey);
+              const result = await updateConnectorAction(model.connectorKey, model.targetDigest);
               if (!result.ok) {
+                if (result.reason === "release_changed") {
+                  onRefused({ digest: model.targetDigest, offer: model });
+                  router.refresh();
+                  return;
+                }
                 setError(result.message);
                 return;
               }
@@ -91,9 +131,9 @@ function SourceUpdateSection({ displayName, model }: { displayName: string; mode
           }}
           type="button"
         >
-          {pending ? "Updating…" : "Update"}
+          {pending ? "Updating…" : mayFix && !model.held ? `Update ${displayName}` : HELD_UPDATE_BUTTON}
         </Button>
-        {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
+        {updated ? <span>Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">
             <p>{ACTION_ERROR_COPY}</p>
@@ -103,13 +143,31 @@ function SourceUpdateSection({ displayName, model }: { displayName: string; mode
             </details>
           </div>
         ) : null}
-      </div>
+      </div> : null}
     </div>
   );
 }
 
-function formatNames(names: readonly string[]): string {
-  if (names.length < 2) return names[0] ?? "";
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
+/** What the page says while the button waits after a refusal. */
+function waitingSentence(model: SourceUpdateModel, refused: Refused): string {
+  return refused?.offer === model
+    ? "Checking for the current update…"
+    : "DataConnect could not confirm the current update yet.";
 }
+
+/**
+ * The words of an offer. This page says no version numbers (the words contract keeps them to Settings), so the
+ * release is told apart by what the person has already seen: after a refusal the offer that follows is "newer".
+ */
+function offerSentence(model: SourceUpdateModel, displayName: string, mayFix: boolean, afterRefusal: boolean): string {
+  if (!model.confirmed) {
+    return `DataConnect could not confirm the newest update for ${displayName}.${mayFix ? " The last list it saw has one that may fix this." : " The last list it saw has one."} It checks again before updating, and stops if a different one is now current.`;
+  }
+  if (model.held) return heldUpdateSentence(displayName, model.held);
+  if (model.blocked) return UPDATE_NEEDS_REVIEW;
+  const noun = afterRefusal ? "A newer update" : "An update";
+  return mayFix ? `${noun} for ${displayName} is available and may fix this.` : `${noun} for ${displayName} is ready.`;
+}
+
+/** Shown beside the offer after the server refused the release this page showed. */
+const RELEASE_CHANGED_NOTICE = "The update changed after this page loaded. Nothing was updated.";

@@ -14,16 +14,19 @@ import { setTimeout as delay } from "node:timers/promises"
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
+import { STILL_LOADING_DELAY_MS } from "../../apps/console/src/app/(console)/components/loading-deadline.ts"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
 import { enrollPracticeCollector } from "./practice-collector.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
+import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
-import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
+import { type PublicOriginForwarding, publicOriginHeaders, simulatePublicPostOrigin, withSceneBrowserContext } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
-import type { Scene } from "./scene-types.ts"
+import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
+import type { Scene, ScenePage } from "./scene-types.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
 import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
@@ -54,6 +57,12 @@ export interface ShootOptions {
   readonly dialsFor?: (scene: Scene) => Dials
   /** Open at most this many revealing controls per page (reveal.ts); 0 counts them only. */
   readonly reveal?: number
+  /** Screenshot pixel density at every size. Default: double on a phone, single on a desktop. */
+  readonly deviceScaleFactor?: number
+}
+
+export function shotScale(sizeName: SizeName, asked: number | undefined): number {
+  return asked ?? (sizeName === "phone" ? 2 : 1)
 }
 
 export interface ShotRecord {
@@ -82,7 +91,7 @@ export interface ShotRecord {
   aria: string
   consoleErrors: string[]
   checks: Finding[]
-  expect: { text: string; found: boolean }
+  expect: { text: string; found: boolean; /** What the page's declared words got wrong, in plain terms. */ problems?: string[] }
   /**
    * What the console decided from the server's answers: its own status function run on them
    * (observe.ts). Not a fact; the facts of the world are in `facts`.
@@ -102,20 +111,65 @@ export interface ShotRecord {
   reveal?: { kind: RevealCandidate["kind"]; role: string; name: string }
   /** On a page's base shot: the revealing controls found, opened, and left closed (and why). */
   reveals?: { found: number; opened: string[]; skipped: { alike: number; cap: number; shell: number; stale: number } }
+  /** Verified summary response order for the held Home fixture. */
+  homeSummary?: { readyBeforeResponse: true; responseStatus: number }
   codeRev: string
+  /** The scene could not reach the state its page is for, and why (Scene.notReached). */
+  notReached?: string
+  /** Who was signed in for the photograph, when not the admin: a person's invitation name, or "signed out". */
+  viewer?: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
 
+const PENDING_HOME = "#home-pending:visible"
+const LOADING_RECOVERY = "[data-loading-expired] > .rr-g-bounded-loading__expired:visible"
 const LOADING_REGION = '[role="status"]:has-text("Loading") + [aria-busy="true"]:visible'
 const PAGE_TITLE = ':is(h1, [role="heading"][aria-level="1"]):not([aria-busy="true"] *):visible'
+
+/** Bring the approval facts back into view after clicking a source below the first screen. */
+export async function showApprovalStart(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const scroller of document.querySelectorAll(".rr-g-page__scroll, .hosted-ui-picker-scroll")) {
+      scroller.scrollTo({ top: 0, behavior: "instant" })
+    }
+    window.scrollTo({ top: 0, behavior: "instant" })
+  })
+}
 
 /** A loaded capture must show the page, even when its shell contains the expected text. */
 export async function capturePageFailure(page: Page, loading: boolean): Promise<"error_page" | "loading_only" | null> {
   const errorHeading = page.getByRole("heading", { name: /^(.+ couldn.t load\.|This page could not be loaded\.|Something went wrong)$/ })
   if (await errorHeading.locator("visible=true").count()) return "error_page"
   if (loading) return null
+  if (await page.locator(PENDING_HOME).count()) return "loading_only"
 
-  return (await page.locator(LOADING_REGION).count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
+  const loadingRegion = page.locator(`${LOADING_REGION}, ${LOADING_RECOVERY}`)
+  return (await loadingRegion.count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
+}
+
+/** What a capture shows against the scene's declared words. */
+export async function captureExpectation(page: Page, text: string, scenePage: ScenePage, checkPositive: boolean): Promise<ShotRecord["expect"]> {
+  const problems: string[] = []
+  if (checkPositive && scenePage.heading && await page.getByRole("heading", { exact: true, name: scenePage.heading }).count() === 0)
+    problems.push(`Expected the heading "${scenePage.heading}"`)
+  for (const sentence of checkPositive ? (scenePage.also ?? []) : []) {
+    if (typeof sentence === "string") {
+      if (!text.includes(sentence)) problems.push(`Expected text "${sentence}"`)
+      continue
+    }
+    const section = page.getByRole("heading", { exact: true, name: sentence.in }).first().locator("xpath=ancestor::section[1]")
+    const inside = await section.innerText({ timeout: 2_000 }).catch(() => "")
+    if (!inside.includes(sentence.text)) problems.push(`Expected text "${sentence.text}" under the heading "${sentence.in}"`)
+  }
+  for (const sentence of scenePage.absent ?? [])
+    if (text.includes(sentence)) problems.push(`"${sentence}" must not be shown`)
+  if (scenePage.absent?.length) {
+    const seen = await page.evaluate(forbiddenSeenScript).catch(() => null)
+    if (seen === null) problems.push("Could not check for forbidden text while the page loaded")
+    else for (const sentence of seen)
+      if (!text.includes(sentence)) problems.push(`"${sentence}" must not be shown, and was shown while the page loaded`)
+  }
+  return { found: problems.length === 0 && (!checkPositive || text.includes(scenePage.expect)), text: scenePage.expect, ...(problems.length ? { problems } : {}) }
 }
 
 async function waitForSceneText(page: Page, expected: string) {
@@ -125,15 +179,121 @@ async function waitForSceneText(page: Page, expected: string) {
   await page.getByText(expected).first().waitFor({ timeout }).catch(() => null)
   const remaining = timeout - (Date.now() - started)
   if (remaining > 0 && await capturePageFailure(page, false) === "loading_only") {
-    await page.locator(LOADING_REGION).first().waitFor({ state: "hidden", timeout: remaining }).catch(() => null)
+    await page.locator(`${PENDING_HOME}, ${LOADING_REGION}, ${LOADING_RECOVERY}`).first().waitFor({ state: "hidden", timeout: remaining }).catch(() => null)
   }
   await delay(300)
 }
 
 /**
+ * What a scene world hands a person that works like a key: an invitation's token (in a link, after `token=`)
+ * and a recovery code (five groups of four). The worlds are made up, but a picture or a file that carries one
+ * teaches readers to share such keys, so every artifact shows a mask of the same shape instead.
+ */
+const INVITE_TOKEN = /(token(?:=|%3D))[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/gi
+const RECOVERY_CODE = /(?<![A-Za-z0-9])[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){4}(?![A-Za-z0-9])/g
+const MASKED_TOKEN = "•".repeat(43)
+const MASKED_CODE = "••••-••••-••••-••••-••••"
+
+export function maskCapabilities(text: string): string {
+  return text.replace(INVITE_TOKEN, (_, key: string) => `${key}${MASKED_TOKEN}`).replace(RECOVERY_CODE, MASKED_CODE)
+}
+
+/** The page could not be shown to carry no key, so nothing is photographed or read from it. */
+export class UnmaskedPageError extends Error {
+  override readonly name = "UnmaskedPageError"
+}
+
+/**
+ * Runs in the page: masks every key in its text, attributes and form values (or, with `change` false, only counts
+ * them), then reads them all again. Answers how many keys it masked and how many are still there.
+ */
+function maskKeysInDocument([token, code, maskedToken, maskedCode, change]: readonly [string, string, string, string, boolean]): { masked: number; left: number } {
+  const tokenPattern = new RegExp(token, "gi")
+  const codePattern = new RegExp(code, "g")
+  const mask = (value: string) => value.replace(tokenPattern, (_, key: string) => `${key}${maskedToken}`).replace(codePattern, maskedCode)
+  const carriesKey = (value: string) => mask(value) !== value
+  const sweep = (change: boolean) => {
+    let found = 0
+    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!carriesKey(node.nodeValue ?? "")) continue
+      found++
+      if (change) node.nodeValue = mask(node.nodeValue ?? "")
+    }
+    for (const element of document.querySelectorAll("*")) {
+      for (const attribute of [...element.attributes]) {
+        if (!carriesKey(attribute.value)) continue
+        found++
+        if (change) element.setAttribute(attribute.name, mask(attribute.value))
+      }
+      if ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && carriesKey(element.value)) {
+        found++
+        if (change) element.value = mask(element.value)
+      }
+    }
+    return found
+  }
+  return { masked: change ? sweep(true) : 0, left: sweep(false) }
+}
+
+const navigated = (error: unknown) => /Execution context was destroyed|navigation/i.test((error as Error).message)
+
+/**
+ * Mask the keys in the page itself (text, form values, attributes), so the picture and every reading of it carry
+ * the mask. Fails closed: a page that navigated meanwhile is masked again once it has loaded; if that fails too,
+ * or a key is still there, it throws UnmaskedPageError and the caller takes nothing from the page.
+ * Answers how many keys it masked.
+ */
+export async function maskCapabilitiesInPage(page: Page): Promise<number> {
+  return (await sweepPage(page, true)).masked
+}
+
+/** How many keys the page shows, without changing it (for a page a person is still using). Fails closed as above. */
+export async function keysInPage(page: Page): Promise<number> {
+  return (await sweepPage(page, false)).left
+}
+
+async function sweepPage(page: Page, change: boolean): Promise<{ masked: number; left: number }> {
+  const args = [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE, change] as const
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // The function is compiled with name helpers the page must have (as every scene page does from its init script).
+      await page.evaluate(NAME_SHIM)
+      const found = await page.evaluate(maskKeysInDocument, args)
+      if (change && found.left) throw new UnmaskedPageError(`${found.left} key(s) stayed in the page after masking`)
+      return found
+    } catch (error) {
+      if (error instanceof UnmaskedPageError) throw error
+      if (attempt === 1 && navigated(error)) {
+        await page.waitForLoadState("load", { timeout: 15_000 }).catch(() => null)
+        continue
+      }
+      throw new UnmaskedPageError(`the page's keys could not be read: ${(error as Error).message}`)
+    }
+  }
+}
+
+/**
+ * Take one picture and write it to `path` only if the page carried no key just before it and just after it.
+ * The picture is held in memory until then, so a run that stops or throws between the two leaves no file.
+ * `mask` masks the page first (a scene's last look at it); without it a page that shows a key has no picture
+ * (a page a person is still using must keep its real words). This reads the page, not the pixels: a key drawn
+ * only as an image or on a canvas is not seen.
+ */
+export async function writeCheckedPicture(page: Page, path: string, options: { fullPage?: boolean; mask: boolean }): Promise<void> {
+  const keys = () => (options.mask ? maskCapabilitiesInPage(page) : keysInPage(page))
+  const before = await keys()
+  if (!options.mask && before) throw new UnmaskedPageError(`the page shows ${before} key(s); its picture is not kept`)
+  const picture = await page.screenshot({ fullPage: options.fullPage ?? false })
+  const after = await keys()
+  if (after) throw new UnmaskedPageError(`${after} key(s) were on the page while the picture was taken; it is not kept`)
+  await writeFile(path, picture)
+}
+
+/**
  * Photograph a page twice: the first screen, then the whole page. The app shell scrolls
  * inside its main area, so a tall page needs the viewport grown by the inner scroller's
- * hidden height; the viewport is put back after.
+ * hidden height; the viewport is put back after. Both pictures are masked (writeCheckedPicture).
  */
 export async function captureShots(
   page: Page,
@@ -142,7 +302,7 @@ export async function captureShots(
 ): Promise<{ fold: number; pageHeight: number; fullPicture: boolean }> {
   // A heading drawn before its bold font arrived is a different picture of the same page: wait for the fonts.
   await page.evaluate("document.fonts.ready.then(() => true)").catch(() => null)
-  await page.screenshot({ fullPage: false, path: files.first })
+  await writeCheckedPicture(page, files.first, { mask: true })
   const hidden = await page.evaluate(() => {
     let extra = Math.max(0, document.documentElement.scrollHeight - innerHeight)
     for (const el of document.querySelectorAll("*")) {
@@ -154,12 +314,12 @@ export async function captureShots(
   })
   const grown = Math.min(hidden, 16_000)
   if (grown <= 0) {
-    await page.screenshot({ fullPage: false, path: files.full })
+    await writeCheckedPicture(page, files.full, { mask: true })
     return { fold: viewport.height, fullPicture: false, pageHeight: viewport.height }
   }
   await page.setViewportSize({ height: viewport.height + grown, width: viewport.width })
   await delay(200)
-  await page.screenshot({ fullPage: true, path: files.full })
+  await writeCheckedPicture(page, files.full, { fullPage: true, mask: true })
   await page.setViewportSize(viewport)
   return { fold: viewport.height, fullPicture: true, pageHeight: viewport.height + grown }
 }
@@ -180,6 +340,7 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
     .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
+    .replace(/\{invite:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.invites[as] ?? `missing-${as}`))
     .replace(/\{date\}/g, () => {
       const now = seeded.sceneNow()
       return personDay(now, -new Date(now).getTimezoneOffset())
@@ -205,7 +366,10 @@ async function checksOf(page: Page, phone: boolean): Promise<PageFacts> {
 
 /** Technical pages are the designated place for raw answers and their disclosures. */
 export function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
-  const findings = [...facts.findings, ...textChecks(text)]
+  // An invitation is opened before the person has an account here: by the design lead's ruling its product
+  // mark is not a link to Home.
+  const invitation = (path.split(/[?#]/)[0] ?? path) === "/invite"
+  const findings = [...facts.findings, ...textChecks(text)].filter(item => !(invitation && item.rule === "logo-link"))
   if (facts.technical) return findings.filter(item => item.rule !== "fold-outside-technical" && item.rule !== "raw-code")
   const technicalRoute = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
   return technicalRoute ? findings.filter(item => item.rule !== "fold-outside-technical") : findings
@@ -214,11 +378,138 @@ export function ownerChecks(facts: PageFacts, text: string, path: string): Findi
 /** The whole page as `see` reads it, written beside the picture, and the state's two hashes. */
 async function describeState(page: Page, viewport: { width: number; height: number }, seeFile: string, pictureFile: string, baseUrl: string): Promise<{ hash: { text: string; picture: string } }> {
   await page.evaluate(NAME_SHIM)
-  const whole = formatSee(await seeWhole(page, viewport), baseUrl)
+  await maskCapabilitiesInPage(page)
+  const whole = maskCapabilities(formatSee(await seeWhole(page, viewport), baseUrl))
   await writeFile(seeFile, whole)
   // The picture's signature tolerates rendering noise; compare two with `pictureDistance` (judge/changed.ts).
   const picture = await pictureSignature(pictureFile).catch(() => "")
   return { hash: { picture, text: hashOf(stableText(whole)) } }
+}
+
+async function boundedSummary<T>(result: Promise<T>, stage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      result,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`Home summary: timed out waiting for ${stage}`)), 15_000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function heldHomeRowTargets(page: Page) {
+  const section = (name: string) =>
+    page.getByRole("heading", { exact: true, name }).first()
+      .locator("xpath=ancestor::section[1]")
+  const dataSources = section("Data sources")
+  const apps = section("Apps that can read your data")
+  return {
+    today: page.getByRole("heading", { exact: true, name: "Today" }).first(),
+    dataSources,
+    steam: dataSources.getByRole("link", { name: /^Steam\b/ }).first(),
+    apps,
+    assistant: apps.getByRole("link", { name: /^Scene Assistant\b/ }).first(),
+  }
+}
+
+async function heldHomeRowsStatus(page: Page) {
+  const targets = heldHomeRowTargets(page)
+  const [today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible] = await Promise.all([
+    targets.today.isVisible().catch(() => false),
+    targets.dataSources.isVisible().catch(() => false),
+    targets.dataSources.getByRole("link", { name: /^Steam\b/ }).count(),
+    targets.steam.isVisible().catch(() => false),
+    targets.apps.isVisible().catch(() => false),
+    targets.apps.getByRole("link", { name: /^Scene Assistant\b/ }).count(),
+    targets.assistant.isVisible().catch(() => false),
+  ])
+  return { today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible }
+}
+
+async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: boolean) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  const targets = heldHomeRowTargets(page)
+  try {
+    await Promise.all([
+      targets.today.waitFor(visible),
+      targets.steam.waitFor(visible),
+      targets.assistant.waitFor(visible),
+    ])
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home rows ${stage}; summaryAnswered=${summaryAnswered}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
+  }
+}
+
+async function waitForHeldHomeSummary(page: Page, summaryStatus: number | null) {
+  const visible = { state: "visible", timeout: 15_000 } as const
+  try {
+    await page.getByText(/^\d+ data sources?\b/).first().waitFor(visible)
+  } catch (error) {
+    const status = await heldHomeRowsStatus(page)
+    const firstLine = String(error).split("\n", 1)[0].slice(0, 180)
+    throw new Error(`Home summary after response; summaryStatus=${summaryStatus}; ${JSON.stringify(status)}; ${firstLine}`, { cause: error })
+  }
+}
+
+async function captureHeldHome(
+  page: Page, href: string, proxy: DelayProxy, outcome: NonNullable<ScenePage["holdHomeSummary"]>,
+): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
+  const hold = proxy.holdSummaryRead()
+  const visible = { state: "visible", timeout: 15_000 } as const
+  // A failed summary read with totals already on screen says it could not update them; with none, that it could not load.
+  const warning = page.locator("p").filter({ hasText: /^Couldn’t (?:load the Home summary|update this)\.$/ }).first()
+  let responseFinished = false
+  const answered = hold.answered.then(status => { responseFinished = true; return status })
+  try {
+    // Network-idle would wait for the very response this test is holding.
+    const [response] = await Promise.all([
+      page.goto(href, { timeout: 15_000, waitUntil: "commit" }),
+      boundedSummary(hold.entered, "the authorization-server proxy to receive the summary read"),
+    ])
+    if (!response?.ok() || page.url() !== href) throw new Error("The held-summary navigation did not open Home")
+    await waitForHeldHomeRows(page, "before response", responseFinished)
+    if (responseFinished) throw new Error("The summary request stopped waiting before the Home rows were ready")
+    if (await warning.isVisible())
+      throw new Error("Home displayed a summary error before the held response was answered")
+    if (outcome === "release") hold.release()
+    else hold.reject()
+    const status = await boundedSummary(answered, "the controlled summary HTTP response")
+    if (outcome === "release") {
+      if (status === null || status < 200 || status >= 300) throw new Error(`Expected a successful summary response, got ${status}`)
+      await waitForHeldHomeSummary(page, status)
+      if (await warning.isVisible()) throw new Error("Home displayed an error after a successful summary response")
+    } else {
+      if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
+      await warning.waitFor(visible)
+      // The notice puts Try again under its sentence, beside the paragraph, not inside it.
+      const retry = warning.locator("xpath=..").getByRole("link", { name: "Try again", exact: true })
+      await retry.waitFor(visible)
+      const target = await retry.getAttribute("href")
+      if (!target) throw new Error("Home summary retry link is missing its destination")
+      const retryUrl = new URL(target, href)
+      if (retryUrl.origin !== new URL(href).origin || retryUrl.pathname !== "/")
+        throw new Error("Home summary retry link does not point back to Home")
+    }
+    await waitForHeldHomeRows(page, "after response", responseFinished)
+    return { status: response.status(), observations: { readyBeforeResponse: true, responseStatus: status } }
+  } finally {
+    hold.clear()
+  }
+}
+
+/** Wait for finite animations and transitions (a dialog fading in) to end, at most three seconds. */
+async function settleAnimations(page: Page) {
+  await page.evaluate(() =>
+    Promise.race([
+      Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY).map(animation => animation.finished.catch(() => null))),
+      new Promise(resolve => setTimeout(resolve, 3_000)),
+    ])
+  )
 }
 
 async function capture(
@@ -232,16 +523,41 @@ async function capture(
 ): Promise<{ records: ShotRecord[]; failures: SceneFailure[] }> {
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
-  const storageState = await owner.storageState()
   const pages = scene.pages.filter(page => !options.pageFilter || options.pageFilter.test(page.path))
-  for (const sizeName of options.sizes) {
-    for (const theme of options.themes) {
-      const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
-      await simulatePublicPostOrigin(context, stack.baseUrl, scene.publicOrigin)
-      await context.addInitScript(NAME_SHIM)
-      await context.clock.setFixedTime(new Date(seeded.sceneNow()))
+  // Who looks at each page: the admin, a person who joined, or nobody signed in.
+  const viewerStates = new Map<string, Awaited<ReturnType<BrowserContext["storageState"]>>>()
+  for (const viewer of new Set(pages.flatMap(page => (page.signedInAs && !page.signedOut ? [page.signedInAs] : []))))
+    viewerStates.set(viewer, await seeded.personState(viewer))
+  if (pages.some(page => page.captureFault === "loading-after-deadline")) {
+    // Finish the browser's account check before delaying the page's own read.
+    // Login can redirect before the browser has received its account CSRF cookie.
+    const account = await owner.request.get(`${stack.baseUrl}/owner/sessions?view=account`, { headers: { Accept: "application/json" } })
+    if (!account.ok()) throw new SceneError("scene", `The account check before the loading capture returned ${account.status()}`, "Check the scene's owner sign-in")
+  }
+  const storageState = await owner.storageState()
+  const captureViewport = async (sizeName: SizeName, theme: Theme) => {
+    const viewport = SIZES[sizeName]
+    const openContext = (state: typeof storageState | undefined) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: shotScale(sizeName, options.deviceScaleFactor), hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
+    const adminContext = await openContext(storageState)
+    // A person who joined looks in a context of their own; each has its own public-origin forwarding report.
+    const viewerContexts = new Map<string, { context: BrowserContext; forwarding: PublicOriginForwarding }>()
+    const openViewer = async (viewer: string) => {
+      const made = await openContext(viewer ? viewerStates.get(viewer) : undefined)
+      await made.addInitScript(NAME_SHIM)
+      await made.clock.setFixedTime(new Date(seeded.sceneNow()))
+      const opened = { context: made, forwarding: await simulatePublicPostOrigin(made, stack.baseUrl, scene.publicOrigin) }
+      viewerContexts.set(viewer, opened)
+      return made
+    }
+    const forwardingFailure = await withSceneBrowserContext(adminContext, stack.baseUrl, scene.publicOrigin, async () => {
+      await adminContext.addInitScript(NAME_SHIM)
+      await adminContext.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
+        const viewer = scenePage.signedOut ? "" : scenePage.signedInAs
+        let context = adminContext
+        if (viewer !== undefined) {
+          context = viewerContexts.get(viewer)?.context ?? await openViewer(viewer)
+        }
         let path = fillPath(scenePage.path, seeded)
         if (scenePage.pickerForm) {
           const authorize = new URL(path, stack.baseUrl)
@@ -252,14 +568,24 @@ async function capture(
           path = `/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}`
         }
         const asProxy = stack.proxies[0]
-        if (asProxy) asProxy.failRead = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
-        const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
-        const prolongedLoading = scenePage.captureFault === "loading-after-eight-seconds"
+        const initialReadFault = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
+        const delayedRead = scenePage.delayRead ? new RegExp(scenePage.delayRead) : undefined
+        const unavailableRead = scenePage.unavailableRead ? new RegExp(scenePage.unavailableRead) : undefined
+        if (asProxy) asProxy.failRead = initialReadFault
+        // What artifacts say about the address: never an invitation's token (maskCapabilities).
+        const shownPath = maskCapabilities(path)
+        const pageName = scenePage.name ?? (shownPath.split("#")[0]!.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
+        const prolongedLoading = scenePage.captureFault === "loading-after-deadline"
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
         const backendProxies = stack.proxies.slice(0, 2)
-        for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
-        for (const loading of options.loading && !scenePage.captureFault ? [true, false] : [prolongedLoading]) {
+        for (const proxy of backendProxies) {
+          proxy.unavailable = serverUnavailable && unavailableRead === undefined
+          proxy.unavailableRead = unavailableRead
+        }
+        for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
           const page = await context.newPage()
+          // Sample forbidden text during rendering as well as checking the settled page.
+          if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
           page.on("console", message => {
             if (message.type() === "error") errors.push(`${message.text().slice(0, 300)}${message.location().url ? ` [${message.location().url.replace(/^https?:\/\/[^/]+/, "")}]` : ""}`)
@@ -270,23 +596,56 @@ async function capture(
           // Stand-in calls made while this page loads: which outside dependencies it touches.
           const callsBefore = readCalls(stack.worldDir).length
           let status: number | null = null
+          let homeSummary: ShotRecord["homeSummary"]
           const rejectCapture = async (candidate: Page, consoleErrors: string[], isLoading: boolean) => {
             const code = await capturePageFailure(candidate, isLoading)
             if (!code || (code === "error_page" && (scenePage.captureFault === "error" || serverUnavailable))) return false
             const label = code === "error_page" ? "Application error page" : "Only loading placeholders"
-            const message = `${label} on ${path} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
+            const message = `${label} on ${shownPath} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
             failures.push({
               code,
-              hint: `Open it: npm --prefix e2e run scenes -- serve ${scene.id}`,
+              hint: `Open it: pnpm --dir e2e run scenes serve ${scene.id}`,
               message: consoleErrors.length ? `${message}. ${consoleErrors[0]}` : message,
               scene: scene.id,
             })
             return true
           }
-          if (loading) {
-            for (const proxy of backendProxies) proxy.delayMs = prolongedLoading ? 12_000 : 6_000
+          if (scenePage.holdHomeSummary) {
+            try {
+              if (!asProxy) throw new Error("The authorization-server proxy is missing")
+              const observed = await captureHeldHome(page, `${stack.baseUrl}${path}`, asProxy, scenePage.holdHomeSummary)
+              status = observed.status
+              homeSummary = observed.observations
+              options.log(`${scene.id} ${pageName} ${sizeName}/${theme} readyBeforeResponse=${homeSummary.readyBeforeResponse} summaryStatus=${homeSummary.responseStatus}`)
+            } catch (error) {
+              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${shownPath} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+              await page.close().catch(() => null)
+              continue
+            }
+          } else if (loading) {
+            for (const proxy of backendProxies) {
+              proxy.delayMs = prolongedLoading ? STILL_LOADING_DELAY_MS + 8_000 : 6_000
+              proxy.delayRead = delayedRead
+            }
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
-            await delay(prolongedLoading ? 8_000 : 1500)
+            if (prolongedLoading) {
+              try {
+                if (!scenePage.beforeRecovery) throw new Error("A prolonged-loading scene needs a pending line")
+                const pending = page.getByText(scenePage.beforeRecovery, { exact: true }).first()
+                await pending.waitFor({ timeout: 4_000 })
+                // Observe both phases in the same region so another pending read can't satisfy this scene.
+                const region = pending.locator("xpath=ancestor::*[@data-loading-deadline][1]")
+                await region.getByRole("link", { name: "Reload", exact: true }).waitFor({ timeout: STILL_LOADING_DELAY_MS + 3_000 })
+                await region.getByText(scenePage.expect, { exact: true }).waitFor({ timeout: 1_000 })
+                await pending.waitFor({ state: "hidden", timeout: 1_000 })
+              } catch (error) {
+                failures.push({ code: "expectation", hint: "Check the pending line, recovery sentence, and Reload action in the same region", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+                await page.close().catch(() => null)
+                continue
+              }
+            } else {
+              await delay(1500)
+            }
           } else {
             if (scenePage.holdFirstAction) {
               let held = false
@@ -301,8 +660,31 @@ async function capture(
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             for (const action of scenePage.actions ?? []) {
-              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
+              if ("text" in action) {
+                await page.getByLabel(action.fill, { exact: true }).first().fill(action.text.replace(/\{password\}/g, stack.password), { timeout: 8_000 })
+                continue
+              }
+              if ("open" in action) {
+                await page.locator("details:not([open]) > summary", { hasText: action.open }).first().click({ timeout: 8_000 })
+                continue
+              }
+              const control = page.getByRole(action.role, { name: action.name, exact: action.exact ?? (action.role === "button" || action.role === "menuitem") }).first()
+              if (action.fill === undefined) await control.click({ timeout: 8_000 })
+              else await control.fill(action.fill, { timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
+              // A dialog the action opened fades in; the photograph waits for it to stop.
+              await settleAnimations(page)
+            }
+            if (scenePage.reloadAfterActions) await page.reload({ timeout: 60_000, waitUntil })
+            if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
+              for (const question of scenePage.ask) {
+                const box = page.getByPlaceholder("Message")
+                await box.waitFor({ timeout: 15_000 })
+                const answered = await page.locator("summary", { hasText: "Details" }).count()
+                await box.fill(question)
+                await box.press("Enter")
+                await page.locator("summary", { hasText: "Details" }).nth(answered).waitFor({ timeout: 30_000 })
+              }
             }
             if (scenePage.enrollCollector) {
               const entry = scenePage.enrollCollector
@@ -326,31 +708,59 @@ async function capture(
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
+              if (scenePage.failSubmit) {
+                await page.route("**/*", route => route.request().headers()["next-action"]
+                  ? route.abort("failed")
+                  : route.continue())
+              }
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
             await waitForSceneText(page, scenePage.expect)
+            if (scenePage.actions?.length) await settleAnimations(page)
           }
           if (await rejectCapture(page, errors, loading)) {
-            for (const proxy of backendProxies) proxy.delayMs = 0
+            for (const proxy of backendProxies) {
+              proxy.delayMs = 0
+              proxy.delayRead = undefined
+            }
             await page.close()
             continue
           }
-          if (!loading && sizeName === "phone" && scenePage.expect && scenePage.approvalOrder) {
-            const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
-            if (problems.length) failures.push({
-              code: "approval_order",
-              hint: "Check the order of the approval facts and the decision controls at phone size",
-              message: `${pageName} (${theme}): ${problems.join("; ")}`,
-              scene: scene.id,
-            })
+          if (!loading && scenePage.expect && scenePage.approvalOrder) {
+            const { mode, requireAllowEnabled } = scenePage.approvalOrder
+            if (requireAllowEnabled) await showApprovalStart(page)
+            if (sizeName === "phone") {
+              const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
+              if (problems.length) failures.push({
+                code: "approval_order",
+                hint: "Check the order of the approval facts and the decision controls at phone size",
+                message: `${pageName} (${theme}): ${problems.join("; ")}`,
+                scene: scene.id,
+              })
+            }
+            if (mode !== "review" && (sizeName === "phone" || requireAllowEnabled)) {
+              const hidden = await decisionVisibleProblems(page, { requireAllowEnabled })
+              if (hidden.length) failures.push({
+                code: "approval_decision_visible",
+                hint: "Pinned: the summary and both buttons fit together. Flow: the summary and focused Allow fit together. Five hit points check sampled pointer occlusion.",
+                message: `${pageName} (${theme}): ${hidden.join("; ")}`,
+                scene: scene.id,
+              })
+            }
           }
           const facts = await checksOf(page, sizeName === "phone")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
-          if (loading) for (const proxy of backendProxies) proxy.delayMs = 0
-          const text = await page.innerText("body").catch(() => "")
-          const aria = await page.locator("body").ariaSnapshot().catch(() => "")
+          if (loading) for (const proxy of backendProxies) {
+            proxy.delayMs = 0
+            proxy.delayRead = undefined
+          }
+          await maskCapabilitiesInPage(page)
+          const text = maskCapabilities(await page.innerText("body").catch(() => ""))
+          const aria = maskCapabilities(await page.locator("body").ariaSnapshot().catch(() => ""))
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
+          // A prolonged-loading fault expects its recovery state and has no settled shot.
+          const expect = await captureExpectation(page, text, scenePage, !loading || prolongedLoading)
           const checks = loading && !prolongedLoading ? [] : ownerChecks(facts, text, path)
           const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)
           if (unexpected.length && !loading)
@@ -360,8 +770,9 @@ async function capture(
             checks,
             codeRev: options.codeRev,
             consoleErrors: errors,
-            expect: { found: (loading && !prolongedLoading) || text.includes(scenePage.expect), text: scenePage.expect },
+            expect,
             journey: scene.journey ?? null,
+            ...(homeSummary ? { homeSummary } : {}),
             loading,
             ms: Date.now() - started,
             page: scenePage.path,
@@ -382,7 +793,9 @@ async function capture(
               .slice(callsBefore)
               .reduce<Record<string, number>>((counts, call) => ({ ...counts, [call.dependency]: (counts[call.dependency] ?? 0) + 1 }), {}),
             title: scene.title,
-            url: path,
+            ...(scene.notReached ? { notReached: scene.notReached } : {}),
+            ...(viewer === undefined ? {} : { viewer: viewer || "signed out" }),
+            url: shownPath,
           }
           if (loading && !prolongedLoading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
           records.push(record)
@@ -417,11 +830,13 @@ async function capture(
                   continue
                 }
                 const childBase = `${base}--open-${String(k + 1).padStart(2, "0")}`
+                await maskCapabilitiesInPage(child)
                 const childFacts = await child.evaluate(pageChecks, sizeName === "phone")
                 const childShots = await captureShots(child, viewport, { first: join(shotsDir, `${childBase}.png`), full: join(shotsDir, `${childBase}--full.png`) })
-                const childText = await child.innerText("body").catch(() => "")
+                await maskCapabilitiesInPage(child)
+                const childText = maskCapabilities(await child.innerText("body").catch(() => ""))
                 await writeFile(join(shotsDir, `${childBase}.txt`), childText)
-                await writeFile(join(shotsDir, `${childBase}.aria.yml`), await child.locator("body").ariaSnapshot().catch(() => ""))
+                await writeFile(join(shotsDir, `${childBase}.aria.yml`), maskCapabilities(await child.locator("body").ariaSnapshot().catch(() => "")))
                 const childChecks = ownerChecks(childFacts, childText, path)
                 const childUnexpected = unexpectedConsoleErrors(childErrors, scenePage.expectedConsole, childText)
                 if (childUnexpected.length) childChecks.push({ bar: "C3", box: [0, 0, 0, 0], detail: childUnexpected.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
@@ -447,7 +862,7 @@ async function capture(
                 opened.push(candidate.name)
                 } catch (error) {
                   stale++
-                  options.log(`${scene.id} ${path}: opening "${candidate.name}" failed: ${(error as Error).message.split("\n")[0]}`)
+                  options.log(`${scene.id} ${shownPath}: opening "${candidate.name}" failed: ${(error as Error).message.split("\n")[0]}`)
                 }
                 await child.close().catch(() => null)
               }
@@ -455,15 +870,17 @@ async function capture(
             }
           } catch (error) {
             // The page went away while it was read (it navigated by itself): its shot stands, its extras do not.
-            options.log(`${scene.id} ${path}: reading the whole page failed: ${(error as Error).message.split("\n")[0]}`)
+            options.log(`${scene.id} ${shownPath}: reading the whole page failed: ${(error as Error).message.split("\n")[0]}`)
           }
           await page.close()
         }
         // Compare each loading shot with the page that followed it.
         const pair = records.slice(-2)
-        if (pair.length === 2 && options.loading && !scenePage.captureFault && pair[0].loading && !pair[1].loading) {
+        if (pair.length === 2 && options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
+            // The fresh navigation compares the same state as the loading shot.
+            if (asProxy) asProxy.failRead = initialReadFault
             const page = await context.newPage()
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
             const result = await checksOf(page, sizeName === "phone")
@@ -474,8 +891,18 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
-      await context.close()
+      for (const { context: made, forwarding } of viewerContexts.values()) {
+        forwarding.closing = true
+        await made.close()
+      }
+    })
+    const viewerForwardingFailed = [...viewerContexts.values()].some(viewer => viewer.forwarding.failed)
+    if (forwardingFailure || viewerForwardingFailed) {
+      failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure ?? "A public-origin scene request could not be forwarded to its practice server.", scene: scene.id })
     }
+  }
+  for (const sizeName of options.sizes) {
+    for (const theme of options.themes) await captureViewport(sizeName, theme)
   }
   return { records, failures }
 }
@@ -494,14 +921,16 @@ export async function shoot(options: ShootOptions): Promise<{ records: ShotRecor
   }
 }
 
-async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
+async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
+  // A log line can quote an address or a server's answer: it carries masks, never keys.
+  const options: ShootOptions = { ...shootOptions, log: line => shootOptions.log(maskCapabilities(line)) }
   const shotsDir = join(options.out, "shots")
   await mkdir(shotsDir, { recursive: true })
   const browser = await chromium.launch({ executablePath: options.chromium })
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.changesWorld || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },
@@ -522,7 +951,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               await signIn(owner, stack)
               const seeded = await seedScene(current, stack, owner)
               // A clock step can outlive the owner session; sign in again as the owner would.
-              await signIn(owner, stack)
+              await signIn(owner, stack, seeded.adminSignInName)
               const observedRows = await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
               const factsFile = `facts/${current.id}${suffix}.json`
               const facts = await worldFacts(stack, owner.request, seeded.connections).catch((error: Error) => ({ error: error.message }))
@@ -532,26 +961,33 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               const captured = await capture(browser, owner, stack, current, seeded, shotOptions, shotsDir)
               const shot = captured.records
               failures.push(...captured.failures)
-              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: observedRows }, dials, facts: factsFile })
+              // A collector enrolls while its page is open, so its connection is new since the first read.
+              const rowsAfter = current.pages.some(page => page.enrollCollector)
+                ? await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
+                : observedRows
+              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: rowsAfter }, dials, facts: factsFile })
               records.push(...shot)
               const declared = options.states[current.id]?.SourceStatusRow
-              if (declared && !declared.includes(String(observedRows.a)))
+              if (declared && !declared.includes(String(rowsAfter.a)))
                 failures.push({
                   code: "state_mismatch",
                   hint: "Fix the scene or its coverage entry in e2e/scenes/coverage.ts",
-                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${observedRows.a}`,
+                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${rowsAfter.a}`,
                   scene: current.id,
                 })
               const missing = shot.filter(record => !record.expect.found)
-              if ((missing.length || captured.failures.length) && process.env.SCENE_DEBUG) process.stderr.write(`${stack.diagnostic()}\n`)
+              if ((missing.length || captured.failures.length) && process.env.SCENE_DEBUG) process.stderr.write(`${maskCapabilities(stack.diagnostic())}\n`)
               if (missing.length)
                 failures.push({
                   code: "expect_missing",
-                  hint: `Open it: npm --prefix e2e run scenes -- serve ${current.id}`,
-                  message: `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
+                  hint: `Open it: pnpm --dir e2e run scenes serve ${current.id}`,
+                  message: missing[0].expect.problems?.[0]
+                    ? `${missing[0].expect.problems[0]} on ${missing[0].url}`
+                    : `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
                   scene: current.id,
                 })
               await releaseHolds(stack)
+              await seeded.closePeople()
               } catch (error) {
                 if (error instanceof Error && process.env.SCENE_DEBUG) error.message += `\n${stack.diagnostic()}`
                 throw error
@@ -571,7 +1007,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
         const known = error instanceof SceneError
         failures.push({
           code: known ? error.code : "scene",
-          hint: known ? error.hint : `Run it alone: npm --prefix e2e run scenes -- shoot --scene ${current.id}`,
+          hint: known ? error.hint : `Run it alone: pnpm --dir e2e run scenes shoot --scene ${current.id}`,
           message: (error as Error).message.slice(0, 1200),
           scene: current.id,
         })
@@ -583,8 +1019,11 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   await browser.close()
   const order = new Map(options.scenes.map((scene, index) => [scene.id, index]))
   records.sort((a, b) => (order.get(a.scene) ?? 0) - (order.get(b.scene) ?? 0) || a.picture.localeCompare(b.picture))
+  // Messages and console lines can quote an address; the manifest carries masks, never keys.
+  for (const failure of failures) failure.message = maskCapabilities(failure.message)
+  for (const record of records) record.consoleErrors = record.consoleErrors.map(maskCapabilities)
   const manifest = join(options.out, "manifest.json")
-  await writeFile(manifest, `${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`)
+  await writeFile(manifest, maskCapabilities(`${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`))
   const journeys: Record<string, { scene: string; step: number | null; shots: string[] }[]> = {}
   for (const scene of options.scenes) {
     const key = scene.journey ?? scene.id

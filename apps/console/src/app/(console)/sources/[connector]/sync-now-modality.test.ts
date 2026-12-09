@@ -52,10 +52,10 @@ const RENDERED_OWNER_ACTION_GUARD =
 const NON_OWNER_HEADER_ACTIONS_RETURN_NULL =
   /if \(action\.audience !== "owner" \|\| action\.satisfied_when\.kind === "none"\) \{\s*return null;\s*\}/;
 const EXACT_SYNC_TARGET_GUARD = /action\.target\?\.kind !== "sync"/;
-const EXACT_SYNC_RUN_HREF = /href=\{`\/syncs\/\$\{encodeURIComponent\(action\.target\.run_id\)\}`\}/;
+const EXACT_SYNC_RUN_HREF = /href=\{`\/sync-history\/\$\{encodeURIComponent\(action\.target\.run_id\)\}`\}/;
 const EXACT_SYNC_LINK_LABEL = /\{label \?\? action\.cta\}/;
 const EXACT_SYNC_LINK_NO_TITLE = /title="Open the exact sync that needs owner input\."/;
-const EXACT_SYNC_LINK_NO_GENERIC_FALLBACK = /href=\{syncDetailHref \?\? "\/syncs"\}/;
+const EXACT_SYNC_LINK_NO_GENERIC_FALLBACK = /href=\{syncDetailHref \?\? "\/sync-history"\}/;
 // A device-local add_info recovery is NOT navigable — it must render as
 // non-clickable guidance pointing to the Diagnostics commands, never a <Link>
 // to /runs (which sent the owner in a hero→panel→runs→panel circle).
@@ -114,8 +114,8 @@ test("detail page links the latest-sync section to the active sync and full sync
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_IMPORT);
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_CALL);
   assert.match(src, ACTIVE_RUN_ID_FROM_SUMMARY);
-  assert.match(src, /href=\{`\/syncs\//);
-  assert.match(src, /href=\{`\/syncs\//);
+  assert.match(src, /href=\{`\/sync-history\//);
+  assert.match(src, /href=\{`\/sync-history\//);
   assert.match(src, ALL_SYNCS_LINK);
   // DIRECTION.md: Latest syncs links to the active sync and to /syncs.
 });
@@ -272,7 +272,7 @@ test("paused schedules keep Resume alone at the top and offer one-off sync below
 test("a paused schedule keeps its one primary server action and secondary sync control", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   const primary = src.slice(
-    src.indexOf("function ConnectorPrimaryHeaderAction"),
+    src.indexOf("function renderConnectorHeaderAction"),
     src.indexOf("function reauthActionPresentation")
   );
   const rendered = src.slice(
@@ -280,7 +280,7 @@ test("a paused schedule keeps its one primary server action and secondary sync c
     src.indexOf("function AcquisitionCoverageSection")
   );
   // DIRECTION.md: the server action is the one top action; optional sync stays in the main column.
-  assert.match(primary, /statusAction\?\.kind === "server_cta"/);
+  assert.match(primary, RENDERED_OWNER_ACTION_PRECEDES_SYNC);
   assert.match(src, /const scheduleSyncAvailable = !restoring && connectionPrimaryAction\?\.kind === "reattach_schedule" && primaryAction\.kind === "sync"/);
   assert.match(src, /scheduleSyncAvailable \? \([\s\S]*<SyncNowButton[\s\S]*variant="outline"/);
   assert.match(rendered, NON_OWNER_HEADER_ACTIONS_RETURN_NULL);
@@ -289,7 +289,8 @@ test("a paused schedule keeps its one primary server action and secondary sync c
   assert.match(button, /disabled=\{busy\}/);
 });
 
-test("a renamed source page identifies its connector", async () => {
+test("a renamed source page identifies its connector: the title is the source's own name", async () => {
   const src = await readFile(new URL("./source-page.tsx", import.meta.url), "utf8");
-  assert.match(src, /listKindForDisplayName\(displayName, serviceName\)/);
+  assert.match(src, /sourceHeaderLines\(\{ displayName, serviceName,/);
+  assert.match(src, /title=\{header\.title\}/);
 });

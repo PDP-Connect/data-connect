@@ -118,7 +118,7 @@ export interface DashboardDataSource {
   getStreamMetadata: (
     connectorId: string,
     stream: string,
-    opts?: { connectorInstanceId?: string | null }
+    opts?: { connectorInstanceId?: string | null; signal?: AbortSignal }
   ) => Promise<StreamMetadata>;
   getTraceTimeline: (traceId: string) => Promise<TimelineEnvelope | null>;
   isHybridRetrievalAdvertised: () => Promise<boolean>;
@@ -195,6 +195,11 @@ export interface DashboardDataSource {
     /** Page-1 head size for the bounded Upcoming set, independent of `limit`. */
     upcomingLimit?: number;
     /**
+     * The first cursor of the Upcoming trail the page-1 Upcoming head is shown with. The server refuses the page
+     * (`invalid_cursor`) when that trail was read in another order, so the head and the trail never mix two orders.
+     */
+    upcomingTrailHead?: string | null;
+    /**
      * Sort DIRECTION for the merged feed. "desc" (default) = newest-first;
      * "asc" = the `order=oldest` re-page (earliest record first, paging forward).
      */
@@ -210,11 +215,20 @@ export interface DashboardDataSource {
     connectorId: string,
     stream: string,
     opts?: {
+      connectionId?: string | null;
       connectorInstanceId?: string | null;
       cursor?: string;
       count?: "estimated" | "exact" | "none";
+      /** Exact-match field filters, sent as `filter[field]=value`. */
+      filter?: Record<string, string>;
       limit?: number;
       order?: "asc" | "desc";
+      /** Range filters on declared range fields, sent as `filter[field][op]=value`: a date window is `{ [field]: { gte, lt } }`. */
+      range?: Record<string, { gt?: string; gte?: string; lt?: string; lte?: string }>;
+      /** Ends the request when aborted, so a read nobody is waiting for any more stops using the source. */
+      signal?: AbortSignal;
+      /** Sort by this field (the stream's declared cursor field), ascending. */
+      sort?: string;
       window?: "exact" | "none";
     }
   ) => Promise<RecordsPage>;
@@ -265,7 +279,7 @@ export const liveDashboardDataSource: DashboardDataSource = {
   listRuns,
   listStreams,
   listTraces,
-  queryRecords,
+  queryRecords: (connectorId, stream, opts) => queryRecords(connectorId, stream, { ...opts, browseText: true }),
   refSearch,
   searchRecordsHybrid,
   searchRecordsLexical,

@@ -105,7 +105,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
   };
   deleteCalls.length = 0;
   try {
-    await act(async () => root.render(createElement(ScheduleRow, { runsHref: "/syncs", summary: makeSummary({ schedule: makeSchedule() }) })));
+    await act(async () => root.render(createElement(ScheduleRow, { runsHref: "/sync-history", summary: makeSummary({ schedule: makeSchedule() }) })));
     await act(async () => button("Delete").click());
     assert.match(container.textContent ?? "", /Delete the schedule for Example source\?/);
     await act(async () => button("Cancel").click());
@@ -123,7 +123,8 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
 test("schedule rows use the shared source status and identify the same data source", async () => {
   const src = await readFile(ROW_FILE, "utf8");
   // DIRECTION.md, One status, from one place: never write a page-local classifier.
-  assert.match(src, /sourceStatusWords\(summary, \{ now: new Date\(\) \}\)/);
+  // Keep the shared classifier and the person's language/zone for any date its words name.
+  assert.match(src, /sourceStatusWords\(summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
   assert.match(src, /data-source-id=\{summary\.connection_id\} data-status-row=\{sourceStatus\.row\}/);
   assert.match(src, /<SourceStatusText status=\{sourceStatus\} \/>/);
 });
@@ -141,7 +142,7 @@ test("schedule editor and action errors remain visible when row details are clos
 
 test("schedule row empty and populated states use plain visible words", async () => {
   const { ScheduleRow } = await import("./schedule-row.tsx");
-  const emptyMarkup = renderToStaticMarkup(createElement(ScheduleRow, { runsHref: "/syncs", summary: makeSummary() }));
+  const emptyMarkup = renderToStaticMarkup(createElement(ScheduleRow, { runsHref: "/sync-history", summary: makeSummary() }));
   const emptyDocument = new JSDOM(emptyMarkup).window.document;
   for (const details of emptyDocument.querySelectorAll("details")) details.remove();
   const emptyText = emptyDocument.body.textContent ?? "";
@@ -152,7 +153,7 @@ test("schedule row empty and populated states use plain visible words", async ()
   assert.doesNotMatch(emptyText, BANNED_VISIBLE_WORDS);
 
   const scheduled = makeSummary({ schedule: makeSchedule() });
-  const rowMarkup = renderToStaticMarkup(createElement(ScheduleRow, { runsHref: "/syncs", summary: scheduled }));
+  const rowMarkup = renderToStaticMarkup(createElement(ScheduleRow, { runsHref: "/sync-history", summary: scheduled }));
   const rowDocument = new JSDOM(rowMarkup).window.document;
   for (const details of rowDocument.querySelectorAll("details")) details.remove();
   const rowText = rowDocument.body.textContent ?? "";
@@ -167,7 +168,7 @@ test("schedule rows use the manifest name when the saved connection name is its 
   const { ScheduleRow } = await import("./schedule-row.tsx");
   const markup = renderToStaticMarkup(
     createElement(ScheduleRow, {
-      runsHref: "/syncs",
+      runsHref: "/sync-history",
       summary: makeSummary({ connector_display_name: "Sample", display_name: "SAMPLE" }),
     })
   );
@@ -249,7 +250,7 @@ for (const state of ["mixed", "paused", "none"]) {
     const { buildSchedulePractice } = await import("./schedule-presentation.ts");
     const { ScheduleRow } = await import("./schedule-row.tsx");
     const rows = buildSchedulePractice(state)!;
-    const markup = rows.map((summary) => renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/syncs", presentation: "plain", practice: true }))).join("");
+    const markup = rows.map((summary) => renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain", practice: true }))).join("");
     const document = new JSDOM(markup).window.document;
     assert.equal(document.querySelectorAll("details").length, 0);
     assert.doesNotMatch(document.body.textContent ?? "", /Synced|Manual|Jitter|heartbeat|connector|PDPP|Last success/);
@@ -265,6 +266,6 @@ test("the paused state and resume instruction are separate sentences", async () 
   const { buildSchedulePractice } = await import("./schedule-presentation.ts");
   const { ScheduleRow } = await import("./schedule-row.tsx");
   const summary = { ...buildSchedulePractice("mixed")![3]!, status: "paused" as const };
-  const html = renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/syncs", presentation: "plain", practice: true }));
+  const html = renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain", practice: true }));
   assert.match(new JSDOM(html).window.document.body.textContent ?? "", /Paused\. Choose a sync frequency/);
 });

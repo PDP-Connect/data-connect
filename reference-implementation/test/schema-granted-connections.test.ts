@@ -480,7 +480,7 @@ async function approveGrant(
   const { body: approved } = await fetchJson(`${asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: reviewRevision,
-      request_uri: initiate.request_uri,
+      confirm_reviewed_decision: "1", request_uri: initiate.request_uri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
@@ -490,9 +490,10 @@ async function approveGrant(
 
 async function withHttpHarness(
   fn: (harness: { asUrl: string; rsUrl: string }) => Promise<void>,
-  { seed }: { seed?: () => Promise<void> } = {}
+  { seed, ownerAuthSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID }: { seed?: () => Promise<void>; ownerAuthSubjectId?: string } = {}
 ): Promise<void> {
   const server = await startServer({
+    ownerAuthSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -720,6 +721,7 @@ test("client metadata uses the approving subject's granted instance and never ow
       assert.equal(serialized.includes(INSTANCE_A), false, "owner_local instance leaked into hosted metadata");
     },
     {
+      ownerAuthSubjectId: hostedSubject,
       seed: async () => {
         await seedInstance(INSTANCE_A, "Local account", "local@example.com");
         await seedInstance(hostedInstance, "Hosted account", "hosted@example.com", hostedSubject);

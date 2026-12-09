@@ -20,7 +20,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 
 import { validateResponse } from "@pdpp/reference-contract";
 
@@ -42,6 +43,7 @@ import {
   readStoredCollectionScope,
 } from "../server/local-collection-scope.ts";
 import { __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
+import { detachFromRequest, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { __setPostgresAdmissionLockedPhaseHookForTest } from "../server/postgres-records.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
@@ -65,6 +67,8 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 type Backend = "postgres" | "sqlite";
 
@@ -326,7 +330,11 @@ async function withServerLane(
 
 let databaseCounter = 0;
 
-async function withLane(backend: Backend, run: (lane: Lane) => Promise<void>): Promise<void> {
+async function withLane(
+  backend: Backend,
+  run: (lane: Lane) => Promise<void>,
+  templateName: string | null = process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null
+): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "pdpp-revision-atomicity-"));
   try {
     if (backend === "sqlite") {
@@ -340,6 +348,7 @@ async function withLane(backend: Backend, run: (lane: Lane) => Promise<void>): P
         closeConnections: closePostgresStorage,
         connectionString: POSTGRES_URL,
         databaseName: `pdpp_revision_atomicity_${process.pid}_${databaseCounter}`,
+        templateName,
       },
       (url) => withServerLane(backend, { dbPath: ":memory:", postgresUrl: url }, run)
     );
@@ -529,8 +538,9 @@ async function buildProof(
 }
 
 async function projection(lane: Lane): Promise<Projection> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
-  const summary = (await listConnectorSummaries()).find(
+  // Fault hooks call this from inside a request being handled; the repair is server work, not that request.
+  await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null));
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary, "the lane's connection is projected");
@@ -555,7 +565,7 @@ function hasReportedCollectedCondition(health: {
  * fence first). The boundary guard decides the result on this path.
  */
 async function detailProjection(lane: Lane): Promise<Projection> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null));
   const summary = await getConnectorSummaryForRoute(lane.enrolled.connector_instance_id);
   assert.ok(summary && "connection_health" in summary, "the lane's connection is projected by route");
   return {
@@ -731,10 +741,14 @@ function gate(): { readonly open: () => void; readonly wait: Promise<void> } {
 }
 
 /** Register one test per backend. The Postgres one skips without a dedicated test database. */
-function laneTest(name: string, body: (lane: Lane) => Promise<void>): void {
+function laneTest(
+  name: string,
+  body: (lane: Lane, context: TestContext) => Promise<void>,
+  { coldPostgres = false }: { coldPostgres?: boolean } = {}
+): void {
   for (const backend of BACKENDS) {
-    test(testName(backend, name), { skip: backend === "postgres" ? POSTGRES_SKIP : false }, () =>
-      withLane(backend, body)
+    test(testName(backend, name), { skip: backend === "postgres" ? POSTGRES_SKIP : false }, (context) =>
+      withLane(backend, (lane) => body(lane, context), backend === "postgres" && coldPostgres ? null : undefined)
     );
   }
 }
@@ -958,7 +972,7 @@ function reportsCollected(health: unknown): boolean {
 
 laneTest("every projection that shows a connector's collected report carries its as-of", async (lane) => {
   await commitProof(lane, "run-a");
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const { revision } = await highWater(lane);
   const expected = { artifact_digest: ARTIFACT_DIGEST, collection_revision: revision, run_id: "run-a" };
   const pick = (asOf: unknown) => {
@@ -971,14 +985,14 @@ laneTest("every projection that shows a connector's collected report carries its
     };
   };
 
-  const summary = (await listConnectorSummaries()).find(
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.equal(summary?.connection_health.axes.coverage, "unknown", "summary connection health");
   assert.equal(reportsCollected(summary?.connection_health), true, "summary connection health names the report");
   assert.deepEqual(pick(summary?.coverage_as_of), expected, "summary");
 
-  const detail = await getConnectorDetail(CONNECTOR_ID);
+  const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
   const detailRecord = detail as unknown as Record<string, unknown>;
   assert.equal(
     (detailRecord.connection_health as { axes: { coverage: string } }).axes.coverage,
@@ -988,12 +1002,12 @@ laneTest("every projection that shows a connector's collected report carries its
   assert.equal(reportsCollected(detailRecord.connection_health), true, "detail connection health names the report");
   assert.deepEqual(pick(detailRecord.coverage_as_of), expected, "detail");
 
-  const diagnostics = await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id);
+  const diagnostics = await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id, null, { scope: defaultOwnerScope });
   assert.ok(diagnostics, "diagnostics resolve the connection");
   assert.equal(diagnostics.health.axes.coverage, "unknown", "diagnostics health");
   assert.deepEqual(
     diagnostics.rendered_verdict?.pill,
-    { label: "Collected, not independently checked", tone: "grey" },
+    { code: "collected_unverified", label: "Collected, not independently checked", tone: "grey" },
     "diagnostics name the report, not a healthy source"
   );
   assert.deepEqual(pick((diagnostics as unknown as Record<string, unknown>).coverage_as_of), expected, "diagnostics");
@@ -1652,15 +1666,16 @@ laneTest(
   }
 );
 
-laneTest("run order: each stream's evidence_as_of dates the proof, not a late older run's terminal", async (lane) => {
+laneTest("run order: each stream's evidence_as_of dates the proof, not a late older run's terminal", async (lane, t) => {
   await issueRun(lane, "run-old");
   await issueRun(lane, "run-new");
   await commitIssuedProof(lane, "run-new");
   // The old terminal must postdate the proof by more than the clock's resolution.
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(20);
   await commitIssuedProof(lane, "run-old");
-  await reconcileDirtyConnectorSummaryEvidence(null);
-  const summary = (await listConnectorSummaries()).find(
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary?.coverage_as_of, "run B's proof stays current");
@@ -1720,7 +1735,7 @@ function assertCompleteIsDated(projected: Projection, runId: string, message: st
 }
 
 async function streamAsOf(lane: Lane): Promise<Record<string, unknown>> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const summary = await getConnectorSummaryForRoute(lane.enrolled.connector_instance_id);
   assert.ok(summary && "collection_report" in summary);
   return Object.fromEntries(summary.collection_report.map((entry) => [entry.stream, entry.coverage_condition]));
@@ -1728,7 +1743,7 @@ async function streamAsOf(lane: Lane): Promise<Record<string, unknown>> {
 
 /** Which streams the owner report shows as the connector's report, not as evidence. */
 async function reportedStreams(lane: Lane): Promise<Record<string, boolean>> {
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   const summary = await getConnectorSummaryForRoute(lane.enrolled.connector_instance_id);
   assert.ok(summary && "collection_report" in summary);
   return Object.fromEntries(
@@ -1969,7 +1984,7 @@ laneTest("restore: the restore step makes a restored proof unknown until a new e
   // The restored snapshot is internally consistent, so without the restore step its proof reads as current.
   await assertCovered(lane, "run-a", "an undetected restore revives run A's proof (the disclosed limitation)");
 
-  const { connections } = await beginStorageEpochAfterRestore();
+  const { connections } = await beginStorageEpochAfterRestore(systemScope("test"));
   assert.ok(connections >= 1, "the restore step reaches the connection");
   await assertRetired(lane, "after the restore step, the pre-restore proof is unknown");
   assert.equal((await runOrder(lane)).storageEpoch, 2);
@@ -2121,9 +2136,9 @@ async function ageFoldCache(lane: Lane, sourceKind: string): Promise<void> {
 /** The per-stream coverage conditions the owner's collection report shows for the connection. */
 async function reportedConditions(lane: Lane, repairFirst = true): Promise<Record<string, unknown>> {
   if (repairFirst) {
-    await reconcileDirtyConnectorSummaryEvidence(null);
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
   }
-  const summary = (await listConnectorSummaries()).find(
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary, "the lane's connection is projected");
@@ -2226,7 +2241,7 @@ laneTest(
     await ageFoldCache(lane, "browser_collector");
     // No reconcile, no maintenance sweep: this is what a read sees between a deploy and the first replay.
     // Each mask on its own: the shaped evidence withholds the cached facts and marks terminal facts behind.
-    const evidence = await getConnectorSummaryEvidence(lane.enrolled.connector_instance_id);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, lane.enrolled.connector_instance_id);
     assert.ok(evidence, "the connection has shaped evidence");
     assert.equal(evidence.stream_latest_facts, null, "a behind-version cache credits no stream facts");
     assert.equal(evidence.terminal_facts.state, "unobserved", "a behind-version cache is not current terminal evidence");
@@ -2236,7 +2251,7 @@ laneTest(
       UNKNOWN_CONDITIONS,
       "the list read credits no stream from a cache an older fold built"
     );
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
     assert.deepEqual(
       Object.fromEntries(detail.collection_report.map((entry) => [entry.stream, entry.coverage_condition])),
       UNKNOWN_CONDITIONS,
@@ -2268,14 +2283,14 @@ laneTest(
       [id]
     );
 
-    const evidence = await getConnectorSummaryEvidence(id);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, id);
     assert.ok(evidence, "the connection has shaped evidence");
-    const summary = (await listConnectorSummaries()).find((row) => row.connector_instance_id === id);
+    const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find((row) => row.connector_instance_id === id);
     assert.ok(summary, "the list path projects the connection");
-    const detail = await getConnectorDetail(CONNECTOR_ID);
+    const detail = await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope });
     const detailHealth = detail.connection_health;
     assert.ok(detailHealth, "the detail path projects connection health");
-    const diagnostics = await getOwnerConnectionDiagnostics(id);
+    const diagnostics = await getOwnerConnectionDiagnostics(id, null, { scope: defaultOwnerScope });
     assert.ok(diagnostics, "the diagnostics path projects the connection");
 
     assert.deepEqual(
@@ -2359,7 +2374,7 @@ laneTest(
       }
     });
     try {
-      const inFlight = foldConnectorSummaryStreamFacts([id]);
+      const inFlight = foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [id]);
       await Promise.race([
         reached.wait,
         inFlight.then(() => assert.fail("the fold finished without reaching its compare-and-set write")),
@@ -2414,7 +2429,7 @@ laneTest(
       }
     });
     try {
-      const inFlight = foldConnectorSummaryStreamFacts([id]);
+      const inFlight = foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, [id]);
       await Promise.race([
         reached.wait,
         inFlight.then(() => assert.fail("the fold finished without reaching its compare-and-set write")),
@@ -2489,10 +2504,10 @@ laneTest(
 
 laneTest("contract: owner diagnostics and connector detail validate against @pdpp/reference-contract", async (lane) => {
   await commitProof(lane, "run-a");
-  await reconcileDirtyConnectorSummaryEvidence(null);
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
   const diagnostics = JSON.parse(
-    JSON.stringify(await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id))
+    JSON.stringify(await getOwnerConnectionDiagnostics(lane.enrolled.connector_instance_id, null, { scope: defaultOwnerScope }))
   ) as Record<string, unknown>;
   const diagnosticsResult = validateResponse("ownerInspectConnectionDiagnostics", { body: diagnostics, status: 200 });
   assert.deepEqual(diagnosticsResult, { ok: true, skipped: false }, "diagnostics match the contract");
@@ -2500,7 +2515,7 @@ laneTest("contract: owner diagnostics and connector detail validate against @pdp
   // The connector summary schema admits additional members, so the as-of is valid there. The
   // vendored schema still types `streams` as names while the detail returns stream objects; that
   // mismatch predates this change and is the only one allowed here.
-  const detail = JSON.parse(JSON.stringify(await getConnectorDetail(CONNECTOR_ID))) as Record<string, unknown>;
+  const detail = JSON.parse(JSON.stringify(await getConnectorDetail(CONNECTOR_ID, null, { scope: defaultOwnerScope }))) as Record<string, unknown>;
   assert.ok(detail.coverage_as_of, "the detail carries its as-of");
   const detailResult = validateResponse("refGetConnector", { body: detail, status: 200 });
   const detailErrors = detailResult.ok
@@ -2606,6 +2621,7 @@ laneTest("contract: terminal commit, replay, unregistered run and legacy receipt
 
 // Bounded by the test timeout: a hang fails the test, and PostgreSQL reports a
 // deadlock between the two transactions as an error (40P01) to one of them.
+// Exception: this real PostgreSQL serialization check keeps a deadlock guard; it reads pg_locks during the wait.
 test("a record transaction and a terminal commit for one connection serialize without deadlock [real PostgreSQL]", {
   skip: POSTGRES_SKIP,
   timeout: 30_000,
@@ -2641,9 +2657,7 @@ test("a record transaction and a terminal commit for one connection serialize wi
           "SELECT COUNT(*)::integer AS n FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
         );
         waiting = Number(row?.n ?? 0);
-        if (waiting === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
+        if (waiting === 0) await yieldImmediate();
       }
       assert.ok(waiting > 0, "the terminal commit blocks on the lock the record transaction holds");
       release.open();
@@ -2715,7 +2729,7 @@ laneTest("legacy column default: a device proof stays covered when the flag defa
     "the run-history writer records a device run as not scheduler-managed whatever the column default"
   );
   await assertCovered(lane, "run-legacy-default", "the device proof is eligible on a legacy-default table");
-});
+}, { coldPostgres: true });
 
 laneTest("legacy column default: a device run stamped scheduler-managed is not scheduler history", async (lane) => {
   await commitProof(lane, "run-stamped");
@@ -2726,8 +2740,8 @@ laneTest("legacy column default: a device run stamped scheduler-managed is not s
     ["run-stamped"]
   );
   await assertCovered(lane, "run-stamped", "the proof does not depend on the flag");
-  await reconcileDirtyConnectorSummaryEvidence(null);
-  const summary = (await listConnectorSummaries()).find(
+  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+  const summary = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(
     (row) => row.connector_instance_id === lane.enrolled.connector_instance_id
   );
   assert.ok(summary, "the lane's connection is projected");
@@ -2821,5 +2835,5 @@ test("upgrade [real PostgreSQL]: rows from before the collection revision fail c
     await assertRetired(lane, "a proof without a revision is unknown after the upgrade");
     await commitProof(lane, "run-after-upgrade");
     await assertCovered(lane, "run-after-upgrade", "the first proof after the upgrade is current");
-  });
+  }, null);
 });

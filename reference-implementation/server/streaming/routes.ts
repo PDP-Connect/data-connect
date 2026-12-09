@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isThisDeviceHost } from "../this-device-host.ts";
+import { isLocalPlaygroundRunId } from "./playground.ts";
 import { createHash, randomBytes } from "node:crypto";
 /**
  * Run-interaction streaming companion routes (reference-only).
@@ -54,6 +56,7 @@ import {
   parseReferenceWireInputTelemetryCursor,
 } from "./protocol-wire.ts";
 import { registerRemoteTelemetrySink } from "./remote-telemetry-registry.ts";
+import { runAsRequest } from "../person-scope.ts";
 
 type JsonPrimitive = null | boolean | number | string;
 type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
@@ -176,7 +179,7 @@ interface RunEventsPage {
   events?: unknown;
 }
 
-type ListRunEventsPage = (runId: string, page: { cursor: null; limit: number }) => Promise<RunEventsPage>;
+type ListRunEventsPage = (runId: string, page: { cursor: null; limit: number }, req: StreamingRequest) => Promise<RunEventsPage>;
 
 interface BrowserSurfaceLease {
   connector_id: string;
@@ -219,6 +222,10 @@ interface PresentationLifecycle {
   expires_at: number;
   expiryTimer: Timer | null;
   interaction_id: string;
+  localAttachments?: {
+    close: Set<() => void>;
+    starting: Set<Promise<void>>;
+  };
   run_id: string;
   terminalization: Promise<void> | null;
 }
@@ -253,6 +260,9 @@ type StructuredLogger = { info: (record: RecordFields, message: string) => void 
 
 interface RegisterStreamingRoutesOptions {
   app: StreamingRouteApp;
+  canAccessRun: (runId: string, req: StreamingRequest) => Promise<boolean>;
+  canAccessLocalPlaygroundRun?: (runId: string, req: StreamingRequest) => Promise<boolean>;
+  hasLocalPlaygroundInteraction?: (runId: string, interactionId: string) => boolean;
   browserSurfaceLeaseManager?: BrowserSurfaceLeaseManager | null;
   clearTimeoutImpl?: (timer: Timer) => void;
   companionFactory: CompanionFactory | null;
@@ -272,7 +282,8 @@ interface RegisterStreamingRoutesOptions {
   isNekoProxyTargetApproved?:
     | ((target: NekoProxyTarget, context: { origin: URL; session: StreamingSession }) => boolean)
     | null;
-  listRunEventsPage?: ListRunEventsPage | null;
+  listRunEventsPage: ListRunEventsPage;
+  requireReadAuthority: RouteHandler;
   logger?: StructuredLogger;
   makeBrowserSessionId?: (() => string) | null;
   makePresentationAttachmentId?: () => string;
@@ -283,6 +294,8 @@ interface RegisterStreamingRoutesOptions {
   nekoWindowSettleProbe?: WindowSettleProbe | null;
   now?: () => number;
   onPresentationRestoreFailure?: PresentationFailureHandler | null;
+  /** Test-visible notification that a viewport request entered the per-session dispatch queue. */
+  onViewportDispatchQueued?: (input: { interactionId: string; runId: string }) => void;
   ownerAuth: OwnerAuth;
   presentationAttachmentCookieName?: string;
   setTimeoutImpl?: (handler: () => void, delayMs: number) => Timer;
@@ -491,8 +504,7 @@ function parseAllowedHosts(value: unknown): Set<string> {
 }
 
 function isLoopbackHost(hostname: unknown): boolean {
-  const host = String(hostname || "").toLowerCase();
-  return host === "localhost" || host === "::1" || host === "0:0:0:0:0:0:0:1" || host.startsWith("127.");
+  return isThisDeviceHost(String(hostname || ""));
 }
 
 function assertAllowedNekoOrigin(
@@ -819,7 +831,7 @@ function resolveCompanionBackend(companion: StreamingCompanion): Promise<string>
  * @param {Function} deps.makeBrowserSessionId optional id minter for tests
  * @param {Function} deps.now                  optional clock for tests
  * @param {Function} deps.emitTimelineEvent    optional override for tests; defaults to emitSpineEvent
- * @param {Function} deps.listRunEventsPage    optional bounded run timeline reader for no-response assistance minting
+ * @param {Function} deps.listRunEventsPage    person-scoped bounded run timeline reader for no-response assistance minting
  * @param {Function} deps.hasDirectStreamingTargetForInteraction readiness-only
  *                                                lookup for a registered Core CDP target
  * @param {object} deps.browserSurfaceLeaseManager optional active browser-surface lease manager
@@ -843,7 +855,11 @@ export function registerStreamingRoutes({
   hasDirectStreamingTargetForInteraction = null,
   now = () => Date.now(),
   emitTimelineEvent = emitSpineEvent,
-  listRunEventsPage = null,
+  canAccessRun,
+  canAccessLocalPlaygroundRun,
+  hasLocalPlaygroundInteraction,
+  listRunEventsPage,
+  requireReadAuthority,
   browserSurfaceLeaseManager = null,
   forceUnregisterStreamingTarget = null,
   nekoProxyPath = DEFAULT_NEKO_PROXY_PATH,
@@ -855,6 +871,7 @@ export function registerStreamingRoutes({
   presentationAttachmentCookieName = PRESENTATION_ATTACHMENT_COOKIE,
   makePresentationAttachmentId = () => randomBytes(18).toString("base64url"),
   onPresentationRestoreFailure = null,
+  onViewportDispatchQueued,
   setTimeoutImpl = setTimeout,
   clearTimeoutImpl = clearTimeout,
   logger = null,
@@ -1152,6 +1169,10 @@ export function registerStreamingRoutes({
       pdppError(res, 401, "owner_session_mismatch", "The owner session that minted this stream is required.");
       return false;
     }
+    if (isLocalPlaygroundRunId(session.run_id) && !(await canAccessLocalPlaygroundRun?.(session.run_id, req))) {
+      pdppError(res, 404, "not_found", "Run not found.");
+      return false;
+    }
     if (!hostLeaseIsCurrent(session)) {
       await retireLostHostLease(session);
       pdppError(res, 410, "browser_surface_lease_lost", "The leased browser surface is no longer available.");
@@ -1175,6 +1196,14 @@ export function registerStreamingRoutes({
     ownerSessionHash: string | null;
     runId: string;
   }): Promise<RecordFields> {
+    const hostLease = mintScope.target?.backend === "cdp" && Boolean(mintScope.target.lease_id);
+    const ownerBound = hostLease || isLocalPlaygroundRunId(runId);
+    function requireCurrentLocalRun(): void {
+      if (isLocalPlaygroundRunId(runId) && !hasLocalPlaygroundInteraction?.(runId, interactionId)) {
+        throw mintError(409, "interaction_not_pending", "The local playground interaction has ended.");
+      }
+    }
+    requireCurrentLocalRun();
     const viewport = pickViewport(body.viewport);
     // Stripe-style optional idempotency key. Lets the dashboard collapse a
     // duplicate mint into the same session record so the prior token is not
@@ -1192,18 +1221,14 @@ export function registerStreamingRoutes({
       browser_session_id: browserSessionId,
       idempotency_key: idempotencyKey,
       interaction_id: interactionId,
-      ...(mintScope.target?.backend === "cdp" && mintScope.target.lease_id
-        ? { owner_session_hash: ownerSessionHash ?? "open-session" }
-        : {}),
+      ...(ownerBound ? { owner_session_hash: ownerSessionHash ?? "open-session" } : {}),
       run_id: runId,
       viewport,
     });
-    if (mintScope.target?.backend === "cdp" && mintScope.target.lease_id) {
-      if (session.owner_session_hash !== (ownerSessionHash ?? "open-session")) {
-        throw mintError(409, "owner_session_mismatch", "This stream belongs to another owner session.");
-      }
-      if (session.token_hash) hostLeaseTargets.set(session.token_hash, mintScope.target);
+    if (ownerBound && session.owner_session_hash !== (ownerSessionHash ?? "open-session")) {
+      throw mintError(409, "owner_session_mismatch", "This stream belongs to another owner session.");
     }
+    if (hostLease && session.token_hash && mintScope.target) hostLeaseTargets.set(session.token_hash, mintScope.target);
 
     const priorLifecycle = presentationLifecycleFor(runId, interactionId);
     if (priorLifecycle && priorLifecycle.browser_session_id !== session.browser_session_id) {
@@ -1215,6 +1240,7 @@ export function registerStreamingRoutes({
         invalidateBearer: false,
         reason: "stream_session_superseded",
       });
+      requireCurrentLocalRun();
     }
 
     // A replay must reuse the companion bound to the original session.
@@ -1382,6 +1408,7 @@ export function registerStreamingRoutes({
       expires_at: session.expires_at,
       expiryTimer: null,
       interaction_id: session.interaction_id,
+      ...(isLocalPlaygroundRunId(session.run_id) ? { localAttachments: { close: new Set<() => void>(), starting: new Set<Promise<void>>() } } : {}),
       run_id: session.run_id,
       terminalization: null,
     };
@@ -1399,6 +1426,11 @@ export function registerStreamingRoutes({
     const prior = presentationViewportDispatches.get(sessionKey) || Promise.resolve();
     const dispatched = prior.catch(() => undefined).then(() => companion.dispatch({ type: "viewport", ...viewport }));
     presentationViewportDispatches.set(sessionKey, dispatched);
+    try {
+      onViewportDispatchQueued?.({ interactionId: session.interaction_id, runId: session.run_id });
+    } catch {
+      // A test observer cannot change the serialized viewport dispatch.
+    }
     try {
       await dispatched;
     } finally {
@@ -1488,22 +1520,27 @@ export function registerStreamingRoutes({
       reason,
     }: { cleanupTarget?: () => Promise<void>; invalidateBearer: boolean; reason?: string }
   ): Promise<void> {
-    if (lifecycle.terminalization) {
-      return await lifecycle.terminalization;
-    }
-
     const terminalReason = reason || "interaction_resolved";
-    clearPresentationExpiry(lifecycle);
-    if (invalidateBearer) {
+    const localAttachments = lifecycle.localAttachments;
+    // Revocation can arrive while a replacement mint is awaiting this same
+    // companion shutdown. Invalidate the replacement's bearer in that case.
+    if (invalidateBearer && (!lifecycle.terminalization || localAttachments)) {
       streamingSessions.invalidate({
         interaction_id: lifecycle.interaction_id,
         reason: terminalReason,
         run_id: lifecycle.run_id,
       });
     }
+    if (lifecycle.terminalization) {
+      return await lifecycle.terminalization;
+    }
+
+    for (const close of localAttachments?.close ?? []) close();
+    clearPresentationExpiry(lifecycle);
     const presentationTarget = lifecycle.companion.getNekoProxyTarget?.() || null;
     const terminalization = (async () => {
       try {
+        if (localAttachments) await Promise.allSettled(localAttachments.starting);
         await destroyCompanion(lifecycle, {
           fallbackCompanion: lifecycle.companion,
           propagateStopFailure: true,
@@ -1705,11 +1742,8 @@ export function registerStreamingRoutes({
     return null;
   }
 
-  async function isCurrentNoResponseBrowserAssistance(runId: string, assistanceId: string): Promise<boolean> {
-    if (typeof listRunEventsPage !== "function") {
-      return false;
-    }
-    const page = await listRunEventsPage(runId, { cursor: null, limit: 5000 });
+  async function isCurrentNoResponseBrowserAssistance(runId: string, assistanceId: string, req: StreamingRequest): Promise<boolean> {
+    const page = await listRunEventsPage(runId, { cursor: null, limit: 5000 }, req);
     let rawEvents: unknown[] = [];
     if (Array.isArray(page.events)) {
       rawEvents = page.events;
@@ -1908,16 +1942,20 @@ export function registerStreamingRoutes({
 
   async function resolveMintScope(
     runId: string,
-    interactionId: string
+    interactionId: string,
+    req: StreamingRequest
   ): Promise<{ kind: string; target: BrowserSurfaceTarget | null }> {
     if (!controller) {
       throw mintError(404, "not_found", "Controller is not configured on this server");
+    }
+    if (!(await canAccessRun(runId, req))) {
+      throw mintError(409, "no_pending_interaction", "No pending interaction for this run");
     }
     const pending = controller.getPendingInteraction(runId);
     if (pending) {
       return await resolvePendingMintScope(runId, interactionId, pending);
     }
-    if (await isCurrentNoResponseBrowserAssistance(runId, interactionId)) {
+    if (await isCurrentNoResponseBrowserAssistance(runId, interactionId, req)) {
       return await resolveNoResponseMintScope(runId, interactionId);
     }
     throw mintError(409, "no_pending_interaction", "No pending interaction for this run");
@@ -2170,7 +2208,7 @@ body>p{display:none!important}
   }
 
   // ── Mint ──────────────────────────────────────────────────────────────────
-  app.post("/_ref/runs/:runId/run-interaction-stream", ownerAuth.requireOwnerSession, async (req, res) => {
+  app.post("/_ref/runs/:runId/run-interaction-stream", ownerAuth.requireOwnerSession, requireReadAuthority, async (req, res) => {
     try {
       if (!controller || typeof controller.getPendingInteraction !== "function") {
         return pdppError(res, 404, "not_found", "Controller is not configured on this server");
@@ -2181,7 +2219,7 @@ body>p{display:none!important}
       if (!interactionId) {
         return pdppError(res, 400, "invalid_request", "interaction_id is required", "interaction_id");
       }
-      const mintScope = await resolveMintScope(runId, interactionId);
+      const mintScope = await resolveMintScope(runId, interactionId, req);
       // Fail closed when no real CDP companion is configured. The viewer
       // must not receive a token that only errors at attach time; that
       // makes the dashboard primary action a dead button.
@@ -2194,7 +2232,9 @@ body>p{display:none!important}
         );
       }
       const ownerSessionHash = await ownerSessionHashForRequest(req);
-      if (mintScope.target?.backend === "cdp" && mintScope.target.lease_id && ownerSessionHash === null) {
+      const requireBoundSession =
+        isLocalPlaygroundRunId(runId) || (mintScope.target?.backend === "cdp" && mintScope.target.lease_id);
+      if (requireBoundSession && ownerSessionHash === null) {
         return pdppError(res, 401, "owner_session_required", "A valid owner session is required for host browser streaming.");
       }
       const responseBody = await mintStreamSession({
@@ -2226,11 +2266,15 @@ body>p{display:none!important}
   app.post(
     "/_ref/runs/:runId/run-interaction-stream/reach-failure",
     ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     async (req, res) => {
       if (!controller || typeof controller.getPendingInteraction !== "function") {
         return pdppError(res, 404, "not_found", "Controller is not configured on this server");
       }
       const runId = safeRunId(req);
+      if (!(await canAccessRun(runId, req))) {
+        return pdppError(res, 404, "not_found", "Run not found");
+      }
       const body = recordOrEmpty(req.body);
       const interactionId = String(body.interaction_id || "").trim();
       if (!interactionId) {
@@ -2287,6 +2331,15 @@ body>p{display:none!important}
       return;
     }
     const { companion, controllingAttachment, session } = authorized;
+    const localLifecycle = isLocalPlaygroundRunId(session.run_id)
+      ? presentationLifecycleFor(session.run_id, session.interaction_id)
+      : null;
+    if (isLocalPlaygroundRunId(session.run_id) &&
+        (!localLifecycle || localLifecycle.terminalization || localLifecycle.browser_session_id !== session.browser_session_id)) {
+      pdppError(res, 410, "companion_unavailable", "Streaming companion is no longer attached");
+      return;
+    }
+    const localAttachments = localLifecycle?.localAttachments;
 
     res.hijack();
     const { raw } = res;
@@ -2413,6 +2466,7 @@ body>p{display:none!important}
         return;
       }
       perConnectionClosed = true;
+      localAttachments?.close.delete(closeLocalAttachment);
       clearInterval(keepAliveInterval);
       try {
         unsubscribe();
@@ -2424,6 +2478,11 @@ body>p{display:none!important}
       } catch {
         /* unsubscribe best-effort */
       }
+    }
+
+    function closeLocalAttachment(): void {
+      closePerConnection();
+      raw.end();
     }
 
     /**
@@ -2461,16 +2520,25 @@ body>p{display:none!important}
       closePerConnection();
     });
 
-    try {
+    async function startCompanion(): Promise<void> {
       const backend = await resolveCompanionBackend(companion);
+      if (localAttachments && perConnectionClosed) return;
       const startViewport = viewportForCompanionBackend(backend, session.viewport || null);
       await companion.start(startViewport);
       const settledBackend = await resolveCompanionBackend(companion);
+      if (localAttachments && perConnectionClosed) return;
       const settledViewport = viewportForCompanionBackend(settledBackend, session.viewport || null);
       if (settledViewport && !viewportsMatch(startViewport, settledViewport)) {
         await companion.dispatch({ type: "viewport", ...settledViewport });
       }
+    }
+    localAttachments?.close.add(closeLocalAttachment);
+    const starting = startCompanion();
+    localAttachments?.starting.add(starting);
+    try {
+      await starting;
     } catch (err) {
+      if (localAttachments && perConnectionClosed) return;
       observeStreamTransport("stream_companion_start_failed", session, { error_code: safeNetworkErrorCode(err) });
       writeEvent("error", {
         code: errorCode(err, "companion_start_failed"),
@@ -2478,7 +2546,10 @@ body>p{display:none!important}
       });
       await tearDownSession("companion_start_failed");
       return;
+    } finally {
+      localAttachments?.starting.delete(starting);
     }
+    if (localAttachments && perConnectionClosed) return;
 
     const backend = typeof companion.backend === "string" ? companion.backend : "cdp";
     writeEvent(
@@ -2609,7 +2680,7 @@ body>p{display:none!important}
   // The viewer polls this every ~500ms (gated by ?stream_debug=1) to merge
   // server-side and remote-page events with phone-side events in the
   // on-screen overlay. Token-only auth; response shape is { seq, records }.
-  app.get("/_ref/run-interaction-streams/:token/input-telemetry", (req, res) => {
+  app.get("/_ref/run-interaction-streams/:token/input-telemetry", async (req, res) => {
     let session: StreamingSession;
     try {
       session = streamingSessions.authorize({ token: req.params.token });
@@ -2617,6 +2688,7 @@ body>p{display:none!important}
       const status = errorCode(err, "") === "session_not_attached" ? 409 : 401;
       return pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
     }
+    if (isLocalPlaygroundRunId(session.run_id) && !(await validateHostSession(req, res, session))) return;
     const { since } = parseReferenceWireInputTelemetryCursor(req.query.since);
     const { seq, records } = inputTelemetry.readSince(sessionIdentityKey(session), since);
     return res.status(200).json({
@@ -2635,6 +2707,7 @@ body>p{display:none!important}
       const status = errorCode(err, "") === "session_not_attached" ? 409 : 401;
       return pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
     }
+    if (isLocalPlaygroundRunId(session.run_id) && !(await validateHostSession(req, res, session))) return;
     const viewport = pickViewport(req.body || {});
     if (!viewport) {
       return pdppError(res, 400, "invalid_request", "viewport.width and viewport.height are required", "viewport");
@@ -2805,7 +2878,9 @@ body>p{display:none!important}
 
   return {
     _internal: { companions, getCompanion, handleNekoUpgrade },
-    handleUpgrade: handleNekoUpgrade,
+    // A websocket upgrade bypasses the Fastify hooks, so it is marked as request handling here.
+    handleUpgrade: (rawReq: http.IncomingMessage, socket: import("node:net").Socket, head: Buffer) =>
+      runAsRequest(() => handleNekoUpgrade(rawReq, socket, head)),
     /**
      * Hook for the controller to call when an interaction resolves or the run
      * ends. Invalidates the token and tears down the companion if any.

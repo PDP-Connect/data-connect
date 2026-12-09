@@ -19,6 +19,7 @@ import {
   registerConnector,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
+import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -115,6 +116,18 @@ async function countRows(tableName: string): Promise<number> {
     return Number(result.rows[0]?.n ?? 0);
   }
   return (getDb().prepare(`SELECT COUNT(*) AS n FROM ${tableName}`).get() as { n: number }).n;
+}
+
+/** Posts a reviewed approval without the person's confirmation; the server refuses it with its one answer. */
+async function approveWithoutConfirmation(asUrl: string, requestUri: string, reviewRevision: string): Promise<void> {
+  const response = await fetch(`${asUrl}/consent/approve`, {
+    body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: requestUri }),
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    method: "POST",
+  });
+  const body = (await response.json()) as { error?: { code?: string; message?: string } };
+  assert.equal(response.status, approvalNotConfirmed.status);
+  assert.deepEqual([body.error?.code, body.error?.message], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
 }
 
 async function pendingStatus(deviceCode: string): Promise<{ review: string | null; status: string } | null> {
@@ -602,7 +615,10 @@ test("transaction-time parent package revoke rejects incremental package without
         approval_review_revision: review?.reviewRevision,
         approvedSourceIndexes: [0],
       }),
-    /parent_package_id .*inactive|no longer eligible|review/i
+    {
+      code: "invalid_request",
+      message: "parent_package_id is not an active package of this client and owner",
+    }
   );
   assert.deepEqual(await pendingStatus(deviceCode), { review: review?.reviewRevision ?? null, status: "pending" });
   assert.equal(await countRows("grant_packages"), packageCountBefore);
@@ -676,25 +692,16 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     const requestUri = await stageHttpBatch(asUrl, SOURCE_ID);
     const deviceCode = parsePendingConsentRequestUri(requestUri);
     assert.ok(deviceCode);
-    const approvalsResponse = await fetch(`${asUrl}/_ref/approvals`);
-    const approvalsResponseText = await approvalsResponse.text();
-    assert.equal(approvalsResponse.status, 200, approvalsResponseText);
-    const approvals = JSON.parse(approvalsResponseText) as {
-      data?: Array<{ approval_id?: string; batch?: boolean; kind?: string; request_uri?: unknown }>;
+    const listedBatches = async () => {
+      const response = await fetch(`${asUrl}/_ref/approvals`);
+      const body = await response.json() as {
+        data?: Array<{ approval_id?: string; batch?: boolean; kind?: string; request_uri?: unknown }>;
+      };
+      assert.equal(response.status, 200);
+      return (body.data ?? []).filter((entry) => entry.kind === "consent" && entry.batch === true);
     };
-    const approval = approvals.data?.find((entry) => entry.kind === "consent" && entry.batch === true);
-    assert.ok(approval?.approval_id, "batch must expose an opaque approval_id for hosted review");
-    assert.equal(approval?.request_uri, null, "queue projection must keep request_uri scrubbed");
-    const hostedByApprovalId = await fetch(
-      `${asUrl}/consent?approval_id=${encodeURIComponent(approval?.approval_id ?? "")}`
-    );
-    const hostedByApprovalIdHtml = await hostedByApprovalId.text();
-    assert.equal(hostedByApprovalId.status, 200, hostedByApprovalIdHtml);
-    assert.match(hostedByApprovalIdHtml, /Choose data sources/);
-    assert.ok(
-      !hostedByApprovalId.url.includes(deviceCode),
-      "hosted approval-id link must not put the device-code-equivalent request URI in the browser URL"
-    );
+    // Explicit account selections are link-only until the owner finalizes review.
+    assert.deepEqual(await listedBatches(), []);
     const initial = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
     assert.equal(initial.status, 200);
     const initialHtml = await initial.text();
@@ -714,6 +721,9 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     assert.deepEqual(firstJsonReviewBody.approval_review?.approved_source_indexes, [1]);
     assert.ok(firstJsonReviewBody.approval_review?.sources?.[0]?.resolved_streams);
     assert.equal(await countRows("grant_packages"), 0, "first JSON review POST must not issue");
+    const [claimed] = await listedBatches();
+    assert.ok(claimed?.approval_id, "the owner's finalized review claims the batch into the list");
+    assert.equal(claimed.request_uri, null, "the waiting projection never echoes the consent link");
 
     const finalReview = await fetch(`${asUrl}/consent/review`, {
       body: JSON.stringify({ approved_source_indexes: [1], request_uri: requestUri, subject_id: "owner_local" }),
@@ -805,6 +815,11 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     assert.equal(subjectReplay.status, 400, await subjectReplay.text());
     assert.equal(await countRows("grant_packages"), 0, "final subject replay must not issue");
 
+    // A reviewed batch without the person's confirmation approves nothing and stores nothing.
+    await approveWithoutConfirmation(asUrl, requestUri, reviewRevision);
+    assert.equal(await countRows("grant_packages"), 0, "an unconfirmed batch must not issue");
+    assert.equal(await countRows("grants"), 0, "an unconfirmed batch must not store a grant");
+
     const approveBody = JSON.stringify({
       approval_review_revision: reviewRevision,
       confirm_reviewed_decision: "1",
@@ -893,7 +908,7 @@ test("HTTP single consent must be reviewed before approve", async () => {
     await registerConnector({ ...manifest, source_declaration: nativeManifest().source_declaration });
     const requestUri = await stageHttpSingle(asUrl, SOURCE_ID);
     const oneStep = await fetch(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+      body: JSON.stringify({ confirm_reviewed_decision: "1", request_uri: requestUri, subject_id: "owner_local" }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     });
@@ -932,10 +947,14 @@ test("HTTP single consent must be reviewed before approve", async () => {
     assert.equal(review.status, 200, reviewHtml);
     const reviewRevision = extractReviewRevision(reviewHtml);
     assert.equal(jsonReviewBody.approval_review_revision, reviewRevision);
+    // A reviewed single request without the person's confirmation approves nothing and stores nothing.
+    await approveWithoutConfirmation(asUrl, requestUri, reviewRevision);
+    assert.equal(await countRows("grants"), 0, "an unconfirmed single request must not store a grant");
+    assert.equal(await countRows("tokens"), 0, "an unconfirmed single request must not mint a token");
     const approved = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: reviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
@@ -953,7 +972,7 @@ test("HTTP single consent must be reviewed before approve", async () => {
 test("HTTP single final approval derives custom subject from persisted review", async () => {
   const manifest = loadSpotifyManifest();
   const customSubjectId = "owner_custom_review_subject";
-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  const server = (await startServer({ ownerAuthSubjectId: customSubjectId, asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
   try {
     const register = await fetch(`${asUrl}/connectors`, {
@@ -1002,7 +1021,7 @@ test("HTTP single final approval derives custom subject from persisted review", 
     const approved = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: jsonReviewBody.approval_review_revision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",

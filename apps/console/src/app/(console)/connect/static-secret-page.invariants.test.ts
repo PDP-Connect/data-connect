@@ -45,7 +45,8 @@ const NO_FIELD_ONLY_REQUIRED_ATTRIBUTE = /required=\{field\.required\}/;
 const CONNECTION_NAME_FIELD = /<AccountNameField accounts=\{accounts\} fieldName="display_name"/;
 const HELP_URL = /field\.help_url/;
 const OPENS_VIA_SYSTEM_BROWSER = /<OpenExternalLink/;
-const OPEN_HELP_COPY = /keyCopy\.whereToFind/;
+const OPEN_HELP_COPY = /helpLinkLabel\(helpUrl\)/;
+const NO_PLACEHOLDER_HELP_LABEL = /Where to find|Sign-in help|>\s*here\s*<|this page/i;
 const CREDENTIAL_COPY = /const copy = isKey \? keyCopy : savedSignInCopy/;
 const SECRET_BOUNDARY_COPY = /copy\.storage\(name, dataHome\(\)\)/;
 const STORAGE_NOT_READY_COPY = /copy\.storageNotReady/;
@@ -84,7 +85,8 @@ const STATUS_FAILED_STATE = /first_sync_failed/;
 const STATUS_ZERO_YIELD_STATE = /first_sync_zero_yield/;
 const STATUS_LAST_ERROR = /last_error/;
 const STATUS_NOT_FOUND = /notFound\(\)/;
-const STATUS_LIVE_POLLER = /<LivePoller enabled=\{\s*outcome\.kind === "running" \|\| outcome\.kind === "needs-you"\s*(?:\|\||\})/;
+// The poll decision itself is tested in lib/connect-status-poll-stops.test.ts.
+const STATUS_LIVE_POLLER = /<ConnectionStatusPoller key=\{runId \?\? connectionId\} decision=\{decision\} \/>/;
 const STATUS_NO_PASSWORD_INPUT = /type="password"/;
 const STATUS_NO_SECRET_INPUT = /name="secret"/;
 const NO_UNPROVEN_FIRST_SYNC_COPY = /The first sync accepted records/;
@@ -143,6 +145,8 @@ test("static-secret page is an owner-session capture form, not an agent secret p
     "help_url must route through OpenExternalLink, not a bare <a>, so Tauri opens it in the system browser instead of the webview"
   );
   assert.match(src, OPEN_HELP_COPY);
+  assert.doesNotMatch(src, NO_PLACEHOLDER_HELP_LABEL, "a help link is named for the page it opens, never \"here\" or a stock label");
+  assert.doesNotMatch(await readFile(CREDENTIAL_FIELDS_FILE, "utf8"), NO_PLACEHOLDER_HELP_LABEL);
   assert.doesNotMatch(src, NO_CONNECTOR_BRANCH);
   // Repair brief 2 links to the repository's install guide; a URL is not provider-specific page copy.
   assert.doesNotMatch(src.replace(/href="[^"]*"/g, ""), NO_PROVIDER_COPY);

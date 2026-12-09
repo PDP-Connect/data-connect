@@ -11,7 +11,9 @@
  * Invariant: no import from index.js; this leaf imports spine reads directly.
  */
 
-import { listSpineCorrelations } from "../lib/spine.ts";
+import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
+import { isFailedRunStatus } from "@pdpp/display/run-status";
+import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
   const connectorId =
@@ -23,6 +25,7 @@ export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): str
 
 async function latestRunSummary(filters: {
   readonly connectorId: string;
+  readonly subjectId: string;
   readonly status: string | null;
   readonly connectorInstanceId?: string;
 }): Promise<{ last_at: string; status: string } | null> {
@@ -30,6 +33,7 @@ async function latestRunSummary(filters: {
     limit: 1,
     sourceId: filters.connectorId,
     sourceKind: "connector",
+    subjectId: filters.subjectId,
     ...(filters.status ? { status: filters.status } : {}),
     ...(filters.connectorInstanceId ? { connectorInstanceId: filters.connectorInstanceId } : {}),
   });
@@ -40,25 +44,82 @@ async function latestRunSummary(filters: {
 /** Latest run of one connection. A missing id means no evidence, never another connection's run. */
 export async function getLatestConnectorRunSummary(
   connectorId: string | null | undefined,
+  subjectId: string,
   status: string | null,
   connectorInstanceId: string | null | undefined
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
-  return latestRunSummary({ connectorId, connectorInstanceId, status });
+  return latestRunSummary({ connectorId, connectorInstanceId, status, subjectId });
+}
+
+/** A source whose newest run stopped because DataConnect could not save, or was cut short while resuming such a stop. */
+export interface SavingStop {
+  /** When that run ended (ms since the epoch); for a run cut short, its last record. */
+  readonly endedAt: number;
+  /**
+   * The ordinal that run carries as an automatic resume (1, 2, 3), or 0 when it is not one: a run a person or the
+   * schedule started begins a new chain. The scheduler passes the ordinal to the runtime, which writes it on the run's
+   * first record (`saving_resume_try`), so it is stored from the moment the run exists.
+   */
+  readonly tries: number;
+}
+
+/**
+ * Reads one connection's newest run among one person's own runs. The caller builds it from the person it already
+ * holds, so a saving stop is never read from another person's runs and this module takes no raw person of its own.
+ */
+export type NewestRunReader = (connectorId: string, connectorInstanceId: string) => Promise<SpineSummary | undefined>;
+
+/**
+ * The saving stop that ends a connection's history, or null when its newest run did anything else (so a sync that has
+ * run since is never resumed twice, and a run still going resumes nothing). One read of one run: the chain is the
+ * ordinal the scheduler stamped on the resumes it started, never a count of rows, so runs a person starts cannot spend
+ * the budget, the history can be any length, and a stored busy stop from before these reasons existed is never read as
+ * part of a chain.
+ *
+ * Two runs make a stop: one that ended for a saving reason, and an automatic resume that was cut short (DataConnect
+ * closed or crashed under it, so it never wrote a final record). The second used up its try: the chain goes on from
+ * it and ends after the third. A resume that ended for any other reason ends the chain, as any other run does. If
+ * DataConnect stopped before the resume wrote anything, no run exists and the same try is made again, which cost
+ * nothing. The scheduler and the page both read this and both turn `tries` into a step with `savingStopStep`.
+ */
+export async function getSavingStop(
+  connectorId: string | null | undefined,
+  connectorInstanceId: string | null | undefined,
+  readNewestRun: NewestRunReader
+): Promise<SavingStop | null> {
+  if (!connectorId || !connectorInstanceId) {
+    return null;
+  }
+  const newest = await readNewestRun(connectorId, connectorInstanceId);
+  if (!newest) {
+    return null;
+  }
+  const tries = newest.saving_resume_try ?? 0;
+  const savingStop = isFailedRunStatus(newest.status) && SAVING_STOP_REASONS.includes(newest.failure?.reason ?? "");
+  // Closed at boot ("abandoned"), or found with no final record at all (a failed run with the orphan reason).
+  const cutShort =
+    tries > 0 && (newest.status === "abandoned" || (isFailedRunStatus(newest.status) && newest.failure?.reason === "orphaned_started_run"));
+  if (!(savingStop || cutShort)) {
+    return null;
+  }
+  const endedAt = Date.parse(newest.last_at);
+  return Number.isFinite(endedAt) ? { endedAt, tries } : null;
 }
 
 /** Latest run among the given connections only; none when the list is empty. */
 export async function getLatestRunSummaryAmongConnections(
   connectorId: string | null | undefined,
+  subjectId: string,
   status: string | null,
   connectorInstanceIds: readonly string[]
 ): Promise<{ last_at: string; status: string } | null> {
   // One query per connection: the spine filter takes a single instance id, and a
   // grant names few connections, so a multi-id filter is not worth a new code path.
   const summaries = await Promise.all(
-    connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, status, id))
+    connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, subjectId, status, id))
   );
   let latest: { last_at: string; status: string } | null = null;
   for (const summary of summaries) {
@@ -69,15 +130,16 @@ export async function getLatestRunSummaryAmongConnections(
   return latest;
 }
 
-/** Latest run of any connection of a connector, for callers that have no connection in scope. */
+/** Latest run of any of the person's connections of a connector, for callers that have no connection in scope. */
 export async function getLatestRunSummaryAcrossConnections(
   connectorId: string | null | undefined,
+  subjectId: string,
   status: string | null = null
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId) {
     return null;
   }
-  return latestRunSummary({ connectorId, status });
+  return latestRunSummary({ connectorId, status, subjectId });
 }
 
 export function getManifestRefreshPolicy(manifest: Record<string, unknown> | null | undefined) {

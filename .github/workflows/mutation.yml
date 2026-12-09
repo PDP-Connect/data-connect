@@ -45,7 +45,7 @@ name: mutation
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -58,8 +58,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: mutation-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('mutation-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('mutation-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -178,20 +178,57 @@ jobs:
           # is not.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      # Reserve an empty path after the candidate checkout, whose clean step can
+      # remove untracked directories. The candidate can preoccupy the path, so
+      # mkdir must fail if it already exists.
+      - name: Reserve the trusted checkout path
+        run: mkdir .mutation-base
+
+      - name: Checkout the trusted cache action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .mutation-base
+          persist-credentials: false
+          sparse-checkout: /.github/actions/dependency-download-cache/
+          sparse-checkout-cone-mode: false
+
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+      # A base commit that predates the cache action (an integration merge into
+      # a main that has not received it yet) has nothing to load. The candidate's
+      # own copy is never used instead: the action comes from the base so that a
+      # pull request cannot change what runs with the cache. Without the action
+      # the job installs from the network, which is slower and nothing else.
+      - name: Check that the base has the cache action
+        id: cache-action
+        run: |
+          if [[ -f .mutation-base/.github/actions/dependency-download-cache/action.yml ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The base commit has no dependency-download-cache action; skipping the cache restore."
+          fi
+
+      - name: Restore pnpm store downloads and connector release archives
+        if: steps.cache-action.outputs.present == 'true'
+        # hashFiles in this action still resolves from the candidate workspace.
+        uses: ./.mutation-base/.github/actions/dependency-download-cache
+
+      # The base's cache action sets pnpm up itself once this change is on the base;
+      # until then it is the npm version, or absent, and pnpm would be missing. A
+      # local action step is not used: only the cache step may come from a checkout.
+      - name: Enable Corepack and fetch the pinned pnpm
+        run: |
+          corepack enable
+          pnpm --version
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       # INTENT. The diff is taken from the merge base of the base branch and the
       # exact tested head, not from the base branch tip, so unrelated commits
@@ -317,9 +354,9 @@ jobs:
       - name: Build workspace packages
         if: steps.plan.outputs.run == 'true' && matrix.cohort == 'reference-implementation'
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Build console
         # The dry run executes this cohort's selected tests, and those tests
@@ -333,7 +370,7 @@ jobs:
         if: steps.plan.outputs.run == 'true' && matrix.cohort == 'reference-implementation'
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
+        run: pnpm --dir apps/console run build
 
       # OBSERVATION. Stryker runs as a black box. Its exit status and its own
       # per-mutant statuses are recorded, never interpreted here.
@@ -371,7 +408,7 @@ jobs:
           # The status is captured with `|| stryker_exit=$?` rather than a bare
           # invocation followed by `$?`. GitHub runs this script as
           # `bash -e {0}`, and `set -uo pipefail` above does not clear the `-e`
-          # the shell was started with, so a bare non-zero `npx stryker` aborts
+          # the shell was started with, so a bare non-zero `pnpm exec stryker` aborts
           # the script at that line: the assignment and the `$GITHUB_OUTPUT`
           # write never run, the projection step reads an empty `STRYKER_EXIT`
           # and records the engine exit as `unknown`. A command on the left of
@@ -387,7 +424,7 @@ jobs:
           if [[ "${COHORT}" == "scripts" ]] && (( ${#test_files[@]} > 0 )); then
             test_files_option=(--testFiles "$(IFS=,; echo "${test_files[*]}")")
           fi
-          npx stryker run "${COHORT_CONFIG_RELATIVE}" --mutate "$(IFS=,; echo "${mutate[*]}")" "${test_files_option[@]}" || stryker_exit=$?
+          pnpm exec stryker run "${COHORT_CONFIG_RELATIVE}" --mutate "$(IFS=,; echo "${mutate[*]}")" "${test_files_option[@]}" || stryker_exit=$?
           echo "stryker_exit=${stryker_exit}" >> "$GITHUB_OUTPUT"
           exit "${stryker_exit}"
 

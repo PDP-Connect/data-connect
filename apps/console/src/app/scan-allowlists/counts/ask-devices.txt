@@ -1,0 +1,3 @@
+# Files in ask-devices that still break "counts". Delete a line when its file is fixed; never add one.
+apps/console/src/components/consent-screen/consent-screen-client.tsx
+apps/console/src/lib/ask/harness/exchange.ts

@@ -27,7 +27,7 @@ mock.module("./retry-source-setup.tsx", {
 mock.module("./getting-ready.tsx", {
   namedExports: { GettingReady: () => React.createElement("div", { "data-testid": "getting-ready" }) },
 });
-const page = import("./[connector]/page.tsx");
+const page = import("../../data-sources/add/[connector]/page.tsx");
 
 function transientRead(overrides: Partial<AddSourceCatalogRead>): AddSourceCatalogRead {
   return {
@@ -80,7 +80,7 @@ test("an unchecked setup plan offers a button that retries this source check", a
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
   assert.match(html, /check whether YNAB can be added/);
   assert.match(html, /<button[^>]*>Check again<\/button>/);
-  assert.doesNotMatch(html, /href="\/sources\/add\/ynab"/);
+  assert.doesNotMatch(html, /href="\/data-sources\/add\/ynab"/);
 });
 
 test("a ready setup plan opens the source's sign-in route", async () => {
@@ -108,7 +108,7 @@ test("provider settings blocked on this server link to the settings form and a n
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
   assert.match(html, /Sign-in for YNAB needs to be set up on this server\./);
-  assert.match(html, /href="\/deployment\/provider-apps"[^>]*>Open sign-in settings/);
+  assert.match(html, /href="\/server-checks\/sign-in-apps-for-data-sources"[^>]*>Open sign-in settings/);
   assert.match(html, />Check again</);
 });
 
@@ -117,15 +117,27 @@ test("an ordinary direct link to an otherwise ready development service shows a 
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
   assert.match(html, /YNAB is still in testing here\./);
-  assert.match(html, /Choose another service/);
+  assert.match(html, /Choose another data source/);
   assert.doesNotMatch(html, /getting-ready/);
+});
+
+test("when the server cannot store keys, a person who is not confirmed to run it is told whom to ask, with no setup steps", async () => {
+  read = transientRead({
+    catalog: [ynab],
+    catalogTransientlyUnavailable: false,
+    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config" },
+  });
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
+  assert.match(html, /This server is not set up to store sign-in keys yet\. Ask the person who runs this server\./);
+  assert.doesNotMatch(html, /PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE|Open setup guide/);
 });
 
 test("when the server cannot store keys, the direct setup page keeps the service and shows the missing setting", async () => {
   read = transientRead({
     catalog: [ynab],
     catalogTransientlyUnavailable: false,
-    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config" },
+    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config", youRunThisServer: true },
   });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));

@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { relativeTime } from "@pdpp/display/relative-time";
+import { DEFAULT_LANGUAGE } from "../../history/day-cut.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../lib/collection-report.ts";
 import type {
   DeviceSourceInstance,
@@ -16,6 +18,7 @@ import type {
 import type { StreamSummary } from "../../lib/rs-client.ts";
 import { type SourceStatusRow, sourceStatusWords } from "../../lib/source-status-words.ts";
 import type { ConnectorPageModel } from "./source-page.tsx";
+import type { SourceUpdateModel } from "./source-update-section.tsx";
 
 function demoSuccess() { return new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(); }
 
@@ -44,7 +47,7 @@ export function buildRecoveryDemoModel(
     connector_id: "claude-code",
     connector_instance_id: connectionId,
     event_count: 14,
-    failure_reason: "local collector outbox has dead-lettered rows",
+    failure_reason: "dead_letter_backlog",
     first_at: new Date(Date.now() - 2700000).toISOString(),
     grant_id: null,
     kinds: ["messages"],
@@ -84,8 +87,9 @@ export function buildRecoveryDemoModel(
   const collectionFactsByStream = new Map<string, StreamCollectionFacts>(
     collectionReport.map((entry) => [entry.stream, formatStreamCollectionFacts(entry)])
   );
+  const checkedNow = Date.now();
   const renderedVerdict: RefRenderedVerdict = {
-    annotations: [{ kind: "freshness", text: "collector checked in 12 minutes ago" }],
+    annotations: [{ kind: "freshness", text: `collector checked in ${relativeTime(checkedNow - 12 * 60_000, { now: checkedNow, language: DEFAULT_LANGUAGE, zone: 0 })}` }],
     channel: "attention",
     detail: { suppressed: [] },
     forward_statement: "The local collector has saved records that did not upload to this server.",
@@ -155,7 +159,7 @@ export function buildRecoveryDemoModel(
         current: true,
         expires_at: null,
         id: "cond_demo_dead_letter",
-        message: "The local collector reported dead-lettered rows.",
+        message: "The computer that holds this data could not send some records.",
         observed_at: new Date(Date.now() - 120000).toISOString(),
         origin: "local_collector",
         reason: "dead_letter_backlog",
@@ -629,7 +633,7 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
   const recentRuns = row === 11 && sourceRun
     ? [{ ...model.recentRuns[0]!, event_count: sourceRun.event_count, failure_reason: null, first_at: sourceRun.first_at, last_at: sourceRun.last_at, run_id: sourceRun.run_id, status: sourceRun.status }]
     : row === 12
-      ? model.recentRuns.map((run) => ({ ...run, failure_reason: "provider_unavailable" }))
+      ? model.recentRuns.map((run) => ({ ...run, failure_reason: "upstream_unavailable" }))
       : [];
   const health = source.connection_health && !includePendingDetails
     ? { ...source.connection_health, conditions: [], detail_gap_backlog: null }
@@ -689,5 +693,16 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     source,
     sourceBindingKind: source.source_binding_kind ?? null,
     sourceInstances: row === 1 || includePendingDetails ? model.sourceInstances : [],
+  };
+}
+
+export function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
+  return {
+    confirmed: true,
+    connectorKey: "claude-code",
+    currentVersion: "1.4.0",
+    otherSources: shared ? ["Claude Code personal", "Claude Code work"] : [],
+    targetDigest: `sha256:${"b".repeat(64)}`,
+    targetVersion: "1.5.0",
   };
 }

@@ -18,7 +18,7 @@
 //   - `total_records` is NOT rendered as authoritative unless
 //     `total_records_state` reads `"known"`/`"known_zero"`
 //     (`operations/ref-connectors-list/index.ts:88`). A `"stale"` count is a
-//     hint and is labeled `(unverified)`; `"unobserved"`/`"unknown"` render
+//     hint and is labeled `(being recounted)`; `"unobserved"`/`"unknown"` render
 //     the unit as unavailable. Formatting routes through the shared
 //     `formatTotalRecordsLabel` rather than re-deriving the branching here.
 //   - These per-source bytes are LOGICAL. They are NEVER summed with, aliased
@@ -29,8 +29,7 @@
 //     `storage-footprint.ts:12-19` demands.
 
 import { formatStorageBytes } from "./storage-footprint.ts";
-import type { RefCountState } from "./total-records-label.ts";
-import { formatTotalRecordsLabel } from "./total-records-label.ts";
+import { formatTotalRecordsLabel, isTotalRecordsAuthoritative, type RefCountState } from "./total-records-label.ts";
 
 /**
  * The structural slice of a connector-summary row this model needs. Declared
@@ -81,7 +80,7 @@ export interface SourceStorageRow {
   readonly connectionId: string;
   /** Operator-facing source name. */
   readonly label: string;
-  /** State-aware record count, e.g. `1,204 records` / `12 records (unverified)`. */
+  /** State-aware record count, e.g. `1,204 records` / `12 records (being recounted)`. */
   readonly recordsLabel: string;
   /** True when `total_records_state` proves the count exact. */
   readonly recordsMeasured: boolean;
@@ -166,18 +165,16 @@ export function buildSourceStorageModel(items: readonly SourceStorageInput[]): S
       continue;
     }
     const bytes = isFiniteNonNegative(item.total_retained_bytes) ? item.total_retained_bytes : null;
-    const totalRecords = typeof item.total_records === "number" ? item.total_records : 0;
+    const { total_records: total, total_records_state: countState } = item;
+    const totalRecords = typeof total === "number" ? total : 0;
     rows.push({
       bytes,
       // A source with no measured total has no trustworthy breakdown to show.
       breakdownLabel: bytes === null ? null : buildBreakdownLabel(item.retained_bytes),
       connectionId: item.connection_id,
       label: sourceLabel(item),
-      recordsLabel: formatTotalRecordsLabel(totalRecords, item.total_records_state, "records"),
-      recordsMeasured:
-        item.total_records_state === undefined ||
-        item.total_records_state === "known" ||
-        item.total_records_state === "known_zero",
+      recordsLabel: formatTotalRecordsLabel(totalRecords, countState, "records"),
+      recordsMeasured: isTotalRecordsAuthoritative(countState),
       sizeLabel: bytes === null ? "—" : formatStorageBytes(bytes),
       sizeMeasured: bytes !== null,
     });

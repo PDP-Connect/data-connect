@@ -17,6 +17,7 @@ import {
   sep,
 } from "node:path"
 import { createInterface } from "node:readline"
+import { fileURLToPath } from "node:url"
 import { assertStagedConsoleConnectors } from "./check-staged-console-connectors.mjs"
 import { isMainModule } from "./is-main-module.js"
 import { MACOS_NODE_HELPER } from "./package-macos-node-helper.mjs"
@@ -848,14 +849,19 @@ function verifyMacArtifacts(
   bundleRoot,
   expectedArch,
   verifyCodeSignature,
-  verifyReferenceStacks
+  verifyReferenceStacks,
+  skipDmg = false
 ) {
   const sourceApps = findAppBundles(join(bundleRoot, "macos"))
-  const dmgArtifacts = listArtifacts(join(bundleRoot, "dmg"), name =>
-    name.endsWith(".dmg")
-  )
-  if (sourceApps.length !== 1 || dmgArtifacts.length !== 1) {
-    fail("Expected exactly one macOS app and one DMG artifact")
+  const dmgArtifacts = skipDmg
+    ? []
+    : listArtifacts(join(bundleRoot, "dmg"), name => name.endsWith(".dmg"))
+  if (sourceApps.length !== 1 || (!skipDmg && dmgArtifacts.length !== 1)) {
+    fail(
+      skipDmg
+        ? "Expected exactly one macOS app"
+        : "Expected exactly one macOS app and one DMG artifact"
+    )
   }
   verifyMacApp(
     sourceApps[0],
@@ -864,6 +870,8 @@ function verifyMacArtifacts(
     verifyCodeSignature,
     verifyReferenceStacks
   )
+  // Pull-request builds do not create a DMG; the app itself is the artifact.
+  if (skipDmg) return
 
   const mountRoot = mkdtempSync(
     join(process.env.RUNNER_TEMP || tmpdir(), "dataconnect-dmg-")
@@ -899,28 +907,44 @@ function listArtifacts(directory, matcher) {
     .map(filename => join(directory, filename))
 }
 
-function verifyLinuxArtifacts(bundleRoot, verifyReferenceStacks) {
-  const debArtifacts = listArtifacts(join(bundleRoot, "deb"), name =>
-    name.endsWith(".deb")
-  )
-  const appImageArtifacts = listArtifacts(join(bundleRoot, "appimage"), name =>
-    name.endsWith(".AppImage")
-  )
-  if (debArtifacts.length !== 1 || appImageArtifacts.length !== 1) {
-    fail("Expected exactly one .deb and one .AppImage artifact")
-  }
-  const debEntries = listDebEntries(debArtifacts[0])
-  assertPackagedRuntime(debEntries, basename(debArtifacts[0]))
-  assertPackagedNode(debEntries, basename(debArtifacts[0]), "linux")
-  assertPackagedBrowser(debEntries, basename(debArtifacts[0]), "linux")
+function verifyDebArtifact(deb, verifyReferenceStacks) {
+  const debEntries = listDebEntries(deb)
+  assertPackagedRuntime(debEntries, basename(deb))
+  assertPackagedNode(debEntries, basename(deb), "linux")
+  assertPackagedBrowser(debEntries, basename(deb), "linux")
   if (verifyReferenceStacks) {
-    const debRoot = extractDebArtifact(debArtifacts[0])
+    const debRoot = extractDebArtifact(deb)
     try {
-      assertPackagedReferenceStacks(debRoot, basename(debArtifacts[0]))
+      assertPackagedReferenceStacks(debRoot, basename(deb))
     } finally {
       rmSync(debRoot, { recursive: true, force: true })
     }
   }
+}
+
+function verifyLinuxArtifacts(
+  bundleRoot,
+  verifyReferenceStacks,
+  skipDeb = false
+) {
+  const debArtifacts = skipDeb
+    ? []
+    : listArtifacts(join(bundleRoot, "deb"), name => name.endsWith(".deb"))
+  const appImageArtifacts = listArtifacts(join(bundleRoot, "appimage"), name =>
+    name.endsWith(".AppImage")
+  )
+  if (
+    appImageArtifacts.length !== 1 ||
+    (!skipDeb && debArtifacts.length !== 1)
+  ) {
+    fail(
+      skipDeb
+        ? "Expected exactly one .AppImage artifact"
+        : "Expected exactly one .deb and one .AppImage artifact"
+    )
+  }
+  // Pull-request builds bundle the AppImage only.
+  if (!skipDeb) verifyDebArtifact(debArtifacts[0], verifyReferenceStacks)
 
   const appImageRoot = extractAppImage(appImageArtifacts[0])
   try {
@@ -962,6 +986,63 @@ async function verifyWindowsArtifacts(bundleRoot, verifyReferenceStacks) {
   }
 }
 
+// Pull requests build the Windows app without its installer: packing the NSIS
+// installer takes 5 to 7 minutes and nothing on a pull request consumes it.
+// tauri-build's build script copies every bundle resource and the sidecar,
+// from the same source paths the installer packs, into its target directory at
+// the paths the installer would install them to; that directory is checked
+// instead. It finds that directory from OUT_DIR, so with a separate Cargo build
+// directory (CARGO_BUILD_BUILD_DIR) the copies land there, not next to the
+// .exe; the caller passes it as --unpacked-root. Only the installer's own
+// packing (its script, compression and size limit) goes unchecked until the
+// merge build.
+export function listUnpackedWindowsEntries(releaseDir, resourceRoots) {
+  const entries = readdirSync(releaseDir, { withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => entry.name)
+  function visit(relativeDir) {
+    for (const entry of readdirSync(join(releaseDir, relativeDir), {
+      withFileTypes: true,
+    })) {
+      const path = `${relativeDir}/${entry.name}`
+      if (entry.isDirectory()) visit(path)
+      else entries.push(path)
+    }
+  }
+  for (const root of resourceRoots) {
+    if (existsSync(join(releaseDir, root))) visit(root)
+  }
+  return entries
+}
+
+function tauriResourceRoots() {
+  const config = JSON.parse(
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../src-tauri/tauri.conf.json"
+      ),
+      "utf8"
+    )
+  )
+  return [
+    ...new Set(
+      Object.values(config.bundle.resources).map(
+        destination => destination.split("/")[0]
+      )
+    ),
+  ]
+}
+
+function verifyUnpackedWindowsApp(releaseDir, verifyReferenceStacks) {
+  const label = "DataConnect.exe"
+  const entries = listUnpackedWindowsEntries(releaseDir, tauriResourceRoots())
+  assertPackagedRuntime(entries, label)
+  assertPackagedNode(entries, label, "windows")
+  assertPackagedBrowser(entries, label, "windows")
+  if (verifyReferenceStacks) assertPackagedReferenceStacks(releaseDir, label)
+}
+
 export function parseArgs(argv) {
   const args = {
     bundleRoot: "",
@@ -969,6 +1050,10 @@ export function parseArgs(argv) {
     platform: "",
     verifyCodeSignature: false,
     verifyReferenceStacks: false,
+    skipDmg: false,
+    skipDeb: false,
+    skipInstaller: false,
+    unpackedRoot: "",
   }
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
@@ -980,11 +1065,23 @@ export function parseArgs(argv) {
       args.verifyCodeSignature = true
     else if (token === "--verify-reference-stacks")
       args.verifyReferenceStacks = true
+    else if (token === "--skip-dmg") args.skipDmg = true
+    else if (token === "--skip-deb") args.skipDeb = true
+    else if (token === "--skip-installer") args.skipInstaller = true
+    else if (token === "--unpacked-root") args.unpackedRoot = argv[++index] ?? ""
     else fail(`Unknown argument: ${token}`)
   }
+  if (args.skipDmg && args.platform !== "macos")
+    fail("--skip-dmg applies to --platform macos only")
+  if (args.skipDeb && args.platform !== "linux")
+    fail("--skip-deb applies to --platform linux only")
+  if (args.skipInstaller && args.platform !== "windows")
+    fail("--skip-installer applies to --platform windows only")
+  if (args.skipInstaller !== Boolean(args.unpackedRoot))
+    fail("--skip-installer and --unpacked-root <dir> go together")
   if (!args.bundleRoot || !args.platform) {
     fail(
-      "Usage: --bundle-root <path> --platform <macos|linux|windows> [--expected-arch <arm64|x86_64>] [--verify-code-signature] [--verify-reference-stacks]"
+      "Usage: --bundle-root <path> --platform <macos|linux|windows> [--expected-arch <arm64|x86_64>] [--verify-code-signature] [--verify-reference-stacks] [--skip-dmg|--skip-deb|--skip-installer --unpacked-root <dir>]"
     )
   }
   if (
@@ -1003,16 +1100,23 @@ async function main() {
     platform,
     verifyCodeSignature,
     verifyReferenceStacks,
+    skipDmg,
+    skipDeb,
+    skipInstaller,
+    unpackedRoot,
   } = parseArgs(process.argv.slice(2))
   if (platform === "macos") {
     verifyMacArtifacts(
       resolve(bundleRoot),
       expectedArch,
       verifyCodeSignature,
-      verifyReferenceStacks
+      verifyReferenceStacks,
+      skipDmg
     )
   } else if (platform === "linux")
-    verifyLinuxArtifacts(resolve(bundleRoot), verifyReferenceStacks)
+    verifyLinuxArtifacts(resolve(bundleRoot), verifyReferenceStacks, skipDeb)
+  else if (platform === "windows" && skipInstaller)
+    verifyUnpackedWindowsApp(resolve(unpackedRoot), verifyReferenceStacks)
   else if (platform === "windows")
     await verifyWindowsArtifacts(resolve(bundleRoot), verifyReferenceStacks)
   else fail(`Unsupported platform: ${platform}`)

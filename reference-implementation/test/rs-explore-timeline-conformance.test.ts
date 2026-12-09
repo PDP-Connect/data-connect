@@ -37,6 +37,14 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { ingestRecord } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
+
+// These fixtures place records by the dates they pass as emitted_at, so each is first copied at its emitted_at.
+__setFirstCopyClockForTest((emittedAt) => emittedAt);
+
+// The install's one owner: what the explore reads see on an install with one person.
+const INSTALL_OWNER = personScopeFromOwnerToken({});
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -339,7 +347,7 @@ async function cleanupPostgres() {
 test("rs.explore.timeline: SQLite dual-backend conformance", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     await assertConformance(deps, "sqlite");
   } finally {
     closeDb();
@@ -349,7 +357,7 @@ test("rs.explore.timeline: SQLite dual-backend conformance", async () => {
 test("rs.explore.timeline: SQLite scoped timeline conformance", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     await assertScopedConformance(deps, "sqlite");
   } finally {
     closeDb();
@@ -388,7 +396,7 @@ test("rs.explore.timeline: future-dated records go to a separate Upcoming projec
     }
     // Pin "now" to 2026-06-21 (between the past and future records).
     const NOW = "2026-06-21T00:00:00.000Z";
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => NOW };
+    const deps = { ...buildSqliteExploreTimelineDeps(INSTALL_OWNER), now: () => NOW };
 
     const page = await executeExploreTimeline({ limit: 50 }, deps);
 
@@ -444,7 +452,7 @@ test("rs.explore.timeline: the past/future boundary is PINNED in the cursor acro
       calls += 1;
       return result;
     };
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: clock };
+    const deps = { ...buildSqliteExploreTimelineDeps(INSTALL_OWNER), now: clock };
 
     // biome-ignore lint/suspicious/noEvolvingTypes: Accumulator evolves through deliberately heterogeneous fixture data.
     const collected = [];
@@ -485,7 +493,7 @@ test("rs.explore.timeline: each record carries semantic_time and the feed is ord
         { data: { id: `m_${day}` }, emitted_at: ts(day), key: `m_${day}`, stream: part.stream }
       );
     }
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => "2026-06-21T00:00:00.000Z" };
+    const deps = { ...buildSqliteExploreTimelineDeps(INSTALL_OWNER), now: () => "2026-06-21T00:00:00.000Z" };
     const page = await executeExploreTimeline({ limit: 50 }, deps);
 
     assert.equal(page.data.length, 4);
@@ -526,7 +534,7 @@ test("rs.explore.timeline: each record carries semantic_time and the feed is ord
 test("rs.explore.timeline: next_cursor is a short opaque handle, not an O(partitions) blob (HTTP 431 regression)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
 
     // Seed MANY partitions so the underlying blob would be large. One record
     // per (connection, stream) across 120 partitions = 120 entries the blob
@@ -607,7 +615,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgres();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       await assertConformance(deps, "postgres");
     } finally {
       await cleanupPostgres();
@@ -621,7 +629,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgres();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       await assertScopedConformance(deps, "postgres");
     } finally {
       await cleanupPostgres();
@@ -646,7 +654,7 @@ if (POSTGRES_URL) {
 // spans months. Ordering the merged feed by emitted_at made "the bottom stay at
 // the bottom": records sorted by COLLECTION time, not when the conversation
 // actually happened. The fix orders by each record's SEMANTIC time
-// (manifest consent_time_field/cursor_field, here `create_time`), keyset-paged
+// (the manifest's event-time role, here `create_time`), keyset-paged
 // on semantic time, while MEMBERSHIP stays anchored on the ingest sequence id.
 //
 // This test seeds records whose SEMANTIC order is the INVERSE of their INGEST /
@@ -679,7 +687,7 @@ const SEM_MANIFEST = withFixtureSourceDeclaration(
         primary_key: ["id"],
         schema: {
           properties: {
-            create_time: { format: "date-time", type: ["string", "null"] },
+            create_time: { format: "date-time", type: ["string", "null"], x_pdpp_role: "event-time" },
             id: { type: "string" },
             title: { type: ["string", "null"] },
           },
@@ -771,7 +779,7 @@ async function cleanupSemanticPostgres() {
 test("rs.explore.timeline: SQLite orders by SEMANTIC time, not ingest time (bug 2)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = buildSqliteExploreTimelineDeps(INSTALL_OWNER);
     await assertSemanticOrder(deps, "sqlite");
   } finally {
     closeDb();
@@ -784,7 +792,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupSemanticPostgres();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       await assertSemanticOrder(deps, "postgres");
     } finally {
       await cleanupSemanticPostgres();

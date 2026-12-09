@@ -256,7 +256,7 @@ async function approveGrantRequest(asUrl: string, requestUri: string, subjectId 
   const reviewRevision = (review.body as Record<string, unknown>).approval_review_revision;
   assert.equal(typeof reviewRevision, "string", "consent review must return approval_review_revision");
   return fetchJson(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: requestUri }),
+    body: JSON.stringify({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: requestUri }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -321,8 +321,9 @@ async function seedStream(
   }
 }
 
-async function withHarness(fn: (harness: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>) {
+async function withHarness(fn: (harness: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>, ownerSubjectId = "owner_local") {
   const server = (await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -476,7 +477,7 @@ test("field-window route enforces client grant field projections", async () => {
     assert.ok(denied.body, "expected an error response body");
     const deniedBody = denied.body as ErrorResponseBody;
     assert.equal(deniedBody.error.code, "field_not_granted");
-  });
+  }, "field_window_grant_owner");
 });
 
 test("field-window route honors an explicit small window", async () => {

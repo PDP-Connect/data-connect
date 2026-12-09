@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { NextRequest } from "next/server";
 import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants";
-import { hostedApprovalHref } from "./app/(console)/grants/approvals/[approvalId]/approval-review.tsx";
+import { hostedApprovalHref } from "./app/(console)/apps/approvals/[approvalId]/approval-review.tsx";
 import { GET as getOwnerRoute, POST as postOwnerRoute } from "./app/owner/[...path]/route.ts";
 import proxy from "./proxy.ts";
 
@@ -102,7 +102,7 @@ test("a batch approval opens for the owner and survives a return from sign-in", 
     headers: { "content-type": "application/json" },
     method: "POST",
   });
-  assert.equal(staged.status, 201);
+  assert.equal(staged.status, 201, await staged.clone().text());
   const { request_uri: requestUri } = (await staged.json()) as { request_uri: string };
   const deviceCode = auth.parsePendingConsentRequestUri(requestUri);
   assert.ok(deviceCode);

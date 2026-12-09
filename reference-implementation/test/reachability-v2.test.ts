@@ -8,12 +8,78 @@ import { readConfigurationDraft } from "../server/reachability/draft-read.ts";
 import { ConfigurationDraftSession, configurationFromSetup } from "../server/reachability/drafts.ts";
 import { hostCapability, observationText, routePresentation } from "../server/reachability/presentation.ts";
 import { createHostSecretBackend } from "../server/reachability/secret-backend.ts";
-import { projectRoute } from "../server/reachability/projection.ts";
+import { projectApprovedSetupAction, projectCandidate, projectDraft, projectRoute } from "../server/reachability/projection.ts";
 import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import fixture from "./fixtures/reachability/configuration.json" with { type: "json" };
 
 const draft = fixture as Draft;
 const action = draft.configuration.actions[0]!;
+
+test("the setup response sends only credential-free HTTPS source URLs", () => {
+  const marker = "fixture-source-private";
+  const source = "https://example.test/caf%C3%A9?q=a%20b";
+  for (const candidate of [
+    source,
+    `https://owner:${marker}@example.test/profile`,
+    `https://${marker}@example.test/profile`,
+    `https://:${marker}@example.test/profile`,
+    `http://example.test/${marker}`,
+    `data:text/plain,${marker}`,
+    `javascript:void("${marker}")`,
+    `/profile/${marker}`,
+    `https://exa mple.test/${marker}`,
+  ]) {
+    const projected = projectDraft({
+      ...draft,
+      configuration: {
+        ...draft.configuration,
+        actions: [{
+          ...action,
+          obtainUrl: candidate,
+        }],
+        inputRequirements: [{
+          id: "name", actionId: action.id, label: "Name", kind: "text", help: "", secret: false,
+          required: true, obtainUrl: candidate, validation: "syntax-only",
+        }],
+      },
+    });
+    const expected = candidate === source ? source : undefined;
+    assert.doesNotMatch(JSON.stringify(projected), new RegExp(marker));
+    assert.equal(projected.configuration.actions[0]!.obtainUrl, expected);
+    assert.equal(projected.configuration.inputRequirements[0]!.obtainUrl, expected);
+    assert.equal(JSON.stringify(projected).split('"obtainUrl":').length - 1, expected ? 2 : 0);
+    assert.doesNotMatch(JSON.stringify(projected.configuration.actions[0]!.consent?.disclosures), /obtainUrl|Configure residence/);
+  }
+});
+
+test("a setup action's operational values reach the page only inside the approval that binds them", () => {
+  // What the action would run and reach: the approval binds these, so they are sent only with it.
+  const operational = {
+    command: ["tailscale", "serve", "--https=9444"],
+    connect: { host: "relay.example.test", port: 22, transport: "ssh", hostKeyTrust: "pinned", identity: "fixture-key" },
+    listen: { protocol: "https", transport: "tcp", address: "127.0.0.1", port: 9444 },
+    record: { type: "TXT", name: "_fixture.example.test" },
+    requires: ["fixture-prerequisite"],
+    subject: "fixture-subject",
+    uses: { permissions: ["fixture-permission"], actions: ["fixture-action"], requests: [{ method: "GET", url: "https://example.test/api" }] },
+    valueRange: { min: 1024, max: 65535 },
+  };
+  const projected = projectDraft({
+    ...draft,
+    configuration: { ...draft.configuration, actions: [{ ...action, consent: undefined, ...operational } as never] },
+  });
+  const sent = projected.configuration.actions[0] as Record<string, unknown>;
+  for (const key of Object.keys(operational)) {
+    assert.equal(sent[key], undefined, `${key} is not sent beside an action with no approval`);
+  }
+  assert.equal(sent.id, action.id, "the action itself is still sent");
+  // Inside the approval, the action keeps every value the approval binds.
+  const approved = projectApprovedSetupAction({ ...action, ...operational } as never) as Record<string, unknown>;
+  assert.deepEqual(approved.command, operational.command);
+  assert.deepEqual(approved.listen, operational.listen);
+  assert.deepEqual(approved.connect, operational.connect);
+  assert.equal(approved.subject, operational.subject);
+});
 
 test("host rejects route approval at setup before any effect", () => {
   let effects = 0;
@@ -25,6 +91,45 @@ test("host rejects route approval at setup before any effect", () => {
     { code: "consent_kind_mismatch" }
   );
   assert.equal(effects, 0);
+});
+
+test("a saved 0.5.11 setup or route scope needs a fresh approval, not a guessed operational scope", () => {
+  const current = action.consent!;
+  const oldScope: Partial<typeof current.scope> = { ...current.scope };
+  delete oldScope.operationalScope;
+  const legacyAction = { ...action, consent: { ...current, scope: oldScope } } as unknown as typeof action;
+  const input = { kind: "setup", digest: action.digest, disclosureRevision: action.disclosure.revision, consentFactsDigest: current.consentFactsDigest };
+  assert.deepEqual(requireSetupApproval(action, input), input, "the explicitly supplied current library scope is usable");
+  assert.throws(() => requireSetupApproval(legacyAction, input), { code: "consent_changed" });
+  assert.equal(projectDraft({ ...draft, configuration: { ...draft.configuration, actions: [legacyAction] } }).configuration.actions[0]!.consent, undefined);
+
+  const route = {
+    providerId: current.scope.providerId, configuration: draft.configuration, candidateToken: "fixture-route-token",
+    disclosure: action.disclosure, facts: [], consentFactsDigest: "fixture-route-digest",
+    consent: {
+      scope: { registryId: "fixture-route-registry", kind: "route", providerId: "fixture-way", scopeId: "fixture-route-scope",
+        configurationRevision: "fixture-route-configuration",
+        query: { usage: { kind: "attached" }, reach: "this-device", target: "fixture", transport: "tcp", expectedOrigin: null } },
+      facts: [], consentFactsDigest: "fixture-route-digest", disclosures: {
+        ownership: "gozar-owned", reach: "this-device", transport: "tcp",
+        traffic: { readers: [], metadataVisibleTo: [], providerCanReadPayload: false, tlsTermination: "unknown", evidenceRef: null },
+        address: { stability: "stable", scope: "this-device", conditions: [], ports: null, portInAddress: null, portNote: null },
+        cost: { kind: "free", summary: "Fixture" }, lifetimes: ["attached"], supervision: "host-supervised",
+        protocols: { sse: false, streamableHttp: true, oauthDcr: false }, disclosure: action.disclosure,
+      },
+    },
+    display: { label: "Fixture", description: "", needs: "" },
+  };
+  const routeInput = { kind: "route", candidateToken: route.candidateToken, disclosureRevision: route.disclosure.revision, consentFactsDigest: route.consentFactsDigest };
+  const legacyRoute = route as unknown as RouteCandidate;
+  assert.throws(() => requireRouteApproval(legacyRoute, routeInput), { code: "consent_changed" });
+  assert.equal(projectCandidate(legacyRoute).consent?.scope, null);
+  const fresh = {
+    ...route,
+    consent: { ...route.consent, scope: { ...route.consent.scope, operationalScope: "fixture-library-operational-route" } },
+  } as unknown as RouteCandidate;
+  assert.deepEqual(requireRouteApproval(fresh, routeInput), routeInput);
+  assert.equal(projectCandidate(fresh).consent?.scope?.operationalScope, "fixture-library-operational-route");
 });
 
 test("host rejects setup approval at start before any effect", () => {
@@ -262,7 +367,7 @@ test("state and event projections bind provider identity to the exact journaled 
       operations,
       service: { state: () => ({ routes, reasons: {}, starting: false, lifecycle: null }), presentation: (route: Route) => routePresentation(route, null, Date.now()) } as unknown as Context["service"],
       setups: { list: async () => [] } as unknown as Context["setups"],
-      requireToken: noop, requireOwner: noop, requireCsrf: noop,
+      requireToken: noop, requireOwner: noop, requireAdmin: noop, requireAdminBearer: noop,
       usage: () => ({ kind: "session", lifetimeMs: 3_600_000 }),
     });
     const read = operations.read.bind(operations);
@@ -332,7 +437,7 @@ test("state marks a route as owner-stopped only when a settled stop names its ex
     } as unknown as Context["operations"],
     service: { state: () => ({ routes: [stopped, died, otherKind], reasons: {}, starting: false, lifecycle: null }), presentation: (route: Route) => routePresentation(route, null, Date.now()) } as unknown as Context["service"],
     setups: { list: async () => [] } as unknown as Context["setups"],
-    requireToken: noop, requireOwner: noop, requireCsrf: noop,
+    requireToken: noop, requireOwner: noop, requireAdmin: noop, requireAdminBearer: noop,
     usage: () => ({ kind: "session", lifetimeMs: 3_600_000 }),
   });
   let response: any;

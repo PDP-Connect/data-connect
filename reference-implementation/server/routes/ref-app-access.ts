@@ -7,10 +7,13 @@ import {
   removeAppAccess,
   type RemoveAppAccessInput,
 } from "../../lib/remove-app-access.ts";
+import { listConnectQuestionSources } from "../connect-question-sources.ts";
+import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface Request {
   body?: unknown;
+  query?: Readonly<Record<string, unknown>>;
   headers: Readonly<Record<string, string | string[] | undefined>>;
   tokenInfo?: { subject_id?: string | null };
 }
@@ -24,13 +27,18 @@ interface App {
 }
 export interface AppAccessRouteContext {
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   ownerSubjectId: (req: Request) => string;
+  ownerScope: (req: Request) => PersonScope;
   list: (subjectId: string) => AppAccess[] | Promise<AppAccess[]>;
   listRegisteredConnectorManifests: () => Promise<{ data: readonly { connector_id: string; display_name?: string | null }[] }>;
   warn: (error: unknown, message: string) => void;
-  revokeGrant: (id: string, context: { request_id?: string }) => Promise<unknown>;
-  revokePackage: (id: string, context: { request_id?: string }) => Promise<unknown>;
-  getPackage: (id: string) => Promise<Record<string, unknown> | null>;
+  endAccess: (
+    scope: PersonScope,
+    ids: { grantIds: string[]; packageIds: string[] },
+    context: { request_id?: string },
+  ) => Promise<{ ended_grant_ids: string[]; event_failures?: unknown[] }>;
+  getPackage: (id: string, scope: PersonScope) => Promise<Record<string, unknown> | null>;
   applyRevokeSideEffects: (id: string) => Promise<void>;
   pdppError: PdppErrorFn;
   handleError: (res: unknown, error: unknown) => void;
@@ -65,6 +73,17 @@ function parseInput(raw: unknown): RemoveAppAccessInput {
 }
 
 export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
+  app.get("/_ref/app-access/connect-questions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: Request, res: Response) => {
+    try {
+      const clientId = req.query?.client_id;
+      if (typeof clientId !== "string" || !clientId) {
+        return ctx.pdppError(res, 400, "invalid_request", "A client id is required.");
+      }
+      return res.json({ data: await listConnectQuestionSources(ctx.ownerScope(req), clientId, req.query ?? {}) });
+    } catch (error) {
+      return ctx.handleError(res, error);
+    }
+  });
   app.get("/_ref/app-access", ctx.requireOwnerSession, async (req: Request, res: Response) => {
     try {
       const apps = await ctx.list(ctx.ownerSubjectId(req));
@@ -99,11 +118,12 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
       const requestId = req.headers["x-request-id"];
       const context = typeof requestId === "string" ? { request_id: requestId } : {};
       const subjectId = ctx.ownerSubjectId(req);
+      const personScope = ctx.ownerScope(req);
       return res.json(
         await removeAppAccess(input, {
           list: async () => ctx.list(subjectId),
-          revokePackage: async (id) => {
-            const pkg = await ctx.getPackage(id);
+          authorizePackage: async (id) => {
+            const pkg = await ctx.getPackage(id, personScope);
             const ownedGrants = new Set(
               (await ctx.list(subjectId)).flatMap((entry) =>
                 entry.sources.flatMap((source) => source.grant_ids),
@@ -118,15 +138,26 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
             ) {
               throw new AppAccessRemovalError("Package contains permissions outside this owner", 403);
             }
-            return ctx.revokePackage(id, context);
           },
-          revokeGrant: async (id) => {
-            await ctx.revokeGrant(id, context);
-            try {
-              await ctx.applyRevokeSideEffects(id);
-            } catch {
-              /* matches the single-grant route's best-effort hook */
+          endAccess: async (ids) => {
+            const ended = await ctx.endAccess(personScope, ids, context);
+            // The access has ended; a failed audit write or hook is logged, never reported as a failed removal.
+            for (const failure of ended.event_failures ?? []) {
+              ctx.warn(failure, "app removal ended access but an audit event was not written");
             }
+            for (const id of ended.ended_grant_ids) {
+              try {
+                await ctx.applyRevokeSideEffects(id);
+              } catch (error) {
+                // Best-effort, as in the single-grant route. Log which grant and what kind of failure, never the
+                // error's message or body, which can carry token or provider detail.
+                ctx.warn(
+                  { error_class: error instanceof Error ? error.name : typeof error, grant_id: id },
+                  "app removal ended a grant but its revoke hook failed",
+                );
+              }
+            }
+            return ended;
           },
         }),
       );

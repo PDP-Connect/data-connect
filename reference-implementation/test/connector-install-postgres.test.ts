@@ -11,6 +11,7 @@
  * record, one transaction per record. Every later install failed as busy.
  */
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -20,7 +21,11 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { acquireDirectoryLock } from "../server/connector-install/directory-lock.ts";
 import { ConnectorInstallTimeoutError, createConnectorInstallStore } from "../server/connector-install/index.ts";
-import { connectorInstanceAdvisoryLockKey } from "../server/connector-instance-write-coordinator.ts";
+import {
+  __setConnectorInstanceWritePhaseHookForTest,
+  connectorInstanceAdvisoryLockKey,
+  connectorInstanceWriteCoordinatorStatsForTests,
+} from "../server/connector-instance-write-coordinator.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { postgresRepairRecordDerivedColumnsPage, recordDerivedColumnsStream } from "../server/postgres-records.ts";
 import { closeDb, initDb } from "../server/db.ts";
@@ -100,7 +105,6 @@ async function withPostgres(name: string, body: (databaseUrl: string) => Promise
       closeConnections: closePostgresStorage,
       connectionString: POSTGRES_URL,
       databaseName: `pdpp_test_install_${name}_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -678,7 +682,7 @@ test(
 
         // The next eligible sweep round (past the failure backoff) resumes from the cursor.
         const later = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
-        const round = await runRecordDerivedRepairRound({ maxDurationMs: 60_000, nowIso: later });
+        const round = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { maxDurationMs: 60_000, nowIso: later });
         assert.equal(round.failed, 0);
         assert.equal(await staleCursors(), 0);
         const left = await postgresQuery<{ n: string }>(
@@ -741,12 +745,12 @@ test(
             await resume.promise;
           }
         });
-        const roundA = runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, nowIso: later });
+        const roundA = runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, nowIso: later });
         await paused.promise;
 
         // Round B finishes job 1. A reinstall then queues job 2 for the same
         // stream from the start, over records whose columns are stale again.
-        await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, nowIso: later });
+        await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, nowIso: later });
         await postgresQuery("UPDATE records SET cursor_value = NULL WHERE connector_id = $1 AND stream = 'messages'", [
           CONNECTOR_ID,
         ]);
@@ -761,7 +765,7 @@ test(
         resume.resolve();
         await roundA;
         // Whatever round A did, job 2 is either finished or still queued.
-        await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, nowIso: later });
+        await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, nowIso: later });
         assert.equal(await staleCursors(), 0, "no record before the old cursor was skipped");
       });
     } finally {
@@ -811,7 +815,7 @@ test(
       try {
         await lockHeld.promise;
         // Session A: the repair reads its page, then waits for the lock B holds.
-        const round = runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+        const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID });
         await waitForAdvisoryLockWaiter(connectorInstanceAdvisoryLockKey(instance), "the column repair");
         repairWaits.resolve();
         await ingestion;
@@ -842,6 +846,112 @@ test(
       } finally {
         repairWaits.resolve();
         await ingestion.catch(() => undefined);
+      }
+    });
+  }
+);
+
+test(
+  "PostgreSQL: a repair stopped while it waits for write admission does no page work once admitted",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    await withPostgres("repairadmit", async () => {
+      const instance = "cin_gmail_admit";
+      await seedGmail({ instances: [instance], recordsPerStream: 3, registered: installedGmail });
+      await withPostgresTransaction((client) =>
+        markRecordDerivedRepairPendingPostgres(
+          client,
+          { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" },
+          new Date().toISOString()
+        )
+      );
+      const admitted = deferred();
+      const release = deferred();
+      const controller = new AbortController();
+      const pages: string[] = [];
+      // The cut: the repair holds the instance's write turn but has not yet run its page, which is where an
+      // abort that lands while a repair waits for its turn has to be seen.
+      __setConnectorInstanceWritePhaseHookForTest(async (stage, context) => {
+        if (stage === "after_acquire" && context.connectorInstanceId === instance) {
+          admitted.resolve();
+          await release.promise;
+        }
+      });
+      __setRecordDerivedRepairHookForTest((point, scope) => {
+        if (point === "before-page") pages.push(scope.stream);
+      });
+      try {
+        const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, signal: controller.signal });
+        await within(admitted.promise, 10_000, "the repair's write admission");
+        // The install's bound passes while the repair waits: the next install may start now.
+        controller.abort(new Error("repair stopped at its bound"));
+        const result = await within(round, 30_000, "stopped column repair round");
+        assert.equal(result.completed, 0);
+        release.resolve();
+        // The abandoned callback now holds its turn: let it run to the end.
+        const settleBy = Date.now() + 10_000;
+        while (connectorInstanceWriteCoordinatorStatsForTests().activeWriters > 0) {
+          assert.ok(Date.now() < settleBy, "the admitted callback never finished");
+          await new Promise((settle) => setTimeout(settle, 10));
+        }
+        assert.deepEqual(pages, [], "no page was started after the stop");
+      } finally {
+        release.resolve();
+        __setConnectorInstanceWritePhaseHookForTest(null);
+        __setRecordDerivedRepairHookForTest(null);
+      }
+    });
+  }
+);
+
+test(
+  "PostgreSQL: a repair page stuck on a locked row ends at its statement bound and does not hold the repair for ever",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    await withPostgres("repairstuck", async () => {
+      const instance = "cin_gmail_stuck";
+      await seedGmail({ instances: [instance], recordsPerStream: 3, registered: installedGmail });
+      await withPostgresTransaction((client) =>
+        markRecordDerivedRepairPendingPostgres(
+          client,
+          { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" },
+          new Date().toISOString()
+        )
+      );
+      const lockHeld = deferred();
+      const release = deferred();
+      // Another session holds a row the page must update, as a long write would.
+      const holder = withPostgresTransaction(async (client) => {
+        await client.query(
+          "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = 'messages' FOR UPDATE",
+          [instance]
+        );
+        lockHeld.resolve();
+        await release.promise;
+      });
+      const previous = process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+      process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = "300";
+      try {
+        await lockHeld.promise;
+        const startedAt = Date.now();
+        const result = await within(
+          runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID }),
+          20_000,
+          "column repair round over a locked row"
+        );
+        assert.equal(result.failed, 1, "the stuck page is a failure the sweep retries, not a hang");
+        assert.ok(Date.now() - startedAt < 10_000, "it ended at the statement bound");
+        const row = await postgresQuery<{ attempts: number; last_error: string | null }>(
+          "SELECT attempts, last_error FROM record_derived_repair_pending WHERE connector_instance_id = $1",
+          [instance]
+        );
+        assert.equal(Number(row.rows[0]?.attempts), 1);
+        assert.ok(row.rows[0]?.last_error, "the stop is visible on the durable row");
+      } finally {
+        if (previous === undefined) delete process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+        else process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = previous;
+        release.resolve();
+        await holder.catch(() => undefined);
       }
     });
   }
@@ -1094,7 +1204,7 @@ for (const failOldJob of [false, true]) {
         if (failOldJob) throw new Error("gap old job failed after replacement");
       });
       try {
-        const round = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+        const round = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID });
         assert.ok(replacement, "the final-page seam must have been reached");
         assert.deepEqual(await read(), replacement, "old completion/failure cannot mutate a newer job");
         assert.equal(replacement.after_record_key, null);
@@ -1103,7 +1213,7 @@ for (const failOldJob of [false, true]) {
         assert.equal(replacement.last_error, null);
         assert.equal(round.failed, failOldJob ? 1 : 0);
         if (!failOldJob) assert.equal(round.incomplete, true);
-        const retry = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+        const retry = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID });
         assert.equal(retry.completed, 1);
         assert.equal(retry.failed, 0);
         assert.equal(await read(), undefined);

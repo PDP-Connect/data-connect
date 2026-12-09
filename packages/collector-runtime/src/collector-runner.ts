@@ -23,7 +23,8 @@
  * `runtime-capabilities.ts`.
  */
 
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -32,48 +33,52 @@ import {
   COLLECTION_PROFILE_VERSIONS,
   collectionProfileDeclarationError,
   JsonlLineReader,
+  OBSERVATION_CAPABILITY,
   RUN_COVERAGE_V1_CAPABILITY,
   stringifyForJsonl,
   validateHostBlobMessage,
   validateStreamEvidenceCounts,
 } from "@pdpp/connector-protocol";
 import { buildAgentVersion } from "./collector-build-info.ts";
-import { type BlobUploadPayload, isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
-import { type LocalDeviceBlobSpool, LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import type { CollectorObservation } from "./collector-observation.ts";
 import {
-  type EnrollmentExchangeResponse,
-  type HeartbeatLastError,
-  type HeartbeatOutboxDiagnostics,
-  type IngestBatchReceipt,
+  assertCollectorDoneStatus,
+  createCollectorObservation,
+  MISSING_COLLECTOR_DONE,
+} from "./collector-observation.ts";
+import { compareStrings } from "./compare-strings.ts";
+import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
+import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
+import type { LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
+import { LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import type {
+  EnrollmentExchangeResponse,
+  HeartbeatLastError,
+  HeartbeatOutboxDiagnostics,
+  IngestBatchReceipt,
+  TerminalCollectionFact,
+  TerminalCoverageFact,
+  TerminalRunCommitRequest,
+} from "./local-device-client.ts";
+import {
   LocalDeviceClient,
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
   LocalDeviceRequestTimeoutError,
-  type TerminalCollectionFact,
-  type TerminalCoverageFact,
-  type TerminalRunCommitRequest,
 } from "./local-device-client.ts";
+import type { LocalDeviceRecordEnvelope } from "./local-device-envelope.ts";
 import {
   buildLocalDeviceIngestBatchRequest,
   buildLocalDeviceRecordEnvelope,
   hashCanonicalJson,
-  type LocalDeviceRecordEnvelope,
 } from "./local-device-envelope.ts";
 import { migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
-import {
-  buildLocalDeviceOutboxId,
-  LocalDeviceOutbox,
-  type LocalDeviceOutboxItem,
-  type LocalDeviceOutboxSummary,
-  type TerminalRunAck,
-} from "./local-device-outbox.ts";
+import type { LocalDeviceOutboxItem, LocalDeviceOutboxSummary, TerminalRunAck } from "./local-device-outbox.ts";
+import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
+import { LocalObservationStoreError } from "./observation-store.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
-import {
-  assertPlacementOrThrow,
-  COLLECTOR_RUNTIME_CAPABILITIES,
-  type ConnectorPlacementInput,
-  type RuntimeBindingName,
-} from "./runtime-capabilities.ts";
+import type { ConnectorPlacementInput, RuntimeBindingName } from "./runtime-capabilities.ts";
+import { assertPlacementOrThrow, COLLECTOR_RUNTIME_CAPABILITIES } from "./runtime-capabilities.ts";
 
 /**
  * Build-derived agent version reported on every heartbeat this runner emits,
@@ -96,14 +101,17 @@ const COLLECTOR_AGENT_VERSION = buildAgentVersion();
 export const COLLECTOR_STDERR_MAX_BYTES = 256 * 1024;
 
 const COLLECTOR_GAP_DETAILS_MAX_CHARS = 300;
-const MANIFEST_FINGERPRINT_RE = /^[a-f0-9]{64}$/;
-const ARTIFACT_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
+
+const OBSERVATION_TYPE_TEXT_RE = /"type"\s*:\s*"OBSERVATION"/u;
+const MANIFEST_FINGERPRINT_RE = /^[a-f0-9]{64}$/u;
+const ARTIFACT_DIGEST_RE = /^sha256:[a-f0-9]{64}$/u;
 const KEYED_SECRET_RE =
-  /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
-const OTP_RE = /\b\d{6}\b/g;
-const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/g;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
+const OTP_RE = /\b\d{6}\b/gu;
+const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
 const SCAN_BATCH_LIMIT_DETAIL_RE =
-  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(\d+)/;
+  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(?<limit>\d+)/u;
 const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
 /**
  * Matches the REDACTED, PERSISTED `last_error` text a dead-letter row was
@@ -118,6 +126,7 @@ const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
  * prose-matching a live error is the wrong layer.
  */
 const TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE =
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
   /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b|fetch failed\b|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)/i;
 
 /**
@@ -230,6 +239,19 @@ export interface CollectorOutboxPolicy {
   retryBackoffMs: number;
 }
 
+function resolveCollectorOutboxPolicy(overrides: Partial<CollectorOutboxPolicy> = {}): CollectorOutboxPolicy {
+  const policy = { ...DEFAULT_COLLECTOR_OUTBOX_POLICY };
+  const configured = process.env.PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN;
+  if (configured !== undefined) {
+    const cap = parseNonNegativeInt(configured);
+    if (cap === null || cap === 0) {
+      throw new RangeError("PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN must be a positive integer");
+    }
+    policy.maxEnqueuedBatchesPerRun = cap;
+  }
+  return { ...policy, ...overrides };
+}
+
 export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = Object.freeze({
   drainBatchSize: 4,
   leaseMs: 300_000,
@@ -245,30 +267,11 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
 /**
  * Run-time bound on retained acknowledged (`succeeded`) outbox rows.
  *
- * A `succeeded` row is an acknowledged outbox work item — a delivered record
- * batch, checkpoint, gap, or blob upload. Nothing reads it again: the server
- * already holds the durable copy, and the local row only survives as a
- * forensic tail. Without a bound it accumulates one row per acknowledged batch
- * forever, which is the root cause behind the 35 GB local outbox the
- * memory-pressure investigation found. The drain path is the natural place to
- * bound it: after a clean drain the outbox is at its quietest, and pruning only
- * `succeeded` rows can never race or drop undelivered work.
- *
- * The bound is **count only**: keep the most-recent `keepRecentCount`
- * `succeeded` rows per source instance and prune every older one, *regardless
- * of how recently it was acknowledged*. This is a true upper bound on retained
- * rows — the tail can never exceed `keepRecentCount` no matter how fast the
- * source emits. The v1 implementation ANDed a 30-day age floor with the count
- * cap, which silently defeated the cap for the exact incident shape it was
- * meant to fix: a 170k-row outbox whose `succeeded` rows were *all*
- * acknowledged within the last ~15 days has nothing older than 30 days, so the
- * ANDed age clause matched zero rows and the file never shrank. Count-only
- * makes the cap load-bearing on its first post-deploy run.
- *
- * This mirrors the manual `prune-sent` CLI, which already drops the age filter
- * when `--keep-count` is the operator's sole policy "so the count cap works
- * independently of row age" — the automatic path now uses that same count-only
- * mechanism.
+ * Retain the newest acknowledged payloads inside both the count and byte caps
+ * for one source instance, without an age floor. The server holds the durable
+ * copy of these batches, checkpoints, and uploads. Never prune undelivered work
+ * or an open gap, even if the server acknowledged the gap. The byte bound is
+ * on retained payloads, not on the database file or any pending work.
  *
  * `keepRecentCount` (10,000) is the runner's own per-run / per-source bound:
  * {@link CollectorOutboxPolicy.maxEnqueuedBatchesPerRun} and
@@ -283,22 +286,21 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
  * multi-GB backup every 15 minutes is exactly the disk pressure this bound is
  * meant to relieve. The manual CLI keeps its backup-before-`--apply` behavior
  * and its optional `--older-than-days` age window for one-shot operator
- * compaction; the run-time prune relies on the count bound and the same
+ * compaction; the run-time prune uses both bounds with the same
  * single-transaction, `succeeded`-only delete.
  */
 export interface CollectorAutoPrunePolicy {
   /** When false, the run-time prune is skipped entirely. */
   enabled: boolean;
-  /**
-   * Keep the most-recent N succeeded rows per source instance and prune every
-   * older one regardless of age. This is the sole retained-row bound, so it is
-   * a true upper limit on the acknowledged tail.
-   */
+  /** Also cap the retained acknowledged payload bytes per source instance. */
+  keepRecentBytes: number;
+  /** Bound the prunable acknowledged tail by row count, regardless of age. */
   keepRecentCount: number;
 }
 
 export const DEFAULT_COLLECTOR_AUTO_PRUNE_POLICY: Readonly<CollectorAutoPrunePolicy> = Object.freeze({
   enabled: true,
+  keepRecentBytes: 256 * 1024 * 1024,
   keepRecentCount: 10_000,
 });
 
@@ -308,6 +310,7 @@ export const DEFAULT_COLLECTOR_AUTO_PRUNE_POLICY: Readonly<CollectorAutoPrunePol
  * Operators get a no-rebuild override path:
  *
  * - `PDPP_COLLECTOR_AUTO_PRUNE=0|false|off|no` disables the run-time prune.
+ * - `PDPP_COLLECTOR_AUTO_PRUNE_KEEP_BYTES=<int>` overrides the payload byte bound.
  * - `PDPP_COLLECTOR_AUTO_PRUNE_KEEP_COUNT=<int>` overrides the count bound.
  *
  * Invalid or absent env values fall through to the lower-precedence value
@@ -327,6 +330,10 @@ export function resolveCollectorAutoPrunePolicy(
     policy.enabled = !DISABLED_ENV_VALUES.has(enabledRaw.trim().toLowerCase());
   }
 
+  const keepBytes = parseNonNegativeInt(env.PDPP_COLLECTOR_AUTO_PRUNE_KEEP_BYTES);
+  if (keepBytes !== null) {
+    policy.keepRecentBytes = keepBytes;
+  }
   const keepCount = parseNonNegativeInt(env.PDPP_COLLECTOR_AUTO_PRUNE_KEEP_COUNT);
   if (keepCount !== null) {
     policy.keepRecentCount = keepCount;
@@ -349,14 +356,8 @@ function parseNonNegativeInt(raw: string | undefined): number | null {
  * Run the bounded auto-prune for one source instance after a clean drain.
  *
  * Returns the prune outcome so the run result can surface it for diagnostics.
- * Supplies `keepCount` as the *sole* bound — never an `olderThanIso` age floor
- * — so the count cap is a true upper limit on retained rows regardless of how
- * recently they were acknowledged. `keepCount` is always present (never a
- * "prune all succeeded" call) and the prune is scoped to the source instance so
- * one connection never prunes another's retained tail. Only `succeeded` rows
- * are eligible inside {@link LocalDeviceOutbox.pruneSent}; the
- * ready/leased/retrying/dead-letter rows this run may have left behind are
- * structurally untouchable here.
+ * Retention is scoped to the source instance and has no age floor.
+ * {@link LocalDeviceOutbox.pruneSent} only prunes acknowledged non-gap rows.
  */
 export function autoPruneSucceededOutbox(input: {
   outbox: Pick<LocalDeviceOutbox, "pruneSent">;
@@ -368,6 +369,7 @@ export function autoPruneSucceededOutbox(input: {
   }
   const result = input.outbox.pruneSent({
     dryRun: false,
+    keepBytes: input.policy.keepRecentBytes,
     keepCount: input.policy.keepRecentCount,
     sourceInstanceId: input.sourceInstanceId,
   });
@@ -620,8 +622,6 @@ interface CollectorConnectorSpecExtra {
   readonly args: readonly string[];
   /** Release identity of the executable used for this run. */
   readonly artifactDigest?: string;
-  /** Raw base profile version from the verified manifest, when one was loaded. */
-  readonly collectionProfileVersion?: unknown;
   /** Argv for the connector entrypoint (typically tsx + connector index.ts). */
   readonly command: string;
   /** Stable connector id used for ingest envelopes. */
@@ -630,6 +630,8 @@ interface CollectorConnectorSpecExtra {
   readonly coverageStoreStreams?: readonly string[];
   /** True when any manifest stream declares a `coverage_stores` member. */
   readonly declaresCoverageStores?: boolean;
+  /** Diagnostic descriptors from the same accepted manifest bytes as placement. */
+  readonly diagnosticDescriptors?: unknown;
   /**
    * Whether the connector declared it ENFORCES path roots at enumeration time.
    * Gates whether a roots boundary may be reported as `scoped` coverage; a
@@ -694,6 +696,15 @@ export interface CollectorRunConfig {
   autoPrune?: Partial<CollectorAutoPrunePolicy>;
   baseUrl: string;
   batchSize?: number;
+  /**
+   * Stable identity of this plain checkpoint operation, scoped to the source,
+   * connector and caller-supplied run ID. A supervisor reconstructing the same
+   * pass must reuse this ID; a genuinely new scan must use a fresh one. If
+   * omitted, each invocation starts a new pass. Transport retries of an
+   * enqueued operation always use the existing durable row, even on restart.
+   * The configured outbox retention bounds retries of acknowledged rows.
+   */
+  checkpointOperationId?: string;
   /**
    * Stable identifier for the runner instance holding outbox leases. When
    * omitted, a fresh UUID is generated per invocation. Tests and host
@@ -770,7 +781,8 @@ export interface CollectorRunResult {
    * Map of stream → cursor for STATE messages flushed to the server this pass.
    * Null when STATE was buffered but the flush was skipped because the
    * outbox still held undrained record work, or when no in-scope STATE
-   * was emitted.
+   * was emitted. An already acknowledged plain checkpoint from an explicitly
+   * replayed operation is not a fresh flush and also returns null.
    */
   flushedState: Readonly<Record<string, unknown>> | null;
   /**
@@ -843,10 +855,7 @@ export class CollectorStateReadError extends Error {
  */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: ordered durable-run lifecycle; splitting it would hide checkpoint and heartbeat ordering.
 export async function runCollectorConnector(config: CollectorRunConfig): Promise<CollectorRunResult> {
-  const policy: CollectorOutboxPolicy = {
-    ...DEFAULT_COLLECTOR_OUTBOX_POLICY,
-    ...(config.outboxPolicy ?? {}),
-  };
+  const policy = resolveCollectorOutboxPolicy(config.outboxPolicy);
   const autoPrunePolicy = resolveCollectorAutoPrunePolicy(config.autoPrune);
   const autoCompactPolicy = resolveCollectorAutoCompactPolicy(config.autoCompact);
   const holderId = config.collectorHolderId ?? randomUUID();
@@ -867,6 +876,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
   // A failed state read emits the definitive terminal heartbeat for this pass.
   // Never replace it with a generic corrective status in the outer catch.
   let definitiveBlockedHeartbeatSent = false;
+  let observation: CollectorObservation | undefined;
   try {
     // Preflight refusals are attempts for this lane too. They run inside the try
     // so the catch below opens the failure barrier for each of them.
@@ -888,7 +898,35 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       throw new Error("optional store evidence requires a bound manifest fingerprint and artifact digest");
     }
     throwIfAborted(config.abortSignal);
-    const satisfiedBindings = assertPlacementOrThrow(config.connector, COLLECTOR_RUNTIME_CAPABILITIES);
+    if (config.connector.collectionProfileVersion === "0.2.0") {
+      try {
+        observation = createCollectorObservation({
+          baseUrl: config.baseUrl,
+          connectorId: config.connector.connector_id,
+          declared: config.connector.protocol_capabilities.includes(OBSERVATION_CAPABILITY),
+          descriptorInput: config.connector.diagnosticDescriptors,
+          deviceId: config.deviceId,
+          queuePath: outboxPath,
+          sourceInstanceId: config.sourceInstanceId,
+        });
+      } catch (error) {
+        if (!(error instanceof LocalObservationStoreError && error.code === "storage_unavailable")) {
+          throw error;
+        }
+        // Use the existing refusing capability profile on a device that
+        // cannot establish the isolated owner-local store.
+      }
+    }
+    const runtime = observation
+      ? {
+          ...COLLECTOR_RUNTIME_CAPABILITIES,
+          protocolCapabilities: new Set([
+            ...COLLECTOR_RUNTIME_CAPABILITIES.protocolCapabilities,
+            OBSERVATION_CAPABILITY,
+          ]),
+        }
+      : COLLECTOR_RUNTIME_CAPABILITIES;
+    const satisfiedBindings = assertPlacementOrThrow(config.connector, runtime);
 
     // Work queued before connector ids were manifest keys carries the old
     // spelling; the drain sends what is stored, so fix it before anything drains.
@@ -932,6 +970,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       sourceInstanceId: config.sourceInstanceId,
     });
     const skipResult = await maybeSkipScanForBacklog({
+      autoCompactPolicy,
       autoPrunePolicy,
       autoRecoveredTransientDeadLetters,
       client,
@@ -987,9 +1026,11 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
       batchSize: config.batchSize ?? 100,
       config: scopedConfig,
+      ...(observation ? { observation } : {}),
       outbox,
       policy,
       priorState,
+      runId,
     });
     const { done, bufferedState } = streamResult;
     const enqueueResult = {
@@ -1166,7 +1207,11 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     }
     throw error;
   } finally {
-    outbox.close();
+    try {
+      observation?.close();
+    } finally {
+      outbox.close();
+    }
   }
 }
 
@@ -1205,6 +1250,7 @@ async function emitCorrectiveHeartbeatFromOutbox(input: {
 }
 
 interface MaybeSkipScanInput {
+  autoCompactPolicy: CollectorAutoCompactPolicy;
   autoPrunePolicy: CollectorAutoPrunePolicy;
   autoRecoveredTransientDeadLetters: number;
   client: Pick<LocalDeviceClient, "heartbeat">;
@@ -1252,6 +1298,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     policy: input.autoPrunePolicy,
     sourceInstanceId: input.config.sourceInstanceId,
   });
+  autoCompactOutboxIfBloated({ outbox: input.outbox, policy: input.autoCompactPolicy });
   const summaryAfterGap = input.outbox.summary({
     sourceInstanceId: input.config.sourceInstanceId,
   });
@@ -1366,9 +1413,11 @@ interface StreamConnectorIntoOutboxInput {
   abortSignal?: AbortSignal;
   batchSize: number;
   config: CollectorRunConfig;
+  observation?: CollectorObservation;
   outbox: LocalDeviceOutbox;
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
+  runId: string;
 }
 
 interface StreamConnectorIntoOutboxResult {
@@ -1580,6 +1629,9 @@ async function streamConnectorIntoOutbox(
     collectorScopeFingerprint(input.config.connector.scope),
     connectorRequestsRunCoverage(input.config.connector) ? 1 : undefined
   );
+  if (input.observation) {
+    startMessage.protocol_capabilities = [OBSERVATION_CAPABILITY];
+  }
   const child = spawnConnector(
     input.config.connector,
     {
@@ -1788,7 +1840,10 @@ async function streamConnectorIntoOutbox(
       if (!line.trim()) {
         continue;
       }
-      const message = parseConnectorProtocolLine(line, lineNumber, input.config.connector.connector_id);
+      const message = readCollectorProtocolLine(line, lineNumber, input);
+      if (message === null) {
+        continue;
+      }
       if (message.type === "BLOB") {
         rejectUnsupportedHostBlob(message, input.config.connector);
       }
@@ -1804,7 +1859,13 @@ async function streamConnectorIntoOutbox(
     // START line is accepted. The child error/exit path below is the
     // actionable diagnostic; do not mask it with EPIPE.
   });
-  child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+  child.stderr.on("data", (chunk: Buffer) => {
+    // An observation-enabled connector's raw diagnostic output is private;
+    // it must not reach the remotely uploaded child-failure gap details.
+    if (!input.observation) {
+      stderr.push(chunk);
+    }
+  });
   child.stdin.end(stringifyForJsonl(startMessage));
 
   let exitCode: number | null;
@@ -1833,6 +1894,8 @@ async function streamConnectorIntoOutbox(
       `${input.config.connector.connector_id} connector failed to start or stream output: ${details || "unknown error"}`,
       { cause: error }
     );
+  } finally {
+    input.observation?.persist(input.runId, input.abortSignal?.aborted === true);
   }
   if (input.abortSignal && abortListener) {
     input.abortSignal.removeEventListener("abort", abortListener);
@@ -1864,9 +1927,7 @@ async function streamConnectorIntoOutbox(
   // durable recovery gap.
   if (!scanBudgetExceeded && terminalDone?.status !== "succeeded") {
     flushPendingBatch();
-    const details = terminalDone
-      ? `terminal DONE reported ${terminalDone.status}`
-      : "connector exited without terminal DONE";
+    const details = terminalDone?.status === "failed" ? "terminal DONE reported failed" : MISSING_COLLECTOR_DONE;
     recordConnectorChildFailureGap({ details, enqueuedBatches, input });
     throw new Error(`${input.config.connector.connector_id} ${details}`);
   }
@@ -1888,10 +1949,30 @@ async function streamConnectorIntoOutbox(
   };
 }
 
-function parseConnectorProtocolLine(line: string, lineNumber: number, connectorId: string): EmittedMessage {
+function readCollectorProtocolLine(
+  line: string,
+  lineNumber: number,
+  input: StreamConnectorIntoOutboxInput
+): EmittedMessage | null {
+  if (input.observation) {
+    return input.observation.readLine(line, lineNumber);
+  }
+  return parseConnectorProtocolLine(line, lineNumber, input.config.connector.connector_id);
+}
+
+export function parseConnectorProtocolLine(
+  line: string,
+  lineNumber: number,
+  connectorId: string
+): EmittedMessage | null {
+  let value: unknown;
   try {
-    return JSON.parse(line) as EmittedMessage;
+    value = JSON.parse(line) as unknown;
   } catch (error) {
+    // Even a malformed legacy OBSERVATION frame must not reach the debug tap.
+    if (OBSERVATION_TYPE_TEXT_RE.test(line)) {
+      return null;
+    }
     const debugPath = writeConnectorProtocolDebugLine({
       connectorId,
       error,
@@ -1904,6 +1985,14 @@ function parseConnectorProtocolLine(line: string, lineNumber: number, connectorI
       { cause: error }
     );
   }
+  if (isRecord(value)) {
+    if (value.type === OBSERVATION_CAPABILITY) {
+      return null;
+    }
+    // Outside the JSON catch: a malformed terminal must not reach the raw debug tap.
+    assertCollectorDoneStatus(value);
+  }
+  return value as EmittedMessage;
 }
 
 function writeConnectorProtocolDebugLine(input: {
@@ -2037,6 +2126,13 @@ function hasTerminalRecordForRun(outbox: LocalDeviceOutbox, config: CollectorRun
     .some((item) => isRecord(item.payload) && item.payload.run_id === config.runId);
 }
 
+function hasCheckpointWork(
+  state: Readonly<Record<string, unknown>>,
+  terminalEvidence: TerminalEvidence | null
+): boolean {
+  return Object.keys(state).length !== 0 || Boolean(terminalEvidence);
+}
+
 async function maybeCommitCheckpoint(input: {
   afterRecordsSummary: LocalDeviceOutboxSummary;
   bufferedState: Readonly<Record<string, unknown>>;
@@ -2056,7 +2152,7 @@ async function maybeCommitCheckpoint(input: {
   flushedState: Readonly<Record<string, unknown>> | null;
   statePutFailed: boolean;
 }> {
-  if (Object.keys(input.bufferedState).length === 0 && !input.terminalEvidence) {
+  if (!hasCheckpointWork(input.bufferedState, input.terminalEvidence)) {
     return { flushedState: null, statePutFailed: false };
   }
 
@@ -2079,10 +2175,17 @@ async function maybeCommitCheckpoint(input: {
   const kind = terminalCommitIdentity ? "terminal_run_commit" : "checkpoint";
   const checkpointId = buildLocalDeviceOutboxId({
     kind,
-    parts: terminalCommitIdentity ? [commitId] : [input.config.connector.connector_id, input.bufferedState],
+    parts: terminalCommitIdentity
+      ? [commitId]
+      : [
+          "operation-v1",
+          input.config.connector.connector_id,
+          input.config.runId ?? null,
+          input.config.checkpointOperationId ?? randomUUID(),
+        ],
     sourceInstanceId: input.config.sourceInstanceId,
   });
-  input.outbox.enqueue({
+  const queuedCheckpoint = input.outbox.enqueue({
     id: checkpointId,
     kind,
     payload: terminalCommitIdentity
@@ -2097,6 +2200,9 @@ async function maybeCommitCheckpoint(input: {
         } satisfies CheckpointPayload),
     sourceInstanceId: input.config.sourceInstanceId,
   });
+  if (kind === "checkpoint" && queuedCheckpoint.status === "succeeded") {
+    return { flushedState: null, statePutFailed: false };
+  }
 
   const checkpointDrain = await drainCollectorOutbox({
     ...(input.config.abortSignal ? { abortSignal: input.config.abortSignal } : {}),
@@ -2247,7 +2353,7 @@ export function collectorScopeFingerprint(scope: CollectionScope | null | undefi
   const roots = Array.isArray(scope?.source_roots)
     ? [
         ...new Set(scope.source_roots.filter((root) => typeof root === "string" && root.trim()).map((r) => r.trim())),
-      ].sort()
+      ].sort(compareStrings)
     : [];
   const parts: string[] = [];
   if (validSince) {
@@ -2298,7 +2404,7 @@ export function resolveScopedSourceRoots(scope: CollectionScope | null | undefin
   }
   return [
     ...new Set(scope.source_roots.filter((root) => typeof root === "string" && root.trim()).map((r) => r.trim())),
-  ].sort();
+  ].sort(compareStrings);
 }
 
 /** The resources START names for one stream: its non-empty strings, possibly none. */
@@ -2537,6 +2643,18 @@ function ensureCollectorGapRow(input: EnsureGapInput): LocalDeviceOutboxItem {
   if (existing) {
     return existing;
   }
+  return input.outbox.enqueue({
+    id,
+    kind: "gap",
+    payload: buildCollectorGapPayload(input, firstSeenAt),
+    sourceInstanceId: input.sourceInstanceId,
+  });
+}
+
+export function buildCollectorGapPayload(
+  input: Omit<EnsureGapInput, "clock" | "outbox">,
+  firstSeenAt: string
+): GapPayload {
   const payload: GapPayload = {
     connectorId: input.connectorId,
     firstSeenAt,
@@ -2558,12 +2676,7 @@ function ensureCollectorGapRow(input: EnsureGapInput): LocalDeviceOutboxItem {
   if (details) {
     payload.details = details;
   }
-  return input.outbox.enqueue({
-    id,
-    kind: "gap",
-    payload,
-    sourceInstanceId: input.sourceInstanceId,
-  });
+  return payload;
 }
 
 /**
@@ -2582,10 +2695,10 @@ function ensureOpenFailureGapRow(input: EnsureGapInput): void {
 
 function sanitizeCollectorGapDetails(value: string): string {
   let next = String(value)
-    .replace(KEYED_SECRET_RE, (_match, marker: string) => `${marker}=[REDACTED]`)
+    .replace(KEYED_SECRET_RE, "$<marker>=[REDACTED]")
     .replace(OTP_RE, "[REDACTED_OTP]")
     .replace(LONG_OPAQUE_RE, "[REDACTED]")
-    .replace(/\s+/g, " ")
+    .replace(/\s+/gu, " ")
     .trim();
   if (next.length > COLLECTOR_GAP_DETAILS_MAX_CHARS) {
     next = `${next.slice(0, COLLECTOR_GAP_DETAILS_MAX_CHARS - 1)}…`;

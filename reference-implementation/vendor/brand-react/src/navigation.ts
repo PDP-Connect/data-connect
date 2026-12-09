@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { productPageNames } from "@pdpp/display/product-words";
+
 export interface NavItem {
   /** Real route href (pinned by redirects/tests). */
   href: string;
@@ -24,10 +26,11 @@ export interface NavGroup {
  * Pages for someone who runs the server (Tokens, Collectors, Webhooks, Server checks, sign-in apps)
  * are not in the menu: Settings > For developers lists them. They belong to the Settings section.
  */
-export const DEVELOPER_PAGE_PREFIXES = ["/deployment", "/device-exporters", "/event-subscriptions"] as const;
+export const DEVELOPER_PAGE_PREFIXES = ["/server-checks", "/device-exporters", "/webhooks"] as const;
 
 export function isDeveloperPagePath(path: string): boolean {
-  return DEVELOPER_PAGE_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+  // Already-issued links may still be visible briefly before their redirect settles.
+  return [...DEVELOPER_PAGE_PREFIXES, "/deployment", "/event-subscriptions"].some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
 /**
@@ -38,35 +41,35 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     heading: null,
     items: [
-      { label: "Home", href: "/", icon: "home" },
+      { label: productPageNames.home, href: "/", icon: "home" },
       {
-        label: "Data sources",
-        href: "/sources",
+        label: productPageNames.dataSources,
+        href: "/data-sources",
         icon: "database",
         section: "data-sources",
         children: [
-          { label: "Sync history", href: "/syncs" },
-          { label: "Schedules", href: "/schedules" },
+          { label: productPageNames.syncHistory, href: "/sync-history" },
+          { label: productPageNames.schedules, href: "/schedules" },
         ],
       },
-      { label: "Explore", href: "/explore", icon: "compass" },
+      { label: productPageNames.explore, href: "/explore", icon: "compass" },
       {
-        label: "Apps",
-        href: "/grants",
+        label: productPageNames.apps,
+        href: "/apps",
         icon: "apps",
         section: "apps",
         children: [
-          { label: "Connect an app", href: "/connect" },
-          { label: "Activity", href: "/audit" },
+          { label: productPageNames.connectAnApp, href: "/connect-an-app" },
+          { label: productPageNames.activity, href: "/activity" },
         ],
       },
       {
-        label: "Settings",
+        label: productPageNames.settings,
         href: "/settings",
         icon: "settings",
         section: "settings",
         children: [
-          { label: "Notifications", href: "/notifications" },
+          { label: productPageNames.notifications, href: "/notifications" },
         ],
       },
     ],
@@ -81,17 +84,17 @@ function flattenNavItems(items: NavItem[]): NavItem[] {
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => flattenNavItems(group.items));
 
 /** Search is reached through the menu's search control. */
-export const SEARCH_DESTINATION = { href: "/search", label: "Search" };
+export const SEARCH_DESTINATION = { href: "/search", label: productPageNames.search };
 
 /**
  * Pages that are not in the menu but still have a place in a trail: Settings > For developers and
  * the pages it lists. Trails and the command palette find them here.
  */
 export const DEVELOPER_DESTINATIONS: NavItem[] = [
-  { label: "For developers", href: "/settings/developers" },
-  { label: "Server checks", href: "/deployment" },
+  { label: "For developers", href: "/settings/for-developers" },
+  { label: "Server checks", href: "/server-checks" },
   { label: "Collectors on your devices", href: "/device-exporters" },
-  { label: "Webhooks", href: "/event-subscriptions" },
+  { label: "Webhooks", href: "/webhooks" },
 ];
 
 export const NAV_DESTINATIONS = [...NAV_ITEMS, ...DEVELOPER_DESTINATIONS, SEARCH_DESTINATION];

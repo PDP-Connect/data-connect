@@ -6,15 +6,20 @@
  * right next button. Pure, so every state can be tested without a server.
  */
 
+import { DEFAULT_LANGUAGE, type PersonZone } from "../../../history/day-cut.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
+import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
-import type { ConnectionSetupStatus, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
+import type { ConnectionSetupStatus, RefManualStartAdmission, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
+import { manualStartRefusalSentence } from "../../../lib/connection-evidence.ts";
+import { manualStartNeedsInstall } from "../../../lib/connector-implementation.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
-import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { RETRY_AFTER_FAILURE_LABEL, resolveSyncCause } from "../../../lib/sync-cause.ts";
+import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
+import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
+import { isRetryableAttempt } from "./connect-status-poll.ts";
 
 interface CollectedKind {
   readonly count: number;
@@ -44,6 +49,7 @@ export interface FirstSyncFacts {
   /** The run's structured connector error, the same evidence the list row gives the cause resolver. */
   readonly connectorError?: unknown;
   readonly runStatus?: RunHandleStatus | "succeeded_with_gaps" | null;
+  readonly timelineTerminalStatus?: string | null;
   readonly signedIn?: boolean;
   readonly pendingSignIn?: "browser" | "credentials" | null;
   readonly copyingStarted?: boolean;
@@ -64,6 +70,16 @@ export interface FirstSyncFacts {
    * no sentence is better than a wrong one.
    */
   readonly schedule: FirstSyncSchedule | null | undefined;
+  /** When the facts were read: a retry is promised only while a next run is ahead of it. Unknown promises none. */
+  readonly now?: Date;
+  /** The person's language and zone, for the time a refusal names. Left out: the default language and the server's offset. */
+  readonly language?: string;
+  readonly zone?: PersonZone;
+  /**
+   * The server's answer to "would a manual start be admitted now?" (`manual_start` on the connection's summary): the
+   * only fact that hides the retry. `undefined`: it was not read, or the read failed; that is unknown and hides nothing.
+   */
+  readonly manualStart?: RefManualStartAdmission | null;
 }
 
 export interface OutcomeLink {
@@ -92,9 +108,9 @@ export interface FirstSyncOutcome {
   readonly collectedLabel?: string;
 }
 
-const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother, quiet: true };
-const CONNECT_APP: OutcomeLink = { href: "/connect", label: words.connectApp };
-const DATA_SOURCES: OutcomeLink = { href: "/sources", label: words.dataSources };
+const ADD_ANOTHER: OutcomeLink = { href: dashboardRoutes.section.addSource, label: words.addAnother, quiet: true };
+const CONNECT_APP: OutcomeLink = { href: dashboardRoutes.section.connect, label: words.connectApp };
+const DATA_SOURCES: OutcomeLink = { href: dashboardRoutes.section.records, label: words.dataSources };
 const KEY_REJECTION_END = /the sign-in\.$/;
 const GENERIC_SERVICE_SUBJECT = /^the service/;
 const TERMINAL_FAILURES = new Set(["failed", "cancelled", "canceled", "abandoned", "expired", "surface_failed", "timed_out"]);
@@ -128,6 +144,11 @@ export function awaitsBrowserLogin(setupState: string | null | undefined): boole
   return setupState === "awaiting_browser_login";
 }
 
+/** A heading is not a sentence: it carries no full stop. */
+export function headingWords(title: string): string {
+  return title.endsWith(".") && !title.endsWith("..") ? title.slice(0, -1) : title;
+}
+
 function serviceName(name: string | null | undefined): string | null {
   const trimmed = name?.trim();
   return trimmed && trimmed.toLowerCase() !== NO_NAME_FALLBACK ? trimmed : null;
@@ -147,16 +168,57 @@ function repairLabel(status: ConnectionSetupStatus): string | null {
   return status.credential.credential_kind === "username_password" ? words.signInAgain : words.enterKeyAgain;
 }
 
+/**
+ * The server refused a manual start, or could not say (`null`: not read, the read failed, or it left the check for
+ * later). Either way no retry is offered, because nothing says it would start. `undefined` means nothing asked (an
+ * outcome that offers no retry, or sample data) and withholds nothing.
+ */
+function manualStartWithheldOn(facts: Pick<FirstSyncFacts, "manualStart">): boolean {
+  return facts.manualStart === null || facts.manualStart?.admitted === false;
+}
+
+/** What the page says about the start it does not offer: the server's own current refusal with its time, or that it cannot say yet. Null when a start is on offer. */
+function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+  if (facts.manualStart === null) return words.startUnknown;
+  const now = facts.now ?? new Date();
+  return manualStartRefusalSentence(facts.manualStart, now, { language: facts.language ?? DEFAULT_LANGUAGE, zone: facts.zone ?? -now.getTimezoneOffset() }, name);
+}
+
+/** A note with the current word on a start that is not offered, after what the outcome says. */
+function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+  const next = withheldWords(facts, name);
+  return next ? [note, next].filter(Boolean).join(" ") : note;
+}
+
+/**
+ * A repair (sign in again, enter the key again) stays the one button. When the connector must also be installed again,
+ * say so after the note: the repair does not start a sync, and nothing syncs until the install is fixed.
+ */
+function withInstallStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+  return manualStartNeedsInstall(facts.manualStart) ? withNextStep(note, facts, name) : note;
+}
+
+/** Whether the page must ask the server if a manual start would be accepted: an active or a draft source that is not copying now. */
+export function mayOfferRetry(status: Pick<ConnectionSetupStatus, "status" | "running">): boolean {
+  return (status.status === "active" || status.status === "draft") && !status.running;
+}
+
 /** A failed copy uses the existing connection run action when its setup method can run again. */
-function retryAction(status: ConnectionSetupStatus, fallback: OutcomeLink, label: string = RETRY_AFTER_FAILURE_LABEL): PrimaryAction {
+function retryAction(
+  status: ConnectionSetupStatus,
+  fallback: OutcomeLink,
+  label: string = RETRY_AFTER_FAILURE_LABEL,
+  // The server refused a manual start: the retry (which starts one) is not offered; the person goes to the fallback.
+  refused = false
+): PrimaryAction {
   if (status.setup_kind === "manual_upload") {
     return { href: setupHref(status), label: words.importAgain };
   }
   if (status.setup_kind === "static_secret" && status.credential.present) {
-    return { action: "retry", label };
+    return refused ? fallback : { action: "retry", label };
   }
   if (status.setup_kind === "browser_session" && status.status === "active") {
-    return { action: "retry", label };
+    return refused ? fallback : { action: "retry", label };
   }
   if (status.setup_kind === "browser_session") {
     return { href: setupHref(status), label: words.startAgain };
@@ -213,6 +275,18 @@ export function getArrivedSoFar(events: readonly SpineEvent[], complete: boolean
   return kinds.length ? kinds : null;
 }
 
+/**
+ * The cause's words with the retry promise the schedule backs: the same rule every page reads (`stopRetriesByItself`). A
+ * page that cannot tell when the facts were read, or what started the run, promises only the stops that need neither.
+ */
+function retryWorded(cause: ReturnType<typeof resolveSyncCause>, name: string | null, facts: FirstSyncFacts): ReturnType<typeof resolveSyncCause> {
+  const { stop } = cause;
+  if (!stop || !facts.now || !stopRetriesByItself(facts.schedule, undefined, stop, facts.now)) {
+    return cause;
+  }
+  return { ...cause, sentence: stopSentence(stop, name ?? "the service", { copied: null, retryByItself: true }) };
+}
+
 function describeCause(
   status: ConnectionSetupStatus,
   cause: ReturnType<typeof resolveSyncCause>,
@@ -223,10 +297,23 @@ function describeCause(
   const sentence = cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
   if (cause.credentialRejected && status.setup_kind === "static_secret") {
     return status.credential.credential_kind === "username_password"
-      ? `${sentence} Check the username and password.`
-      : `${sentence.replace(KEY_REJECTION_END, "that key.")} Check that all of the key was copied and that it has not expired.`;
+      ? `${sentence} ${words.checkSignIn}`
+      : `${sentence.replace(KEY_REJECTION_END, "that key.")} ${words.checkKey}`;
   }
   return sentence;
+}
+
+/**
+ * A key or sign-in the data source did not accept: the heading says that, and the note is only what the person checks.
+ * Said once: the heading is the cause, so the note does not repeat it.
+ */
+function credentialRejection(status: ConnectionSetupStatus, name: string | null): { title: string; check: string | null } {
+  if (status.setup_kind !== "static_secret") {
+    return { title: words.rejectedSignIn(name), check: null };
+  }
+  return status.credential.credential_kind === "username_password"
+    ? { title: words.rejectedSignIn(name), check: words.checkSignIn }
+    : { title: words.rejectedKey(name), check: words.checkKey };
 }
 
 function partialResult(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts) {
@@ -266,10 +353,9 @@ function partialResult(status: ConnectionSetupStatus, name: string | null, facts
     missingByStream.set(null, new Set([words.unknownGaps]));
   }
   const { schedule } = facts;
-  // A cadence alone is owner intent. The server publishes a next run only when the schedule can run.
+  // A cadence alone is owner intent: the same armed-schedule rule every page reads (a next run still ahead of `now`).
   const willRetry = retryable && !needsPerson && !facts.gapsTruncated && rejected === 0 && status.status === "active" &&
-    schedule?.effective_mode === "automatic" && schedule.enabled === true && !schedule.ineligibility_reason &&
-    schedule.human_attention_needed === false && Boolean(schedule.next_due_at);
+    facts.now !== undefined && scheduleIsArmed(schedule, facts.now);
   return {
     missing: [...missingByStream].map(([stream, messages]): MissingKind => ({
       label: stream ? sourceRecordLabel(stream, facts.streams) : words.unknownType,
@@ -288,9 +374,9 @@ function failurePresentation(
   view: OutcomeLink,
   copiedRecords: boolean,
   copiedCount: number,
-): Pick<FirstSyncOutcome, "title" | "primary" | "note"> | null {
+): Pick<FirstSyncOutcome, "title" | "primary" | "secondary" | "note"> | null {
   const reason = facts.failureReason ?? status.last_error?.reason;
-  const stopped = reason === "owner_cancelled" || reason === "owner_cancel_forced";
+  const stopped = STOPPED_REASONS.includes(reason ?? "");
   const deferred = facts.runStatus === "deferred";
   const failed = status.setup_state === "first_sync_failed" ||
     [facts.runStatus, status.run?.status].some((runStatus) => TERMINAL_FAILURES.has(runStatus ?? ""));
@@ -301,16 +387,20 @@ function failurePresentation(
   const copyStarted = facts.signedIn || facts.copyingStarted || copiedRecords;
   if (stopped) {
     const wasCopying = copyStarted || (status.run?.run_id && status.setup_kind !== "browser_session");
+    // The same words as every other page that says a sync was stopped (`lib/sync-cause.ts`).
+    // Only the person who is setting the source up reads this page, and only the run's owner can stop it.
+    const stop = resolveSyncCause({ reason }, name ?? "the service", { viewerIsRunOwner: true }).stop;
     return {
-      title: wasCopying ? words.stopped(name) : words.stoppedSetup,
+      title: wasCopying ? (stop?.head(name ?? "the service", false) ?? STOPPED_SYNC) : words.stoppedSetup,
       // What the person has: the stored count, or that none was confirmed. Never a guess.
-      note: wasCopying ? (copiedCount > 0 ? words.copiedBeforeStop(copiedCount) : words.noneConfirmedBeforeStop) : null,
-      primary: retryAction(status, view, words.startAgain),
+      note: withNextStep(wasCopying ? (keptSentence(copiedCount) ?? words.noneConfirmedBeforeStop) : null, facts, name),
+      primary: retryAction(status, view, words.startAgain, manualStartWithheldOn(facts)),
     };
   }
 
   const cause = resolveSyncCause(
-    { connector_error: facts.connectorError, error: facts.failureReason, reason: status.last_error?.reason },
+    // The run's own typed reason, when it has one, speaks in the typed slot ahead of the status's last error.
+    { connector_error: facts.connectorError, error: facts.failureReason, reason },
     name ?? "the service",
   );
   const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
@@ -321,7 +411,12 @@ function failurePresentation(
   } else if (facts.runStatus === "surface_failed" && !copyStarted) {
     note = words.browserFailed(name);
   } else {
-    note = cause.known ? describeCause(status, cause) : words.unknownStop;
+    note = cause.known ? describeCause(status, retryWorded(cause, name, facts)) : words.unknownStop;
+  }
+  // The key or sign-in was refused: that is the cause, so the heading says it instead of "Nothing was copied".
+  const rejection = cause.credentialRejected && status.setup_kind !== "manual_upload" && !copiedRecords ? credentialRejection(status, name) : null;
+  if (rejection) {
+    note = rejection.check ?? "";
   }
   // DataConnect closing mid-copy is a recorded cause, so the "doesn't know why" sentence does not apply.
   const cutOffByClose = !cause.known && reason === CUT_OFF_REASON && note === words.unknownStop;
@@ -329,26 +424,34 @@ function failurePresentation(
   let title = words.copyFailed(name);
   if (copiedRecords) {
     title = words.partial(name);
+  } else if (rejection) {
+    title = rejection.title;
   } else if (!facts.copyingStarted && facts.timelineComplete === true) {
     title = words.nothingCopied(name);
   }
 
+  // The same fact the source page and the list read: the retry is shown unless the server refused a manual start, and
+  // then the person goes to the source's page instead. A stop's recovery hint and an armed retry never decide it; a stop
+  // with no button of its own keeps its preferred recovery on the source's page, one link away.
+  const refused = manualStartWithheldOn(facts);
   let primary: PrimaryAction = view;
+  let secondary: OutcomeLink | undefined;
   if (repair) {
     primary = { href: setupHref(status, { repair: true }), label: repair };
-  } else if (!cause.slowDown) {
+  } else if (!refused) {
     primary = retryAction(status, view);
+    secondary = cause.stop?.button === false ? view : undefined;
   }
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, note: deferred ? words.browserBusy : note };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : ((repair ? withInstallStep(note, facts, name) : withNextStep(note, facts, name)) || null) };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
   const runId = status.run?.run_id;
   const suffix = needsCredentials ? "?return_to=status#sign-in-details" : "/stream";
-  const href = runId ? `/syncs/${encodeURIComponent(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
+  const href = runId ? `${dashboardRoutes.run(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
   return {
     kind: "needs-you",
     step: status.setup_kind === "browser_session" && !needsCredentials ? words.signInStep : undefined,
@@ -375,20 +478,41 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted;
   const copying = serverRunning && !browserStarting && Boolean(pastSignIn);
   const arrived = copying ? collectedKinds({ ...facts, kinds: facts.arrivedSoFar ?? null }) : [];
+  // A file import reads one file you gave it: it imports, it does not sync.
+  const importing = status.setup_kind === "manual_upload";
   return {
     kind: "running",
-    title: copying ? words.copying(name) : words.queued(name),
+    title: importing
+      ? (copying ? words.importing(name) : words.importQueued(name))
+      : (copying ? words.copying(name) : words.queued(name)),
     // No run yet means no sign-in can be waiting; an unread timeline stays silent.
-    note: !runId || facts.pendingSignIn === null ? words.leave : null,
+    note: !runId || facts.pendingSignIn === null ? (importing ? words.leaveImport : words.leave) : null,
     primary: null,
     secondary: DATA_SOURCES,
     collected: arrived.length ? arrived : undefined,
     collectedLabel: words.soFar,
     progress: {
       runId: copying ? runId : null,
-      label: copying ? words.copyingProgress : words.queuedProgress,
+      label: copying ? (importing ? words.importingProgress : words.copyingProgress) : words.queuedProgress,
       signedIn: copying && facts.signedIn === true,
       startedAt: facts.startedAt ?? status.run?.started_at ?? null,
+    },
+  };
+}
+
+function waitingForRun(status: ConnectionSetupStatus, name: string | null, browserBusy = false): FirstSyncOutcome {
+  const importing = status.setup_kind === "manual_upload";
+  return {
+    kind: "running",
+    title: importing ? words.importQueued(name) : words.queued(name),
+    note: browserBusy ? words.browserBusy : importing ? words.leaveImport : words.leave,
+    primary: null,
+    secondary: DATA_SOURCES,
+    progress: {
+      runId: null,
+      label: words.queuedProgress,
+      signedIn: false,
+      startedAt: null,
     },
   };
 }
@@ -407,6 +531,7 @@ function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | nu
     return {
       kind: "revoked",
       title: words.disconnected(account),
+      note: words.disconnectedNote,
       primary: { href: setupHref({ ...status, status: "revoked" }), label: words.setUpAgain },
       secondary,
     };
@@ -414,6 +539,7 @@ function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | nu
   return {
     kind: "paused",
     title: words.paused(account),
+    note: words.pausedNote,
     primary: { action: "resume", label: words.resume },
     secondary,
   };
@@ -432,7 +558,7 @@ export function firstSyncOutcome(
   const retained = open ?? (facts.hasRetainedRecords ? records : undefined);
   const view = { href: sourceDetailHref(status), label: words.viewSource };
   const runId = status.run?.run_id ?? null;
-  const technical = runId ? { href: `/syncs/${encodeURIComponent(runId)}/technical`, label: "Technical details" } : undefined;
+  const technical = runId ? { href: `${dashboardRoutes.run(runId)}/technical`, label: "Technical details" } : undefined;
   const checkHref = resultHref(status.connection_id, requestedRunId);
 
   const saved = savedConnectionOutcome(status, name, retained ?? view);
@@ -443,9 +569,17 @@ export function firstSyncOutcome(
     return unavailableResult(checkHref, retained, name);
   }
 
+  if (requestedRunId && requestedRunId !== runId) {
+    return waitingForRun(status, name);
+  }
+  const attemptStatuses = [facts.runStatus, status.run?.status, facts.timelineTerminalStatus];
+  if ((status.pending || status.running) && attemptStatuses.some(isRetryableAttempt)) {
+    return waitingForRun(status, name, attemptStatuses.includes("deferred"));
+  }
+
   const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));
   if (failure) {
-    return { kind: "failed", ...failure, secondary: retained, collected, technical };
+    return { kind: "failed", ...failure, secondary: retained ?? failure.secondary, collected, technical };
   }
 
   const live = liveOutcome(status, name, facts);
@@ -499,8 +633,8 @@ export function firstSyncOutcome(
     return {
       kind: "empty",
       title: words.nothingCopied(name),
-      note: words.empty(name),
-      primary: retryAction(status, view),
+      note: withNextStep(words.empty(name), facts, name),
+      primary: retryAction(status, view, RETRY_AFTER_FAILURE_LABEL, manualStartWithheldOn(facts)),
       secondary: ADD_ANOTHER,
       technical,
     };
@@ -511,8 +645,8 @@ export function firstSyncOutcome(
   return {
     kind: "unverified",
     title: words.noneConfirmed(name),
-    note: reportedZero ? words.unverifiedZero : words.unverifiedNoCount,
-    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }) : { href: checkHref, label: words.checkResult },
+    note: withNextStep(reportedZero ? words.unverifiedZero : words.unverifiedNoCount, facts, name),
+    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }, RETRY_AFTER_FAILURE_LABEL, manualStartWithheldOn(facts)) : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,
     technical,
   };

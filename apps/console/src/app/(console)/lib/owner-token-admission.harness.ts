@@ -30,7 +30,14 @@ export const OWNER_SESSION_COOKIE = "pdpp_owner_session";
 
 interface RequestContext {
   readonly cookie: string | null;
+  readonly csrf: string | null;
+  /** The headers the request arrived with at the console, as Next hands them to server code. */
+  readonly incoming: Record<string, string>;
+  readonly renderCache: Map<unknown, unknown>;
 }
+
+/** A browser on this device reaching the console at its local address. */
+export const LOCAL_CONSOLE_REQUEST: Readonly<Record<string, string>> = { host: "localhost" };
 
 const requestStore = new AsyncLocalStorage<RequestContext>();
 
@@ -42,27 +49,52 @@ export class RedirectSignal extends Error {
   }
 }
 
-/** Run `fn` as one incoming browser request carrying `cookie` (or none). */
-export function asRequest<T>(cookie: string | null, fn: () => Promise<T>): Promise<T> {
-  return requestStore.run({ cookie }, fn);
+/**
+ * Run `fn` as one incoming browser request carrying `cookie` (or none), and `csrf` when the browser holds one.
+ * `incoming` is the request's headers as the console received them; the default is this device's own browser.
+ */
+export function asRequest<T>(
+  cookie: string | null,
+  fn: () => Promise<T>,
+  csrf: string | null = null,
+  incoming: Readonly<Record<string, string>> = LOCAL_CONSOLE_REQUEST
+): Promise<T> {
+  return requestStore.run({ cookie, csrf, incoming: { ...incoming }, renderCache: new Map() }, fn);
 }
 
-export function installNextRequestMocks(t: typeof test): void {
+export function installNextRequestMocks(t: typeof test, { renderCache = false } = {}): void {
   assert.equal(
     typeof t.mock.module,
     "function",
-    "run with --experimental-test-module-mocks (npm --prefix apps/console test passes it)"
+    "run with --experimental-test-module-mocks (pnpm --dir apps/console test passes it)"
   );
+  if (renderCache) {
+    // React's cache is a passthrough outside an RSC render. Give zero-argument
+    // cache calls the same request lifetime as the mocked Next headers.
+    t.mock.module("react", {
+      namedExports: {
+        cache(fn: (...args: unknown[]) => unknown) {
+          return (...args: unknown[]) => {
+            const requestCache = requestStore.getStore()?.renderCache;
+            if (!requestCache || args.length > 0) return fn(...args);
+            if (!requestCache.has(fn)) requestCache.set(fn, fn());
+            return requestCache.get(fn);
+          };
+        },
+      },
+    });
+  }
   t.mock.module("server-only", { namedExports: {} });
   t.mock.module("next/headers", {
     namedExports: {
       cookies: async () => ({
         get(name: string) {
-          const cookie = requestStore.getStore()?.cookie ?? null;
-          return name === OWNER_SESSION_COOKIE && cookie ? { name, value: cookie } : undefined;
+          const request = requestStore.getStore();
+          const cookie = name === OWNER_SESSION_COOKIE ? request?.cookie : name === "pdpp_owner_csrf" ? request?.csrf : null;
+          return cookie ? { name, value: cookie } : undefined;
         },
       }),
-      headers: async () => new Headers({ host: "localhost" }),
+      headers: async () => new Headers(requestStore.getStore()?.incoming ?? LOCAL_CONSOLE_REQUEST),
     },
   });
   t.mock.module("next/navigation", {
@@ -178,13 +210,14 @@ function csrfField(html: string): string {
 }
 
 /** Issue a session cookie value through the real AS login route. */
-export async function issueSessionCookie(asUrl: string, password: string): Promise<string> {
+export async function issueSessionCookie(asUrl: string, password: string, signInName?: string): Promise<string> {
   const loginPage = await fetch(`${asUrl}/owner/login`, { headers: { Accept: "text/html" }, redirect: "manual" });
   const csrfCookie = findCookiePair(getSetCookies(loginPage), "pdpp_owner_csrf");
   const body = new URLSearchParams({
     _csrf: csrfField(await loginPage.text()),
     password,
     return_to: "/",
+    ...(signInName ? { signInName } : {}),
   });
   const login = await fetch(`${asUrl}/owner/login`, {
     body: body.toString(),

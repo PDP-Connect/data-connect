@@ -1,17 +1,21 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import Link from "next/link";
 import { LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
+import { isUncheckedDefinition, type ConnectorDefinition } from "../../lib/connector-definition.ts";
+import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, sentenceName, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
+import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
 
 export interface ExistingAccount {
   readonly connectionId: string;
@@ -24,6 +28,7 @@ export interface ExistingAccount {
  */
 export function ConnectTask({
   connectorKey,
+  definition,
   description,
   icon,
   name,
@@ -41,6 +46,7 @@ export function ConnectTask({
   /** The trail's last step. Default: "Add a data source"; a source's own page names the source. */
   lastCrumb?: { href: string; label: string };
   connectorKey: string;
+  definition?: ConnectorDefinition | undefined;
   description?: ReactNode;
   icon: ConnectorIconLike | null | undefined;
   name: string;
@@ -50,13 +56,14 @@ export function ConnectTask({
 }) {
   return (
     <TaskPage
-      intro={step || description || promise ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}</> : undefined}
+      intro={step || description || promise || isUncheckedDefinition(definition?.origin) ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}<DefinitionOriginNote origin={definition?.origin} /></> : undefined}
       technicalFold={technicalFold}
       mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
       title={title ?? connectHeading(name)}
-      trail={navTrail("/sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
+      trail={navTrail("/data-sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/data-sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
     >
       {children}
+      <DefinitionRemoval definition={definition} name={name} />
     </TaskPage>
   );
 }
@@ -83,9 +90,11 @@ export function StartFailed({
   sentence,
 }: { sentence: string } & ({ detail: string; message?: never } | { detail?: never; message: string })) {
   return (
-    <div className="grid gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-destructive" id={CONNECT_ERROR_ID} role="alert">
-      <p className="pdpp-caption">{sentence}</p>
-      <p className="pdpp-caption break-words">{detail ?? connectErrorWords(message)}</p>
+    <div id={CONNECT_ERROR_ID}>
+      <Callout className="grid gap-2 text-destructive" live="assertive" tone="danger">
+        <p className="pdpp-caption">{sentence}</p>
+        <p className="pdpp-caption break-words">{detail ?? connectErrorWords(message)}</p>
+      </Callout>
     </div>
   );
 }
@@ -94,7 +103,7 @@ export function StartFailed({
 export function NewServiceNote({ name, tier }: { name: string; tier: string | null | undefined }) {
   if (!isNewService(tier)) return null;
   return (
-    <p className="pdpp-caption text-muted-foreground" data-testid="new-service-note">
+    <p className="rr-g-second" data-testid="new-service-note">
       {newServiceNote(name)}
     </p>
   );
@@ -109,7 +118,7 @@ export function ExistingAccountsNote({ accounts, connectorKey }: { accounts: rea
       {accounts.map((account, index) => (
         <span key={account.connectionId}>
           {index > 0 ? (index === accounts.length - 1 ? " and " : ", ") : ""}
-          <Link className="text-foreground underline underline-offset-2" href={`/sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(account.connectionId)}`}>
+          <Link className="text-foreground underline underline-offset-2" href={`/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(account.connectionId)}`}>
             {account.displayName}
           </Link>
         </span>
@@ -148,28 +157,33 @@ export function AccountNameField({
 export function CannotBeAddedHere({
   block,
   connectorKey,
+  definition,
   icon,
   name,
 }: {
   block?: AddSourceBlock;
   connectorKey?: string;
+  definition?: ConnectorDefinition | undefined;
   icon?: ConnectorIconLike | null | undefined;
   name: string;
 }) {
   const why = block ?? addSourceBlockCopy(name, "unchecked");
+  const message = <p className="text-foreground" role={why.autoCheck ? "status" : undefined}>{why.message}</p>;
+  const retry = why.checkAgain ? <RetrySourceSetup autoCheck={why.autoCheck} /> : null;
   return (
     <ConnectTask
       connectorKey={connectorKey ?? name}
+      definition={definition}
       icon={icon}
-      name={sentenceName(name)}
+      name={name}
       technicalFold={why.settings?.length ? <p className="break-words">{keyStorageSettings(why.settings)}</p> : undefined}
-      title={sentenceName(name)}
+      title={name}
     >
       <div className="rr-g-stack" data-testid="cannot-be-added-here">
-        <p className="text-foreground" role={why.autoCheck ? "status" : undefined}>{why.message}</p>
+        {why.autoCheck ? <BoundedLoading><div className="rr-g-stack">{message}{retry}</div></BoundedLoading> : message}
         <div className="rr-g-buttons">
           {why.links.map((link, index) => <SourceSetupLink key={link.href} link={link} tone={index === 0 ? "filled" : "outlined"} />)}
-          {why.checkAgain ? <RetrySourceSetup autoCheck={why.autoCheck} /> : null}
+          {why.autoCheck ? null : retry}
         </div>
       </div>
     </ConnectTask>

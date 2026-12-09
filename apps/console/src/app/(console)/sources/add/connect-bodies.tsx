@@ -5,6 +5,7 @@ import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
+import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
 import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
@@ -22,6 +23,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { Steps } from "../../components/steps.tsx";
 import { dataHome, savesDataLine } from "./data-home.ts";
 import { SubmitButton } from "./submit-button.tsx";
+import { helpLinkLabel } from "./credential-help.ts";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
 
 /** "Open Health. Tap your picture." becomes two lines; a sentence ends at . ! or ? before a capital or digit. */
@@ -41,8 +43,11 @@ export function oneSentencePerLine(step: string): string[] {
 interface ServiceFacts {
   readonly accounts: readonly ExistingAccount[];
   readonly connectorKey: string;
+  readonly definition?: ConnectorDefinition | undefined;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly name: string;
+  /** The service's own name, for sentences; `name` is the connector's label, for the title. */
+  readonly serviceName?: string | undefined;
   readonly tier: string | null;
 }
 
@@ -74,12 +79,13 @@ export function SignInConnectBody({
   const repairMode = Boolean(repairConnectionId);
   if (!(repairMode || canConnect)) {
     const block = browserSetupBlock(name, blockedReason ?? null);
-    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} icon={service.icon} name={name} />;
+    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} definition={service.definition} icon={service.icon} name={name} />;
   }
   const accounts = repairMode ? [] : service.accounts;
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         icon={service.icon}
         name={name}
         promise={savesDataLine(name, dataHome())}
@@ -167,20 +173,22 @@ export function KeyConnectBody({
   const reconnecting = mode !== "new";
   const isKey = isSinglePastedKey({ kind: credentialKind, fields });
   const copy = isKey ? keyCopy : savedSignInCopy;
-  const helpLink = helpUrl ? (
+  const helpLabel = helpUrl ? helpLinkLabel(helpUrl) : null;
+  const helpLink = helpUrl && helpLabel ? (
     <OpenExternalLink
       className="underline decoration-dotted underline-offset-4"
       href={helpUrl}
       rel="noopener noreferrer"
       target="_blank"
     >
-      {isKey ? keyCopy.whereToFind : savedSignInCopy.help}
+      {helpLabel}
     </OpenExternalLink>
   ) : null;
   const accounts = connectionId ? [] : service.accounts;
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
+        definition={service.definition}
         icon={service.icon}
         name={name}
         promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
@@ -271,13 +279,16 @@ export function FileConnectBody({
   title?: string | undefined;
 }) {
   const { name } = service;
+  // The label (`name`) is the title's; the sentences name the service once.
+  const words = service.serviceName ?? name;
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
-        description={fileCopy.lead(name)}
+        definition={service.definition}
+        description={fileCopy.lead(words)}
         icon={service.icon}
         name={name}
-        promise={savesDataLine(name, dataHome())}
+        promise={savesDataLine(words, dataHome())}
         title={title}
     >
       <div className="grid max-w-2xl gap-6 py-4">

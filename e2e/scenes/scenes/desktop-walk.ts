@@ -1,10 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { gettingReadyCopy, programCopy } from "../../../apps/console/src/app/(console)/sources/add/connect-copy.ts"
 import { defineScene } from "../scene-types.ts"
 
-const collectorPage = "/sources/add/codex"
-const localSetup = [{ role: "button", name: "Set up on this computer" }] as const
+const collectorKey = "codex"
+const collectorPage = `/data-sources/add/${collectorKey}`
+const addCollector = [{ role: "button", name: gettingReadyCopy.add("OpenAI Codex CLI") }] as const
+const localSetup = [...addCollector, { role: "button", name: programCopy.localSetup }] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
 const retiredKind = {
   stream: "coverage_diagnostics",
@@ -17,35 +20,37 @@ export const desktopWalkScenes = [
     id: "desktop-collector-network-setup",
     title: "Add a data source: copy a one-time setup command for the same network",
     publicOrigin: "http://192.168.23.7:7664",
-    steps: [],
-    pages: [{ expect: "This command works once and for 15 minutes.", path: collectorPage }],
+    // This scene shows the setup command, not installing its package. Seed the
+    // practice package so the real setup page can prepare the command on open.
+    steps: [{ register: [collectorKey] }, { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] }],
+    pages: [{ also: [programCopy.sameNetwork, programCopy.copySetup], expect: programCopy.enrollmentLifetime(15), path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
     steps: [],
-    pages: [{ expect: "Set up on this computer", path: collectorPage }],
+    pages: [{ actions: addCollector, changesWorld: true, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-before-sync",
     title: "The collector checked in and sent only retired diagnostics",
-    steps: [{ skipSetup: true }],
+    steps: [],
     pages: [
-      { actions: localSetup, enrollCollector: { as: "device", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
+      { actions: localSetup, enrollCollector: { as: "a", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
       { expect: "Not synced yet", path: "/" },
-      { expect: "Not synced yet", path: "/sources" },
-      { expect: "Not synced yet", path: "/sources/{conn:device}" },
+      { expect: "Not synced yet", path: "/data-sources" },
+      { expect: "Not synced yet", path: "/data-sources/{conn:a}" },
     ],
   }),
   defineScene({
     id: "desktop-collector-after-sync",
     title: "The collector has records and skips retired diagnostics",
-    steps: [{ picker: { as: "reader", client: "Practice reader" } }, { skipSetup: true }],
+    steps: [{ picker: { as: "reader", client: "Practice reader" } }],
     pages: [
       {
         actions: localSetup,
         enrollCollector: {
-          as: "device",
+          as: "a",
           waitForSyncTime: true,
           records: [
             retiredKind,
@@ -57,9 +62,9 @@ export const desktopWalkScenes = [
       },
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
-      { expect: "Synced ", path: "/sources" },
-      { expect: "Synced ", path: "/sources/{conn:device}" },
-      { expect: "1 older record of a kind this source no longer provides", path: "/sources/{conn:device}/technical" },
+      { expect: "Synced ", path: "/data-sources" },
+      { expect: "Synced ", path: "/data-sources/{conn:a}" },
+      { expect: "1 older record of a type this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],
   }),
@@ -71,7 +76,7 @@ export const desktopWalkScenes = [
     steps: [],
     pages: [
       { expect: "No password yet", path: "/settings" },
-      { expect: "Set a password", path: "/settings/sign-in" },
+      { expect: "Set a password", path: "/settings/password-and-sign-in" },
     ],
   }),
   defineScene({
@@ -82,7 +87,7 @@ export const desktopWalkScenes = [
     steps: [],
     pages: [
       { expect: "Password set", path: "/settings" },
-      { expect: "Change password", path: "/settings/sign-in" },
+      { expect: "Change password", path: "/settings/password-and-sign-in" },
     ],
   }),
 ] as const

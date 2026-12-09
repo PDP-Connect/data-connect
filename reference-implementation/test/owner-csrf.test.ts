@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
+import type { PersonScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -70,7 +72,8 @@ const initiateOwnerDeviceAuthorization = initiateOwnerDeviceAuthorizationUntyped
 ) => Promise<DeviceAuthorization>;
 
 const getOwnerDeviceAuthorizationByUserCode = getOwnerDeviceAuthorizationByUserCodeUntyped as (
-  userCode: string
+  userCode: string,
+  scope: PersonScope
 ) => Promise<unknown>;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -372,7 +375,7 @@ test("CSRF: form POST /consent/approve without _csrf is rejected with 403 even w
     const { sessionCookie } = await login(asUrl, TEST_PASSWORD);
     const requestUri = await startPendingConsent(asUrl);
     const resp = await fetch(`${asUrl}/consent/approve`, {
-      body: new URLSearchParams({ request_uri: requestUri }).toString(),
+      body: new URLSearchParams({ confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
       headers: {
         Accept: "text/html",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -421,7 +424,7 @@ test("CSRF: form POST /device/approve without _csrf is rejected with 403 even wh
       redirect: "manual",
     });
     assert.equal(resp.status, 403);
-    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.ok(stillPending, "device authorization SHALL remain pending after blocked POST");
   });
 });
@@ -442,7 +445,7 @@ test("CSRF: form POST /device/deny without _csrf is rejected with 403 even when 
       redirect: "manual",
     });
     assert.equal(resp.status, 403);
-    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.ok(stillPending);
   });
 });
@@ -476,7 +479,7 @@ test("CSRF: matching token from /consent GET allows /consent/approve form POST",
       body: new URLSearchParams({
         _csrf: csrf.csrfField,
         approval_review_revision: revisionMatch[1],
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }).toString(),
       headers: {
         Accept: "text/html",
@@ -515,7 +518,7 @@ test("CSRF: matching token from /device GET allows /device/approve form POST", a
       redirect: "manual",
     });
     assert.equal(resp.status, 200);
-    const cleared = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const cleared = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.equal(cleared, null);
   });
 });
@@ -527,7 +530,7 @@ test("CSRF: JSON POST /consent/approve remains compatible without _csrf", async 
     const requestUri = await startPendingConsent(asUrl);
     const approvalReviewRevision = await reviewPendingConsent(asUrl, requestUri, sessionCookie ?? "");
     const resp = await fetch(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: approvalReviewRevision, request_uri: requestUri }),
+      body: JSON.stringify({ approval_review_revision: approvalReviewRevision, confirm_reviewed_decision: "1", request_uri: requestUri }),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -554,7 +557,7 @@ test("CSRF: signed double-submit rejects a forged cookie value paired with the s
     // other but do not have a valid signature.
     const forged = "forgednonce.forgedsignature";
     const resp = await fetch(`${asUrl}/consent/approve`, {
-      body: new URLSearchParams({ _csrf: forged, request_uri: requestUri }).toString(),
+      body: new URLSearchParams({ _csrf: forged, confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
       headers: {
         Accept: "text/html",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -600,7 +603,7 @@ test("CSRF: text/plain POST /consent/approve without _csrf is rejected with 403 
     // succeed (the pending row was not consumed).
     const approvalReviewRevision = await reviewPendingConsent(asUrl, requestUri, sessionCookie ?? "");
     const recover = await fetch(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: approvalReviewRevision, request_uri: requestUri }),
+      body: JSON.stringify({ approval_review_revision: approvalReviewRevision, confirm_reviewed_decision: "1", request_uri: requestUri }),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -636,7 +639,7 @@ test("CSRF: text/plain POST /device/approve without _csrf is rejected with 403 a
     });
     assert.equal(resp.status, 403);
 
-    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code);
+    const stillPending = await getOwnerDeviceAuthorizationByUserCode(device.user_code, scopeFor("owner_local"));
     assert.ok(stillPending, "device authorization SHALL remain pending after the text/plain bypass attempt");
   });
 });
@@ -779,7 +782,7 @@ test("CSRF: runtime SHALL NOT accept a token signed with deriveOwnerCsrfSecret(P
     const resp = await fetch(`${asUrl}/consent/approve`, {
       body: new URLSearchParams({
         _csrf: passwordDerivedToken,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }).toString(),
       headers: {
         Accept: "text/html",
@@ -815,7 +818,7 @@ test("CSRF: a token signed with a different secret does not validate against the
     const otherSecret = deriveOwnerCsrfSecretFromString("completely-different-password");
     const otherToken = issueOwnerCsrfToken(otherSecret);
     const resp = await fetch(`${asUrl}/consent/approve`, {
-      body: new URLSearchParams({ _csrf: otherToken, request_uri: requestUri }).toString(),
+      body: new URLSearchParams({ _csrf: otherToken, confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
       headers: {
         Accept: "text/html",
         "Content-Type": "application/x-www-form-urlencoded",

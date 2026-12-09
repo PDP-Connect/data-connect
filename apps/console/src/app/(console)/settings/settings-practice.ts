@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { OwnerSessionInventory } from "./owner-sessions-data.ts";
 import type { requestReachability } from "./reachability-client.ts";
+import { libraryWayFacts } from "./approved-way-words.ts";
 import { publicError } from "./reachability-errors.ts";
 
 export const settingsPracticeNames = [
@@ -12,6 +13,9 @@ export const settingsPracticeNames = [
 	"off",
 	"password",
 	"choose",
+	"ways",
+	"failed-path",
+	"windows",
 	"turning-on",
 	"service-sign-in",
 	"typed-step",
@@ -67,8 +71,21 @@ export function buildSettingsPractice(
 		},
 		facts: [],
 		prerequisites: providerId.startsWith("tailscale-") ? [{ id: "local-setup", state: "unknown", version: { known: false, reason: "not-observed" }, observedAt: null }] : [],
+		...libraryWayFacts(providerId),
 	};
-	const catalog = {
+	const wayRow = (id: string, label: string, reach: string) => ({ ...provider, providerId: id, label, reach, prerequisites: [], ...libraryWayFacts(id) });
+	const catalog = name === "ways" || name === "failed-path" ? {
+		catalogRevision: "practice-1",
+		observedAt: iso(0),
+		schemaVersion: 1,
+		providers: [
+			provider,
+			wayRow("tailscale-funnel", "Tailscale", "internet"),
+			wayRow("own-address", "Your own address", "unknown"),
+			wayRow("cloudflare-named", "Cloudflare", "internet"),
+			wayRow("ngrok-https-edge", "ngrok", "internet"),
+		],
+	} : {
 		catalogRevision: "practice-1",
 		observedAt: iso(0),
 		schemaVersion: 1,
@@ -77,6 +94,7 @@ export function buildSettingsPractice(
 			{
 				...provider,
 				providerId: "ngrok-tls-passthrough",
+				...libraryWayFacts("ngrok-tls-passthrough"),
 				label: "ngrok",
 				availability: {
 					session: { state: "unsupported", reason: "not-installed" },
@@ -197,6 +215,15 @@ export function buildSettingsPractice(
     consent: { scope: { kind: "route", query: { usage: { kind: "session" } } }, facts: [], consentFactsDigest: "practice-facts", disclosures: {} },
     disclosures: {},
   };
+	const ownAddressDraft = {
+		...draft,
+		providerId: "own-address",
+		configuration: {
+			...provider.configuration,
+			actions: [{ id: "own-address", kind: "gozar-runs", label: "Your own address", digest: "own-digest", disclosure: { revision: "1", text: "", links: [] }, consent: { facts: [], consentFactsDigest: "own-facts", scope: { kind: "setup", providerId: "own-address", actionDigest: "own-digest", actionId: "own-address", disclosureRevision: "1" }, disclosures: { action: {} } }, effects: { writes: [], networkOrigins: [], requiresPrivilege: false, restartRequired: false } }],
+			inputRequirements: [{ actionId: "own-address", id: "origin", kind: "https-origin", label: "Origin", secret: false, required: true }],
+		},
+	};
 	const request: typeof requestReachability = async (path, body) => {
 		if (path === "/catalog" || path.startsWith("/catalog?")) return { ok: true, data: catalog };
 		if (path === "/state") return { ok: true, data: state };
@@ -213,7 +240,9 @@ export function buildSettingsPractice(
 				},
 			};
 		if (path === "/host-capabilities")
-			return { ok: true, data: { session: { known: true, value: true } } };
+			return { ok: true, data: { session: { known: true, value: true }, "host.platform": { known: true, value: name === "windows" ? "win32" : "linux" } } };
+    if (name === "failed-path" && path === "/drafts") return { ok: false, ...publicError("host_path_too_long", "The server's own words") };
+    if (name === "ways" && path === "/drafts" && (body as { providerId?: string } | undefined)?.providerId === "own-address") return { ok: true, data: ownAddressDraft };
     if (path === "/drafts" || path.startsWith("/drafts/practice-draft?")) return { ok: true, data: draft };
     if (path === "/drafts/practice-draft/commit") return { ok: true, data: draft.configuration };
     if (path === "/drafts/practice-draft/review") return { ok: true, data: { id: "practice-review", kind: "route", candidate } };
@@ -227,6 +256,7 @@ export function buildSettingsPractice(
 	const count = name === "sessions-thirteen" ? 13 : 2;
 	const inventory: OwnerSessionInventory = {
 		enabled: true,
+		isAdmin: true,
 		bearers: [],
 		sessions: Array.from({ length: count }, (_, index) => ({
 			id: `practice${String(index).padStart(8, "0")}`,
@@ -246,6 +276,12 @@ export function buildSettingsPractice(
 					? /lost track/
 					: name === "off-unconfirmed"
 						? /may still|lost track/
+						: name === "ways"
+							? /Temporary address/
+							: name === "failed-path"
+								? /has a path that is too long/
+								: name === "windows"
+									? /isn't available on Windows yet/
 						: name.startsWith("failed-")
 							? /did not turn on/
 							: name.startsWith("on-")

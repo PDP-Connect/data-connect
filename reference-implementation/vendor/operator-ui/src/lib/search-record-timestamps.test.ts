@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
+  recordEventTime,
   searchTimestampMetadataKey,
 } from "./search-record-timestamps.ts";
 
@@ -17,6 +18,7 @@ test("pickSearchDisplayTimestamp prefers manifest-declared record time over emit
   });
   assert.deepEqual(display, {
     emittedAt: "2026-05-22T18:00:00Z",
+    field: "date",
     isSemantic: true,
     label: "date",
     value: "2026-05-14",
@@ -32,6 +34,7 @@ test("pickSearchDisplayTimestamp falls back to emitted time when record time is 
     }),
     {
       emittedAt: "2026-05-22T18:00:00Z",
+      field: null,
       isSemantic: false,
       label: "emitted",
       value: "2026-05-22T18:00:00Z",
@@ -54,6 +57,7 @@ test("pickSearchDisplayTimestamp is non-semantic when the stream declares no tim
     }),
     {
       emittedAt: "2026-07-13T12:00:00Z",
+      field: null,
       isSemantic: false,
       label: "emitted",
       value: "2026-07-13T12:00:00Z",
@@ -76,4 +80,19 @@ test("lookupSearchTimestampMetadata looks up by canonical connector key", () => 
     consent_time_field: "timestamp",
     cursor_field: "timestamp",
   });
+});
+
+test("pickSearchDisplayTimestamp keeps the canonical field name apart from the humanized label", () => {
+  const display = pickSearchDisplayTimestamp({
+    data: { diagnosed_at: "2026-05-14" },
+    emittedAt: "2026-05-22T18:00:00Z",
+    metadata: { consent_time_field: "diagnosed_at", cursor_field: null },
+  });
+  assert.equal(display.field, "diagnosed_at");
+  assert.equal(display.label, "diagnosed at");
+});
+
+test("a written event clock takes precedence over the calendar-only grouping date", () => {
+  const eventAt = "2026-11-25 00:30:00";
+  assert.equal(recordEventTime("2026-11-25", { starts_at: eventAt }, { starts_at: "event-time" }), eventAt);
 });

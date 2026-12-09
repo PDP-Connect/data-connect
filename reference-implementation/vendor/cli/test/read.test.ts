@@ -108,6 +108,8 @@ test("read query-records uses cached grant, builds query params, and writes warn
     return jsonResponse(200, {
       object: "list",
       data: [{ id: "m1", text: "hello" }],
+      has_more: false,
+      next_cursor: null,
       meta: { warnings: [{ code: "count_downgraded", message: "exact count unavailable" }] },
     });
   };
@@ -455,10 +457,12 @@ test("read aggregate builds group_by_time aggregate requests from cached grant",
 for (const format of ["json", "jsonl", "table"]) {
   for (const allowPartial of [false, true]) {
     test(`partial_results preserves rows in ${format}, allow-partial=${allowPartial}`, async () => {
-      await withReadResponse({ data: [{ id: "returned-row" }], meta: { warnings: [{ code: "partial_results" }] } },
+      await withReadResponse({ object: "list", data: [{ id: "returned-row" }], has_more: false, next_cursor: null, meta: { warnings: [{ code: "partial_results" }] } },
         ["--format", format, "--data", ...(allowPartial ? ["--allow-partial"] : [])], (code, captured) => {
           assert.equal(code, allowPartial ? 0 : 7);
-          assert.ok(captured.stdout().includes("returned-row"));
+          // A refused read writes no rows: stdout is data only for a read that is whole or accepted as partial.
+          if (allowPartial) assert.ok(captured.stdout().includes("returned-row"));
+          else assert.equal(captured.stdout(), "");
           assert.ok(captured.stderr().includes(allowPartial ? "partial_results" : "incomplete_results"));
           if (format === "json" && !allowPartial) assert.equal(JSON.parse(captured.stderr()).code, "incomplete_results");
         });
@@ -471,17 +475,87 @@ for (const format of ["json", "jsonl", "table"]) {
     for (const nextCursor of [undefined, "next-page", 123, "  "]) {
       const usable = nextCursor === "next-page";
       test(`has_more in ${format}, allow-partial=${allowPartial}, cursor=${JSON.stringify(nextCursor)}`, async () => {
-        await withReadResponse({ data: [{ id: "returned-row" }], has_more: true, next_cursor: nextCursor },
+        await withReadResponse({ object: "list", data: [{ id: "returned-row" }], has_more: true, next_cursor: nextCursor },
           ["--format", format, ...(allowPartial ? ["--allow-partial"] : [])], (code, captured) => {
-            assert.equal(code, usable || allowPartial ? 0 : 7);
-            assert.ok(captured.stdout().includes("returned-row"));
-            if (usable) assert.ok(captured.stdout().includes(nextCursor));
-            else assert.ok(captured.stderr().includes("incomplete_results"));
+            assert.equal(code, usable ? 0 : 7);
+            if (usable) {
+              assert.ok(captured.stdout().includes("returned-row"));
+              assert.ok(captured.stdout().includes(nextCursor));
+            } else {
+              assert.equal(captured.stdout(), "");
+              assert.ok(captured.stderr().includes("incomplete_results"));
+            }
           });
       });
     }
   }
 }
+
+const badRecordPages = [
+  ["non-boolean has_more", { object: "list", has_more: "false", next_cursor: null }],
+  ["repeated requested cursor", { object: "list", has_more: true, next_cursor: "  opaque cursor  " }],
+  ["non-list body", { object: "record", has_more: false, next_cursor: null }],
+  ["terminal continuation", { object: "list", has_more: false, next_cursor: "next-page" }],
+  ["terminal blank cursor", { object: "list", has_more: false, next_cursor: "  " }],
+  ["terminal non-string cursor", { object: "list", has_more: false, next_cursor: 123 }],
+] as const;
+
+for (const allowPartial of [false, true]) {
+  const partialFlags = allowPartial ? ["--allow-partial"] : [];
+  test(`query-records accepts a terminal null cursor, allow-partial=${allowPartial}`, async () => {
+    const terminal = { object: "list", data: [{ id: "terminal-row" }], has_more: false, next_cursor: null };
+    await withReadResponse(terminal, partialFlags, (code, captured) => {
+      assert.equal(code, 0);
+      assert.deepEqual(JSON.parse(captured.stdout()), terminal);
+      assert.equal(captured.stderr(), "");
+    });
+  });
+
+  for (const [label, malformed] of badRecordPages) {
+    test(`query-records refuses ${label}, allow-partial=${allowPartial}`, async () => {
+      await withReadResponse({ data: [{ id: "never-print-this-row" }], ...malformed },
+        ["--cursor", "  opaque cursor  ", ...partialFlags], (code, captured, url) => {
+          assert.equal(url.searchParams.get("cursor"), "  opaque cursor  ");
+          assert.equal(code, 7);
+          assert.equal(captured.stdout(), "");
+          assert.deepEqual(JSON.parse(captured.stderr()), {
+            code: "incomplete_results",
+            message: "Invalid list response",
+            status: 200,
+            param: null,
+            request_id: "req_fixture",
+            retryable: false,
+          });
+        });
+    });
+  }
+}
+
+test("manual pagination keeps a printed valid page and does not print the next malformed response", async () => {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  const captured = captureIo();
+  const requests: Array<string | null> = [];
+  const reply = (input: string | URL | Request) => {
+    const cursor = new URL(input instanceof Request ? input.url : input).searchParams.get("cursor");
+    requests.push(cursor);
+    const page = cursor === null
+      ? { object: "list", data: [{ id: "first-row" }], has_more: true, next_cursor: "second-page" }
+      : { object: "record", data: [{ id: "bad-row" }], has_more: false, next_cursor: null };
+    return Promise.resolve(new Response(JSON.stringify(page)));
+  };
+  const argv = ["query-records", PROVIDER, "messages", "--cache-root", cacheRoot, "--allow-partial"];
+  try {
+    assert.equal(await runRead(argv, captured.io, reply), 0);
+    const first = captured.stdout();
+    assert.deepEqual(requests, [null]);
+    assert.equal(JSON.parse(first).data[0].id, "first-row");
+    assert.equal(await runRead([...argv, "--cursor", "second-page"], captured.io, reply), 7);
+    assert.deepEqual(requests, [null, "second-page"]);
+    assert.equal(captured.stdout(), first);
+  } finally {
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
 
 for (const [command, args, flags] of [
   ["schema", [], {}], ["streams", [], {}], ["query-records", ["messages"], {}],
@@ -535,7 +609,7 @@ for (const [argv, message] of [
 }
 
 test("inline selector values preserve equals signs", async () => {
-  await withReadResponse({ data: [] }, ["--connection-id=opaque=connection"], (code, _captured, url) => {
+  await withReadResponse({ object: "list", data: [], has_more: false, next_cursor: null }, ["--connection-id=opaque=connection"], (code, _captured, url) => {
     assert.equal(code, 0);
     assert.equal(url.searchParams.get("connection_id"), "opaque=connection");
   });
@@ -552,7 +626,7 @@ test("read rejects command-specific unknown flags before fetching or loading cre
 });
 
 test("read query-records passes both explicit source selectors unchanged", async () => {
-  await withReadResponse({ data: [] }, ["--connector-id", "https://registry.test/connectors/chat", "--connection-id", "cin_two"],
+  await withReadResponse({ object: "list", data: [], has_more: false, next_cursor: null }, ["--connector-id", "https://registry.test/connectors/chat", "--connection-id", "cin_two"],
     (code, _captured, url) => {
       assert.equal(code, 0);
       assert.equal(url.searchParams.get("connector_id"), "https://registry.test/connectors/chat");
@@ -606,7 +680,7 @@ test("read response-body network failures have the network exit code", async () 
 });
 
 test("bare --allow-partial before the positionals does not swallow the provider URL", async () => {
-  await withReadResponse({ data: [{ id: "returned-row" }], has_more: true }, [], (code, captured, url) => {
+  await withReadResponse({ object: "list", data: [{ id: "returned-row" }], has_more: false, next_cursor: null, meta: { warnings: [{ code: "partial_results" }] } }, [], (code, captured, url) => {
     assert.equal(code, 0);
     assert.equal(url.pathname, "/v1/streams/messages/records");
     assert.ok(captured.stdout().includes("returned-row"));
@@ -637,7 +711,7 @@ test("a switch never consumes the next argument, even a literal false", async ()
 
 for (const [value, expectedCode] of [["true", 0], ["false", 7], ["yes", 2]]) {
   test(`--allow-partial=${value} exits ${expectedCode} on partial_results`, async () => {
-    await withReadResponse({ data: [{ id: "returned-row" }], meta: { warnings: [{ code: "partial_results" }] } },
+    await withReadResponse({ object: "list", data: [{ id: "returned-row" }], has_more: false, next_cursor: null, meta: { warnings: [{ code: "partial_results" }] } },
       [`--allow-partial=${value}`], (code, captured) => {
         assert.equal(code, expectedCode);
         if (expectedCode === 2) {
@@ -649,10 +723,10 @@ for (const [value, expectedCode] of [["true", 0], ["false", 7], ["yes", 2]]) {
 
 test("partial_results stays incomplete when the page also has a usable next_cursor", async () => {
   await withReadResponse(
-    { data: [{ id: "returned-row" }], has_more: true, next_cursor: "next-page", meta: { warnings: [{ code: "partial_results" }] } },
+    { object: "list", data: [{ id: "returned-row" }], has_more: true, next_cursor: "next-page", meta: { warnings: [{ code: "partial_results" }] } },
     [], (code, captured) => {
       assert.equal(code, 7);
-      assert.ok(captured.stdout().includes("next-page"));
+      assert.equal(captured.stdout(), "");
       assert.equal(JSON.parse(captured.stderr()).code, "incomplete_results");
     });
 });

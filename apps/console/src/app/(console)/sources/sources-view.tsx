@@ -3,6 +3,9 @@
 
 "use client";
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { recordsKept } from "@pdpp/display/standing-words";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { FilterBox } from "../components/filter-box.tsx";
 import { NeedsYou, NeedListRow, useNeedActionTone, type NeedEntry } from "../components/needs-you.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
@@ -64,6 +67,7 @@ export function SourcesView({
   updatesReady,
   updatesReadyDemo,
 }: SourcesViewProps) {
+  const { language } = usePersonDate();
   const [query, setQuery] = useState("");
   const instances = incomingInstances.filter((instance) => !instance.setupFailed);
   const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);
@@ -74,7 +78,7 @@ export function SourcesView({
   ));
   const filteredRows = filterSourcesForList(listRows, query);
   const showFilter = listRows.length > 10 || pagingInPlay;
-  // Nothing is connected: the disconnected group is the page, so it starts open.
+  // Nothing is connected: the disconnected group is the whole list, so no empty list is drawn above it.
   const onlyDisconnected = listRows.length === 0 && disconnected.length > 0;
 
   if (instances.length === 0 && !pagingInPlay) {
@@ -92,7 +96,7 @@ export function SourcesView({
   return (
     <>
       <PageBanner
-        duplicate={buildDuplicateNotice(buildDuplicateSourceReview(instances.filter((instance) => !instance.archived && !instance.setupUnfinished)))}
+        duplicate={buildDuplicateNotice(buildDuplicateSourceReview(instances.filter((instance) => !instance.archived && !instance.setupUnfinished)), language)}
         runtimeAdvisory={runtimeAdvisory}
         updatesReady={updatesReady}
         updatesReadyDemo={updatesReadyDemo}
@@ -104,7 +108,7 @@ export function SourcesView({
           <FilterBox
             id="sources-filter"
             label="Filter data sources"
-            note={pagingInPlay ? `Filtering the ${listRows.length.toLocaleString()} data sources on this page.` : undefined}
+            note={pagingInPlay ? `Filtering the ${formatCount(listRows.length, language)} data sources on this page.` : undefined}
             onChange={setQuery}
             placeholder="Filter by name or account"
             value={query}
@@ -115,7 +119,7 @@ export function SourcesView({
         {needsRows.length > 0 ? (
           <NeedsYou entries={sourceNeedsEntries(needsRows, !!query, rowProps)} label={sourcesNeedsLabel(pagingInPlay ? null : needsRows.length)} />
         ) : null}
-        {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query)) ? (
+        {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query)) ? (
           <RowGroup>
             <ul className="rr-s-list">
               {otherRows.map((instance) => (
@@ -123,16 +127,17 @@ export function SourcesView({
               ))}
               {otherRows.length === 0 && needsRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
                 <li className="rr-s-no-results">
-                  {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
+                  {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}
                 </li>
               ) : null}
             </ul>
           </RowGroup>
         ) : null}
 
-      <SourceGroup {...rowProps} instances={archived} label="Archived" note="These data sources no longer sync. Their records stay available." />
       <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
-      <SourceGroup {...rowProps} instances={disconnected} label="Disconnected" note="Your records stay available." />
+      <SourceGroup {...rowProps} instances={disconnected} label="Disconnected" note={recordsKept(language)} />
+      {/* Archived entries hold records saved from removed data sources: after every data source, never among them. */}
+      <SourceGroup {...rowProps} instances={archived} label="Archived" note={`These data sources no longer sync. ${recordsKept(language)}`} />
       </section>
     </>
   );
@@ -180,6 +185,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
       kind,
       name: needGroupLine(kind, sources.length, sources.every((instance) => instance.lastRunFailed)),
       names: needGroupNames(sources.map((instance) => instance.displayName)),
+      links: sources.map((instance) => ({ name: instance.displayName, href: instance.detailHref })),
       items,
     }];
   });
@@ -194,8 +200,11 @@ function SourceRow({
   revokeAction,
   runNowAction,
   continueSetup = false,
+  statusShown = true,
 }: {
   continueSetup?: boolean;
+  /** False where the group's own label already says the state (the Disconnected group). */
+  statusShown?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
   reactivateAction: FormAction;
@@ -205,6 +214,7 @@ function SourceRow({
   runNowAction: RunNowAction;
 }) {
   const router = useRouter();
+  const { language } = usePersonDate();
   const [pending, startTransition] = useTransition();
   const [toast, setToast] = useState<ToastState>({ kind: "none" });
   const startSync = useCallback((reprocess = false, retryOlderItems?: true) => {
@@ -219,11 +229,11 @@ function SourceRow({
         setToast({
           kind: "ok",
           message: reprocess ? "Import started." : "Sync started.",
-          syncHref: result.run_id ? `/syncs/${encodeURIComponent(result.run_id)}` : undefined,
+          syncHref: result.run_id ? `/sync-history/${encodeURIComponent(result.run_id)}` : undefined,
         });
         router.refresh();
       } else if (result.reason === "already_running") {
-        setToast({ kind: "ok", message: result.message, syncHref: result.run_id ? `/syncs/${encodeURIComponent(result.run_id)}` : undefined });
+        setToast({ kind: "ok", message: result.message, syncHref: result.run_id ? `/sync-history/${encodeURIComponent(result.run_id)}` : undefined });
         router.refresh();
       } else {
         setToast(result.reason === "connector_not_installed" || result.reason === "connector_install_invalid"
@@ -234,11 +244,13 @@ function SourceRow({
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row href={instance.detailHref} showChevron={false} name={instance.rowTitle}
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
-        second={<>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
-        time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
-      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
+        second={instance.archiveLine
+          ? <span className="rr-s-row__label">{instance.archiveLine}</span>
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} /> : null}</>}
+        time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : countWords(instance.totalRecords, { one: "record", other: "records" }, language)} />
+      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || rowOffersWayBack(instance) || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}
         interactive={interactive}
         pending={pending}
@@ -266,6 +278,11 @@ function SourceRow({
       ) : null}
     </NeedListRow>
   );
+}
+
+/** A paused row offers Resume and a disconnected row offers Set up again on the row itself, not only in its menu. */
+function rowOffersWayBack(instance: SourceInstanceView): boolean {
+  return (instance.statusWords.row === 10 || instance.statusWords.row === 3) && instance.statusWords.action !== null;
 }
 
 function RowAction({ instance, interactive, pending, onSync, resumeAction, resumeScheduleAction }: {
@@ -311,7 +328,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   }
   if (action.kind === "set_up_again") {
     return (
-      <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
+      <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={`/data-sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
         {action.label}
       </Link>
     );
@@ -353,7 +370,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">
-              {instance.statusWords.needsYou ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
+              {instance.statusWords.needsYou || rowOffersWayBack(instance) ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
               {menuItems.slice(0, -1).map((item) => {
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
@@ -386,6 +403,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
 }
 
 function RevokeCeremony({ action, connectionId, onCancel }: { action: RevokeAction; connectionId: string; onCancel: () => void }) {
+  const { language } = usePersonDate();
   const [confirmed, setConfirmed] = useState(false);
   const [failure, submit] = useActionState(async (_previous: RevokeConnectionFailure | undefined, formData: FormData) => {
     return (await action(formData)) ?? undefined;
@@ -393,7 +411,7 @@ function RevokeCeremony({ action, connectionId, onCancel }: { action: RevokeActi
   return (
     <form action={submit} className="rr-s-confirm" data-testid="sources-revoke-ceremony" ref={preserveRemovalConfirmation}>
       <input name="connection_id" type="hidden" value={connectionId} />
-      <p>This stops future syncs and signs out its saved browser session. Its saved records stay, and apps you allowed can still read them.</p>
+      <p>This stops future syncs and signs out its saved browser session. {recordsKept(language)} Apps you allowed can still read them.</p>
       <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop syncing this data source; keep its records.</label>
       {failure ? <p role="alert">Could not check this data source. Its access was not removed.</p> : null}
       <div className="rr-s-confirm__actions">
@@ -415,7 +433,8 @@ function ReactivateCeremony({
   instance: SourceInstanceView;
   onCancel: () => void;
 }) {
-  const records = reactivateRecordCopy(instance.totalRecords, instance.totalRecordsState);
+  const { language } = usePersonDate();
+  const records = reactivateRecordCopy(instance.totalRecords, instance.totalRecordsState, language);
   const signInNote = instance.status.kind === "revoked" && instance.revoked
     ? " If your saved sign-in details have expired, the next sync may ask you to update them."
     : "";
@@ -437,12 +456,13 @@ function SourceGroup({ instances, label, note, continueSetup = false, ...rowProp
   note?: string;
   continueSetup?: boolean;
 }) {
+  const { language } = usePersonDate();
   if (instances.length === 0) return null;
   return (
-    <RowGroup label={label === "Disconnected" ? label : `${label} · ${instances.length.toLocaleString()}`} note={note}>
+    <RowGroup label={label === "Disconnected" ? label : `${label} · ${formatCount(instances.length, language)}`} note={note}>
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
-          <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} {...rowProps} />
+          <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} statusShown={label !== "Disconnected"} {...rowProps} />
         ))}
       </ul>
     </RowGroup>
@@ -455,10 +475,10 @@ function RuntimeNotice({ advisory }: { advisory: SourcesRuntimeAdvisory }) {
 
 const COUNT_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
-export function buildDuplicateNotice(reviews: readonly DuplicateSourceReview[]) {
+export function buildDuplicateNotice(reviews: readonly DuplicateSourceReview[], language = "en-US") {
   const primary = reviews[0];
   if (!primary) return null;
-  const total = COUNT_WORDS[primary.total] ?? primary.total.toLocaleString();
+  const total = COUNT_WORDS[primary.total] ?? formatCount(primary.total, language);
   return (
     <p className="rr-g-second rr-s-banner" data-testid="sources-duplicate-review" role="note">
       You have {total} {primary.kind} accounts. <Link className="rr-s-notice__link" href={primary.firstUnnamedHref}>Name them to tell them apart</Link>

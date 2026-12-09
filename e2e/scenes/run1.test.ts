@@ -9,7 +9,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fragments, sourcesFor } from "./ledger/ground.ts"
-import { addFindings, type Ledger, mayMerge, merge } from "./ledger/ledger.ts"
+import { addFindings, type Ledger, type LedgerEntry, mayMerge, merge } from "./ledger/ledger.ts"
 import { headOf } from "./product.ts"
 
 const scratch = () => mkdtempSync(join(process.env.TEST_TMPDIR ?? join(homedir(), ".tmp"), "scenes-run1-"))
@@ -17,7 +17,7 @@ const finding = (overrides: Record<string, string> = {}) => ({
   element: "Updates banner",
   kind: "contradicts-facts",
   layer: "truth",
-  page: "/sources",
+  page: "/data-sources",
   quote: "Updates are ready for 11 data sources.",
   title: "11 updates, 9 in the catalogue",
   world: "household",
@@ -27,7 +27,7 @@ const finding = (overrides: Record<string, string> = {}) => ({
 test("merge: only within one page and world state, with a shared kind or element word; wordings and evidence kept", () => {
   const ledger: Ledger = { entries: [], version: 1 }
   addFindings(ledger, [finding({ evidence: "a" }), finding({ element: "update count banner", evidence: "b", kind: "omits-needed-fact", layer: "alike", title: "the count is wrong" }), finding({ page: "/settings" }), finding({ element: "Home headline", kind: "no-cause" })], "h")
-  const [a, b, otherPage, unrelated] = ledger.entries as [any, any, any, any]
+  const [a, b, otherPage, unrelated] = ledger.entries as [LedgerEntry, LedgerEntry, LedgerEntry, LedgerEntry]
   assert.equal(mayMerge(a, b), true, "same page and state, shared word 'banner'")
   assert.equal(mayMerge(a, otherPage), false, "another page")
   assert.equal(mayMerge(a, unrelated), false, "no shared kind or element word")

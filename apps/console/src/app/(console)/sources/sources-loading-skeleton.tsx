@@ -20,11 +20,11 @@ function Bar({ className }: { className: string }) {
  */
 export function SourcesLoadingSkeleton() {
   return (
-    <LoadingRegion label="data sources" showSlowLoad>
+    <LoadingRegion label="data sources">
       <header className="rr-s-header">
         <div className="rr-s-header__title-row">
           <Text as="h1" className="rr-s-header__title" size="title" weight="semi">Data sources</Text>
-          <Link className={buttonClass({ tone: "filled" })} href="/sources/add">Add a data source</Link>
+          <Link className={buttonClass({ tone: "filled" })} href="/data-sources/add">Add a data source</Link>
         </div>
       </header>
       <ul aria-hidden="true" className="divide-y divide-border/70 border-border/70 border-y">

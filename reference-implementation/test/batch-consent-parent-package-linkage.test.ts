@@ -36,11 +36,10 @@ import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const REGEXP_1 = /access_token|refresh_token|"token"|token_hash/;
-const REGEXP_2 = /does not exist/;
-const REGEXP_3 = /different client/;
-const REGEXP_4 = /revoked|inactive/;
+const NOT_A_PARENT = /not an active package of this client and owner/;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -252,7 +251,7 @@ async function approveSingle(asUrl: string, requestUri: string | undefined, subj
   const resp = await fetch(`${asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: reviewBody?.approval_review_revision,
-      request_uri: requestUri,
+      confirm_reviewed_decision: "1", request_uri: requestUri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
@@ -296,7 +295,7 @@ interface CumulativeClientAccess {
 
 /** Typed wrapper: server/auth.ts is untyped JS, so this pins the real (call-site-verified) return shape. */
 async function cumulativeAccess(packageId: string): Promise<CumulativeClientAccess> {
-  const result = (await getCumulativeClientAccessForPackage(packageId)) as CumulativeClientAccess | null;
+  const result = (await getCumulativeClientAccessForPackage(packageId, scopeFor("owner_local"))) as CumulativeClientAccess | null;
   assert.ok(result, `expected a cumulative view for package ${packageId}`);
   return result;
 }
@@ -326,7 +325,13 @@ test("parent linkage: a later same-client ceremony links a new package and issue
       { parent_package_id: rootPackageId }
     );
     assert.equal(second.status, 201);
-    const added = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
+    const addSourceLink = unwrapBody(second).request_uri;
+    assert.ok(addSourceLink);
+    // The rightful owner's add-source request stays available through its app link.
+    const ownerPage = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(addSourceLink)}`);
+    assert.equal(ownerPage.status, 200);
+    await ownerPage.text();
+    const added = await approveBatch(asUrl, addSourceLink, [0]);
     assert.equal(added.status, 200);
     const addedPackageId = unwrapBody(added).package_id;
     assert.ok(addedPackageId?.startsWith("gpkg_"));
@@ -469,7 +474,7 @@ test("parent linkage: a non-existent parent fails closed before issuing", async 
     );
     assert.equal(resp.status, 400);
     assert.equal(unwrapBody(resp).error?.code, "invalid_request");
-    assert.match(unwrapBody(resp).error?.message ?? "", REGEXP_2);
+    assert.match(unwrapBody(resp).error?.message ?? "", NOT_A_PARENT);
 
     const db = getDb();
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number }).n, 0);
@@ -495,7 +500,7 @@ test("parent linkage: a cross-client parent fails closed", async () => {
       "concert_recommendation_app"
     );
     assert.equal(cross.status, 400);
-    assert.match(unwrapBody(cross).error?.message ?? "", REGEXP_3);
+    assert.match(unwrapBody(cross).error?.message ?? "", NOT_A_PARENT);
   });
 });
 
@@ -522,7 +527,7 @@ test("parent linkage: an inactive (revoked) parent fails closed", async () => {
       { parent_package_id: rootPackageId }
     );
     assert.equal(linked.status, 400);
-    assert.match(unwrapBody(linked).error?.message ?? "", REGEXP_4);
+    assert.match(unwrapBody(linked).error?.message ?? "", NOT_A_PARENT);
   });
 });
 
@@ -553,5 +558,33 @@ test("parent linkage: a single-entry request without parent_package_id stays on 
     const db = getDb();
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grants").get() as { n: number }).n, 1);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number }).n, 0);
+  });
+});
+
+test("parent linkage: an ownership change stops an already staged add-source review", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit, github }) => {
+    const first = await par(asUrl, [
+      detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
+      detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+    ]);
+    const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
+    const rootPackageId = unwrapBody(root).package_id;
+    assert.ok(rootPackageId);
+
+    // The request names a real, active package of the same client; the person who approves is not its owner.
+    const second = await par(
+      asUrl,
+      [detail({ id: github.connector_id, kind: "connector" }, [{ name: "repositories" }])],
+      { parent_package_id: rootPackageId }
+    );
+    assert.equal(second.status, 201, "same client, active package: the request is accepted before anyone approves");
+    getDb().prepare("UPDATE grant_packages SET subject_id = 'another_person' WHERE package_id = ?").run(rootPackageId);
+    const foreign = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
+
+    // Staging still validates the package shape; link review now stops before showing or issuing it.
+    assert.equal(foreign.status, 404);
+    assert.equal(foreign.body, null, "the generic not-found page has no JSON grant or package payload");
+    const count = getDb().prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number };
+    assert.equal(count.n, 1, "the stopped review did not issue another package");
   });
 });

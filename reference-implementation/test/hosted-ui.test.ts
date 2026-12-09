@@ -213,7 +213,8 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /concert-recommendation profile/, "shows purpose");
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
-    assert.match(html, /<h1[^>]*><bdi>Longview<\/bdi> wants to read Spotify<\/h1>/);
+    assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "an app that proved nothing is not named in the headline");
+    assert.match(html, /Says it is Longview\./);
     // server-consent-r4 P1: a known connection is named on the consent screen.
     assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
     assert.equal((html.match(/<span class="hosted-ui-reviewed-check" aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
@@ -241,7 +242,7 @@ test("hosted-ui: reviewed /consent keeps the same words and folds protocol facts
     const html = await resp.text();
     assert.equal(resp.status, 200);
     // server-consent.md #1 and #2: reviewed approval repeats the owner copy and hides protocol facts.
-    assert.match(html, /Longview wants to read Spotify/);
+    assert.match(html, /An app wants to read Spotify/);
     // message-order-2.md: protocol facts live behind the Technical details foot link.
     assert.doesNotMatch(html, /<summary>Details<\/summary>/);
     assert.match(html, /Technical details<\/a>/);
@@ -263,7 +264,8 @@ test("hosted-ui: /device empty state uses the shared hosted-UI layer", async () 
     assert.match(html, /<h1[^>]*>Connect a device<\/h1>/, "shows the device page title");
     assert.match(html, /Enter the code shown on your device\./, "explains what code to enter");
     assert.match(html, /data-console-style="true"/, "uses the shared DataConnect server-page styles");
-    assert.match(html, /<form[^>]+method="GET" action="\/device"/);
+    // The form posts to the lookup, so a GET never checks a code; the owner's click does.
+    assert.match(html, /<form[^>]+method="POST" action="\/device\/lookup"/);
     assert.match(html, /<label[^>]*for="hosted-ui-user_code"/, "has labelled input");
     assert.match(html, /name="user_code" value="" type="text" autofocus autocomplete="one-time-code"/);
   });
@@ -274,7 +276,22 @@ test("hosted-ui: /device approval page uses the shared hosted-UI layer", async (
     const pending = await initiateOwnerDeviceAuthorization("longview", { baseUrl: asUrl });
     const userCode = pending.user_code;
     assert.ok(typeof userCode === "string", "device authorization returns a user code");
-    const resp = await fetch(`${asUrl}/device?user_code=${userCode}`);
+    // Opening the link shows the code to confirm and decides nothing: the app and the Allow button come after
+    // the owner continues.
+    const landing = await fetch(`${asUrl}/device?user_code=${userCode}`);
+    assert.equal(landing.status, 200);
+    const landingHtml = await landing.text();
+    assertHostedShell(landingHtml);
+    assert.match(landingHtml, /action="\/device\/lookup"/, "continues through the lookup");
+    assert.match(landingHtml, new RegExp(`name="user_code" value="${userCode}"`), "keeps the code from the link");
+    assert.doesNotMatch(landingHtml, /action="\/device\/approve"/, "no approve control before the code is checked");
+    assert.doesNotMatch(landingHtml, /Longview/, "does not say which app the code belongs to");
+
+    const resp = await fetch(`${asUrl}/device/lookup`, {
+      body: new URLSearchParams({ user_code: userCode }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
     assert.equal(resp.status, 200);
     const html = await resp.text();
     assertHostedShell(html);
@@ -324,7 +341,7 @@ test("hosted-ui: /consent/approve result page uses the shared hosted-UI layer", 
     const resp = await fetch(`${asUrl}/consent/approve`, {
       body: new URLSearchParams({
         approval_review_revision: reviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }).toString(),
       headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
@@ -355,6 +372,8 @@ test("hosted-ui: missing consent request uses one clear next step", async () => 
     assert.match(html, /Nothing was shared/);
     assert.match(html, /Go back to the app and start again\./);
     assert.equal((html.match(/no longer available/gi) ?? []).length, 1);
+    // A way on, as a control: the page is not a dead end.
+    assert.match(html, /<a class="hosted-ui-button" data-variant="primary" href="\/">Go to Home<\/a>/);
   });
 });
 
@@ -419,7 +438,7 @@ test("hosted-ui: /owner/login reuses the shared hosted-UI layer", async () => {
     // No return_to query falls back to DEFAULT_RETURN_TO (owner-auth.ts), unchanged by the raise.
     assert.match(html, /name="return_to" value="\/owner\/login"/);
     assert.match(html, /name="_csrf"/);
-    assert.match(html, /<label[^>]*for="hosted-ui-password"/, "has labelled password input");
+    assert.match(html, /<label[^>]*for="hosted-ui-password"[^>]*>Password<\/label>/, "has labelled password input, in integration's word");
     assert.match(html, /data-surface="human"/, "owner login is framed as a human surface");
   });
 });
@@ -442,7 +461,7 @@ test("hosted-ui: consent technical facts open one step away from visible record 
     const requestUri = await startPendingConsent(asUrl);
     const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
     const main = await (await fetch(`${asUrl}${path}`)).text();
-    assert.match(main, /Longview wants to read Spotify/);
+    assert.match(main, /An app wants to read Spotify/);
     assert.match(visibleTextOutsideDetails(main), /What it can read/);
     assert.doesNotMatch(main, /<summary>Details<\/summary>/);
     const technical = await (await fetch(`${asUrl}${path}&technical=1`)).text();

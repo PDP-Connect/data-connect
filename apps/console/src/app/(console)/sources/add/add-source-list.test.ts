@@ -2,18 +2,142 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { amazon, chase, claudeCode, installed } from "./add-flow-fixtures.ts";
+import { buildOwnerConnectorCatalog, type OwnerConnectorTemplateLike } from "../../lib/connection-catalog.ts";
+import { KeyConnectBody } from "./connect-bodies.tsx";
+import { setDeveloperMode } from "../../lib/source-setup-development.ts";
+import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
 Object.assign(globalThis, { React });
 
-const SIGN_IN_SETTINGS_LINK = /href="\/deployment\/provider-apps"[^>]*>Open sign-in settings/;
-const BACK_TO_SOURCES_LINK = /href="\/sources"[^>]*>Back to Data sources/;
+const SIGN_IN_SETTINGS_LINK = /href="\/server-checks\/sign-in-apps-for-data-sources"[^>]*>Open sign-in settings/;
+const BACK_TO_SOURCES_LINK = /href="\/data-sources"[^>]*>Back to Data sources/;
+
+const practiceSource = "practice-archive";
+const practiceName = "Practice Archive";
+const reviewLine = "Added on this server. Not checked by DataConnect.";
+const unknownLine = "Not checked by DataConnect.";
+const revision = `sha256:${"a".repeat(64)}`;
+
+function renderDefinition(origin: OwnerConnectorTemplateLike["definition_origin"], removal: OwnerConnectorTemplateLike["definition_removal"], definitionRevision: string | null = revision) {
+  const lifecycle = installed(practiceSource);
+  assert.ok(lifecycle.catalog);
+  const catalog = buildOwnerConnectorCatalog(
+    [{ connector_id: practiceSource, display_name: practiceName }],
+    [{
+      connector_id: practiceSource,
+      connector_modality: "api_network",
+      definition_origin: origin ?? null,
+      definition_removal: removal ?? null,
+      definition_revision: definitionRevision,
+      display_name: practiceName,
+      public_listing: { tier: "supported" },
+      registration_status: "registered",
+      setup_plan: {
+        catalog_disposition: "static_secret_connect",
+        deployment_readiness: { blockers: [], guidance: null, state: "ready" },
+        next_step_kind: "capture_static_secret",
+        owner_actionable: true,
+        setup_modality: "static_secret",
+        support_state: "supported",
+      },
+      supported_actions: [{ family: "initiate_connection", method: "POST", status: "supported", url: "/practice" }],
+    }],
+    [{ ...lifecycle.catalog, display_name: practiceName }],
+  );
+  const entry = catalog.find((candidate) => candidate.connectorKey === practiceSource);
+  assert.ok(entry, "the exact registered definition is the row the real catalogue returns");
+  const picker = buildAddSourceList({
+    catalog,
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: () => lifecycle,
+  });
+  const rowHtml = renderToStaticMarkup(React.createElement(
+    AppRouterContext.Provider,
+    { value: { refresh: () => undefined } as never },
+    React.createElement(AddSourceList, { model: picker, query: practiceName }),
+  ));
+  const setupHtml = renderToStaticMarkup(React.createElement(KeyConnectBody, {
+    action: () => undefined,
+    blockers: [],
+    credentialKind: "api_key",
+    fields: [],
+    helpUrl: null,
+    keyIsOptional: false,
+    mode: "new",
+    service: { accounts: [], connectorKey: entry.connectorKey, definition: entry.definition, icon: null, name: entry.displayName, tier: entry.publicTier },
+    storageReady: true,
+  }));
+  return { rowHtml, setupHtml };
+}
+
+test("a definition sharing a catalogue name is marked on its row and Connect form", () => {
+  const { rowHtml, setupHtml } = renderDefinition("added_on_server", "available");
+  assert.match(rowHtml, /data-testid="add-source-row-practice-archive"/);
+  for (const html of [rowHtml, setupHtml]) {
+    assert.ok(html.includes(reviewLine), html);
+    assert.match(html, /aria-label="Remove definition: Practice Archive"/);
+    assert.doesNotMatch(html, />Included</);
+  }
+});
+
+test("an unknown definition is marked without a remove control for an invited person", () => {
+  const { rowHtml, setupHtml } = renderDefinition(undefined, undefined);
+  for (const html of [rowHtml, setupHtml]) {
+    assert.ok(html.includes(unknownLine), html);
+    assert.ok(!html.includes(reviewLine), html);
+    assert.doesNotMatch(html, /Remove definition|>Included</);
+  }
+});
+
+test("an upgraded definition with unknown origin is never offered Remove, even with old admin metadata", () => {
+  for (const removal of ["available", "in_use"] as const) {
+    const { rowHtml, setupHtml } = renderDefinition("unknown", removal);
+    for (const html of [rowHtml, setupHtml]) {
+      assert.ok(html.includes(unknownLine), html);
+      assert.doesNotMatch(html, /Remove definition|A data source uses this/);
+    }
+  }
+});
+
+test("an in-use definition keeps the reason beside its disabled remove control", () => {
+  const { rowHtml, setupHtml } = renderDefinition("added_on_server", "in_use");
+  for (const html of [rowHtml, setupHtml]) {
+    const dom = new JSDOM(html);
+    const button = dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Remove definition: Practice Archive"]');
+    assert.equal(button?.disabled, true);
+    const reason = dom.window.document.getElementById(button?.getAttribute("aria-describedby") ?? "");
+    assert.equal(reason?.textContent, "A data source uses this. Remove that data source first.");
+    dom.window.close();
+  }
+});
+
+test("a shipped definition has neither the unchecked line nor the remove control", () => {
+  const { rowHtml, setupHtml } = renderDefinition("shipped", "available");
+  for (const html of [rowHtml, setupHtml]) {
+    assert.equal(html.includes(reviewLine), false);
+    assert.doesNotMatch(html, /Remove definition/);
+  }
+});
+
+test("unknown, missing or malformed revision metadata never offers removal", () => {
+  for (const metadata of [null, "", "older-format"]) {
+    const { rowHtml, setupHtml } = renderDefinition("added_on_server", "available", metadata);
+    for (const html of [rowHtml, setupHtml]) {
+      assert.ok(html.includes(reviewLine), html);
+      assert.doesNotMatch(html, /Remove definition/);
+    }
+  }
+});
 
 const model = buildAddSourceList({
   catalog: [amazon, chase],
@@ -21,6 +145,74 @@ const model = buildAddSourceList({
   existingAccountsUnavailable: false,
   existingConnectionIds: { chase: ["first", "second"] },
   lifecycleFor: (entry) => installed(entry.connectorKey),
+});
+
+test("Add labels only the same-way variants a person can see", async (t) => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/data-sources/add" });
+  const globals = { self: dom.window, window: dom.window, document: dom.window.document, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.body;
+  const root = createRoot(container);
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    setDeveloperMode(false);
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  });
+  const catalogNames = [
+    { first: "Acme", second: "Acme", firstExtra: "acme-alpha", secondExtra: "acme-beta" },
+    { first: "Acme", second: "Acme", firstExtra: "acme-alpha", secondExtra: "acme (browser sign-in)", secondKey: "acme (browser sign-in)" },
+  ];
+  for (const query of ["", "Acme", "Public Acme"]) {
+    for (const developerMode of [false, true]) {
+      for (const blocked of [false, true]) {
+        for (const names of catalogNames) {
+          const secondKey = names.secondKey ?? "acme-beta";
+          const variant = { ...chase, connectorKey: secondKey, displayName: names.second, publicTier: "development" as const };
+          const picker = buildAddSourceList({
+            catalog: [
+              { ...chase, connectorKey: "acme-alpha", displayName: names.first, serviceName: "Public Acme" },
+              blocked ? { ...variant, readiness: { action: "configure", browserBound: true, connectorKey: variant.connectorKey, detail: null, reason: "host_requirement_unmet" } } : variant,
+            ],
+            catalogTransientlyUnavailable: false,
+            existingAccountsUnavailable: false,
+            existingConnectionIds: { "acme-alpha": ["acme-saved"] },
+            lifecycleFor: (entry) => installed(entry.connectorKey),
+          });
+          const secondShown = developerMode && query !== "Public Acme" && (!blocked || Boolean(query));
+          const label = JSON.stringify({ query, developerMode, blocked, names });
+          const row = (key: string) => container.querySelector(`[data-testid="add-source-row-${key}"]`);
+          const copy = (extra: string | undefined) => `Acme, from your signed-in browser${extra ? `, ${extra}` : ""}`;
+          dom.window.history.replaceState(null, "", `?source_q=${query}`);
+          // biome-ignore lint/performance/noAwaitInLoops: Each case uses the same mounted picker and developer-mode store.
+          await React.act(async () => {
+            setDeveloperMode(developerMode);
+            root.render(React.createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
+              React.createElement(AddSourceList, { key: label, model: picker, query })));
+          });
+          const first = row("acme-alpha");
+          assert.equal(first?.getAttribute("aria-label"), copy(secondShown ? names.firstExtra : undefined), label);
+          assert.equal(Boolean(row(secondKey)), secondShown, label);
+          if (secondShown) {
+            const second = row(secondKey);
+            assert.equal((blocked ? second : second?.querySelector("a"))?.getAttribute("aria-label"), copy(names.secondExtra), label);
+            for (const [element, extra] of [[first, names.firstExtra], [second, names.secondExtra]] as const) {
+              assert.ok([...element?.querySelectorAll("span") ?? []].some((span) => span.textContent === extra), label);
+            }
+          } else {
+            assert.ok(![...first?.querySelectorAll("span") ?? []].some((span) => span.textContent === names.firstExtra && names.firstExtra !== "Acme"), label);
+          }
+        }
+      }
+    }
+  }
 });
 
 test("a matching active search still offers Clear search", () => {
@@ -31,15 +223,15 @@ test("a matching active search still offers Clear search", () => {
 
 test("a search with no matches hides connected services and shows the empty message", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "quuxzibble" }));
-  assert.match(html, /No services match/);
+  assert.match(html, /No data sources match/);
   assert.doesNotMatch(html, /data-testid="add-source-row-/);
 });
 
 test("service rows show method and existing account count with an explicit add action", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
   assert.match(html, />Sign in</);
-  assert.match(html, />2 connected</);
-  assert.match(html, /href="\/sources\/add\/chase"[^>]*>Add another account</);
+  assert.match(html, />2 accounts connected</);
+  assert.match(html, /href="\/data-sources\/add\/chase"[^>]*>Add another account</);
   assert.doesNotMatch(html, />Clear search</);
 });
 
@@ -77,7 +269,7 @@ test("a catalog of blocked services shows their reasons and available actions", 
   );
   const html = render("");
   assert.equal(html.includes("No services are available"), false);
-  assert.equal(html.includes("Choose another service"), false);
+  assert.equal(html.includes("Choose another data source"), false);
   assert.ok(html.includes("Unavailable here"));
   assert.ok(html.includes("open the browser Chase needs"));
   assert.ok(html.includes("Sign-in for Amazon needs to be set up on this server"));
@@ -88,6 +280,38 @@ test("a catalog of blocked services shows their reasons and available actions", 
   assert.ok(search.includes("Sign-in for Amazon needs to be set up on this server"));
   assert.match(search, SIGN_IN_SETTINGS_LINK);
   assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
+});
+
+test("browsing hides a blocked-only service until it is searched for", () => {
+  const mixed = buildAddSourceList({
+    catalog: [
+      {
+        ...amazon,
+        deploymentReadiness: { blockers: [], guidance: null, state: "needs_config" },
+        disposition: "provider_auth_deployment_blocked",
+        setupModality: "provider_authorization",
+      },
+      chase,
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: { chase: ["first"] },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const render = (query: string) => renderToStaticMarkup(
+    React.createElement(
+      AppRouterContext.Provider,
+      { value: { refresh: () => undefined } as never },
+      React.createElement(AddSourceList, { model: mixed, query }),
+    ),
+  );
+  const browse = render("");
+  assert.match(browse, /data-testid="add-source-row-chase"/);
+  assert.doesNotMatch(browse, /data-testid="add-source-row-amazon"/);
+  const search = render("Amazon");
+  assert.match(search, /data-testid="add-source-row-amazon"/);
+  assert.match(search, /Sign-in for Amazon needs to be set up on this server/);
+  assert.match(search, SIGN_IN_SETTINGS_LINK);
 });
 
 test("a server with only computer services still draws the list, with no heading over nothing", () => {
@@ -103,4 +327,170 @@ test("a server with only computer services still draws the list, with no heading
   assert.match(html, /Claude Code/);
   assert.match(html, /run a short command on the computer that has the data/);
   assert.equal(html.includes("On another computer"), false);
+});
+
+test("one data source shows each way as its own row, with no second choice to make", () => {
+  const service = {
+    ...chase,
+    serviceId: "https://registry.pdpp.dev/sources/claude",
+    serviceName: "Claude",
+  };
+  const choices = buildAddSourceList({
+    catalog: [
+      { ...service, connectorKey: "anthropic-export", displayName: "Claude (export)", browserExport: true, publicTier: "preview" },
+      { ...service, connectorKey: "anthropic-live", displayName: "Claude (live)", publicTier: "supported" },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: { "anthropic-live": ["live-account"], "anthropic-export": ["export-account"] },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query: "" }));
+  assert.doesNotMatch(html, /[12] connected/u);
+  assert.doesNotMatch(html, /<details|<summary/u);
+  assert.doesNotMatch(html, /How do you want to copy|Recommended/u);
+  // Each way is one row under the one name, and each row is one press to the way's own page.
+  assert.equal((html.match(/>Claude</gu) ?? []).length, 2);
+  for (const key of ["anthropic-live", "anthropic-export"]) {
+    assert.match(html, new RegExp(`data-testid="add-source-row-${key}"`, "u"));
+    assert.match(html, new RegExp(`href="/data-sources/add/${key}"`, "u"));
+  }
+  assert.match(html, /From your signed-in browser/u);
+  assert.match(html, /Request a full export/u);
+});
+
+test("grouped search finds the displayed service name and connection way title", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const service = {
+    serviceId: "urn:test:source:archive",
+    serviceName: "Example Archive",
+    publicTier: "supported" as const,
+    block: null,
+    accountCount: 0,
+  };
+  const choices = {
+    ...model,
+    blocked: [],
+    rows: [
+      { ...first, ...service, connectorKey: "archive-browser", displayName: "Browser connector", method: "Sign in", way: { title: "Signed-in session", summary: "Copy from the browser" }, action: { href: "/data-sources/add/archive-browser", label: "Open" } },
+      { ...first, ...service, connectorKey: "archive-package", displayName: "Archive package", method: "Sign in", way: { title: "Request a full export", summary: "Copy the prepared export" }, action: { href: "/data-sources/add/archive-package", label: "Open" } },
+    ],
+  };
+  const render = (query: string) => renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query }));
+  const serviceSearch = render("Example Archive");
+  assert.doesNotMatch(serviceSearch, /<details|<summary/u);
+  assert.match(serviceSearch, />Example Archive</u);
+  assert.match(serviceSearch, /href="\/data-sources\/add\/archive-browser"/u);
+  assert.match(serviceSearch, /href="\/data-sources\/add\/archive-package"/u);
+  const waySearch = render("full export");
+  assert.match(waySearch, />Request a full export</u);
+  assert.match(waySearch, /href="\/data-sources\/add\/archive-package"/u);
+  assert.doesNotMatch(waySearch, /href="\/data-sources\/add\/archive-browser"|No data sources match/u);
+});
+
+test("a service with two unavailable ways stays grouped under Unavailable here", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const way = {
+    ...first,
+    serviceId: "urn:test:source:archive",
+    serviceName: "Example Archive",
+    action: null,
+    accountCount: 0,
+  };
+  const unavailable = {
+    ...model,
+    rows: [],
+    blocked: [
+      { ...way, connectorKey: "archive-browser", way: { title: "Browser", summary: "" }, block: { checkAgain: false, links: [], message: "Browser not available" } },
+      { ...way, connectorKey: "archive-export", way: { title: "Export", summary: "" }, block: { checkAgain: false, links: [], message: "Export not available" } },
+    ],
+  };
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: unavailable, query: "" }));
+  assert.equal((html.match(/>Example Archive</gu) ?? []).length, 2);
+  assert.match(html, /Unavailable here/);
+  assert.match(html, /Browser not available/);
+  assert.match(html, /Export not available/);
+  assert.doesNotMatch(html, /How do you want to copy/);
+});
+
+test("one result states once whether it can be added: its method or its reason, never both", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const computer = { ...first, group: "computer" as const, method: "Set up on your computer", accountCount: 0, way: undefined };
+  const addable = { ...computer, connectorKey: "claude-code", displayName: "Claude Code", block: null, action: { href: "/data-sources/add/claude-code", label: "Set up on your computer" } };
+  const stuck = { ...computer, connectorKey: "local-tool", displayName: "Local tool", action: null, block: { checkAgain: false, links: [], message: "Local tool is still in testing here." } };
+  const rowsOf = (html: string) => html.split(/<li\b/u).slice(1).filter((chunk) => chunk.includes('data-testid="add-source-row-'));
+  const stuckOnly = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [], blocked: [stuck] }, query: "" }));
+  const [stuckRow] = rowsOf(stuckOnly);
+  assert.ok(stuckRow?.includes("Local tool is still in testing here."));
+  assert.equal(stuckRow?.includes("Set up on your computer"), false);
+  const withAddable = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [addable], blocked: [] }, query: "" }));
+  const [addableRow] = rowsOf(withAddable);
+  assert.ok(addableRow?.includes("Set up on your computer"));
+  assert.equal(withAddable.includes("Unavailable here"), false);
+});
+
+test("the search box and the empty list call things data sources", () => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
+  assert.match(html, /placeholder="Search for a data source"/);
+  assert.doesNotMatch(html, /Search for a service/);
+  const empty = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [], blocked: [] }, query: "" }));
+  assert.match(empty, /No data sources can be added yet\./);
+  assert.match(empty, /href="\/settings\/data-source-updates"[^>]*>Open Data source updates</);
+  assert.doesNotMatch(empty, /service/i);
+});
+
+test("missing sign-in storage tells the person who runs the server how, and everyone else whom to ask", () => {
+  const withStorage = (youRunThisServer: boolean) => buildAddSourceList({
+    catalog: [{ ...ynab, requiresCredentialStorage: true }],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { settings: [], state: "needs_config", youRunThisServer },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const render = (admin: boolean) => renderToStaticMarkup(React.createElement(
+    AppRouterContext.Provider,
+    { value: { refresh: () => undefined } as never },
+    React.createElement(AddSourceList, { model: withStorage(admin), query: "YNAB" }),
+  ));
+  const member = render(false);
+  assert.match(member, /store sign-in details yet\. Ask the person who runs this server\./);
+  assert.doesNotMatch(member, /Open setup guide/);
+  const admin = render(true);
+  assert.match(admin, /Open setup guide/);
+  assert.doesNotMatch(admin, /Ask the person who runs this server/);
+});
+
+test("flat same-name rows expose different way descriptions and accessible link names", () => {
+  const collision = buildAddSourceList({
+    catalog: [
+      { ...ynab, connectorKey: "fixture-token", displayName: "Example" },
+      { ...chase, connectorKey: "fixture-browser", displayName: "Example" },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: entry => installed(entry.connectorKey),
+  });
+  assert.deepEqual(collision.rows.map(row => row.connectorKey), ["fixture-browser", "fixture-token"]);
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: collision, query: "example" }));
+  assert.match(html, /aria-label="Example, from your signed-in browser"/);
+  assert.match(html, /aria-label="Example, with an access token"/);
+  assert.match(html, />From your signed-in browser</);
+  assert.match(html, />With an access token</);
+  assert.doesNotMatch(html, />Example \(Browser Sign-In\)</);
+});
+
+test("the existing-account action uses the wrapping trailing link on a phone", (t) => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
+  const dom = new JSDOM(html);
+  t.after(() => dom.window.close());
+  const action = dom.window.document.querySelector('[data-testid="add-source-row-chase"] .rr-g-add-way > .rr-g-row__trail > a');
+  assert.equal(action?.textContent, "Add another account");
+  const css = readFileSync(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(max-width: 600px\) \{\s*\.rr-g-record-name \{[^}]*\}\s*\.rr-g-row\.rr-g-add-way\[data-mark\] \{[^}]*fit-content\(45%\)/);
+  assert.match(css, /\.rr-g-add-way > \.rr-g-row__trail > a \{[^}]*white-space:\s*normal/);
 });

@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords } from "@pdpp/display/plain-words";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { historySourceDetailHref } from "../../history/source-names.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { buttonClass } from "../../components/button.tsx";
@@ -10,50 +12,94 @@ import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { clockLabel, sentenceDayLabel, startedAgo, personDay } from "../../history/day-cut.ts";
+import { relativeTime } from "@pdpp/display/relative-time";
+import type { PersonZone } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
-import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
-import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
+import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
-import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
-import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, type OneSyncModel } from "./one-sync-model.ts";
-export function OneSyncView({ model, offset, practice = false }: { model: OneSyncModel; offset: number; practice?: boolean }) {
-  const m = model; const took = durationWords(m.started,m.completed);
-  // The one sentence and tone the source page uses for this state, from the shared status words.
-  const answer = m.currentSource?.currentAnswer;
+import { CUT_OFF_BY_CLOSE, firstSyncWords, syncingSentence, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
+import { currentStateBeyond, durationWords, missingRowReason, oneSyncHeading, oneSyncSections, oneSyncSentence, runCountFact, runCountPhrase, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
+/** Keep the default clock read out of the render body. */
+function clockNow(): number { return Date.now(); }
+export function OneSyncView({ model, offset, zone = offset, language, now = clockNow(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
+  const m = model; const took = durationWords(m.started,m.completed,language);
+  const heading = oneSyncHeading(m, zone, language, now);
+  const runActive = m.outcome === "syncing" || m.outcome === "needs_you";
+  const current = m.currentSource;
+  const sameRun = current?.lastRunId === m.id;
+  const sourceAnswer = current?.currentAnswer;
+  const sameRunAnswer = sameRun ? sourceAnswer : undefined;
+  // Only the exact run can say it is saving, ask for input, or supply a cut-off sync's next step.
+  const answer = runActive || m.outcome === "interrupted" ? sameRunAnswer : sourceAnswer;
+  const waitingForSave = m.outcome === "syncing" && sameRunAnswer?.sentence?.text === WAITING_FOR_SAVE;
+  const running = m.outcome === "syncing"
+    ? { sentence: syncingSentence(m.started, { now: new Date(now), offset, zone, language }, waitingForSave), waitingForSave }
+    : undefined;
   const sourceHref = practice && m.connection
-    ? `/sources/${encodeURIComponent(m.connection)}`
+    ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
-  const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
-  const sentence = m.outcome === "finished" ? `Finished.${took ? ` It took ${took}.` : ""}`
-    : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
-    : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
-    : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
-    : m.outcome === "stopped" ? "You stopped this. What was copied before you stopped is kept."
-    : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE
-    : m.total && m.total > 0 ? `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"} before the sync failed.`
-    : `Failed${took ? ` after ${took}` : ""}.`;
-  const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name);
-  const tone = m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
+  const viewerIsRunOwner = m.viewerIsRunOwner ?? m.currentSource?.viewerIsRunOwner ?? false;
+  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner});
+  const waiting = sameRunAnswer?.row === 8 ? sameRunAnswer.sentence?.text.split(/(?<=\.)\s/)[0] ?? null : null;
+  const unexpectedSignIn = m.outcome === "failed" && cause.signInPageUnexpected === true;
+  const sections = oneSyncSections(m);
+  const ownerGap = m.outcome === "finished" ? sections.needsYou[0] : undefined;
+  const ownerHeadline = ownerGap ? (waiting ?? `${NEEDS_YOU}.`) : null;
+  // The server's count of records it could not save: the headline of a finished sync, a line under any other.
+  const rejected = m.permanentlyRejected ?? null;
+  const rejectionWarning = rejected === null || rejected <= 0 ? null : firstSyncWords.countRejected(rejected);
+  const rejectionIsHeadline = m.outcome === "finished" && ownerHeadline === null;
+  const sentenceFacts = {
+    outcome: m.outcome, trigger: m.trigger, viewerIsRunOwner, took, finishedWithGaps: sections.incomplete,
+    rejectionWarning: rejectionIsHeadline ? rejectionWarning : null,
+    cause: { sentence: cause.sentence, known: cause.known, ...(cause.stoppedByYou ? { stoppedByYou: true as const } : {}), stopHead: cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? null },
+    waiting, startedAgo: m.started ? relativeTime(m.started, { now, zone, language }) : null, genericStop: STOPPED_SYNC,
+    ...(running ? { running } : {}),
+  };
+  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
+  const sentence = unexpectedSignIn ? `${oneSyncSentence({ ...sentenceFacts, outcome: "needs_you", waiting: SIGN_IN_PAGE_UNEXPECTED_HEADING })}`
+    : ownerHeadline ? oneSyncSentence({ ...sentenceFacts, outcome: "needs_you", waiting: ownerHeadline })
+    : oneSyncSentence(sentenceFacts);
+  const storedCount = storedSourceCountSentence(m, language);
+  // The cause the sentence above carries, as typed facts: what the current line need not say again.
+  const said = m.outcome === "syncing" ? running?.sentence ?? null : m.outcome === "failed" ? cause.sentence : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE : m.outcome === "stopped" && !cause.stoppedByYou && sentenceFacts.cause.stopHead && sentenceFacts.cause.stopHead !== STOPPED_SYNC ? sentenceFacts.cause.stopHead : null;
+  // A source's distinct next step can still add context to a cut-off run. Another running sync's progress cannot.
+  const otherRunIsActive = !sameRun && sourceAnswer?.row === 11;
+  const showCurrentLine = sameRun || (!runActive && !(otherRunIsActive && (m.outcome === "interrupted" || m.outcome === "finished")));
+  const nowLine = showCurrentLine ? current?.currentState?.replace(/^Now: /, "") : undefined;
+  const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, sameRun) : null;
+  const copiedFact = runCountFact(m.outcome, m.total, language);
+  // A failed sync's total is its own line unless the rows above already add up to it: the rows that copied and the rows that need the person.
+  const totalIsShown = m.total !== null && m.total > 0 && [...sections.brought, ...sections.needsYou].reduce((sum, row) => sum + row.count, 0) === m.total;
+  const tone = ownerGap || (rejectionWarning && rejectionIsHeadline) || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
     state={<div className="rr-g-stack" data-testid="sync-state">
-      <p><LiveRunStatus active={m.outcome === "syncing" || m.outcome === "needs_you"}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
-      {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
-      {m.currentSource?.currentState && m.outcome !== "needs_you" && currentStateAddsToFailure(m.outcome, cause.sentence, m.currentSource.currentState) ? <p>{m.currentSource.currentState}</p> : null}
-      {m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} retryOlderItems={m.currentSource.currentAnswer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
+      <p><LiveRunStatus active={runActive}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
+      {storedCount ? <p>{storedCount}</p> : null}
+      {rejectionWarning && !rejectionIsHeadline ? <p>{rejectionWarning}</p> : null}
+      {unexpectedSignIn ? <p>{cause.sentence}</p> : null}
+      {unexpectedSignIn ? <p>{SIGN_IN_PAGE_BROWSER_UNAVAILABLE}</p> : null}
+      {unexpectedSignIn && viewerIsRunOwner && m.updateSignInHref ? <p>Changed your {m.name} password? <Link href={m.updateSignInHref}>Update sign-in</Link></p> : null}
+      {setAsideSentence && m.knownGaps === undefined && m.outcome === "finished" ? <p data-testid="set-aside-items">{setAsideSentence}</p> : null}
+      {!unexpectedSignIn && nowBeyond && m.outcome !== "needs_you" && !(m.outcome === "finished" && (ownerGap || sections.incomplete || sections.stillToCome.length > 0 || sections.brought.some(row => row.gap === "automatic_retry"))) ? <p>{nowBeyond}</p> : null}
+      {!unexpectedSignIn && answer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{answer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={answer.action.label} retryOlderItems={answer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{answer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
-      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/syncs/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
-      {m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
-      {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? "You started it." : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
+      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{answer?.action?.label ?? "Continue"}</Link></div> : null}
+      {!unexpectedSignIn && m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
     </div>}
-    technical={`/syncs/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
-    title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}`}
-    trail={navTrail("/syncs", { href: sourceHref ?? "/sources", label: m.name })}
+    technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
+    title={heading.title}
+    sourceHeading={{ under: heading.under }}
+    intro={heading.time}
+    trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >
-    {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={runCountPhrase(m.outcome,kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) && runCountSentence(m.outcome,m.total) ? <p>{runCountSentence(m.outcome,m.total)}</p> : null}
-    {m.missing.some(row=>row.name === "records") ? <p>Some records didn’t come.</p> : null}
-    {m.missing.some(row=>row.name !== "records") ? <RowGroup label="Didn't come">{m.missing.filter(row=>row.name!=="records").map(row => <Row key={row.name} name={row.name} second="Didn’t come at this sync." />)}</RowGroup> : null}
-    {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${m.name}`} /></RowGroup> : null}
+    {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={[row.reason, row.count > 0 ? runCountPhrase(m.outcome, row.count, language) : null].filter(Boolean).join(" ") || undefined} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
+    {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`} key={row.kind} name={row.name} time={runCountPhrase(m.outcome,row.count,language)} second={row.gap === "automatic_retry" ? m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it." : row.gap === "not_retried" ? (setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? "Some could not be copied.") : undefined} />)}</RowGroup> : null}
+    {copiedFact && (rejectionWarning === null || (m.total ?? 0) > 0) && (m.outcome === "failed" ? !totalIsShown : !sections.brought.length && !(sections.needsYou.length || sections.stillToCome.length || sections.notCopied.length)) ? <p>{copiedFact}</p> : null}
+    {sections.stillToCome.length ? <RowGroup label="Still to come">{sections.stillToCome.map(row => <Row key={row.kind ?? "records"} name={row.name} second={m.retryArmed ? "DataConnect will keep trying on its own." : "Sync again to get it."} />)}</RowGroup> : null}
+    {sections.notCopied.length ? <RowGroup label="Not copied this time">{sections.notCopied.map(row => <Row key={row.kind ?? "records"} name={row.kind === null ? "Some records" : row.name} second={setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? missingRowReason(row.reason)} action={m.retryHref && row.canRetry ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>Try again</Link> : undefined} />)}</RowGroup> : null}
+    {sourceHref ? <RowGroup><Row href={sourceHref} name={`Open ${m.name}`} /></RowGroup> : null}
   </ThingPage>;
 }

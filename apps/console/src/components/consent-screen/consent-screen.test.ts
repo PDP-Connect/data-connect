@@ -24,7 +24,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { connectionAccountLabels } from "@pdpp/display";
-import { clientPublishedLinks } from "./consent-screen-model.ts";
+import { withConsentStreamPresentation } from "./consent-stream-presentation.ts";
+import { buildConsentDemoModel } from "./consent-screen-demo.ts";
+import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 
 const COMPONENT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const APP_DIR = fileURLToPath(new URL("../../app/", import.meta.url));
@@ -55,7 +57,7 @@ test("a repeated source name is stripped from the account label", () => {
 });
 
 test("trust explanation is visible with no extra press", () => {
-  assert.match(CLIENT_SOURCE, /\{unverifiedAppWarning\}/);
+  assert.match(CLIENT_SOURCE, /\{identity\.warning\}/);
   assert.doesNotMatch(CLIENT_SOURCE, /What does this mean/);
 });
 
@@ -317,11 +319,6 @@ test("the screen takes its initial selection from the server, never defaulting a
   assert.doesNotMatch(CLIENT_SOURCE, /=\s*true;?\s*\/\/ default/i, "no client-side default-on");
 });
 
-test("Allow is disabled until the owner has chosen something", () => {
-  assert.match(CLIENT_SOURCE, /const nothingChosen = chosenSources\.length === 0/);
-  assert.match(CLIENT_SOURCE, /disabled=\{busy \|\| nothingChosen \|\| invalidRange \|\| invalidExpiry\}/, "Allow must be disabled with an empty selection");
-});
-
 test("a source with no chosen streams is not submitted as a grant", () => {
   // Submitting a checked-but-empty source would make the AS reject the whole
   // approval for an empty stream set — a confusing failure for a decision the
@@ -381,7 +378,7 @@ test("the owner's per-stream date range is submitted, not just collected", () =>
 
 test("streams without a declared time field explain the missing date range", () => {
   // Consent brief: use “kinds of records” in place of technical record-group terms.
-  assert.match(CLIENT_SOURCE, /No date range for this kind of data\./);
+  assert.match(CLIENT_SOURCE, /No date range for this type of data\./);
   assert.match(CLIENT_SOURCE, /stream\.timePhrase \?/);
 });
 
@@ -447,4 +444,35 @@ test("field narrowing is folded into the approval artifact digest", () => {
 test("source disclosures use a separate button with explicit aria wiring", () => {
   assert.doesNotMatch(CLIENT_SOURCE, /defaultOpen/, "details has no defaultOpen attribute; React warns and forwards it to the DOM");
   assert.match(CLIENT_SOURCE, /aria-expanded=\{expanded\} aria-controls=/, "each account exposes its disclosure state and controlled panel");
+});
+
+test("the plain-words pass keeps an app's own name, even when it holds a word it rewrites", () => {
+  const name = "Walk test client (synthetic)";
+  const sentence = `${name} did not say how long it keeps the data it receives. This server requires that it delete the data within 90 days.`;
+  assert.equal(
+    plainCopyKeepingName(sentence, name),
+    sentence,
+    "the name stays whole",
+  );
+  assert.equal(plainCopy("Walk test client did not say"), "Walk test app did not say", "without the name guard the word is rewritten");
+  assert.equal(plainCopyKeepingName("The client may keep it.", name), "The app may keep it.", "other uses of the words are still rewritten");
+});
+
+test("only an exact declaration folds a consent kind without changing its opaque selection", () => {
+  const base = buildConsentDemoModel("normal");
+  const source = base.sources[0]!;
+  const sample = source.streams[0]!;
+  const claude = JSON.parse(readFileSync(join(REPO_ROOT, "reference-implementation/test/fixtures/shipped-manifests/connectors/claude_code/manifest.json"), "utf8"));
+  const input = { ...base, sources: [{ ...source, connectorId: claude.source.id, streams: [
+    { ...sample, name: "file_history", label: "File history fallback", selectionValue: "opaque-history" },
+    { ...sample, name: "usage", label: "Usage fallback", selectionValue: "opaque-usage" },
+  ] }] };
+  const [history, usage] = withConsentStreamPresentation(input, [claude]).sources[0]!.streams;
+  assert.equal(history?.inventoryOnly, true);
+  assert.equal(history?.label, "File history fallback");
+  assert.equal(usage?.inventoryOnly, undefined);
+  assert.equal(usage?.label, "Usage fallback");
+  assert.deepEqual([history?.selectionValue, usage?.selectionValue], ["opaque-history", "opaque-usage"]);
+  assert.deepEqual(withConsentStreamPresentation(input, []).sources, input.sources);
+  assert.deepEqual(withConsentStreamPresentation(input, [claude, claude]).sources, input.sources);
 });

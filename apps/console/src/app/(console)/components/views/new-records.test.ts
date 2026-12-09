@@ -6,7 +6,7 @@ import { buildRecordPreview } from "@pdpp/display";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { NewRecords } from "./new-records.tsx";
+import { homeTodayRecords, NewRecords } from "./new-records.tsx";
 Object.assign(globalThis, { React });
 
 const entry = (recordId: string, at: string): ExplorerFeedEntry => ({
@@ -23,7 +23,7 @@ const named = (id: string, hour: string, source = "Library", day = DAY): Explore
   preview: { title: id, kind: "generic" },
 });
 const show = (entries: ExplorerFeedEntry[], timezoneOffset = 0) => renderToStaticMarkup(
-  React.createElement(NewRecords, { entries, failed: false, now: NOW, timezoneOffset }),
+  React.createElement(NewRecords, { language: "en-US", entries, failed: false, now: NOW, timezoneOffset }),
 );
 const RECORD_NAMES = /rr-g-record-name/g;
 const FIGURE = /class="rr-g-record-figure">\$12\.34/;
@@ -45,7 +45,7 @@ test("Today gives dated records their declared names, author or source subtitles
       null, { shop: "actor", order: "primary-title" }) ?? undefined,
   };
   const html = show([message, order, payment, named("Game night", "09:00", "Games")]);
-  assert.ok(html.includes('href="/sources/Library/messages/Shelf%20delivery"'));
+  assert.ok(html.includes('href="/data-sources/Library/messages/Shelf%20delivery"'));
   assert.ok(html.includes("Shelf delivery"));
   assert.match(html, /title="Practice sender">Practice sender</);
   assert.ok(html.includes("Workshop deposit") && html.includes("Fern Street Studio"));
@@ -102,7 +102,7 @@ test("parts, facets and accounts are never promoted to Today rows", () => {
   const titleFallback = { ...named("unnamed", "12:00"), preview: undefined, recordLabel: "Book" };
   const html = show([...excluded, titleFallback]);
   assert.equal((html.match(RECORD_NAMES) ?? []).length, 1);
-  assert.ok(html.includes(">Book<"));
+  assert.ok(html.includes(">Book from Nov 30<"));
 });
 
 test("only an eligible lookahead from the same source and day proves an overflow is incomplete", () => {
@@ -144,7 +144,7 @@ test("'and N more from' uses the shared account label with any number of account
     named("Mail a", "12:00", "m1"), named("Mail b", "11:30", "m1"), named("Mail c", "11:00", "m1"),
   ].map(item => ({ ...item, connectorId: "gmail", connectionDisplayName: "Gmail - avery.rivera-with-a-long-account-name@example.com" }));
   const render = (sources: ReturnType<typeof mailAccount>[]) => renderToStaticMarkup(
-    React.createElement(NewRecords, { entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
+    React.createElement(NewRecords, { language: "en-US", entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
   );
   const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
   assert.ok(one.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com<"), one);
@@ -155,7 +155,7 @@ test("'and N more from' uses the shared account label with any number of account
 
 test("a long timeline source label keeps its full text available", () => {
   const label = "Archive for weekly purchases and games across family accounts. ".repeat(3);
-  const html = renderToStaticMarkup(React.createElement(NewRecords, {
+  const html = renderToStaticMarkup(React.createElement(NewRecords, { language: "en-US",
     entries: [{ ...entry("first", "2026-11-29T12:00:00Z"), connectionDisplayName: label }],
     failed: false, now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0,
   }));
@@ -166,8 +166,68 @@ test("Home groups an 08:00 Chicago ride by its event time and gives date-only re
   const ride = { ...named("Canal ride", "00:00", "Rides"), displayAt: "2026-11-27", eventAt: "2026-11-27T08:00:00-06:00" };
   const dateOnly = { ...named("Park ride", "00:00", "Rides"), displayAt: "2026-11-25" };
   const html = show([ride, dateOnly], 360);
-  assert.match(html, />Fri 27 Nov</);
+  assert.match(html, />Friday, November 27</);
   assert.match(html, />08:00</);
-  assert.match(html, />Wed 25 Nov</);
-  assert.doesNotMatch(html, />Thu 26 Nov<|>Tue 24 Nov<|>18:00</);
+  assert.match(html, />Wednesday, November 25</);
+  assert.doesNotMatch(html, />Thursday, November 26<|>Tuesday, November 24<|>18:00</);
+});
+
+test("Home keeps a written day and clock before the viewer zone is known", () => {
+  const ride = { ...named("Canal ride", "00:00", "Rides"), displayAt: "2026-11-24", eventAt: "2026-11-25T00:30:00" };
+  const html = renderToStaticMarkup(React.createElement(NewRecords, {
+    entries: [ride], failed: false, language: "en-US", now: NOW, timezoneOffset: null,
+  }));
+  assert.match(html, /Nov 25.*12:30 AM/u);
+  assert.doesNotMatch(html, /Nov 24|ago/u);
+});
+
+test("the subtitle's count of today's records is exact only when the read returned every record", () => {
+  const todays = (count: number, source = "Library") => Array.from({ length: count }, (_, index) => named(`${source}-${index}`, "10:00", source));
+  const count = (entries: ExplorerFeedEntry[], extra: Partial<Parameters<typeof homeTodayRecords>[1]> = {}) =>
+    homeTodayRecords(entries, { hasMore: false, now: NOW, offset: 0, ...extra });
+  // Records from two sources today and one from yesterday.
+  const mixed = [...todays(3), ...todays(2, "Pay"), named("old", "23:00", "Library", "2026-11-29")];
+  assert.deepEqual(count(mixed), { partial: false, records: 5, sources: 2 });
+  // With more behind the page, an older row proves nothing about where today ended: it is a floor.
+  assert.deepEqual(count(mixed, { hasMore: true }), { partial: true, records: 5, sources: 2 });
+  assert.deepEqual(count(todays(4), { hasMore: true }), { partial: true, records: 4, sources: 1 });
+  // A kind the person hid from Today is not counted, as it is not listed.
+  assert.equal(count(mixed, { hiddenKinds: [{ connectionId: "Pay", stream: "owned_games" }] })?.records, 3);
+  // Without the person's day, "today" is not known.
+  assert.equal(count(mixed, { offset: null }), null);
+  // The person's own day decides: 23:00 on the 29th is the 30th for a person ahead of UTC.
+  assert.equal(count([named("late", "23:00", "Library", "2026-11-29")], { offset: 120 })?.records, 1);
+});
+
+const unnamed = (id: string, hour: string): ExplorerFeedEntry => {
+  return { ...named(id, hour, "x"), connectionId: "gone", connectionDisplayName: "this data source", sourceName: undefined };
+};
+
+test("when the data source list cannot be read a row shows its kind alone and never a stand-in name", () => {
+  const html = show([unnamed("Portal 2", "12:00"), unnamed("Portal 1", "11:00"), unnamed("Portal 0", "10:00")]);
+  assert.ok(!html.includes("this data source"), html);
+  assert.ok(html.includes("Owned games<"), html);
+  assert.ok(html.includes(">and 1 more<"), html);
+});
+
+test("a dated group on Home leaves out the source when its name is unknown", () => {
+  const html = show([
+    { ...unnamed("a", "12:00"), preview: undefined },
+    { ...unnamed("b", "11:00"), preview: undefined },
+  ]);
+  assert.match(html, />2 owned games</);
+  assert.doesNotMatch(html, /this data source/);
+});
+
+test("the subtitle count is the number of today's records the rows account for; a hidden remainder makes it a floor", () => {
+  const todays = (count: number, source: string) => Array.from({ length: count }, (_, index) => named(`${source}-${index}`, "10:00", source));
+  const count = (entries: ExplorerFeedEntry[], extra: Partial<Parameters<typeof homeTodayRecords>[1]> = {}) =>
+    homeTodayRecords(entries, { hasMore: false, now: NOW, offset: 0, ...extra });
+  // Seven sources with a record each: Home lists six rows, so the seventh record is on no row.
+  const seven = ["a", "b", "c", "d", "e", "f", "g"].flatMap((source) => todays(1, source));
+  assert.deepEqual(count(seven), { partial: true, records: 6, sources: 6 });
+  // Everything on the rows, nothing behind the page: exact.
+  assert.deepEqual(count(seven.slice(0, 6)), { partial: false, records: 6, sources: 6 });
+  // Records past a row's own "and N more" still count: the person can count them on the page.
+  assert.deepEqual(count(todays(5, "a")), { partial: false, records: 5, sources: 1 });
 });

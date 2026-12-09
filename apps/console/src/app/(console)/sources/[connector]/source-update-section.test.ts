@@ -7,6 +7,7 @@ import * as React from "react";
 import { createElement, Suspense } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
+import { parseConnectorAutoUpdate } from "../../lib/connector-auto-update-contract.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 
@@ -14,14 +15,13 @@ Object.assign(globalThis, { React });
 
 mock.module("next/navigation", {
   namedExports: {
-    usePathname: () => "/sources",
+    usePathname: () => "/data-sources",
     useRouter: () => ({ refresh() {} }),
   },
 });
 mock.module(new URL("../add/connector-install-actions.ts", import.meta.url).href, {
   namedExports: { updateConnectorAction: async () => ({ ok: true }) },
 });
-
 const sourceUpdateSection = import("./source-update-section.tsx").then(({ SourceUpdateSlot }) => SourceUpdateSlot);
 
 const SNAPSHOT: ConnectorInstallSnapshot = {
@@ -68,11 +68,69 @@ function updateRead(overrides: Partial<ConnectorUpdatesRead> = {}): ConnectorUpd
 test("the update read uses connector identity and names only other data sources", async () => {
   const model = await buildSourceUpdateModel("claude_code", "Claude Code workstation", async () => updateRead());
   assert.deepEqual(model, {
+    confirmed: true,
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
+    held: null,
     otherSources: ["Claude Code personal", "Claude Code work"],
+    targetDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     targetVersion: "1.5.0",
   });
+});
+
+test("with automatic updates on, only a hold on the current target is shown as needing you", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const target = SNAPSHOT.catalog[0];
+  assert.ok(target);
+  const held = { at: "2026-12-07T00:00:00Z", digest: target.digest, kinds: [], reason: "sign_in", version: target.version };
+  const buildWithHold = (digest: string) => buildSourceUpdateModel("claude_code", "Claude Code workstation", async () => updateRead({
+    autoUpdate: parseConnectorAutoUpdate({
+      object: "connector_auto_update",
+      data: { connectors: { "claude-code": { held: { ...held, digest } } }, enabled: true },
+    }),
+  }));
+  const model = await buildWithHold(held.digest);
+  assert.ok(model && model !== "unavailable");
+  assert.deepEqual(model.held, held);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
+    demoModel: model,
+    displayName: "Claude Code workstation",
+    version: "1.4.0",
+  }));
+  assert.match(html, /An update for Claude Code workstation needs you: it asks you to sign in again\./);
+  assert.match(html, /aria-label="Update Claude Code workstation"/);
+  assert.doesNotMatch(html, /is ready\./);
+  const current = SNAPSHOT.status[0];
+  assert.ok(current);
+  assert.equal(await buildWithHold(current.digest), null);
+});
+
+test("a blocked automatic update keeps the Update section visible", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const model = await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({
+    autoUpdate: parseConnectorAutoUpdate({
+      object: "connector_auto_update",
+      data: { enabled: true, connectors: { "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } } } },
+    }),
+  }));
+  assert.ok(model && model !== "unavailable" && model.blocked);
+  assert.equal(model.targetDigest, SNAPSHOT.catalog[0]?.digest);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: "1.4.0" }));
+  assert.match(html, /Review it before updating/);
+  assert.match(html, /aria-label="Update Northwind"/);
+});
+
+test("a blocked source with no newer release says nothing: there is nothing to review or press", async () => {
+  const blocked = parseConnectorAutoUpdate({
+    object: "connector_auto_update",
+    data: { enabled: true, connectors: { "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } } } },
+  });
+  // No catalog read at all, and a catalog whose newest release is the one already installed.
+  assert.equal(await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({ autoUpdate: blocked, snapshot: null })), null);
+  const current = SNAPSHOT.status[0];
+  assert.ok(current);
+  const sameRelease = { ...SNAPSHOT, catalog: SNAPSHOT.catalog.map((entry) => ({ ...entry, digest: current.digest })) };
+  assert.equal(await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({ autoUpdate: blocked, snapshot: sameRelease })), null);
 });
 
 test("a failed, truncated, ambiguous, or current update read produces no update", async () => {
@@ -106,9 +164,11 @@ test("Update is outlined and the shared-source copy names both other sources", a
   const SourceUpdateSlot = await sourceUpdateSection;
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
     demoModel: {
+      confirmed: true,
       connectorKey: "claude-code",
       currentVersion: "1.4.0",
       otherSources: ["Claude Code personal", "Claude Code work"],
+      targetDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       targetVersion: "1.5.0",
     },
     displayName: "Claude Code workstation",
@@ -119,7 +179,7 @@ test("Update is outlined and the shared-source copy names both other sources", a
   assert.match(html, /<button[^>]*aria-label="Update Claude Code workstation"[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update<\/button>/);
 });
 
-test("a failed update read shows an unavailable alert", async () => {
+test("a failed update read shows nothing on the source page: it is never a reason to reload", async () => {
   const SourceUpdateSlot = await sourceUpdateSection;
   const model = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
@@ -128,7 +188,8 @@ test("a failed update read shows an unavailable alert", async () => {
     version: "1.4.0",
   }));
   // DIRECTION.md, one data source Version: the version line must not claim newness without proof.
-  assert.match(html, /Could not check for data source updates/);
+  assert.equal(html, "");
+  assert.doesNotMatch(html, /reload|refresh|Could not check/i);
   assert.doesNotMatch(html, /newest/);
   assert.doesNotMatch(html, /Version 1\.5\.0 is ready/);
 });
@@ -167,4 +228,50 @@ test("the page names this data source by the shared rule, so it is never listed 
   );
   assert.ok(model && model !== "unavailable");
   assert.deepEqual(model.otherSources, ["Work laptop"]);
+});
+
+test("when the last sync could not run because of the connector, an available update is offered as the possible fix, from the same read", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const model = await buildSourceUpdateModel("claude-code", "Claude Code workstation", async () => updateRead());
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", mayFix: true, version: null }));
+  assert.match(html, /An update for Northwind is available and may fix this\./);
+  assert.doesNotMatch(html, /is ready\./);
+  assert.match(html, /aria-label="Update Northwind"[^>]*>Update Northwind<\/button>/);
+});
+
+test("with no update available, or no way to check, the page promises no fix and offers no update", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const none = await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({ snapshot: null }));
+  assert.equal(none, null);
+  const noneHtml = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: none, displayName: "Northwind", mayFix: true, version: null }));
+  assert.doesNotMatch(noneHtml, /may fix|Update Northwind/);
+  const unavailable = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
+  const unavailableHtml = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: unavailable, displayName: "Northwind", mayFix: true, version: null }));
+  assert.doesNotMatch(unavailableHtml, /may fix|Update Northwind/);
+});
+
+test("an offer read from a kept catalog says the newest version is not confirmed, and never says ready", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const kept = await buildSourceUpdateModel("claude-code", "Claude Code workstation", async () =>
+    updateRead({ snapshot: { ...SNAPSHOT, catalogNotFresh: { fetchedAt: "2026-12-01T00:00:00Z" } } })
+  );
+  assert.ok(kept && kept !== "unavailable");
+  assert.equal(kept.confirmed, false);
+  for (const mayFix of [false, true]) {
+    const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: kept, displayName: "Northwind", mayFix, version: null }));
+    assert.match(html, /could not confirm the newest update for Northwind/);
+    assert.doesNotMatch(html, /1\.5\.0|version/i, "this page says no version numbers");
+    assert.match(html, /checks again before updating/);
+    assert.doesNotMatch(html, /is ready|available and may fix this/);
+  }
+});
+
+test("an offer read from a fresh catalog is ready and is confirmed", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const fresh = await buildSourceUpdateModel("claude-code", "Claude Code workstation", async () => updateRead());
+  assert.ok(fresh && fresh !== "unavailable");
+  assert.equal(fresh.confirmed, true);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: fresh, displayName: "Northwind", version: null }));
+  assert.match(html, /An update for Northwind is ready\./);
+  assert.doesNotMatch(html, /could not confirm/);
 });

@@ -1,83 +1,67 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-// Which way Remote access recommends, and the "Other ways" list. A projection
-// of the host's catalog: it reads each way's availability and prerequisites and
-// nothing about the operating system.
+// The ways Remote access offers, and which one it selects. A projection of the
+// host's catalog: it reads each way's declared reach, availability and
+// prerequisites and nothing about the operating system. Every name and line a
+// person reads is the way's own `person` words from the catalog; a way whose words
+// are not all known, or that the library does not offer, is not listed.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { plain } from "./plain-text.ts";
+import { type AddressStability, addressPortNote, isOffered, newAddressNote, serviceName, UNKNOWN_ADDRESS_NOTE, wayAddressStability, wayWords } from "./way-words.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
 
-export type GroupId = "lasting" | "own-devices" | "advanced";
-export type Missing = { text: string; link?: { label: string; href: string } };
+export type Missing = { text: string; link?: { label: string; href: string }; cannotRun?: true };
 export type WayRow = {
   providerId: string;
   reach: string;
+  stability: AddressStability | "unknown";
   title: string;
   line: string;
-  group: GroupId;
   /** True when this computer can run the way now (the radio is enabled). */
   usable: boolean;
   /** What stops the way, in plain words. Null when nothing does. */
   missing: Missing | null;
+  /** The way's own note about a port, shown as written, only when its address is known to carry one. */
+  portNote: string | null;
 };
+
+/** What the list is for. An assistant that runs on the internet cannot use an address that works only inside a private network. */
+export type WayScope = { assistantReach?: "internet" };
+/** Declared reaches that give an address the internet can open. An own address is a way the person already runs: its reach is not known. */
+const INTERNET_REACHES: ReadonlySet<string> = new Set(["internet", "unknown"]);
 
 const tailscaleDownload = "https://tailscale.com/download";
 const funnelHelp = "https://tailscale.com/kb/1223/funnel";
 
-const copy: Record<string, { title: string; line: string; group: GroupId }> = {
-  "localhost-run": {
-    title: "Temporary address",
-    line: "Free. Needs no account.",
-    group: "advanced",
-  },
-  "tailscale-funnel": {
-    title: "Tailscale · public address",
-    line: "Free. Needs a Tailscale account.",
-    group: "lasting",
-  },
-  "cloudflare-named": {
-    title: "Cloudflare",
-    line: "Needs a domain you own.",
-    group: "lasting",
-  },
-  "ngrok-https-edge": { title: "ngrok", line: "Free. Needs an ngrok account.", group: "lasting" },
-  "tailscale-private": {
-    title: "Tailscale · my devices only",
-    line: "Free. Needs the Tailscale app on your phone and computer.",
-    group: "own-devices",
-  },
-  lan: { title: "Same Wi-Fi only", line: "Free. Your phone and computer need the same Wi-Fi.", group: "own-devices" },
-  "own-address": { title: "Your own address", line: "Needs a web address you already use.", group: "advanced" },
-  "ngrok-tls-passthrough": {
-    title: "ngrok encrypted web address",
-    line: "Needs an ngrok account. Check your plan for cost. The connection stays encrypted until it reaches this computer.",
-    group: "advanced",
-  },
-  "ngrok-tcp-passthrough": {
-    title: "ngrok network address",
-    line: "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. The connection stays encrypted until it reaches this computer.",
-    group: "advanced",
-  },
-  "tunnl-gg": { title: "Temporary hosted address", line: "Free. Needs a tunnl.gg account.", group: "advanced" },
-};
-
-export const groupTitles: Record<GroupId, { title: string; note: string }> = {
-  lasting: { title: "Addresses ChatGPT can open", note: "These work from the internet." },
-  "own-devices": { title: "Your phone and computers", note: "These work only on your devices." },
-  advanced: { title: "Details", note: "" },
-};
-export const groupOrder: GroupId[] = ["lasting", "own-devices", "advanced"];
-
-/** Rows meant for development: every usage is detect-only. They never reach the owner. */
-const isDevelopmentOnly = (provider: Provider) => {
-  const states = Object.values(provider.availability).map((item) => item.state);
-  return states.length > 0 && states.every((state) => state === "detect-only");
-};
+/** How many ways are offered up front: the first three listed, in the library's order. */
+const FEATURED_COUNT = 3;
 
 const prerequisiteState = (provider: Provider, id: string) => provider.prerequisites.find((item) => item.id === id)?.state;
+
+type PortObservation = Provider["portInAddress"];
+const isKnown = (fact: PortObservation, value: boolean) => fact?.known === true && fact.value === value;
+
+/** The way's own note about a port, when its address is known to carry one. A port chosen as the way starts is not known yet. */
+function portNoteOf({ portInAddress, portNote }: Provider): string | null {
+  const hasPort = portInAddress?.known === true ? portInAddress.value : undefined;
+  return addressPortNote(hasPort, portNote) ?? null;
+}
+
+/** True when the way's data says it needs an account and that the account is free. */
+const freeAccountOf = (provider: Provider): boolean => isKnown(provider.needsAccount, true) && isKnown(provider.accountFree, true);
+
+/** Put false before true among the ranked ways, leaving every unranked way in its slot. */
+function orderRankedWays(providers: Provider[], rank: (item: Provider) => boolean | undefined): Provider[] {
+  const ranks = providers.map(rank);
+  const ordered = [
+    ...providers.filter((_, index) => ranks[index] === false),
+    ...providers.filter((_, index) => ranks[index] === true),
+  ];
+  let next = 0;
+  return providers.map((item, index) => ranks[index] === undefined ? item : ordered[next++]!);
+}
 
 const isTailscale = (provider: Provider) => provider.providerId.startsWith("tailscale-");
 
@@ -149,7 +133,7 @@ function missingFor(provider: Provider, capabilities: Capabilities, blocks: Bloc
   if (pickUsage(provider, capabilities) !== null) return null;
   const host = home === "desktop" ? "this computer" : "this server";
   if (provider.providerId.startsWith("ngrok-") && Object.values(provider.availability).some(item => item.reason === "not-installed")) return { text: `Install ngrok on ${host} before choosing this way.` };
-  return { text: `Can't run on ${host}.` };
+  return { text: `Can't run on ${host}.`, cannotRun: true };
 }
 
 /**
@@ -163,70 +147,107 @@ export function wayUnusable(provider: Provider, capabilities: Capabilities, bloc
 }
 
 /**
- * Whether the host has positively seen this way's prerequisites met. Tailscale's
- * catalog entry reads `present` once the command-line tool is found, with the
- * version "not-observed" (gozar embedding-state.mjs prerequisitesFor). That is the
- * same whether the daemon is stopped, signed out or signed in, so it proves
- * nothing about sign-in. Only a way the owner already set up (`setUp`) or a
- * prerequisite the host observed with a version counts. Any other way counts
- * once no prerequisite is missing, so one that still needs setup input is not.
+ * Every way the library offers and gives words for, for the assistant being connected, in the library's order, not by readiness.
+ * For an assistant on the internet a way whose address can stop within minutes goes last: the assistant
+ * keeps the address it was given. For that assistant a ready way whose address has no port also comes
+ * before a ready one whose address has a port.
  */
-function confirmedReady(provider: Provider, setUp: ReadonlySet<string>): boolean {
-  if (!isTailscale(provider)) return !provider.prerequisites.some((item) => item.state === "missing");
-  if (setUp.has(provider.providerId)) return true;
-  const local = provider.prerequisites.find((item) => item.id === "local-setup");
-  return local?.state === "present" && local.version.known === true;
+function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Provider) => boolean): Provider[] {
+  const forAssistant = scope.assistantReach === "internet";
+  const listed = inventory.providers
+    .filter((item) => isOffered(item) && wayWords(item) !== null)
+    .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach));
+  if (!forAssistant) return listed;
+  const lastingFirst = orderRankedWays(listed, (item) => wayAddressStability(item) === "ephemeral");
+  return orderRankedWays(lastingFirst, (item) => {
+    if (wayAddressStability(item) === "stable" && item.portInAddress?.known === true && ready(item)) {
+      return item.portInAddress.value;
+    }
+    return undefined;
+  });
 }
 
 /**
- * The way to recommend: the best one this computer can finish now with its
- * prerequisites known to be met. A way that needs a sign-in is not recommended
- * over one that needs none. Tailscale public address when it is set up; otherwise
- * the temporary address. Falls back to the first way this computer can run.
+ * The way selected when the page opens: the first listed way this computer can finish now. That is
+ * the temporary address whenever it can run, whatever else is set up. Readiness never reorders the list.
+ * For an assistant on the internet it is never a way whose address the library says changes; a way whose
+ * stability is not stated may be selected, and none when no way is ready.
  */
 export function recommendedWay(
   inventory: Inventory,
   capabilities: Capabilities,
   blocks: Blocks = {},
-  setUp: ReadonlySet<string> = new Set()
+  scope: WayScope = {}
 ): Provider | undefined {
-  const visible = inventory.providers.filter((item) => !isDevelopmentOnly(item));
-  const runnable = (item: Provider) => missingFor(item, capabilities, blocks) === null;
-  const ready = (item: Provider) => runnable(item) && confirmedReady(item, setUp);
-  const funnel = visible.find((item) => item.providerId === "tailscale-funnel");
-  if (funnel && ready(funnel)) return funnel;
-  const temporary = visible.find((item) => item.providerId === "localhost-run");
-  if (temporary && ready(temporary)) return temporary;
-  return (
-    visible.find((item) => ready(item) && item.reach !== "lan" && pickUsage(item, capabilities) === "session") ??
-    visible.find((item) => ready(item) && item.reach !== "lan") ??
-    visible.find(ready) ??
-    visible.find(runnable)
-  );
+  const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
+  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) !== "ephemeral") && ready(item));
 }
 
-export function wayRow(provider: Provider, capabilities: Capabilities, blocks: Blocks = {}, home: DataHome = "desktop"): WayRow {
-  const known = copy[provider.providerId];
+/** What follows a way's line for an assistant on the internet: nothing when the address stays the same. */
+function addressNote(scope: WayScope, stability: AddressStability | "unknown", assistant: string): string {
+  if (scope.assistantReach !== "internet") return "";
+  if (stability === "ephemeral") return ` ${newAddressNote(assistant)}`;
+  if (stability === "unknown") return ` ${UNKNOWN_ADDRESS_NOTE}`;
+  return "";
+}
+
+export function wayRow(
+  provider: Provider,
+  capabilities: Capabilities,
+  blocks: Blocks = {},
+  home: DataHome = "desktop",
+  assistant = "your assistant",
+  scope: WayScope = {}
+): WayRow {
+  const words = wayWords(provider);
   const missing = missingFor(provider, capabilities, blocks, home);
+  const stability = wayAddressStability(provider);
   return {
     providerId: provider.providerId,
     reach: provider.reach,
-    title: known?.title ?? plain(provider.label),
-    line: known?.line ?? "",
-    group: known?.group ?? "advanced",
+    stability,
+    title: words?.title ?? "",
+    line: !words ? "" : `${words.line}${addressNote(scope, stability, assistant)}`,
     usable: missing === null,
     missing,
+    portNote: portNoteOf(provider),
   };
 }
 
-/** The visible ways under "Other ways": three groups, ways that can run first, the recommended way left out. */
-export function otherWays(inventory: Inventory, capabilities: Capabilities, recommendedId: string | null, blocks: Blocks = {}, home: DataHome = "desktop") {
-  const rows = inventory.providers
-    .filter((item) => !isDevelopmentOnly(item) && item.providerId !== recommendedId)
-    .map((item) => wayRow(item, capabilities, blocks, home));
-  return groupOrder.map((id) => ({
-    id,
-    ...groupTitles[id],
-    rows: rows.filter((row) => row.group === id).sort((a, b) => Number(b.usable) - Number(a.usable)),
-  }));
+/**
+ * The ways to show: three up front, then the rest under "More ways" ("Other ways" for an assistant). Both
+ * keep the library's order. A way that cannot run on this computer is not listed, and for an internet
+ * assistant neither is a way that reaches only a private network. For an internet assistant the
+ * temporary address is never up front: it is the last of the other ways.
+ */
+export function wayList(
+  inventory: Inventory,
+  capabilities: Capabilities,
+  options: { blocks?: Blocks; home?: DataHome; assistant?: string } & WayScope = {}
+): { featured: WayRow[]; more: WayRow[] } {
+  const ready = (item: Provider) => missingFor(item, capabilities, options.blocks ?? {}) === null;
+  const rows = listedProviders(inventory, options, ready)
+    .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant, options))
+    .filter((row) => !row.missing?.cannotRun);
+  if (options.assistantReach === "internet") {
+    const firstTemporary = rows.findIndex((row) => row.stability === "ephemeral");
+    const featuredCount = firstTemporary === -1 ? FEATURED_COUNT : Math.min(firstTemporary, FEATURED_COUNT);
+    return { featured: rows.slice(0, featuredCount), more: rows.slice(featuredCount) };
+  }
+  return { featured: rows.slice(0, FEATURED_COUNT), more: rows.slice(FEATURED_COUNT) };
+}
+
+/**
+ * For an assistant on the internet: the first way in the list that keeps its address and is not ready yet,
+ * by name, and whether its data says it needs an account that is free; null when the list has none.
+ */
+export function lastingWayToSetUp(
+  inventory: Inventory,
+  capabilities: Capabilities,
+  options: { blocks?: Blocks; home?: DataHome; assistant?: string } = {}
+): { name: string; freeAccount: boolean } | null {
+  const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
+  const row = [...featured, ...more].find((item) => item.stability === "stable" && !item.usable);
+  const provider = row ? inventory.providers.find((item) => item.providerId === row.providerId) : undefined;
+  return row && provider ? { name: serviceName(wayWords(provider)), freeAccount: freeAccountOf(provider) } : null;
 }

@@ -3,10 +3,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createElement } from "react";
+import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RecordRejectionReceiptPage, RunRecordOutcomes } from "../../lib/ref-client.ts";
 import { RejectedRecordsSection } from "./rejected-records-section.tsx";
+
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
 
 const receipt = {
   firstInputIndex: 4,
@@ -27,7 +29,7 @@ function render({
   outcomes: RunRecordOutcomes | null;
   receipts?: RecordRejectionReceiptPage | null;
 }): string {
-  return renderToStaticMarkup(createElement(RejectedRecordsSection, { moreReceiptsHref, outcomes, receipts }));
+  return renderToStaticMarkup(React.createElement(RejectedRecordsSection, { moreReceiptsHref, outcomes, receipts }));
 }
 
 test("shows the server's rejected total and each receipt's stream and reason", () => {
@@ -39,18 +41,18 @@ test("shows the server's rejected total and each receipt's stream and reason", (
   assert.match(html, /permanently rejected 2 records in this run/);
   assert.match(html, /<code>messages<\/code>/);
   assert.match(html, /<code>threads<\/code>/);
-  assert.match(html, /<code>schema violation<\/code>/);
+  assert.match(html, /<code>schema_violation<\/code>/);
   assert.doesNotMatch(html, /Unaccounted records/);
   assert.doesNotMatch(html, /show more/);
 });
 
 test("shows a show-more link to the next receipt page when the server has one", () => {
   const html = render({
-    moreReceiptsHref: "/syncs/run_1?receipts_cursor=abc",
+    moreReceiptsHref: "/sync-history/run_1?receipts_cursor=abc",
     outcomes: { ...clean, permanently_rejected: 30 },
     receipts: { nextCursor: "abc", receipts: [receipt] },
   });
-  assert.match(html, /href="\/syncs\/run_1\?receipts_cursor=abc"/);
+  assert.match(html, /href="\/sync-history\/run_1\?receipts_cursor=abc"/);
   assert.match(html, /show more receipts/);
 });
 
@@ -63,10 +65,10 @@ test("shows the unaccounted count per stream", () => {
   assert.doesNotMatch(html, /Rejected records/);
 });
 
-test("says the receipt list is unavailable when the total is positive and the read failed", () => {
+test("says the list of rejected records is unavailable when the total is positive and the read failed", () => {
   const html = render({ outcomes: { ...clean, permanently_rejected: 2 }, receipts: null });
   assert.match(html, /permanently rejected 2 records/);
-  assert.match(html, /receipt list is unavailable/);
+  assert.match(html, /list of rejected records is unavailable/);
 });
 
 test("renders nothing when both totals are zero, or when there is no run status", () => {
@@ -81,6 +83,16 @@ test("a total the server did not report is not shown as zero, and receipts still
   });
   assert.match(html, /<code>messages<\/code>/);
   assert.doesNotMatch(html, /permanently rejected/);
-  assert.doesNotMatch(html, /receipt list is unavailable/);
+  assert.doesNotMatch(html, /list of rejected records is unavailable/);
   assert.equal(render({ outcomes: { permanently_rejected: null, unaccounted_by_stream: {} } }), "");
+});
+
+test("an unknown rejection reason gets the neutral sentence with the code labelled", () => {
+  const html = render({
+    outcomes: { ...clean, permanently_rejected: 1 },
+    receipts: { nextCursor: null, receipts: [{ ...receipt, reasonCode: "some_future_reason" }] },
+  });
+  assert.doesNotMatch(html, /have a name for this value/);
+  assert.match(html, /Code:/);
+  assert.match(html, /<code>some_future_reason<\/code>/);
 });

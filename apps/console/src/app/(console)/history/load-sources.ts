@@ -1,13 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { applyCurrentSourceWords } from "./current-source-words.ts";
-import { connectionDisplayName, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionPresentationNames } from "../lib/connection-display-name.ts";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { listConnectorSummaries } from "../lib/ref-client.ts";
+import { personDate } from "./day-cut.ts";
 import type { HistorySource } from "./source-names.ts";
 export { sourceName, type HistorySource } from "./source-names.ts";
-export async function loadHistorySources(current = false, offset?:number): Promise<HistorySource[]> {
+/** The source address the registry declares for the connector, as an optional field. */
+function declaredSourceIdOf(manifests: Awaited<ReturnType<typeof listConnectorManifests>>, connectorId: string): { declaredSourceId?: string } {
+  const declared = findManifestForConnectorId(manifests, connectorId)?.source?.id;
+  return declared ? { declaredSourceId: declared } : {};
+}
+export async function loadHistorySources(current = false, offset?:number, language = "en-US"): Promise<HistorySource[]> {
   const sources: HistorySource[] = [];
   const allRows: (import("../lib/ref-client.ts").RefConnectorSummary|import("../lib/ref-client.ts").RefConnectorIdentitySummary)[] = [];
   const manifests = await listConnectorManifests();
@@ -18,11 +24,20 @@ export async function loadHistorySources(current = false, offset?:number): Promi
       : await listConnectorSummaries({ profile: "identity_inventory", limit:100, ...(cursor ? {cursor} : {}) });
     allRows.push(...page.data);
     sources.push(...page.data.map(row => ({ id: row.connector_instance_id || row.connection_id, connector: row.connector_id,
-      name: connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id), serviceName:row.connector_display_name ?? findManifestForConnectorId(manifests,row.connector_id)?.display_name, kinds: findManifestForConnectorId(manifests,row.connector_id)?.streams })));
+      name: connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id), serviceName:row.connector_display_name ?? findManifestForConnectorId(manifests,row.connector_id)?.display_name, ...declaredSourceIdOf(manifests,row.connector_id), kinds: findManifestForConnectorId(manifests,row.connector_id)?.streams, viewerIsRunOwner: row.viewer_is_run_owner === true })));
     cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
   } while (cursor);
-  const labels=sourceAccountLabels(allRows);
-  for(const source of sources){const row=allRows.find(candidate=>(candidate.connector_instance_id||candidate.connection_id)===source.id);if(row) { source.name=sourceConnectionDisplayName({...row, connector_display_name: row.connector_display_name ?? source.serviceName}, labels.get(row.connection_id)); }}
+  const byInstance = new Map(sources.map(source => [source.id, source]));
+  const byConnection = new Map(allRows.map(row => [row.connection_id, byInstance.get(row.connector_instance_id || row.connection_id)]));
+  const visibleRows = allRows.map(row => ({
+    ...row,
+    connector_display_name: row.connector_display_name ?? byConnection.get(row.connection_id)?.serviceName ?? null,
+  }));
+  const names = connectionPresentationNames(visibleRows, at => personDate(at, offset ?? 0, language));
+  for (const [id, presentation] of names) {
+    const source = byConnection.get(id);
+    if (source) Object.assign(source, { name: presentation.line, presentation });
+  }
   if(current) { applyCurrentSourceWords(allRows,sources,offset); }
   return sources;
 }

@@ -8,11 +8,19 @@ import { Callout, Section, StatusBadge } from "@pdpp/operator-ui/components/prim
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
-import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { humanizeFieldLabel } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { readPersonDateSettings } from "../../history/server-day.ts";
 import Link from "next/link";
+import { OpenExternalLink } from "../../components/open-external-link.tsx";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { notFound } from "next/navigation";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
+import { enumLabel } from "../../lib/enum-labels.ts";
+import { gapSentence } from "../../lib/gap-reason-sentence.ts";
+import { resolveSyncCause, runFailureRetryability } from "../../lib/sync-cause.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -36,7 +44,6 @@ import {
 import {
   classifyKnownGaps,
   extractTerminalKnownGaps,
-  formatGapReason,
   formatRecoveryHint,
   type KnownGap,
   type KnownGapSummary,
@@ -95,11 +102,11 @@ function runReceiptsHref(runId: string, timelineCursor: string | null, receiptsC
   if (timelineCursor) {
     query.set("cursor", timelineCursor);
   }
-  return `/syncs/${encodeURIComponent(runId)}/technical?${query.toString()}`;
+  return `/sync-history/${encodeURIComponent(runId)}/technical?${query.toString()}`;
 }
 
 function runTimelineHref(runId: string, cursor: string): string {
-  return `/syncs/${encodeURIComponent(runId)}/technical?${new URLSearchParams({ cursor }).toString()}`;
+  return `/sync-history/${encodeURIComponent(runId)}/technical?${new URLSearchParams({ cursor }).toString()}`;
 }
 
 export default async function RunDetailPage({
@@ -112,6 +119,7 @@ export default async function RunDetailPage({
   const { runId: raw } = await params;
   const runId = decodeURIComponent(raw);
   const query = await searchParams;
+  const { language, zone } = await readPersonDateSettings();
   const preview = flowPreviewState("details", query);
   if (preview) return <SignInDetailsSurface connector={flowPreview.connector} fields={flowPreview.fields.map(field => ({ ...field, autocomplete: null }))} interactionId="sample-step" message={previewBrowserMessage("needs-details")} preview previewError={preview === "rejected" ? flowPreview.detailsRejected : undefined} runId={runId} />;
   const cursor = getCursor(query.cursor);
@@ -124,7 +132,7 @@ export default async function RunDetailPage({
     [envelope, runStatus] = sample ? technicalPractice(runId) : await Promise.all([getRunTimeline(runId, { cursor }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
-      const path = `/syncs/${encodeURIComponent(runId)}/technical`;
+      const path = `/sync-history/${encodeURIComponent(runId)}/technical`;
       const retryHref = receiptsCursor ? runReceiptsHref(runId, cursor, receiptsCursor) : cursor ? runTimelineHref(runId, cursor) : path;
       return (
         <RecordroomShellWithPalette>
@@ -137,7 +145,7 @@ export default async function RunDetailPage({
               <a className={buttonClass({ tone: "outlined" })} href={retryHref}>
                 Try again
               </a>
-              <Link className="text-primary underline-offset-2 hover:underline" href="/deployment">
+              <Link className="text-primary underline-offset-2 hover:underline" href="/server-checks">
                 Server settings
               </Link>
             </div>
@@ -154,7 +162,7 @@ export default async function RunDetailPage({
 
   const { events } = envelope;
   const connectionId = resolveRunConnectionId(runStatus, events);
-  const sourceHref = connectionId ? `/sources/${encodeURIComponent(connectionId)}` : null;
+  const sourceHref = connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : null;
   const connectorId = events.find((e) => e.actor_type === "runtime")?.actor_id ?? null;
   const connectorManifests = sample ? [] : await listConnectorManifests();
   const connectorManifest = connectorId ? findManifestForConnectorId(connectorManifests, connectorId) : null;
@@ -205,7 +213,7 @@ export default async function RunDetailPage({
       envelopeTerminal,
       inPageTerminalStatus,
     }) ?? mapRunHandleStatusToDisplay(runStatus?.status ?? null);
-  const failureRows = summarizeFailure(failure, runStatus);
+  const failureRows = summarizeFailure(failure, runStatus, connectorName);
 
   const detailsContent = (
     <>
@@ -220,13 +228,16 @@ export default async function RunDetailPage({
         progress={progress}
       />
       <KnownGapsSection
+        language={language}
         coverageGaps={gapClassification.coverageGaps}
         informationalGaps={gapClassification.informationalGaps}
         protocolViolationCount={gapClassification.protocolViolationGaps.length}
         skipped={summarizeSkippedStreams(events)}
+        sourceName={connectorName}
         summary={terminalKnownGaps.summary ?? gapClassification.summary}
       />
       <RejectedRecordsSection
+        language={language}
         moreReceiptsHref={
           rejectionReceipts?.nextCursor ? runReceiptsHref(runId, cursor, rejectionReceipts.nextCursor) : null
         }
@@ -234,13 +245,16 @@ export default async function RunDetailPage({
         receipts={rejectionReceipts}
       />
       <ViolationDiagnosis failure={failure} />
-      <ConnectorStderrTailSection failure={failure} />
+      <ConnectorStderrTailSection failure={failure} language={language} />
       <ConnectorDiagnosticLinesSection
         event={events.find((e) => e.event_type === "run.connector_diagnostics_recorded")}
+        language={language}
       />
     </>
   );
   const startedAt = runStatus?.started_at ?? events.find((event) => event.event_type === "run.started")?.occurred_at ?? null;
+  const readAt = new Date().getTime();
+  const started = relativeTime(startedAt, { now: readAt, language, zone });
   const stateSentence = describeRunState(active, currentAssistance, displayTerminalStatus);
   const cliCommand = `pdpp ref run timeline ${runId}`;
   const noInstallCommand = `npx -y @pdpp/cli ${cliCommand.slice("pdpp ".length)}`;
@@ -248,20 +262,20 @@ export default async function RunDetailPage({
   const pivotLinks = getRunPivotLinks(events);
 
   const page = (
-      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/syncs", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
+      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/sync-history", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/sync-history/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
-            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
+            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> {started === TIME_NOT_AVAILABLE ? `${started}.` : `Started ${started}.`}
           </>
         }>
       <CurrentAssistanceSection
         serviceName={connectorName}
-        returnHref={query.return_to === "status" && runStatus?.connector_instance_id ? `/connect/status/${encodeURIComponent(runStatus.connector_instance_id)}?run_id=${encodeURIComponent(runId)}` : `/syncs/${encodeURIComponent(runId)}/stream`}
+        returnHref={query.return_to === "status" && runStatus?.connector_instance_id ? `/connect/status/${encodeURIComponent(runStatus.connector_instance_id)}?run_id=${encodeURIComponent(runId)}` : `/sync-history/${encodeURIComponent(runId)}/stream`}
         active={active}
         credentialSetup={credentialSetup}
         currentAssistance={currentAssistance}
         runId={runId}
       />
-      <CollectedKindsSection events={events} />
+      <CollectedKindsSection events={events} language={language} />
       <div className="mb-8 pt-4" data-testid="sync-details">
         <div className="pt-5">
           {detailsContent}
@@ -289,7 +303,7 @@ export default async function RunDetailPage({
               loadMoreHref={envelope.truncated && envelope.next_cursor ? runTimelineHref(runId, envelope.next_cursor) : null}
             />
           </Section>
-          <Section title="Reference CLI">
+          <Section title="Command line">
             <pre className="pdpp-caption overflow-x-auto rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
               {cliCommand}
             </pre>
@@ -297,17 +311,16 @@ export default async function RunDetailPage({
               {noInstallCommand}
             </pre>
             <p className="pdpp-caption mt-2 text-muted-foreground">
-              The top form requires{" "}
-              <a
+              The first command needs{" "}
+              <OpenExternalLink
                 className="underline underline-offset-2 hover:text-foreground"
                 href="https://www.npmjs.com/package/@pdpp/cli"
                 rel="noreferrer"
                 target="_blank"
               >
                 @pdpp/cli
-              </a>{" "}
-              on PATH (or pnpm exec in this monorepo). The bottom form runs without an install via npx. Set
-              PDPP_OWNER_SESSION_COOKIE when owner sign-in is enabled.
+              </OpenExternalLink>{" "}
+              installed. The second runs without installing it. If sign-in is on, set <code>PDPP_OWNER_SESSION_COOKIE</code>.
             </p>
           </Section>
         </div>
@@ -317,7 +330,7 @@ export default async function RunDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <RunDetailPoller enabled={active && !sample} readAt={Date.now()}>{page}</RunDetailPoller>
+      <RunDetailPoller enabled={active && !sample} readAt={readAt}>{page}</RunDetailPoller>
     </RecordroomShellWithPalette>
   );
 }
@@ -367,19 +380,19 @@ function CurrentAssistanceSection({
 
   return (
     <Callout
-      className="mb-6 border border-[color:var(--warning)] bg-[color:var(--warning-wash)] shadow-[inset_3px_0_0_0_var(--warning)]"
+      className="mb-6"
       description={
         supportsStreaming || requiresBrowserSurfaceAssistance(currentAssistance)
           ? credentialView?.message ?? currentAssistance.message
           : "Your response is needed to continue."
       }
-      surface="human"
+      tone="warning"
       title={currentAssistance.kind === "credentials" ? `${serviceName} needs your sign-in details` : "Waiting for your input"}
     >
       {requiresBrowserSurfaceAssistance(currentAssistance) ? (
         <Link
           className={buttonClass({ tone: "outlined" })}
-          href={`/syncs/${encodeURIComponent(runId)}/stream`}
+          href={`/sync-history/${encodeURIComponent(runId)}/stream`}
         >
           Open the browser
         </Link>
@@ -408,7 +421,7 @@ function interactionFormKind(assistance: CurrentRunAssistance): string {
   return "manual_action";
 }
 
-function CollectedKindsSection({ events }: { events: SpineEvent[] }) {
+function CollectedKindsSection({ events, language }: { events: SpineEvent[]; language: string }) {
   const terminalEvent = getCollectionTerminalEvent(events);
   const collectedKinds = getCollectedKinds(terminalEvent);
   if (!terminalEvent || collectedKinds === null) {
@@ -427,7 +440,7 @@ function CollectedKindsSection({ events }: { events: SpineEvent[] }) {
             <div className="flex items-center justify-between gap-4 py-2" key={kind}>
               <dt>{humanizeFieldLabel(kind)}</dt>
               <dd className="tabular-nums">
-                {count.toLocaleString()} {count === 1 ? "record" : "records"}
+                {countWords(count, { one: "record", other: "records" }, language)}
               </dd>
             </div>
           ))}
@@ -582,7 +595,7 @@ function StatsGrid({
 }: {
   checkpoints: [string, string][];
   failure: SpineEvent | undefined;
-  failureRows: [string, string][];
+  failureRows: [string, ReactNode][];
   interactions: [string, string][];
   progress: [string, string][];
 }) {
@@ -597,16 +610,20 @@ function StatsGrid({
 }
 
 function KnownGapsSection({
+  language,
   coverageGaps,
   informationalGaps,
   protocolViolationCount,
   skipped,
+  sourceName,
   summary,
 }: {
   coverageGaps: KnownGap[];
+  language: string;
   informationalGaps: KnownGap[];
   protocolViolationCount: number;
   skipped: SkippedStreamSummary;
+  sourceName: string;
   summary: KnownGapSummary | null;
 }) {
   if (
@@ -619,7 +636,7 @@ function KnownGapsSection({
   }
 
   return (
-    <section className="mb-8 rounded-md border border-[color:var(--warning)]/35 bg-[color:var(--warning-wash)]/45 px-4 py-3 shadow-[inset_3px_0_0_0_var(--warning)]">
+    <Callout className="mb-8" tone="warning">
       <header className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
         <div>
           <h3 className="pdpp-eyebrow">Known source gaps</h3>
@@ -635,7 +652,7 @@ function KnownGapsSection({
         </div>
         {summary?.count ? (
           <span className="pdpp-caption text-muted-foreground">
-            {summary.count} gap{summary.count === 1 ? "" : "s"}
+            {countWords(summary.count, { one: "gap", other: "gaps" }, language)}
             {summary.truncated ? " · truncated" : ""}
           </span>
         ) : null}
@@ -646,12 +663,14 @@ function KnownGapsSection({
           {coverageGaps.map((gap) => (
             <li className="rounded-md border border-border/70 bg-background/70 px-3 py-2" key={knownGapKey(gap)}>
               <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className="font-medium text-foreground">{formatGapReason(gap.kind)}</span>
-                <span className="text-muted-foreground">reason</span>
-                <code>{formatGapReason(gap.reason)}</code>
+                <span className="font-medium text-foreground">{gapSentence(gap.reason, sourceName)}</span>
+                <span className="text-muted-foreground">Code:</span>
+                <code>{gap.reason}</code>
+                <span className="text-muted-foreground">Kind:</span>
+                <code>{gap.kind}</code>
                 {gap.stream ? (
                   <>
-                    <span className="text-muted-foreground">stream</span>
+                    <span className="text-muted-foreground">Stream:</span>
                     <code>{gap.stream}</code>
                   </>
                 ) : null}
@@ -662,7 +681,7 @@ function KnownGapsSection({
           ))}
         </ul>
       ) : (
-        <NoMissingSourcesClaim skipped={skipped} />
+        <NoMissingSourcesClaim skipped={skipped} sourceName={sourceName} />
       )}
 
       {informationalGaps.length > 0 ? (
@@ -674,12 +693,14 @@ function KnownGapsSection({
             {informationalGaps.map((gap) => (
               <li className="rounded-md border border-border/70 bg-background/70 px-3 py-2" key={knownGapKey(gap)}>
                 <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="font-medium text-foreground">{formatGapReason(gap.kind)}</span>
-                  <span className="text-muted-foreground">reason</span>
-                  <code>{formatGapReason(gap.reason)}</code>
+                  <span className="font-medium text-foreground">{gapSentence(gap.reason, sourceName, "informational")}</span>
+                  <span className="text-muted-foreground">Code:</span>
+                  <code>{gap.reason}</code>
+                  <span className="text-muted-foreground">Kind:</span>
+                  <code>{gap.kind}</code>
                   {gap.stream ? (
                     <>
-                      <span className="text-muted-foreground">stream</span>
+                      <span className="text-muted-foreground">Stream:</span>
                       <code>{gap.stream}</code>
                     </>
                   ) : null}
@@ -696,29 +717,27 @@ function KnownGapsSection({
 
       {protocolViolationCount > 0 ? (
         <p className="pdpp-caption mt-3 text-muted-foreground">
-          {protocolViolationCount} protocol-violation gap
-          {protocolViolationCount === 1 ? "" : "s"} omitted here; see Failure diagnosis.
+          {countWords(protocolViolationCount, { one: "problem", other: "problems" }, language)} with what the connector sent{" "}
+          {protocolViolationCount === 1 ? "is" : "are"} not listed here. See Failure diagnosis.
         </p>
       ) : null}
-      {/* Skips with no gap record are the ONLY thing this section has to say
-          when coverageGaps is empty — so say it plainly instead of footnoting
-          it under a denial. Report the reason the connector recorded; claim
-          nothing was recorded only for the skips that genuinely carry none. */}
-      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutGapRecord skipped={skipped} /> : null}
-    </section>
+      {/* With no missing-source entries, keep that fact separate from reasons
+          the connector may still have recorded on its skipped-item events. */}
+      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutCoverageGap language={language} skipped={skipped} /> : null}
+    </Callout>
   );
 }
 
 /**
- * Only claim "nothing missing" when nothing else in this section contradicts
- * it. With skips that produced no gap record the honest answer is "unknown",
- * which the skip line below states instead.
+ * Only claim "nothing missing" when there were no skipped items. With skips
+ * and no missing-source entry, the summary below states that separate fact;
+ * recorded skip reasons still appear there.
  */
-function NoMissingSourcesClaim({ skipped }: { skipped: SkippedStreamSummary }) {
+function NoMissingSourcesClaim({ skipped, sourceName }: { skipped: SkippedStreamSummary; sourceName: string }) {
   if (skipped.count === 0) {
     return (
       <p className="pdpp-caption text-muted-foreground">
-        This run reported no missing sources. Anything below is a separate protocol failure.
+        This sync reported no missing sources. Anything below is a separate problem with what the connector sent.
       </p>
     );
   }
@@ -726,31 +745,30 @@ function NoMissingSourcesClaim({ skipped }: { skipped: SkippedStreamSummary }) {
 }
 
 /**
- * Skips that produced no entry in the terminal `known_gaps` list. Previously
- * this rendered "{n} streams were skipped without saying why", which was wrong
- * twice: the connector records its reason on each skip event, and the count is
- * of skipped items, not streams. Say the reason, and count in the right unit.
+ * Skips when the run reported no missing-source coverage entries. Skip events
+ * can still carry their own reasons, shown below; only unexplainedCount means
+ * those events carried no reason.
  */
-function SkippedWithoutGapRecord({ skipped }: { skipped: SkippedStreamSummary }) {
-  const items = `${skipped.count} record${skipped.count === 1 ? "" : "s"}`;
+function SkippedWithoutCoverageGap({ skipped, language }: { skipped: SkippedStreamSummary; language: string }) {
+  const items = countWords(skipped.count, { one: "record", other: "records" }, language);
   const where =
     skipped.streams.length > 0
-      ? ` in ${skipped.streams.length === 1 ? "stream" : `${skipped.streams.length} streams`} ${skipped.streams.map((stream) => `\`${stream}\``).join(", ")}`
+      ? ` in ${skipped.streams.length === 1 ? "stream" : `${formatCount(skipped.streams.length, language)} streams`} ${skipped.streams.map((stream) => `\`${stream}\``).join(", ")}`
       : "";
   return (
     <div className="mt-3">
       <p className="pdpp-caption text-muted-foreground">
         {items}
-        {where} {skipped.count === 1 ? "was" : "were"} skipped without a terminal gap entry.
+        {where} {skipped.count === 1 ? "was" : "were"} skipped. No missing-source entry was reported for this sync.
       </p>
       {skipped.reasons.length > 0 ? (
         <ul className="mt-1.5 space-y-1">
           {skipped.reasons.map((entry) => (
             <li className="pdpp-caption text-muted-foreground" key={entry.reason}>
-              <code>{formatGapReason(entry.reason)}</code> · {entry.count} record{entry.count === 1 ? "" : "s"}
+              Recorded reason: <code>{entry.reason}</code> · {countWords(entry.count, { one: "record", other: "records" }, language)}
               {entry.diagnostics ? (
                 <>
-                  {" · first failing field "}
+                  {" · First failing field: "}
                   <code>{entry.diagnostics.path}</code>
                   {`: ${entry.diagnostics.message}`}
                 </>
@@ -761,7 +779,7 @@ function SkippedWithoutGapRecord({ skipped }: { skipped: SkippedStreamSummary })
       ) : null}
       {skipped.unexplainedCount > 0 ? (
         <p className="pdpp-caption mt-1.5 text-muted-foreground">
-          {skipped.unexplainedCount} of these recorded no reason, so DataConnect cannot tell you whether anything is missing for{" "}
+          {formatCount(skipped.unexplainedCount, language)} of these recorded no reason, so DataConnect cannot tell you whether anything is missing for{" "}
           {skipped.unexplainedCount === 1 ? "it" : "them"}.
         </p>
       ) : null}
@@ -783,13 +801,13 @@ function GapDiagnosticsPanel({ diagnostics }: { diagnostics?: Record<string, unk
   return (
     <details className="mt-2">
       <summary className="pdpp-caption cursor-pointer text-muted-foreground hover:text-foreground">
-        connector diagnostics
+        Raw report
         {isSentinel ? (
-          <span className="ml-2 text-muted-foreground/70">(truncated · {String(diagnostics.reason)})</span>
+          <span className="ml-2 text-muted-foreground/70">(Shortened to fit. Code: {String(diagnostics.reason)})</span>
         ) : null}
       </summary>
       <p className="pdpp-caption mt-1.5 text-muted-foreground/80">
-        Connector-authored evidence. Bounded and redacted by the runtime, not a verified PDPP error classification.
+        Written by the connector, not checked by DataConnect. Long output is cut short and private details are hidden.
       </p>
       <pre className="pdpp-caption mt-1.5 overflow-x-auto rounded border border-border/70 bg-background p-2 font-mono">
         {JSON.stringify(diagnostics, null, 2)}
@@ -811,7 +829,7 @@ function GapRecoveryLine({ gap }: { gap: KnownGap }) {
     <div className="pdpp-caption mt-1 text-muted-foreground">
       {label ? (
         <>
-          {label}: <span className="text-foreground">{formatRecoveryHint(gap)}</span>
+          {label}: Action: <code className="text-foreground">{formatRecoveryHint(gap)}</code>
         </>
       ) : null}
       {gap.message ? `${label ? " · " : ""}${gap.message}` : ""}
@@ -882,7 +900,7 @@ function ViolationDiagnosis({ failure }: { failure: SpineEvent | undefined }) {
   const truncated = violation.truncated === true;
 
   return (
-    <section className="mb-8 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 shadow-[inset_3px_0_0_0_color-mix(in_oklab,var(--destructive)_60%,transparent)]">
+    <Callout className="mb-8" tone="danger">
       <header className="mb-2 flex items-baseline justify-between gap-4">
         <h3 className="pdpp-eyebrow">Failure diagnosis</h3>
         <span className="pdpp-caption text-muted-foreground">Runtime message</span>
@@ -932,7 +950,7 @@ function ViolationDiagnosis({ failure }: { failure: SpineEvent | undefined }) {
           </>
         ) : null}
       </dl>
-    </section>
+    </Callout>
   );
 }
 
@@ -1010,17 +1028,17 @@ function extractDiagnosticLines(event: SpineEvent | undefined): ConnectorDiagnos
   };
 }
 
-function ConnectorDiagnosticLinesSection({ event }: { event: SpineEvent | undefined }) {
+function ConnectorDiagnosticLinesSection({ event, language }: { event: SpineEvent | undefined; language: string }) {
   const diagnostics = extractDiagnosticLines(event);
   if (!diagnostics) {
     return null;
   }
-  const notes = [`${diagnostics.lines.length.toLocaleString()} of ${diagnostics.linesObserved.toLocaleString()} lines`];
+  const notes = [`${formatCount(diagnostics.lines.length, language)} of ${formatCount(diagnostics.linesObserved, language)} lines`];
   if (diagnostics.truncated) {
-    notes.push("truncated");
+    notes.push("shortened");
   }
   if (diagnostics.redacted) {
-    notes.push("redacted");
+    notes.push("private details hidden");
   }
   return (
     <section className="mb-8 rounded-md border border-border/70 bg-muted/20 px-4 py-3">
@@ -1030,8 +1048,8 @@ function ConnectorDiagnosticLinesSection({ event }: { event: SpineEvent | undefi
           <span className="pdpp-caption text-muted-foreground">{notes.join(" · ")} · click to expand</span>
         </summary>
         <p className="pdpp-caption mt-3 text-muted-foreground">
-          Technical detail the connector wrote during this run. It is connector-authored and kept on this deployment
-          only. Use it to debug the connector, not as a verified PDPP result.
+          What the connector wrote during this sync. It stays on this server. Use it to find problems in the connector.
+          DataConnect has not checked it.
         </p>
         <pre className="pdpp-caption mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border/60 bg-background/70 p-3 font-mono text-foreground/90">
           {diagnostics.lines.join("\n")}
@@ -1041,20 +1059,20 @@ function ConnectorDiagnosticLinesSection({ event }: { event: SpineEvent | undefi
   );
 }
 
-function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefined }) {
+function ConnectorStderrTailSection({ failure, language }: { failure: SpineEvent | undefined; language: string }) {
   const tail = extractStderrTail(failure);
   if (!tail) {
     return null;
   }
   const metaPills: { label: string; value: string }[] = [
-    { label: "bytes captured", value: tail.bytes_captured.toLocaleString() },
-    { label: "bytes observed", value: tail.bytes_observed.toLocaleString() },
+    { label: "bytes captured", value: formatCount(tail.bytes_captured, language) },
+    { label: "bytes observed", value: formatCount(tail.bytes_observed, language) },
   ];
   if (tail.truncated) {
-    metaPills.push({ label: "truncated", value: "yes" });
+    metaPills.push({ label: "Shortened to fit", value: "Yes" });
   }
   if (tail.redacted) {
-    metaPills.push({ label: "redacted", value: "yes" });
+    metaPills.push({ label: "Private details hidden", value: "Yes" });
   }
   // <summary> may contain only phrasing content per the HTML spec, so the
   // descriptive paragraph, meta list, and stderr <pre> live in the
@@ -1079,8 +1097,8 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
           </span>
         </summary>
         <p className="pdpp-caption mt-3 text-muted-foreground">
-          Connector-authored output captured before exit. This is untrusted evidence, not a verified PDPP error. Use it
-          as a hint for what the connector was doing, not as the authoritative failure reason.
+          What the connector wrote before it stopped. DataConnect has not checked it. Use it as a hint, not as the
+          reason the sync failed.
         </p>
         <dl className="pdpp-caption rr-g-auto-grid mt-2 grid gap-x-3 gap-y-1">
           {metaPills.map((pill) => (
@@ -1095,7 +1113,7 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
         </pre>
         {tail.truncated ? (
           <p className="pdpp-caption mt-2 text-muted-foreground">
-            Showing the last {tail.bytes_captured.toLocaleString()} bytes of {tail.bytes_observed.toLocaleString()}{" "}
+            Showing the last {formatCount(tail.bytes_captured, language)} bytes of {formatCount(tail.bytes_observed, language)}{" "}
             bytes the connector wrote.
           </p>
         ) : null}
@@ -1104,7 +1122,7 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
   );
 }
 
-function Stat({ title, rows, emphasis }: { title: string; rows: [string, string][]; emphasis?: boolean }) {
+function Stat({ title, rows, emphasis }: { title: string; rows: [string, ReactNode][]; emphasis?: boolean }) {
   return (
     <section className={`py-3 ${emphasis ? "border-destructive border-l-2 pl-3" : ""}`}>
       <h3 className="pdpp-eyebrow mb-2 text-muted-foreground">{title}</h3>
@@ -1153,21 +1171,34 @@ function summarizeInteractions(events: SpineEvent[]): [string, string][] {
   ];
 }
 
-function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusEnvelope | null): [string, string][] {
+/** A stop reason as a person reads it: the sync-failure table's sentence, then the code, labelled. */
+function reasonWithCode(reason: unknown, sourceName: string, connectorError?: unknown): ReactNode {
+  const code = typeof reason === "string" && reason.length > 0 ? reason : null;
+  if (!code) {
+    return "—";
+  }
+  return (
+    <>
+      {resolveSyncCause({ reason: code, connector_error: connectorError }, sourceName).sentence} Code: <code>{code}</code>
+    </>
+  );
+}
+
+function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusEnvelope | null, sourceName: string): [string, ReactNode][] {
   if (!failure) {
     if (runStatus?.status === "deferred") {
       return [
         ["status", "browser deferred"],
-        ["reason", runStatus.terminal_reason ?? "browser slot unavailable"],
+        ["reason", runStatus.terminal_reason ? reasonWithCode(runStatus.terminal_reason, sourceName) : "browser slot unavailable"],
       ];
     }
     if (runStatus?.failure) {
       return [
-        ["reason", runStatus.failure.reason ?? runStatus.terminal_reason ?? "—"],
+        ["reason", reasonWithCode(runStatus.failure.reason ?? runStatus.terminal_reason, sourceName, { message: runStatus.failure.connector_error_message })],
         ["origin", runStatus.failure.origin ?? "—"],
-        ...(runStatus.failure.message ? [["message", runStatus.failure.message] as [string, string]] : []),
+        ...(runStatus.failure.message ? [["message", runStatus.failure.message] as [string, ReactNode]] : []),
         ...(runStatus.failure.connector_error_message
-          ? [["connector", runStatus.failure.connector_error_message] as [string, string]]
+          ? [["connector", runStatus.failure.connector_error_message] as [string, ReactNode]]
           : []),
       ];
     }
@@ -1180,11 +1211,11 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
   const connectorMessage =
     typeof failure.data.connector_error_message === "string" ? failure.data.connector_error_message : null;
   return [
-    ["reason", String(failure.data.reason ?? failure.data.failure_reason ?? "—")],
-    ["retryable", String(failure.data.connector_error_retryable ?? "—")],
-    ...(failureOrigin ? [["origin", failureOrigin] as [string, string]] : []),
-    ...(failureMessage ? [["message", failureMessage] as [string, string]] : []),
-    ...(connectorMessage ? [["connector", connectorMessage] as [string, string]] : []),
+    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, { code: failure.data.connector_error_code, message: connectorMessage })],
+    ["retryable", enumLabel(runFailureRetryability(failure.data.known_gaps)) ?? "—"],
+    ...(failureOrigin ? [["origin", failureOrigin] as [string, ReactNode]] : []),
+    ...(failureMessage ? [["message", failureMessage] as [string, ReactNode]] : []),
+    ...(connectorMessage ? [["connector", connectorMessage] as [string, ReactNode]] : []),
   ];
 }
 

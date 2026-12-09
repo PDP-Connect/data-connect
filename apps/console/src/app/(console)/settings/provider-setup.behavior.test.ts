@@ -9,6 +9,7 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import type { requestReachability } from "./reachability-client.ts"
 import { ProviderSetup } from "./provider-setup.tsx"
+import { libraryWayFacts } from "./approved-way-words.ts"
 
 test("only completed setup enables route review, including when instructions are visible", async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" })
@@ -124,7 +125,7 @@ for (const viaPoll of [false, true]) {
     const root = createRoot(container)
     const reservation = {
       operationId: randomUUID(),
-      providerId: randomUUID(),
+      providerId: "cloudflare-named",
       draftId: randomUUID(),
       providerLabel: "Workshop",
       actionId: "allocate",
@@ -225,6 +226,7 @@ for (const viaPoll of [false, true]) {
           providers: [
             {
               providerId: reservation.providerId,
+              ...libraryWayFacts("cloudflare-named"),
               label: reservation.providerLabel,
               reach: "internet",
               transport: "https",
@@ -255,7 +257,7 @@ for (const viaPoll of [false, true]) {
           ],
         },
         "/host-settings": { known: false, reason: "unavailable" },
-        "/host-capabilities": {},
+        "/host-capabilities": { "host.platform": { known: true, value: "linux" } },
       }
       const observationPath = url.split("?")[0]!
       assert.ok(Object.hasOwn(observations, observationPath), url)

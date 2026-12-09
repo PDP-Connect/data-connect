@@ -33,10 +33,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { STREAM_FACTS_FOLD_LOGIC_VERSION } from "../server/connector-summary-read-model.ts";
+import { markConnectorSummaryEvidenceDirty, STREAM_FACTS_FOLD_LOGIC_VERSION } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { listConnectorSummaries } from "../server/ref-control.ts";
+import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const OWNER = "owner_local";
 const NOW = "2026-08-09T00:00:00.000Z";
 
@@ -91,7 +93,9 @@ function seedInstance(connectorInstanceId: string, connectorId: string): void {
  *
  * `dirty = 0` + `record_snapshot_state = 'current'` is the load-bearing part
  * of the fixture: this is a row that repair classification will never revisit
- * and that the staleness downgrade will never touch.
+ * and that the staleness downgrade will never touch. It carries a source
+ * revision because a row without one cannot prove it is current and reads as
+ * waiting for a recount.
  */
 function seedPersistedEvidenceRow({
   connectorId,
@@ -112,9 +116,9 @@ function seedPersistedEvidenceRow({
          connector_instance_id, connector_id, display_name, status, source_kind,
          total_records, stream_count, stream_records_json, dirty, computed_at, state,
          record_snapshot_state, terminal_facts_state, manifest_declaration_state,
-         retained_bytes_state, stream_latest_facts_json, stream_facts_fold_version
+         retained_bytes_state, stream_latest_facts_json, stream_facts_fold_version, source_revision
        ) VALUES (?, ?, ?, 'active', 'account', 0, 0, ?, 0, ?, 'fresh',
-                 'current', 'current', 'current', 'current', ?, ?)`
+                 'current', 'current', 'current', 'current', ?, ?, 1)`
     )
     .run(
       connectorInstanceId,
@@ -136,7 +140,7 @@ function seedPersistedEvidenceRow({
 }
 
 async function streamEntryFor(connectorInstanceId: string, stream: string) {
-  const summaries = await listConnectorSummaries(null, { concurrency: 1 });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1 });
   const summary = summaries.find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, "the connection is visible");
   const entry = summary.stream_records.find((row) => row.stream === stream);
@@ -183,6 +187,12 @@ test("(a) a persisted known_zero with NO runtime fact at all presents as unobser
       "unobserved",
       "the aggregate must not re-assert at the connection level the claim the per-stream read just withdrew"
     );
+
+    await markConnectorSummaryEvidenceDirty({ connectorInstanceId: "cin_persisted_no_fact", reason: "recount" });
+    invalidateConnectorSummariesCache();
+    const pending = await streamEntryFor("cin_persisted_no_fact", "messages");
+    assert.equal(pending.entry.count_state, "unobserved");
+    assert.equal(pending.summary.total_records_state, "unobserved");
   }));
 
 test("(b) a persisted known_zero whose checkpoint never staged or committed presents as unobserved", () =>

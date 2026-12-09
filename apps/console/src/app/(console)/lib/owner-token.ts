@@ -12,9 +12,10 @@
  *   1. `proxy.ts` — optimistic UX redirect when the session cookie is absent.
  *   2. `verify-session.ts` (DAL) — authoritative AS check before any fetch.
  * This module is the BFF's outbound-call helper, not an auth gate — with one
- * exception: `getOwnerToken()` admits the current request before it hands
- * out the owner bearer (see `admitCurrentOwnerRequest`).
+ * exception: `getOwnerToken()` admits the current request before it mints the
+ * owner bearer, and holds nothing across requests (see `getOwnerToken`).
  */
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 import "server-only";
 import { unstable_rethrow } from "next/navigation";
 
@@ -26,13 +27,12 @@ import {
   resolveReferenceTopology,
   stripTrailingSlash,
 } from "pdpp-reference-implementation/reference-topology";
+import { forwardingHeadersFor } from "../../../lib/forward-incoming-request.ts";
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
+import { ReferenceServerUnreachableError } from "./reference-server-unreachable.ts";
 
 const CLIENT_ID = "dataconnect-console";
-
-let cachedToken: string | null = null;
-let inFlight: Promise<string> | null = null;
 
 function ensureLeadingSlash(value: string): string {
   return value.startsWith("/") ? value : `/${value}`;
@@ -48,7 +48,7 @@ async function getRequestOrigin(): Promise<string | null> {
 
     const protocol =
       headerList.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
-      (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+      (isThisDeviceHost(URL.parse(`http://${host}`)?.hostname) ? "http" : "https");
 
     return `${protocol}://${host}`;
   } catch (error) {
@@ -151,6 +151,34 @@ export async function withOwnerSessionCookie(init: RequestInit = {}): Promise<Re
   };
 }
 
+/**
+ * `fetch` for every call the console makes to its own reference server (AS or
+ * RS) from server code. The console's own connection is always loopback, so
+ * it passes on where the request it is serving came from
+ * (`forwardingHeadersFor`): with no owner password the server then answers
+ * only a request that really comes from this device. Outside a request (no
+ * incoming headers) the call goes as it is.
+ *
+ * Next hands server code the request's headers but not its method. The
+ * locality rule reads the method only to refuse a cross-site browser write;
+ * Next refuses a cross-site Server Action itself, and the Origin of any
+ * cross-site write is still judged, so the request is judged as a read.
+ */
+export async function referenceFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
+  let incoming: Headers;
+  try {
+    incoming = new Headers(await headers());
+  } catch (error) {
+    unstable_rethrow(error);
+    return fetch(input, init);
+  }
+  const requestHeaders = new Headers(init.headers);
+  forwardingHeadersFor(incoming, "GET").forEach((value, name) => {
+    requestHeaders.set(name, value);
+  });
+  return fetch(input, { ...init, headers: requestHeaders });
+}
+
 export function isOwnerSessionGateEnabled(): boolean {
   return Boolean(process.env.PDPP_OWNER_PASSWORD);
 }
@@ -158,12 +186,15 @@ export function isOwnerSessionGateEnabled(): boolean {
 /**
  * Ask the AS whether the current request has an admitted owner session or is
  * using the open local-development posture.
+ *
+ * `cache()` scopes the answer to one server request, so a render that fans out
+ * to many RS reads asks once. It never carries an answer across requests.
  */
-export async function readDashboardOwnerSession(): Promise<boolean> {
+const checkDashboardOwnerSession = cache(async (): Promise<boolean> => {
   const asUrl = getAsInternalUrl();
   let res: Response;
   try {
-    res = await fetch(
+    res = await referenceFetch(
       `${asUrl}/owner/session`,
       await withOwnerSessionCookie({
         cache: "no-store",
@@ -175,21 +206,18 @@ export async function readDashboardOwnerSession(): Promise<boolean> {
     // biome-ignore lint/style/useErrorCause: see mintOwnerToken.
     throw new ReferenceServerUnreachableError(`Cannot reach authorization server at ${asUrl}`, err);
   }
-  // `/owner/session` uses 204 for admission, including open local dev. The
-  // console needs only the admission decision; it must not invent an owner
-  // subject when the AS deliberately returns no identity.
+  // `/owner/session` uses 204 for admission, including open local dev.
   if (res.status === 204) return true;
   const body = await res.text();
   if (res.status === 401 && isOwnerSessionRequiredBody(body)) return false;
   throw new Error(`owner session check failed (${res.status}): ${body}`);
+});
+
+export async function readDashboardOwnerSession(): Promise<boolean> {
+  return await checkDashboardOwnerSession();
 }
 
-export class ReferenceServerUnreachableError extends Error {
-  constructor(message: string, cause: unknown) {
-    super(message, { cause });
-    this.name = "ReferenceServerUnreachableError";
-  }
-}
+export { ReferenceServerUnreachableError };
 
 /**
  * Thrown by `authedFetch` and friends when the resource server returns a
@@ -240,7 +268,7 @@ async function mintOwnerToken(): Promise<string> {
 
   let res: Response;
   try {
-    res = await fetch(
+    res = await referenceFetch(
       `${asUrl}/oauth/owner_bearer`,
       await withOwnerSessionCookie({
         body: JSON.stringify({ client_id: CLIENT_ID }),
@@ -264,8 +292,8 @@ async function mintOwnerToken(): Promise<string> {
     throw new Error(`owner_bearer failed (${res.status}): ${body}`);
   }
   // A 2xx body is not trusted: a token that is missing, blank or not bearer
-  // syntax (RFC 6750 token68) must fail here, not become a cached "Bearer ..."
-  // that every RS read then sends.
+  // syntax (RFC 6750 token68) must fail here, not become a "Bearer ..." that
+  // every RS read in the request then sends.
   const body = (await res.json().catch(() => null)) as { access_token?: unknown } | null;
   if (typeof body?.access_token !== "string" || !BEARER_TOKEN_SYNTAX.test(body.access_token)) {
     throw new Error("owner_bearer answered without an access_token");
@@ -274,49 +302,41 @@ async function mintOwnerToken(): Promise<string> {
 }
 
 /**
- * Admit the current request to owner authority. Throws a login redirect when
- * the request is not the owner's.
+ * The console's owner bearer for the current server request, never for
+ * anything longer.
  *
- * `getOwnerToken()` runs this before it returns ANY bearer: cached, in flight,
- * or newly minted. The bearer cache is process-wide and the RS checks only the
- * bearer, so the cache is never evidence that this request is authenticated.
+ * Nothing here outlives a request: no module-level cache, no shared in-flight
+ * mint. The RS checks only the bearer, so a bearer held across requests could
+ * answer a request whose person was never compared with the person it was
+ * minted for. Instead each request admits itself with the AS (`GET
+ * /owner/session` on its own cookie), then mints its own bearer
+ * (`POST /oauth/owner_bearer` on the same cookie). A rejected admission
+ * redirects to sign-in and never mints.
  *
- * The console asks the AS about this request's cookie (`GET /owner/session`).
- * The AS checks the server-side session record and admits the open local-dev
- * posture itself. An absent console password never means "open" on its own.
- *
- * `cache()` scopes the result to one server request, so a render that fans
- * out to many RS reads asks once. It never carries a result across requests.
+ * `cache()` scopes the promise to one server request, so a render that fans out
+ * to many RS reads mints once. `force` replaces the request's bearer: one
+ * render can recover an RS read by minting again, and later reads in that
+ * render use the replacement under the same admission. A failed mint is
+ * dropped, so the next read in that request tries again instead of replaying
+ * the failure.
  */
-const admitCurrentOwnerRequest = cache(async (): Promise<void> => {
-  if (await readDashboardOwnerSession()) {
-    return;
-  }
-    await redirectToOwnerLogin();
-});
+const requestOwnerToken = cache((): { promise?: Promise<string> } => ({}));
 
-export async function getOwnerToken(force = false): Promise<string> {
-  // Admission comes first, before the cache and before joining an in-flight
-  // mint, so an anonymous request can never receive a bearer that another
-  // request's session produced.
-  await admitCurrentOwnerRequest();
-  if (!force && cachedToken) {
-    return cachedToken;
+async function admitAndMint(): Promise<string> {
+  if (!(await checkDashboardOwnerSession())) {
+    await redirectToOwnerLogin();
   }
-  if (!force && inFlight) {
-    return inFlight;
-  }
-  inFlight = mintOwnerToken()
-    .then((t) => {
-      cachedToken = t;
-      return t;
-    })
-    .finally(() => {
-      inFlight = null;
-    });
-  return inFlight;
+  return mintOwnerToken();
 }
 
-export function clearOwnerToken(): void {
-  cachedToken = null;
+export async function getOwnerToken(force = false): Promise<string> {
+  const request = requestOwnerToken();
+  if (!force && request.promise) return request.promise;
+
+  const promise: Promise<string> = admitAndMint().catch((error: unknown) => {
+    if (request.promise === promise) delete request.promise;
+    throw error;
+  });
+  request.promise = promise;
+  return promise;
 }

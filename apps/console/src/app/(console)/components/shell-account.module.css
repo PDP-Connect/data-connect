@@ -1,0 +1,107 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.account {
+  position: relative;
+  color: var(--foreground);
+  font-size: var(--text-copy-body);
+}
+
+.summary {
+  display: flex;
+  max-width: 100%;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: 0 .375rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker { display: none; }
+
+.summary::after {
+  /* The touch-size rule in globals.css makes every summary's ::after an absolute, centred hit area.
+     This arrow is drawn in the row, after the name, so it must leave that placement. */
+  position: static;
+  width: .4rem;
+  height: .4rem;
+  flex: none;
+  content: "";
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-.1rem) rotate(45deg);
+}
+
+/* The arrow took the place of globals.css's 44 px hit area, so on a touch screen the row is that tall itself. */
+@media (pointer: coarse) {
+  .summary { min-height: 44px; }
+}
+
+/* A name is shown whole, or as the first name (shell-account.tsx, FittedName); it never ends in dots. */
+.name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+/* The header gives the name the room the brand and the menu button leave: the viewport less the
+   header's side padding (2 x 16px), the brand (about 128px), the gaps (16px, 8px) and the 44px button. */
+.headerName,
+.headerSummary {
+  max-width: calc(100vw - 14.5rem);
+}
+
+.headerName {
+  padding: 0 .25rem;
+}
+
+.headerSummary {
+  min-height: 44px;
+  padding: 0 .25rem;
+}
+
+.menu {
+  min-width: 0;
+  padding: .25rem;
+}
+
+.headerAccount .menu {
+  position: absolute;
+  z-index: 80;
+  top: calc(100% + .25rem);
+  right: 0;
+  min-width: 9rem;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
+}
+
+.menu form { margin: 0; }
+
+.signOut {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 .375rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .signOut:hover { background: var(--muted); }
+}
+
+.summary:focus-visible,
+.signOut:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

@@ -10,6 +10,7 @@ import { buildAsApp, evaluateOwnerStreamCoverageAuthority } from "../server/inde
 import { composeFleetHealthVerdict } from "../server/fleet-health.ts";
 import { createOwnerAuthPlaceholder } from "../server/owner-auth.ts";
 import { createOwnerSessionController } from "../server/owner-session.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
@@ -19,8 +20,14 @@ import type { MountRefConnectorsContext } from "../server/routes/ref-connectors.
 import { mountRefFleetHealth } from "../server/routes/ref-connectors.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createApp } from "../server/transport.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
+import { createEphemeralInstanceIdentity } from "../server/instance-identity.ts";
+
+const ephemeralIdentity = createEphemeralInstanceIdentity();
 
 // mountRefFleetHealth only reads getFleetHealthVerdict / handleError /
 // requireOwnerSession from the shared MountRefConnectorsContext, but the
@@ -34,7 +41,10 @@ function unusedContextMember(name: string): () => never {
 }
 
 function fleetHealthTestContext(
-  overrides: Pick<MountRefConnectorsContext, "getFleetHealthVerdict" | "handleError" | "requireOwnerSession">
+  overrides: Pick<
+    MountRefConnectorsContext,
+    "getFleetHealthVerdict" | "handleError" | "requireOwnerSession" | "requireReadAuthority"
+  >
 ): MountRefConnectorsContext {
   return {
     canonicalConnectorKey: unusedContextMember("canonicalConnectorKey"),
@@ -46,7 +56,6 @@ function fleetHealthTestContext(
     ensureRequestId: unusedContextMember("ensureRequestId"),
     getConnectorDetail: unusedContextMember("getConnectorDetail"),
     getConnectorSummaryForRoute: unusedContextMember("getConnectorSummaryForRoute"),
-    getOwnerSubjectId: unusedContextMember("getOwnerSubjectId"),
     getRuntimeStatus: unusedContextMember("getRuntimeStatus"),
     getSchedule: unusedContextMember("getSchedule"),
     listSchedules: unusedContextMember("listSchedules"),
@@ -113,17 +122,26 @@ test("fleet-health route uses the real transport, contract registry, and owner-s
   initDb(":memory:");
   t.after(() => closeDb());
   const app = createApp();
-  const ownerAuth = createOwnerAuthPlaceholder({ password: OWNER_PASSWORD });
+  const ownerAuth = createOwnerAuthPlaceholder({ instanceIdentity: () => ephemeralIdentity, password: OWNER_PASSWORD });
   mountRefFleetHealth(
     app,
     fleetHealthTestContext({
-      getFleetHealthVerdict: () => HEALTHY_VERDICT,
+      getFleetHealthVerdict: (scope: PersonScope) => {
+        // The route asks for the caller's own verdict: the person the read authority names.
+        assert.equal(scope.personId, "owner_local");
+        return HEALTHY_VERDICT;
+      },
       handleError: (_res: unknown, error: unknown) => {
         throw error;
       },
       requireOwnerSession: (...args: unknown[]) => {
         const [req, res, next] = args as Parameters<typeof ownerAuth.requireOwnerSession>;
         return ownerAuth.requireOwnerSession(req, res, next);
+      },
+      requireReadAuthority: async (...args: unknown[]) => {
+        const [req, , next] = args as [{ readAuthority?: unknown }, unknown, () => void];
+        req.readAuthority = await mintReadAuthority("person_session", "owner_local");
+        next();
       },
     })
   );
@@ -137,6 +155,8 @@ test("fleet-health route uses the real transport, contract registry, and owner-s
   assert.equal(rejected.statusCode, 401);
   assert.equal(JSON.parse(rejected.body).error.code, "owner_session_required");
 
+  // Server start adopts the install owner as a person; a session is accepted only for an existing person.
+  await createPeopleStore().adoptInstallOwner("owner_local");
   const session = await createOwnerSessionController({
     password: OWNER_PASSWORD,
     sessionStore: getOwnerSessionStore(),
@@ -203,6 +223,8 @@ test("production fleet wiring projects one custom-owner visible population witho
     });
   }
 
+  // With owner auth off the install's only person reads; server start adopts them.
+  await createPeopleStore().adoptInstallOwner(CUSTOM_OWNER_SUBJECT_ID);
   const app = buildAsApp({
     ownerAuthPassword: "",
     ownerAuthSubjectId: CUSTOM_OWNER_SUBJECT_ID,
@@ -261,16 +283,16 @@ test("fleet-summary projection reuses its owner-visible inventory without a seco
     invalidateConnectorSummariesCache();
     const duplicateTraversal = await listConnectorSummaries(null, {
       includeRunSummaries: "singleton-active",
-      ownerSubjectId: CUSTOM_OWNER_SUBJECT_ID,
+      scope: scopeOf(CUSTOM_OWNER_SUBJECT_ID),
     });
     const reusedInventory = await listConnectorSummaries(null, {
       includeRunSummaries: "singleton-active",
-      ownerSubjectId: CUSTOM_OWNER_SUBJECT_ID,
+      scope: scopeOf(CUSTOM_OWNER_SUBJECT_ID),
       visibleConnections: inventory,
     });
     const emptySnapshot = await listConnectorSummaries(null, {
       includeRunSummaries: "singleton-active",
-      ownerSubjectId: CUSTOM_OWNER_SUBJECT_ID,
+      scope: scopeOf(CUSTOM_OWNER_SUBJECT_ID),
       visibleConnections: [],
     });
 
@@ -331,6 +353,8 @@ test("production wiring: a paused connection is neutral and classCounts reaches 
     });
   }
 
+  // With owner auth off the install's only person reads; server start adopts them.
+  await createPeopleStore().adoptInstallOwner(CUSTOM_OWNER_SUBJECT_ID);
   const app = buildAsApp({
     ownerAuthPassword: "",
     ownerAuthSubjectId: CUSTOM_OWNER_SUBJECT_ID,

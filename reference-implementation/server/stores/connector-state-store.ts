@@ -22,6 +22,7 @@
 // separate gate per design.md.
 
 import { allowUnboundedReadAcknowledged, execOn, getOneOn, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWrite } from "../connector-instance-admission.ts";
 import { getDb } from "../db.ts";
 import {
   getStorageBackendKind,
@@ -33,6 +34,7 @@ import {
   advancePostgresCollectionRevisionInTransaction,
   advanceSqliteCollectionRevisionInTransaction,
 } from "./collection-revision-store.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 export interface ConnectorStateScope {
   readonly connectorId: string;
@@ -105,6 +107,7 @@ export function putSqliteConnectorStateDeltaInTransaction(
   hooks: ConnectorStateDeltaTransactionHooks = {}
 ): void {
   const connectorInstanceId = requireConnectorInstanceId(scope);
+  assertSqliteConnectionOwnerMayWrite(db, connectorInstanceId);
   const current = getOneOn<{ manifest_generation?: number }>(
     db,
     referenceQueries.recordsSyncStateGetConnectorManifestGeneration,
@@ -137,6 +140,7 @@ export async function putPostgresConnectorStateDeltaInTransaction(
   hooks: ConnectorStateDeltaTransactionHooks = {}
 ): Promise<void> {
   const connectorInstanceId = requireConnectorInstanceId(scope);
+  await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
   const current = await client.query(
     "SELECT manifest_generation FROM connector_instances WHERE connector_instance_id = $1 FOR SHARE",
     [connectorInstanceId]
@@ -207,13 +211,17 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
 
     const state: { [stream: string]: unknown } = {};
     let updatedAt: string | null = null;
+    let latestMs = -Infinity;
     for (const row of rows) {
       if (allowedStreamSet && !allowedStreamSet.has(row.stream)) {
         continue;
       }
       state[row.stream] = JSON.parse(row.state_json);
-      if (!updatedAt || row.updated_at > updatedAt) {
-        updatedAt = row.updated_at;
+      const stamp = zoneStoredUtcTimestamp(row.updated_at);
+      const ms = Date.parse(stamp);
+      if (ms > latestMs) {
+        latestMs = ms;
+        updatedAt = stamp;
       }
     }
 
@@ -231,8 +239,9 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     const { connectorId } = scope;
     const connectorInstanceId = requireConnectorInstanceId(scope);
     const grantId = scope.grantId ?? null;
-    const now = new Date().toISOString();
+    const now = nowIso();
     writeTransaction(() => {
+      assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
       const advanced =
         !grantId && isCollectionStateCommit(stateByStream)
           ? advanceSqliteCollectionRevisionInTransaction(getDb(), connectorInstanceId, {
@@ -319,13 +328,17 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
 
     const state: { [stream: string]: unknown } = {};
     let updatedAt: string | null = null;
+    let latestMs = -Infinity;
     for (const row of result.rows as Array<{ stream: string; state_json: unknown; updated_at: string }>) {
       if (allowedStreamSet && !allowedStreamSet.has(row.stream)) {
         continue;
       }
       state[row.stream] = row.state_json;
-      if (!updatedAt || row.updated_at > updatedAt) {
-        updatedAt = row.updated_at;
+      const stamp = zoneStoredUtcTimestamp(row.updated_at);
+      const ms = Date.parse(stamp);
+      if (ms > latestMs) {
+        latestMs = ms;
+        updatedAt = stamp;
       }
     }
 
@@ -345,8 +358,9 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
       const { connectorId } = scope;
       const connectorInstanceId = requireConnectorInstanceId(scope);
       const grantId = scope.grantId ?? null;
-      const now = new Date().toISOString();
+      const now = nowIso();
       await withPostgresTransaction(async (client: PostgresTransactionClient) => {
+        await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
         // The revision UPDATE takes the connection row lock itself, so this
         // transaction never upgrades a FOR SHARE lock to a write lock.
         const advanced =

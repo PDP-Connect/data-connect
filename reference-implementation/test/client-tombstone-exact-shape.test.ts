@@ -122,7 +122,7 @@ async function issueClientToken(asUrl: string): Promise<string> {
   const { body: approved, status } = await fetchJson(`${asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: review.approval_review_revision,
-      request_uri: par.request_uri,
+      confirm_reviewed_decision: "1", request_uri: par.request_uri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
@@ -138,6 +138,7 @@ async function loadGithubManifest(): Promise<JsonObject> {
 
 test("served client tombstone is exactly Core; the owner tombstone also describes its deletion", async () => {
   const server = await startServer({
+    ownerAuthSubjectId: OWNER_SUBJECT,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,

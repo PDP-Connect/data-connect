@@ -211,7 +211,7 @@ async function approveClientGrant(
     await fetchJson(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: review.approval_review_revision,
-        request_uri: review.request_uri,
+        confirm_reviewed_decision: "1", request_uri: review.request_uri,
       }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
@@ -596,7 +596,7 @@ function findDeleteAuditEvent(resp: Response): SpineEventRecord {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "delete response should carry an audit trace id");
   assert.ok(traceId, "expected a trace id");
-  const page = listSpineEventsPage("trace", traceId, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find((entry) => entry.event_type === "owner_agent.connection.delete");
   assert.ok(event, "expected owner-agent delete audit event");
   assert.equal(event.request_id, resp.headers.get("Request-Id"));
@@ -1412,7 +1412,7 @@ test("in desktop host mode a delete resets only that connection's host profile",
         {
           authorization: "Bearer host-token-fixture",
           method: "DELETE",
-          url: "/browser-surface/profiles/spotify/cin_host_b?legacy=remove",
+          url: "/browser-surface/profiles/spotify/cin_host_b",
         },
       ]);
     });

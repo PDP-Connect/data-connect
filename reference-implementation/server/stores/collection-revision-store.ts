@@ -28,6 +28,7 @@
 import { writeTransaction } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
 import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "../local-collection-scope.ts";
+import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 
 export type CollectionRevisionEvent =
@@ -504,14 +505,17 @@ export async function issueCollectionRunSequence(input: {
  * connection's epoch, and the config pointer's epoch documented for the same
  * event, increase by one in one transaction. Proofs and issued sequences from
  * before the step no longer match the current epoch, so no pre-restore proof
- * can be current until a run issued after the step commits one. Run it after
- * restoring the database and before the server serves requests
+ * can be current until a run issued after the step commits one. A restored
+ * invite may have been used or cancelled since the backup, so drop all invites.
+ * Run it after restoring the database and before the server serves requests
  * (scripts/mark-storage-restored.ts).
  */
-export async function beginStorageEpochAfterRestore(): Promise<{ readonly connections: number }> {
+export async function beginStorageEpochAfterRestore(scope: SystemScope): Promise<{ readonly connections: number }> {
+  requireSystemScope(scope);
   const statements = [
     "UPDATE connector_instances SET storage_epoch = storage_epoch + 1",
     "UPDATE connector_instance_config_current SET storage_epoch = storage_epoch + 1",
+    "DELETE FROM people_invites",
   ] as const;
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
@@ -520,6 +524,7 @@ export async function beginStorageEpochAfterRestore(): Promise<{ readonly connec
       };
       const connections = await handle.query(statements[0], []);
       await handle.query(statements[1], []);
+      await handle.query(statements[2], []);
       return { connections: Number(connections.rowCount ?? 0) };
     });
   }
@@ -527,6 +532,7 @@ export async function beginStorageEpochAfterRestore(): Promise<{ readonly connec
     const db = getDb();
     const connections = db.prepare(statements[0]).run() as { changes: number | bigint };
     db.prepare(statements[1]).run();
+    db.prepare(statements[2]).run();
     return { connections: Number(connections.changes) };
   });
 }

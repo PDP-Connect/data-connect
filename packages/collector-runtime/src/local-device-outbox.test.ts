@@ -37,7 +37,7 @@ test("LocalDeviceOutbox persists ready work and reopens from disk", async (t) =>
     assert.equal(items[0]?.id, "src-1:record_batch:1");
     assert.equal(items[0]?.status, "ready");
     assert.deepEqual(items[0]?.payload, { records: [{ key: "m-1" }] });
-    assert.match(items[0]?.body_hash ?? "", /^[a-f0-9]{64}$/);
+    assert.match(items[0]?.body_hash ?? "", /^[a-f0-9]{64}$/u);
   } finally {
     reopened.close();
   }
@@ -125,7 +125,7 @@ test("LocalDeviceOutbox supports deterministic ids and idempotent enqueue", () =
           payload: { records: [{ key: "different" }] },
           sourceInstanceId: "src-1",
         }),
-      /id collision/
+      /id collision/u
     );
   } finally {
     outbox.close();
@@ -231,7 +231,7 @@ test("an old v2 binary uses the production version fence to refuse a v3 outbox",
     const version = db.prepare("PRAGMA user_version").get() as {
       user_version: number;
     };
-    assert.throws(() => assertSupportedOutboxSchemaVersion(version.user_version, 2), /newer than supported version 2/);
+    assert.throws(() => assertSupportedOutboxSchemaVersion(version.user_version, 2), /newer than supported version 2/u);
   } finally {
     db.close();
   }
@@ -242,7 +242,7 @@ test("current binary refuses a future v7 outbox before applying schema", async (
   const db = new DatabaseSync(path);
   db.exec("PRAGMA user_version = 7");
   db.close();
-  assert.throws(() => new LocalDeviceOutbox({ path }), /newer than supported version 6/);
+  assert.throws(() => new LocalDeviceOutbox({ path }), /newer than supported version 6/u);
 });
 
 /** Enqueue and acknowledge one v2 terminal record whose single store reads `status`. */
@@ -391,7 +391,7 @@ test("schema v3 migration failure rolls back, closes, and reopens with v2 bytes 
   __setOutboxMigrationV3FaultHookForTest(() => {
     throw new Error("injected migration failure");
   });
-  assert.throws(() => new LocalDeviceOutbox({ path }), /injected migration failure/);
+  assert.throws(() => new LocalDeviceOutbox({ path }), /injected migration failure/u);
   __setOutboxMigrationV3FaultHookForTest(null);
 
   const unchanged = new DatabaseSync(path, { readOnly: true });
@@ -537,7 +537,7 @@ test("LocalDeviceOutbox recovers expired leases and fences stale acknowledgement
           id: "src-1:record_batch:1",
           leaseEpoch: 1,
         }),
-      /lease not current/
+      /lease not current/u
     );
 
     outbox.acknowledge({
@@ -731,7 +731,7 @@ test("LocalDeviceOutbox only retires rejected terminal evidence after an accepte
           replacementId,
           sourceInstanceId: "src-terminal",
         }),
-      /not acknowledged/
+      /not acknowledged/u
     );
     assert.equal(outbox.isTerminalCommitSuperseded(oldId), false);
     assert.equal(outbox.summary({ sourceInstanceId: "src-terminal" }).deadLetter, 1);
@@ -801,7 +801,7 @@ test("LocalDeviceOutbox requeues dead letters by redacted error class", () => {
     }
 
     const transientClassPattern =
-      /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b)/i;
+      /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b)/iu;
 
     assert.deepEqual(
       outbox.requeueDeadLetters({
@@ -930,7 +930,7 @@ test("LocalDeviceOutbox rejects lease transitions after expiry even before recov
           id: claim.id,
           leaseEpoch: claim.lease_epoch,
         }),
-      /lease not current/
+      /lease not current/u
     );
     assert.throws(
       () =>
@@ -941,7 +941,7 @@ test("LocalDeviceOutbox rejects lease transitions after expiry even before recov
           leaseEpoch: claim.lease_epoch,
           retryBackoffMs: 1000,
         }),
-      /lease not current/
+      /lease not current/u
     );
     assert.throws(
       () =>
@@ -951,7 +951,7 @@ test("LocalDeviceOutbox rejects lease transitions after expiry even before recov
           id: claim.id,
           leaseEpoch: claim.lease_epoch,
         }),
-      /lease not current/
+      /lease not current/u
     );
 
     assert.equal(outbox.recoverExpiredLeases({ sourceInstanceId: "src-1" }), 1);
@@ -991,7 +991,7 @@ test("LocalDeviceOutbox renews only the current unexpired lease holder", () => {
           leaseEpoch: claim.lease_epoch,
           leaseMs: 60_000,
         }),
-      /lease not current/
+      /lease not current/u
     );
 
     now = new Date("2026-05-19T12:01:01.000Z");
@@ -1003,7 +1003,7 @@ test("LocalDeviceOutbox renews only the current unexpired lease holder", () => {
           leaseEpoch: claim.lease_epoch,
           leaseMs: 60_000,
         }),
-      /lease not current/
+      /lease not current/u
     );
   } finally {
     outbox.close();
@@ -1497,11 +1497,16 @@ test("classifyDeadLetterError preserves status shape and scrubs secrets, paths, 
     classifyDeadLetterError("local device request failed: 400 invalid_request"),
     "local device request failed: 400 invalid_request"
   );
+  assert.equal(
+    classifyDeadLetterError("request token=abc password=def Ktoken=xyz"),
+    "request token=[REDACTED] password=[REDACTED] Ktoken=[REDACTED]"
+  );
   // Credential markers are redacted.
   assert.equal(
     classifyDeadLetterError("auth error authorization=Bearer-supersecretvalue123456789 denied").includes("supersecret"),
     false
   );
+  assert.equal(classifyDeadLetterError("Kabcdef123456"), "K[ID]");
   // 6-digit OTP-shaped runs are redacted.
   assert.ok(classifyDeadLetterError("otp mismatch 482913").includes("[REDACTED_OTP]"));
   // Long volatile ids and multi-digit sequence numbers collapse so classes group.
@@ -1784,6 +1789,90 @@ function seedSucceededRows(path: string, sourceInstanceId: string, count: number
     db.close();
   }
 }
+
+test("pruneSent keeps only a newest UTF-8 byte prefix and protects unsent rows and open gaps", async (t) => {
+  const sourceInstanceId = "src-byte-tail";
+  const outbox = new LocalDeviceOutbox({ path: await tempOutboxPath(t) });
+  const holder = "fixture";
+  const olderPayload = { blob: "old" };
+  const largePayload = { blob: "🌲".repeat(4096) };
+  // The old small row could still fit after the first overflow; do not backfill it.
+  const keepBytes =
+    2 * Buffer.byteLength(JSON.stringify(largePayload)) + Buffer.byteLength(JSON.stringify(olderPayload));
+  function enqueueSucceeded(
+    id: string,
+    source: string,
+    payload: unknown,
+    kind: "record_batch" | "gap" = "record_batch"
+  ) {
+    outbox.enqueue({ id, kind, payload, sourceInstanceId: source });
+    const [claimed] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId: source });
+    assert.equal(claimed?.id, id);
+    assert.ok(claimed);
+    outbox.acknowledge({ holder, id, leaseEpoch: claimed.lease_epoch });
+  }
+  try {
+    enqueueSucceeded("old-small", sourceInstanceId, olderPayload);
+    for (let index = 0; index < 16; index += 1) {
+      enqueueSucceeded(`batch-${index}`, sourceInstanceId, largePayload);
+    }
+    enqueueSucceeded("other-source", "other-source", largePayload);
+    enqueueSucceeded("open-gap", sourceInstanceId, olderPayload, "gap");
+
+    outbox.enqueue({ id: "leased-checkpoint", kind: "checkpoint", payload: olderPayload, sourceInstanceId });
+    const [leased] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
+    assert.equal(leased?.id, "leased-checkpoint");
+    outbox.enqueue({ id: "dead", kind: "record_batch", payload: olderPayload, sourceInstanceId });
+    const [dead] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
+    assert.equal(dead?.id, "dead");
+    assert.ok(dead);
+    outbox.deadLetter({ error: "fixture", holder, id: dead.id, leaseEpoch: dead.lease_epoch });
+    outbox.enqueue({ id: "ready", kind: "record_batch", payload: olderPayload, sourceInstanceId });
+
+    assert.deepEqual(outbox.pruneSent({ dryRun: false, keepBytes, keepCount: 64, sourceInstanceId }), {
+      matched: 15,
+      pruned: 15,
+    });
+    assert.deepEqual(
+      outbox.list({ sourceInstanceId }).map((item) => [item.id, item.status]),
+      [
+        ["batch-14", "succeeded"],
+        ["batch-15", "succeeded"],
+        ["open-gap", "succeeded"],
+        ["leased-checkpoint", "leased"],
+        ["dead", "dead_letter"],
+        ["ready", "ready"],
+      ]
+    );
+    assert.equal(outbox.get("other-source")?.status, "succeeded");
+  } finally {
+    outbox.close();
+  }
+});
+
+test("pruneSent does not query payloads when live pages are below the byte cap", async (t) => {
+  const path = await tempOutboxPath(t);
+  const sourceInstanceId = "src-free-pages";
+  seedFatSucceededRows(path, sourceInstanceId, 128);
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    outbox.pruneSent({ dryRun: false, keepCount: 2, sourceInstanceId });
+    const { freelistPages, pageCount, pageSizeBytes } = outbox.pageStats();
+    const keepBytes = (pageCount - freelistPages) * pageSizeBytes + 1;
+    assert.ok(pageCount * pageSizeBytes > keepBytes, "allocated size is over the cap");
+    const pageStats = t.mock.method(outbox, "pageStats");
+    const prepare = t.mock.method(DatabaseSync.prototype, "prepare");
+
+    assert.deepEqual(outbox.pruneSent({ dryRun: false, keepBytes, keepCount: 1, sourceInstanceId }), {
+      matched: 1,
+      pruned: 1,
+    });
+    assert.equal(pageStats.mock.callCount(), 1);
+    assert.ok(prepare.mock.calls.every(({ arguments: [sql] }) => !sql.includes("payload_json")));
+  } finally {
+    outbox.close();
+  }
+});
 
 test("pruneSent keeps a delivered failure gap until recovery deletes it", async (t) => {
   // Delivery marks a gap succeeded; only recovery removes it. Pruning the

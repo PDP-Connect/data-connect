@@ -1,43 +1,117 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatCount } from "@pdpp/display/plain-words";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
-import { personDate } from "../../history/day-cut.ts";
-import { readPersonOffset } from "../../history/server-day.ts";
+import { historyRange, personDate } from "../../history/day-cut.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
-import type { AppAccess } from "../../grants/app-access.ts";
-import { groupGrantAccessByApp } from "../../grants/app-access.ts";
-import { listAppAccess } from "../../lib/ref-client.ts";
-export async function SourceApps({ connectionId }: { connectionId: string }) {
-  const read = await readServerData(listAppAccess());
-  if (!read.available) return <RowGroup label="Apps that can read this"><p role="alert"><StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark></p></RowGroup>;
-  const apps = groupGrantAccessByApp(read.data.data);
-  return <SourceAppsList apps={apps} connectionId={connectionId} offset={await readPersonOffset()} />;
+import type { AppAccess } from "../../apps/app-access.ts";
+import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
+import { loadSourceNames } from "../../apps/load-source-names.ts";
+import { appSecondLine } from "../../apps/app-rows.tsx";
+import { appIdentityLine, NO_APP_CAN_READ, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { presentAppRegistrations } from "../../apps/app-presentation.ts";
+import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
+
+const SOURCE_APPS_PREVIEW = 3;
+const COULD_NOT_CHECK = (
+  <RowGroup label="Apps that can read this">
+    <p role="alert">
+      <StateMark tone="attention">Could not check which apps can read this data source.</StateMark> <TryAgain />
+    </p>
+  </RowGroup>
+);
+
+/**
+ * The apps reading one data source, by the same grouping, inputs and rule as the Apps page. The source-name inventory
+ * filters the grouping, so an inventory that does not hold this data source (partial, or still loading elsewhere) cannot
+ * say which apps read it: that is "could not check", never "no access".
+ */
+export function appsReadingSource(
+  registrations: Parameters<typeof groupGrantAccessByApp>[0],
+  inventory: ReadonlyMap<string, string>,
+  connectionId: string,
+  now = Date.now()
+): AppAccess[] | null {
+  if (!inventory.has(connectionId)) return null;
+  return groupGrantAccessByApp(registrations, now, [], inventory).filter((app) => app.state === "reading");
 }
-export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAccess[]; connectionId: string;offset?:number }) {
-  const allowed = apps.flatMap((app) => {
-    const sources = app.sourceAccess.filter(
-      (row) => row.in_force && (row.source.connection_id === connectionId || row.connection_ids?.includes(connectionId))
-    );
-    return sources.length ? [{ app, since: sources.map((row) => row.first_issued_at).sort()[0] }] : [];
+
+type SourceAppRow = { app: AppAccess; hrefId: string; since: string | undefined };
+
+/** Read once for the Apps preview and the keep-records choice; null is not a known empty list. */
+export async function readSourceApps(connectionId: string, offset: number): Promise<SourceAppRow[] | null> {
+  const [read, inventory, lastReads] = await Promise.all([
+    readServerData(listAppAccess(), () => true),
+    readServerData(loadSourceNames(), () => true),
+    readServerData(listAppLastReads(historyRange(offset)), () => true),
+  ]);
+  if (!(read.available && inventory.available) || read.data.has_more) return null;
+  const apps = appsReadingSource(read.data.data, inventory.data, connectionId);
+  if (!apps) return null;
+  // Per-connection history ranks the apps; without it they rank by
+  // first_issued_at, never by a merged row's last_read_at.
+  return presentSourceApps(apps, connectionId, lastReads.available ? lastReads.data : undefined);
+}
+
+export function presentSourceApps(apps: readonly AppAccess[], connectionId: string, lastReads?: readonly ConnectionRead[]): SourceAppRow[] {
+  const ranked = sourceAppRecency(apps, connectionId, lastReads);
+  const byId = new Map(ranked.map((row) => [row.app.hrefId, row]));
+  // Presentation preserves the order in which each group first appears, so any
+  // registration's read of this connection can move its app up the preview.
+  return presentAppRegistrations(ranked.map(({ app }) => app)).flatMap(({ hrefId, earlier }) => {
+    const primary = byId.get(hrefId);
+    if (!primary) return [];
+    const since = [hrefId, ...earlier.map((row) => row.hrefId)].flatMap((id) => byId.get(id)?.since ?? []).sort()[0];
+    return [{ app: primary.app, hrefId, since }];
   });
+}
+
+export function sourceRemovalAppNames(rows: readonly SourceAppRow[] | null): string[] | null {
+  return rows?.map(({ app }) => app.name) ?? null;
+}
+
+export async function SourceApps({ archived = false, connectionId, rows, offset, language }: { archived?: boolean; connectionId: string; rows: Promise<SourceAppRow[] | null>; offset: number; language: string }) {
+  const allowed = await rows;
+  return allowed === null ? COULD_NOT_CHECK : <SourceAppRows allowed={allowed} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
+}
+
+export function SourceAppsList({ apps, archived = false, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; archived?: boolean; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
+  return <SourceAppRows allowed={presentSourceApps(apps, connectionId, lastReads)} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
+}
+
+/**
+ * `archived`: the page of an archived entry. Apps approved for it before its data source was removed still read it and
+ * are listed. With none, it says "No app can read this." and offers to connect an app: the approval chooser offers an
+ * archived entry that holds records.
+ */
+export function SourceAppRows({ allowed, archived, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; archived: boolean; connectionId: string; offset: number; language: string }) {
+  const renderApp = ({ app, hrefId, since }: SourceAppRow) => {
+    return (
+      <Row
+        href={`/apps/${encodeURIComponent(hrefId)}`}
+        key={hrefId}
+        label="app"
+        name={app.name}
+        second={appSecondLine(app, [appIdentityLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
+      />
+    );
+  };
   return (
     <RowGroup label="Apps that can read this">
       {allowed.length ? (
-        allowed.map(({ app, since }) => (
-          <Row
-            href={`/grants/${encodeURIComponent(app.hrefId)}`}
-            key={app.hrefId}
-            label="app"
-            name={app.name}
-            second={[
-              app.place && app.place !== "no address given" && app.place !== app.name ? app.place : "",
-              since ? `since ${personDate(since,offset)}` : "",
-            ].filter(Boolean).join(" · ") || undefined}
-          />
-        ))
+        <>
+          {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
+          {allowed.length >= SOURCE_APPS_PREVIEW ? (
+            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
+          ) : null}
+        </>
+      ) : archived ? (
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ} />
       ) : (
-        <EmptyRows add={{ href: "/connect", label: "Connect an app" }} note="No app can read this yet." />
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
       )}
     </RowGroup>
   );

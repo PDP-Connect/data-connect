@@ -22,7 +22,7 @@ import type { ReadinessStatus } from "../../apps/console/src/app/(console)/compo
 import type { OwnerPasswordSource } from "../../apps/console/src/app/(console)/settings/owner-password-data.ts"
 import type { CopyOutcome } from "../../apps/console/src/app/(console)/settings/copy-text.ts"
 import type { SignInStage } from "../../apps/console/src/app/(console)/settings/sign-in.ts"
-import type { TraceEndorseVariant } from "../../apps/console/src/app/(console)/audit/trace-endorse-status.ts"
+import type { TraceEndorseVariant } from "../../apps/console/src/app/(console)/activity/trace-endorse-status.ts"
 import type { RecentSyncOutcome } from "../../apps/console/src/app/(console)/syncs/syncs-model.ts"
 import type { TerminalRunStatus } from "../../apps/console/src/app/(console)/syncs/[runId]/run-terminal-status.ts"
 import type { SourceRowMenuItem } from "../../apps/console/src/app/(console)/sources/sources-view-model.ts"
@@ -55,12 +55,13 @@ export const coverage = {
   Home: {
     "nothing connected": ["home-nothing-connected"],
     "one source healthy": ["home-one-healthy"],
+    "one source and no app yet": ["home-one-source-no-apps"],
     "one needs attention": ["home-one-needs-attention", "home-source-failed"],
     "many sources": ["home-many-sources"],
     "source check failed with a pending request": ["home-source-check-failed"],
     "sources grouped by required action": ["sources-reinstall-group"],
     "today with records and amounts": ["home-today-three-sources"],
-    "setup needs attention": ["home-setup-needs-attention"],
+    "needs attention with no app yet": ["home-setup-needs-attention"],
     "setup skipped": ["home-setup-skipped"],
   } satisfies Record<string, Entry>,
   AssistantHandoff: {
@@ -93,7 +94,7 @@ export const coverage = {
     "opened an expired review": ["approval-review-expired"],
     "Explore reads failed": ["explore-reads-failed"],
     "page could not load": ["page-could-not-load"],
-    "still loading after eight seconds": ["explore-still-loading"],
+    "still loading after the deadline": ["explore-still-loading"],
     "server unavailable": ["home-server-unavailable"],
     "remove source, keep or delete records": ["source-remove-confirm"],
     "retained older kinds on source technical details": ["desktop-collector-after-sync"],
@@ -128,7 +129,7 @@ export const coverage = {
     "earlier setup found": { none: "Needs the same background service" },
     "self-hosted same-computer address": ["settings-default"],
     "service not running": ["settings-default"],
-    "other sections": ["settings-sections"],
+    "other sections": ["settings-sections", "people-sign-in-settings", "people-roster"],
   } satisfies Record<string, Entry>,
   Apps: {
     "named app waiting": ["app-request-on-apps"],
@@ -227,7 +228,7 @@ export const coverage = {
   } satisfies Record<RecentSyncOutcome, Entry>,
   TraceEndorseVariant: {
     active: ["routes-one-source-detail"],
-    continuous: notYet("an app trace still in progress on /audit/<trace>"),
+    continuous: notYet("an app trace still in progress on /activity/<trace>"),
     denied: notYet("an app request the owner refused (the request step, then Don't allow)"),
     expiring: { none: "No status maps to expiring in traceEndorseStatus today" },
     revoked: { none: "No status maps to revoked in traceEndorseStatus today" },
@@ -257,6 +258,7 @@ export const coverage = {
     // "Try again" on the row: the sync action under its retry label.
     sync: ["row-13-count-mismatch"],
     cooldown_wait: notYet("a source cooling down after rate limiting"),
+    reinstall_needed: notYet("a source whose installed connector files no longer verify"),
     device_wait: { none: "Needs a collector on another device (no stand-in, DEPENDENCIES.md row 15)" },
   } satisfies Record<PrimaryRowAction["kind"], Entry>,
   SourceRowMenuItem: {
@@ -309,9 +311,7 @@ export const routesWithoutScene: Readonly<Record<string, { readonly none: string
   "/connect/provider-auth/[connectorId]": {
     none: "No world reaches it: the setup plan ignores saved shared sign-in details (F4 in ~/.tmp/dc-design/world/B/FOUND.md), so every provider sign-in connector stays deployment-blocked and the page answers not found",
   },
-  "/chat": { none: "Experimental, served only with PDPP_ENABLE_CHAT, which no world sets; it answers with a model that runs in the browser" },
-  "/event-subscriptions/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
-  "/grants/packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
+  "/webhooks/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
+  "/apps/grant-packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
   "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
-  "/sources/stream-playground": { none: "Moves on to /stream-playground (developer tool, off in every world)" },
 }

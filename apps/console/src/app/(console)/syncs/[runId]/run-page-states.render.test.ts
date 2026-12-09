@@ -97,6 +97,7 @@ mock.module("next/navigation", {
   },
 });
 mock.module("next/link", { defaultExport: Link });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }) } });
 mock.module("@pdpp/brand-react", {
   namedExports: { IcButton, IcInput, buttonVariants: () => "button" },
 });
@@ -116,7 +117,10 @@ mock.module(new URL("../../components/connector-mark.tsx", import.meta.url).href
   namedExports: { ConnectorMark: () => createElement("span", { "aria-hidden": true }) },
 });
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
-  namedExports: { ReferenceServerUnreachableError },
+  namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError },
+});
+mock.module(new URL("../../history/server-day.ts", import.meta.url).href, {
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }) },
 });
 mock.module(new URL("../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
@@ -342,8 +346,8 @@ const BANNED: [string, RegExp][] = [
   ["raw id", /\b(?:run|conn|assist|evt|grt|trc)_[a-z0-9_]+/i],
 ];
 
-async function renderScenario(name: string): Promise<{ details: string; visible: string }> {
-  const scenario = scenarios[name];
+async function renderScenario(name: string, scenarioOverride?: Scenario): Promise<{ details: string; visible: string }> {
+  const scenario = scenarioOverride ?? scenarios[name];
   assert.ok(scenario, name);
   timeline = {
     event_count: scenario.events.length,
@@ -354,14 +358,14 @@ async function renderScenario(name: string): Promise<{ details: string; visible:
   } as TimelineEnvelope;
   runStatus = scenario.status;
   const { default: RunDetailPage } = await import("./technical-page.tsx");
-  const realNow = Date.now;
-  Date.now = () => NOW;
+  mock.timers.enable({ apis: ["Date"], now: NOW });
   try {
     const element = await RunDetailPage({
       params: Promise.resolve({ runId: RUN_ID }),
       searchParams: Promise.resolve({}),
     });
     const { document } = new JSDOM(renderToStaticMarkup(element)).window;
+    assert.match(document.querySelector("header")?.textContent ?? "", /Started 2 minutes ago\./);
     const details = document.querySelector('[data-testid="sync-details"]');
     assert.ok(details, `${name}: the page has one folded Details`);
     const detailsText = details.textContent ?? "";
@@ -371,7 +375,7 @@ async function renderScenario(name: string): Promise<{ details: string; visible:
     );
     return { details: detailsText, visible: [document.body.textContent ?? "", ...attributes].join("\n") };
   } finally {
-    Date.now = realNow;
+    mock.timers.reset();
   }
 }
 
@@ -382,12 +386,11 @@ for (const name of Object.keys(scenarios)) {
       assert.match(visible, pattern, `${name}: expected ${pattern}`);
     }
     assert.match(visible, /Strava sync/);
-    assert.match(visible, /Started 2 minutes ago\./);
     const hits = BANNED.filter(([, pattern]) => pattern.test(visible)).map(([word]) => word);
     assert.deepEqual(hits, [], `${name} shows ${hits.join(", ")} outside Details:\n${visible}`);
     // The technical facts are folded, not removed.
     assert.match(details, /Timeline/);
-    assert.match(details, /Reference CLI/);
+    assert.match(details, /Command line/);
   });
 }
 
@@ -446,4 +449,23 @@ test("the technical practice address renders the real technical page without a l
   assert.match(document.body.textContent ?? "",/Technical details for this sync/);
   assert.match(document.body.textContent ?? "",/Northwind/);
   assert.match(document.body.textContent ?? "",/14/);
+});
+
+test("informational-only gaps stay informational alongside a skipped event", async () => {
+  const { details, visible } = await renderScenario("informational-only-gap", {
+    events: [
+      started,
+      event("run.stream_skipped", { reason: "out_of_scope", stream: "activities" }),
+      event("run.completed", {
+        known_gaps: [{ kind: "skip_result", reason: "out_of_scope", severity: "informational", stream: "activities" }],
+      }, { status: "succeeded" }),
+    ],
+    expect: [],
+    status: statusFor("completed"),
+    terminal: "completed",
+  });
+  assert.match(details, /This item is outside what you've chosen to collect\./);
+  assert.match(details, /Recorded reason: out_of_scope/);
+  assert.doesNotMatch(details, /Some records could not be copied, and DataConnect doesn't know why/);
+  assert.doesNotMatch(visible, /out_of_scope/);
 });

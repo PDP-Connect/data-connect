@@ -1,6 +1,7 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import type { projectSetupOperation } from "pdpp-reference-implementation/reachability-projection"
 import { Field } from "../components/field.tsx"
@@ -19,7 +20,7 @@ import {
 } from "./diagnostics.tsx"
 import { plain } from "./plain-text.ts"
 import { CopyButton } from "./on-card.tsx"
-import { type ActionKind, publicError } from "./reachability-errors.ts"
+import { type ActionKind, publicError, SERVICE_DETAILS } from "./reachability-errors.ts"
 import {
   adminStepCopy,
   approvalFor,
@@ -80,7 +81,7 @@ const status: Record<SetupView["state"], (service: string) => string> = {
   pending: () => "Waiting for you to finish signing in…",
   denied: service => `${service} sign-in was cancelled.`,
   expired: service => `${service} sign-in took too long.`,
-  blocked: () => "Needs your action",
+  blocked: () => NEEDS_YOU,
   reconciling: () => "Turning off…",
   complete: () => "Ready to turn on",
   cancelled: () => "Setup cancelled",
@@ -259,7 +260,7 @@ function InputCard({
   const options = action.step?.options
   return (
     <section aria-label={`Details for ${service}`} className="grid gap-3">
-      <h3 className="pdpp-label">Needs your action</h3>
+      <h3 className="pdpp-label">{NEEDS_YOU}</h3>
       <p role="status">{secret ? `Add your ${service} token to finish.` : `Add your ${service} details to finish.`}</p>
       {action.help ? <p>{action.help}</p> : null}
       <Field id={fieldId} label={label}>
@@ -300,7 +301,7 @@ function InputCard({
         </a>
       ) : null}
       {action.consent ? <WhatThisDoes actionDisclosure={action.disclosure} consents={[action.consent]} shown={[action.label]} /> : null}
-      {approval ? null : <p role="status">We couldn't load this service's details. Try again.</p>}
+      {approval ? null : <p role="status">{SERVICE_DETAILS}</p>}
       <div className="flex flex-wrap gap-3">
         <Button tone="filled"
           type="button"
@@ -500,13 +501,17 @@ export function ProviderSetup({
   useEffect(() => {
     if (!waitingForOwner) return
     const onReturn = () => void readNow()
+    // A first load also fires pageshow; only a history restore is a return.
+    const onRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) onReturn()
+    }
     window.addEventListener("focus", onReturn)
-    window.addEventListener("pageshow", onReturn)
+    window.addEventListener("pageshow", onRestore)
     return () => {
       ++readEpoch.current
       trailingRead.current = false
       window.removeEventListener("focus", onReturn)
-      window.removeEventListener("pageshow", onReturn)
+      window.removeEventListener("pageshow", onRestore)
     }
   }, [waitingForOwner])
 
@@ -709,7 +714,7 @@ export function ProviderSetup({
     const computer = observedComputer(action)
     return (
       <section aria-label={`Sign in to ${service}`} className="grid gap-3">
-        <h3 className="pdpp-label">Needs your action</h3>
+        <h3 className="pdpp-label">{NEEDS_YOU}</h3>
         <p role="status">{`Waiting for you to sign in at ${service}.`}</p>
         {notice ? <div role="status"><p>{notice}</p>{notice.includes("Try again") ? <CopyButton label="Copy details for support" text={notice} variant="outline" /> : null}</div> : null}
         {error ? <ErrorNotice error={error} /> : null}
@@ -746,7 +751,7 @@ export function ProviderSetup({
     const service = plain(reservation.providerLabel)
     return (
       <section aria-label={`Finish setting up ${service}`} className="grid gap-3">
-        <h3 className="pdpp-label">Needs your action</h3>
+        <h3 className="pdpp-label">{NEEDS_YOU}</h3>
         <p role="status">{adminCopy.line}</p>
         <Diagnostics><p>{adminCopy.detail}</p></Diagnostics>
         {notice ? <div role="status"><p>{notice}</p>{notice.includes("Try again") ? <CopyButton label="Copy details for support" text={notice} variant="outline" /> : null}</div> : null}
@@ -784,7 +789,7 @@ export function ProviderSetup({
     const copy = signInCopy(stage, service, opened)
     return (
       <section aria-label={`Sign in to ${service}`} className="grid gap-3">
-        <h3 className="pdpp-label">Needs your action</h3>
+        <h3 className="pdpp-label">{NEEDS_YOU}</h3>
         <p role="status">{copy.line}</p>
         {notice ? <div role="status"><p>{notice}</p>{notice.includes("Try again") ? <CopyButton label="Copy details for support" text={notice} variant="outline" /> : null}</div> : null}
         {error ? <ErrorNotice error={error} /> : null}

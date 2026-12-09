@@ -321,7 +321,7 @@ function findCaptureAuditEvent(resp: Response) {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "capture response should carry a trace id");
   assert.ok(traceId);
-  const page = listSpineEventsPage("trace", traceId, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find((entry) => entry.event_type === "owner.connection.static_secret_credential.capture");
   assert.ok(event, "expected static-secret capture audit event");
   assert.equal(event.request_id, resp.headers.get("Request-Id"));
@@ -518,8 +518,8 @@ test("capture rejects foreign and non-static-secret connections without storing 
       const cookie = await login(asUrl);
 
       const foreign = await captureCredential(asUrl, cookie, "cin_gmail_foreign", PERSONAL_SECRET);
-      assert.equal(foreign.status, 403);
-      assert.equal(errorOf(foreign.body).code, "connector_instance_owner_mismatch");
+      assert.equal(foreign.status, 404);
+      assert.equal(errorOf(foreign.body).code, "connector_instance_not_found");
       assert.ok(!foreign.text.includes(PERSONAL_SECRET));
 
       const nonStatic = await captureCredential(asUrl, cookie, "cin_anthropic_personal", PERSONAL_SECRET);

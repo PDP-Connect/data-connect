@@ -3,8 +3,9 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertTestDatabaseMarker } from "../server/postgres-test-database-guard.ts";
@@ -24,11 +25,13 @@ import {
   CASE_DEFINITIONS,
   CASE_EVIDENCE_SCHEMA,
   CASE_EXECUTION_ORDER,
+  CASE_IDS,
   CASE_OUTPUT_SCHEMA,
   type CaseEvidence,
   type CaseId,
   type CaseOutput,
   canonicalJson,
+  caseCommand,
   digest,
   exactSortedValues,
   type Json,
@@ -36,7 +39,6 @@ import {
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const CASE_OUTPUT_ROOT = resolve(ARTIFACT_ROOT, "case-outputs");
-const REPORTER_PATH = resolve(REPOSITORY_ROOT, "scripts/test-accounting/node-reporter.ts");
 const EVENT_PREFIX = "PDPP_TEST_ACCOUNTING_EVENT ";
 const MAX_FAILURE_OUTPUT_LENGTH = 8000;
 
@@ -60,8 +62,9 @@ function fail(message: string): never {
 }
 
 function parseBackend(argv: string[]): "postgresql" {
-  const args = argv[0] === "--" ? argv.slice(1) : argv;
-  if (args.length !== 2 || args[0] !== "--backend" || args[1] !== "postgresql") {
+  // Exactly these two arguments: a stray "--" from a package manager's argument
+  // forwarding is a wrong invocation, not something to skip.
+  if (argv.length !== 2 || argv[0] !== "--backend" || argv[1] !== "postgresql") {
     fail("use exactly --backend postgresql");
   }
   return "postgresql";
@@ -74,30 +77,7 @@ async function requirePostgresUrl(value: string | undefined): Promise<string> {
   return url;
 }
 
-function stableCommand(caseId: CaseId): string[] {
-  return [
-    "node",
-    "--test",
-    "--import",
-    "tsx",
-    "--test-reporter",
-    "scripts/test-accounting/node-reporter.ts",
-    CASE_DEFINITIONS[caseId].testFile,
-  ];
-}
-
-function runtimeCommand(caseId: CaseId): string[] {
-  return [
-    "--test",
-    "--import",
-    "tsx",
-    "--test-reporter",
-    REPORTER_PATH,
-    resolve(REPOSITORY_ROOT, CASE_DEFINITIONS[caseId].testFile),
-  ];
-}
-
-function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string): Promise<ChildResult> {
+function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string, dataDir: string): Promise<ChildResult> {
   const definition = CASE_DEFINITIONS[caseId];
   // Boot-time schedule auto-enrollment stays OFF for seam cases, for the same
   // reason it is off under the main test runner: a case that seeds a connection
@@ -112,6 +92,9 @@ function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string): 
   const env: NodeJS.ProcessEnv = {
     PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1",
     ...process.env,
+    // The cases share one database, and a database remembers the server identity it was first started
+    // with. One data folder for all cases keeps the identity file that goes with it.
+    PDPP_DATA_DIR: dataDir,
     PDPP_TEST_POSTGRES_URL: postgresUrl,
   };
   if (definition.outputRequired) {
@@ -120,7 +103,7 @@ function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string): 
     env.PDPP_PR89_CASE_OUTPUT_PATH = undefined;
   }
   return new Promise((resolveResult, reject) => {
-    const child = spawn(process.execPath, runtimeCommand(caseId), {
+    const child = spawn(process.execPath, caseCommand(caseId).slice(1), {
       cwd: REPOSITORY_ROOT,
       env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -203,11 +186,11 @@ async function readCaseOutput(caseId: CaseId, path: string): Promise<CaseOutput>
   return parsed;
 }
 
-async function executeCase(caseId: CaseId, postgresUrl: string): Promise<void> {
+async function executeCase(caseId: CaseId, postgresUrl: string, dataDir: string): Promise<void> {
   const definition = CASE_DEFINITIONS[caseId];
   const caseOutputPath = resolve(CASE_OUTPUT_ROOT, `${caseId}.json`);
   await rm(caseOutputPath, { force: true });
-  const result = await runChild(caseId, postgresUrl, caseOutputPath);
+  const result = await runChild(caseId, postgresUrl, caseOutputPath, dataDir);
   const events = terminalEvents(caseId, result);
   const output = await readCaseOutput(caseId, caseOutputPath);
   const evidence: CaseEvidence = {
@@ -215,7 +198,7 @@ async function executeCase(caseId: CaseId, postgresUrl: string): Promise<void> {
     case_id: caseId,
     case_output: output,
     case_output_digest: digest(canonicalJson(output as unknown as Json)),
-    command: stableCommand(caseId),
+    command: caseCommand(caseId),
     fixtures_digest: await fileSetDigest(REPOSITORY_ROOT, definition.fixturePaths),
     implementation_inputs_digest: await fileSetDigest(REPOSITORY_ROOT, definition.implementationInputPaths),
     oracle_code: definition.oracleCode,
@@ -245,18 +228,23 @@ export async function runSeam(argv = process.argv.slice(2)): Promise<void> {
   await rm(RECEIPT_PATH, { force: true });
   await mkdir(CASE_OUTPUT_ROOT, { recursive: true });
   const missing = new Map<CaseId, string[]>();
-  for (const caseId of CASE_EXECUTION_ORDER) {
-    const absent = missingInputs(caseId);
-    if (absent.length > 0) {
-      missing.set(caseId, absent);
-      continue;
+  const dataDir = await mkdtemp(join(tmpdir(), "pdpp-pr89-seam-data-"));
+  try {
+    for (const caseId of CASE_EXECUTION_ORDER) {
+      const absent = missingInputs(caseId);
+      if (absent.length > 0) {
+        missing.set(caseId, absent);
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: Cases share one PostgreSQL database and must not overlap.
+      await executeCase(caseId, postgresUrl, dataDir);
     }
-    // biome-ignore lint/performance/noAwaitInLoops: Cases share one PostgreSQL database and must not overlap.
-    await executeCase(caseId, postgresUrl);
+  } finally {
+    await rm(dataDir, { force: true, recursive: true });
   }
   if (missing.size > 0) {
     const details = [...missing.entries()].map(([caseId, paths]) => `${caseId}: ${paths.join(", ")}`).join("\n");
-    fail(`receipt generation requires all seven executed cases; missing inputs:\n${details}`);
+    fail(`receipt generation requires all ${CASE_IDS.length} executed cases; missing inputs:\n${details}`);
   }
   await generateReceipt();
   await verifyReceipt();

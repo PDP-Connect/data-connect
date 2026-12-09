@@ -1,0 +1,205 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { randomUUID } from "node:crypto";
+import { writeTransaction } from "../../lib/db.ts";
+import {
+  type ConnectorDefinitionFacts,
+  type ConnectorDefinitionOrigin,
+  type DefinitionRemovalActivity,
+  type DefinitionRemovalPage,
+  type DefinitionRemovalRange,
+  type RemoveConnectorDefinitionResult,
+  exclusiveProviderDefinition,
+  manifestProviderIdentityGroup,
+  parsedManifest,
+} from "../connector-definition-store.ts";
+import { connectorLifecycleDataDir, withConnectorLifecycleLock } from "../connector-lifecycle-lock.ts";
+import { lockConnectorManifestPublication, storedConnectorManifestRevision } from "../connector-manifest-write-fence.ts";
+import { getDb } from "../db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import {
+  isPostgresStorageBackend,
+  type PostgresTransactionClient,
+  postgresQuery,
+  withPostgresTransaction,
+} from "../postgres-storage.ts";
+
+type WrittenOrigin = Exclude<ConnectorDefinitionOrigin, "unknown">;
+type DefinitionRow = { connector_id: string; manifest: unknown };
+type FactRow = DefinitionRow & { definition_incarnation: string | null; origin: WrittenOrigin | null; in_use: boolean | number };
+type ActorRow = { person_id: string };
+
+/** Only an affirmative add record authorizes removal, independent of startup reconciliation. */
+function removalRevision(facts: FactRow, manifestRevision: string | null): string | null {
+  const incarnation = facts.definition_incarnation;
+  return facts.origin === "added_on_server" && incarnation && manifestRevision
+    ? storedConnectorManifestRevision({ incarnation, manifestRevision })
+    : null;
+}
+
+/** Serialize provenance, manifest publication and proof of exclusive settings ownership. */
+export async function lockConnectorDefinitionOwnership(client: PostgresTransactionClient): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+}
+
+export function recordDefinitionOriginSqlite(connectorId: string, origin: WrittenOrigin): void {
+  getDb().prepare(`INSERT INTO connector_definition_origins(connector_id, origin) VALUES(?, ?)
+    ON CONFLICT(connector_id) DO UPDATE SET origin=excluded.origin
+    WHERE connector_definition_origins.origin<>excluded.origin`).run(connectorId, origin);
+}
+
+export async function recordDefinitionOriginPostgres(client: PostgresTransactionClient, connectorId: string, origin: WrittenOrigin): Promise<void> {
+  await client.query(`INSERT INTO connector_definition_origins(connector_id, origin) VALUES($1, $2)
+    ON CONFLICT(connector_id) DO UPDATE SET origin=excluded.origin
+    WHERE connector_definition_origins.origin<>excluded.origin`, [connectorId, origin]);
+}
+
+/** Stamp canonical equality against the trusted bundled definition while holding the write fence. */
+export async function markShippedConnectorDefinitionIfEqual(connectorId: string, expected: Record<string, unknown>): Promise<boolean> {
+  const revision = storedConnectorManifestRevision(expected);
+  const stillEqual = (value: unknown) => {
+    const current = parsedManifest(value);
+    return current !== null && storedConnectorManifestRevision(current) === revision;
+  };
+  if (isPostgresStorageBackend()) {
+    return withPostgresTransaction(async (client) => {
+      await lockConnectorDefinitionOwnership(client);
+      await lockConnectorManifestPublication(client, connectorId);
+      const row = (await client.query<DefinitionRow>("SELECT connector_id, manifest FROM connectors WHERE connector_id=$1 FOR UPDATE", [connectorId])).rows[0];
+      if (!stillEqual(row?.manifest)) return false;
+      await recordDefinitionOriginPostgres(client, connectorId, "shipped");
+      return true;
+    });
+  }
+  return writeTransaction(() => {
+    const row = getDb().prepare("SELECT connector_id, manifest FROM connectors WHERE connector_id=?").get<DefinitionRow>(connectorId);
+    if (!stillEqual(row?.manifest)) return false;
+    recordDefinitionOriginSqlite(connectorId, "shipped");
+    return true;
+  });
+}
+
+// No record or credential values are read. Pending imports and persisted releases also keep
+// us from cascading another feature's rows on a definition removal.
+const IN_USE = `(
+  EXISTS(SELECT 1 FROM connector_instances WHERE connector_id=c.connector_id)
+  OR EXISTS(SELECT 1 FROM manual_import_sets WHERE connector_id=c.connector_id)
+  OR EXISTS(SELECT 1 FROM manual_upload_artifacts WHERE connector_id=c.connector_id)
+  OR EXISTS(SELECT 1 FROM acquisition_batches WHERE connector_id=c.connector_id)
+  OR EXISTS(SELECT 1 FROM connector_installs WHERE connector_id=c.connector_id)
+  OR EXISTS(SELECT 1 FROM connector_activations WHERE connector_id=c.connector_id)
+)`;
+
+function factsSql(admin: boolean): string {
+  return `SELECT c.connector_id, o.origin, ${admin ? IN_USE : "FALSE"} AS in_use,
+    c.manifest, ${admin ? "c.definition_incarnation" : "NULL"} AS definition_incarnation
+    FROM connectors c LEFT JOIN connector_definition_origins o ON o.connector_id=c.connector_id`;
+}
+
+export async function listConnectorDefinitionFacts(admin: boolean): Promise<ReadonlyMap<string, ConnectorDefinitionFacts>> {
+  const sql = factsSql(admin);
+  const rows = isPostgresStorageBackend() ? (await postgresQuery<FactRow>(sql)).rows : getDb().prepare(sql).all<FactRow>();
+  return new Map(rows.map((row) => {
+    const origin = row.origin ?? "unknown";
+    const manifest = parsedManifest(row.manifest);
+    const manifestRevision = manifest ? storedConnectorManifestRevision(manifest) : null;
+    const revision = admin ? removalRevision(row, manifestRevision) : null;
+    return [row.connector_id, {
+      origin,
+      manifestRevision,
+      ...(revision ? { removal: { revision, state: row.in_use ? "in_use" as const : "available" as const } } : {}),
+    }];
+  }));
+}
+
+function removalRefusal(facts: FactRow, expectedRevision: string): RemoveConnectorDefinitionResult | null {
+  if (facts.origin === "shipped") return { kind: "included" };
+  const manifest = parsedManifest(facts.manifest);
+  if (!manifest || removalRevision(facts, storedConnectorManifestRevision(manifest)) !== expectedRevision) {
+    return { kind: "changed" };
+  }
+  if (facts.in_use) return { kind: "in_use" };
+  return null;
+}
+
+function displayName(row: DefinitionRow): string {
+  const manifest = parsedManifest(row.manifest);
+  const name = manifest?.display_name ?? manifest?.name;
+  return typeof name === "string" && name.trim() ? name.trim().slice(0, 200) : row.connector_id;
+}
+
+const ACTIVE_ADMIN = "is_admin=1 AND paused_at IS NULL AND removed_at IS NULL AND purged_at IS NULL";
+
+function removeSqlite(connectorId: string, expectedRevision: string, actorScope: PersonScope): RemoveConnectorDefinitionResult {
+  return writeTransaction(() => {
+    const db = getDb();
+    const actor = db.prepare(`SELECT person_id FROM people WHERE subject_id=? AND ${ACTIVE_ADMIN}`).get<ActorRow>(actorScope.personId);
+    if (!actor) return { kind: "not_admin" };
+    const row = db.prepare(`${factsSql(true)} WHERE c.connector_id=?`).get<FactRow>(connectorId);
+    if (!row) return { kind: "not_found" };
+    const refusal = removalRefusal(row, expectedRevision);
+    if (refusal) return refusal;
+    const group = manifestProviderIdentityGroup(row.manifest);
+    if (group && exclusiveProviderDefinition(db.prepare("SELECT connector_id, manifest FROM connectors").all<DefinitionRow>(), group) === connectorId) {
+      db.prepare(`DELETE FROM provider_app_config WHERE identity_group=? AND logical_key IN (
+        SELECT logical_key FROM connector_definition_app_settings WHERE connector_id=? AND identity_group=?
+      )`).run(group, connectorId, group);
+    }
+    db.prepare("DELETE FROM connectors WHERE connector_id=?").run(connectorId);
+    const name = displayName(row);
+    db.prepare("INSERT INTO connector_definition_removals(id, actor_person_id, display_name, occurred_at) VALUES(?, ?, ?, ?)")
+      .run(randomUUID(), actor.person_id, name, new Date().toISOString());
+    return { kind: "removed", connectorId, displayName: name };
+  });
+}
+
+async function removePostgres(client: PostgresTransactionClient, connectorId: string, expectedRevision: string, actorScope: PersonScope): Promise<RemoveConnectorDefinitionResult> {
+  await lockConnectorDefinitionOwnership(client);
+  await lockConnectorManifestPublication(client, connectorId);
+  const actor = (await client.query<ActorRow>(`SELECT person_id FROM people WHERE subject_id=$1 AND ${ACTIVE_ADMIN} FOR SHARE`, [actorScope.personId])).rows[0];
+  if (!actor) return { kind: "not_admin" };
+  // A racing connection insert must take a compatible connector FK lock.
+  // It either commits first and is counted, or cannot insert the removed key.
+  const locked = await client.query("SELECT connector_id FROM connectors WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+  if (!locked.rows.length) return { kind: "not_found" };
+  const row = (await client.query<FactRow>(`${factsSql(true)} WHERE c.connector_id=$1`, [connectorId])).rows[0];
+  if (!row) return { kind: "not_found" };
+  const refusal = removalRefusal(row, expectedRevision);
+  if (refusal) return refusal;
+  const group = manifestProviderIdentityGroup(row.manifest);
+  if (group && exclusiveProviderDefinition((await client.query<DefinitionRow>("SELECT connector_id, manifest FROM connectors")).rows, group) === connectorId) {
+    await client.query(`DELETE FROM provider_app_config WHERE identity_group=$1 AND logical_key IN (
+      SELECT logical_key FROM connector_definition_app_settings WHERE connector_id=$2 AND identity_group=$1
+    )`, [group, connectorId]);
+  }
+  await client.query("DELETE FROM connectors WHERE connector_id=$1", [connectorId]);
+  const name = displayName(row);
+  await client.query("INSERT INTO connector_definition_removals(id, actor_person_id, display_name, occurred_at) VALUES($1, $2, $3, $4)",
+    [randomUUID(), actor.person_id, name, new Date().toISOString()]);
+  return { kind: "removed", connectorId, displayName: name };
+}
+
+export async function removeConnectorDefinition(connectorId: string, expectedRevision: string, actorScope: PersonScope): Promise<RemoveConnectorDefinitionResult> {
+  const checkedActor = requirePersonScope(actorScope);
+  return withConnectorLifecycleLock(connectorLifecycleDataDir(), connectorId, async () =>
+    isPostgresStorageBackend()
+      ? withPostgresTransaction((client) => removePostgres(client, connectorId, expectedRevision, checkedActor))
+      : removeSqlite(connectorId, expectedRevision, checkedActor)
+  );
+}
+
+const REMOVAL_HISTORY_LIMIT = 100;
+
+export async function listConnectorDefinitionRemovals({ from, before }: DefinitionRemovalRange): Promise<DefinitionRemovalPage> {
+  const query = (lower: string, upper: string) => `SELECT r.id, COALESCE(p.name, 'A former admin') AS actor_name, r.display_name, r.occurred_at
+    FROM connector_definition_removals r LEFT JOIN people p ON p.person_id=r.actor_person_id AND p.purged_at IS NULL
+    WHERE (${lower} IS NULL OR r.occurred_at>=${lower}) AND (${upper} IS NULL OR r.occurred_at<${upper})
+    ORDER BY r.occurred_at DESC, r.id DESC LIMIT ${REMOVAL_HISTORY_LIMIT + 1}`;
+  const rows = isPostgresStorageBackend()
+    ? (await postgresQuery<DefinitionRemovalActivity>(query("$1::text", "$2::text"), [from, before])).rows
+    // The SQLite driver binds positional arguments only to anonymous slots.
+    // Each optional date is used twice in the shared predicate.
+    : getDb().prepare(query("?", "?")).all<DefinitionRemovalActivity>(from, from, before, before);
+  return { data: rows.slice(0, REMOVAL_HISTORY_LIMIT), truncated: rows.length > REMOVAL_HISTORY_LIMIT };
+}

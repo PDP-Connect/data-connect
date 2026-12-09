@@ -4,11 +4,27 @@
 import { defineScene, done, record } from "../scene-types.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
+import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
+import { sourceRecordLabel } from "../../../apps/console/src/app/(console)/lib/source-record-label.ts"
+import steamManifest from "../../../reference-implementation/test/fixtures/shipped-manifests/connectors/steam/manifest.json" with { type: "json" }
+import { APP_ACCESS_REMOVAL_FAILED } from "../../../apps/console/src/app/(console)/apps/app-action-words.ts"
+import { PEOPLE_SIGN_IN_INTRO, PEOPLE_SIGN_IN_TITLE } from "../../../apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings-words.ts"
+import {
+  REMOVE_ERASE_LABEL,
+  REMOVE_ERASE_SUBMIT_LABEL,
+  REMOVE_KEEP_CHOICE,
+  removeSourceConsequence,
+  removeSourceLabel,
+} from "../../../apps/console/src/app/(console)/sources/[connector]/source-detail-copy.ts"
+import { REMOVE_KEEP_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
-const removePath = "/sources/{conn:a}"
+const notCopiedHeading = "Not copied this time"
+const steamFriends = sourceRecordLabel("friends", steamManifest.streams)
+const removePath = "/data-sources/{conn:a}"
+const removeSource = "Steam"
 const openRemove = {
   role: "button",
-  name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
+  name: `${removeSourceLabel(removeSource)} ${removeSourceConsequence(removeSource)}`,
 } as const
 const longAccountNames = [
   "MeadowbrookHouseholdSharedArchiveForReadingAndGames",
@@ -20,7 +36,9 @@ export const importantViewScenes = [
     id: "approval-picker-one-unchecked",
     title: "An app asks the owner to choose from one data source, with nothing selected",
     steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "Scene Assistant" } }],
-    pages: [{ path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." }],
+    pages: [
+      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." },
+    ],
   }),
   defineScene({
     id: "approval-picker-large",
@@ -28,7 +46,7 @@ export const importantViewScenes = [
     steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
       { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" },
-      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "It can read for up to 24 hours. After that it has to ask again." },
+      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "If you allow now, access ends" },
     ],
   }),
   defineScene({
@@ -45,8 +63,8 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/syncs/{run:a}", expect: "You stopped this." },
-      { path: "/syncs/{run:a}/technical", expect: "This sync was cancelled." },
+      { path: "/sync-history/{run:a}", expect: "You stopped this sync." },
+      { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
   defineScene({
@@ -56,7 +74,14 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/syncs/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{
+      path: "/sync-history/{run:a}",
+      expect: notCopiedHeading,
+      also: [
+        { in: notCopiedHeading, text: steamFriends },
+        { in: notCopiedHeading, text: gapSentence("rate_limited", steamManifest.display_name) },
+      ],
+    }],
   }),
   defineScene({
     id: "source-sign-in-expired",
@@ -65,7 +90,7 @@ export const importantViewScenes = [
       venmo("a", { messages: [venmoSecurityCheck, record("profile", "u_scene_owner", { id: "u_scene_owner", username: "cedar-studio" }), done(1)] }),
       { run: "a", via: "owner", script: { messages: [failedDone("session_expired", "Venmo ended the session")] } },
     ],
-    pages: [{ path: "/sources/{conn:a}", expect: "Venmo asked for a new sign-in." }],
+    pages: [{ path: "/data-sources/{conn:a}", expect: "Venmo asked for a new sign-in." }],
   }),
   defineScene({
     id: "approval-review-unverified",
@@ -74,7 +99,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/grants/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "An app wants to read Steam" }],
   }),
   defineScene({
     id: "approval-server-single-request",
@@ -97,12 +122,12 @@ export const importantViewScenes = [
   }),
   defineScene({
     id: "home-setup-needs-attention",
-    title: "Home shows a waiting security code above the setup steps",
+    title: "Home shows a waiting security code under Today, with one source and no app yet",
     steps: [
       steam("a", steamRun(2)),
       venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
     ],
-    pages: [{ path: "/", expect: "Venmo is waiting for a security code" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Venmo is waiting for a security code", heading: "Today", path: "/" }],
   }),
   defineScene({
     id: "page-could-not-load",
@@ -117,9 +142,16 @@ export const importantViewScenes = [
   }),
   defineScene({
     id: "explore-still-loading",
-    title: "Explore is still waiting for the server after eight seconds",
+    title: "Explore offers to reload after the initial read stalls",
     steps: [],
-    pages: [{ path: "/explore", captureFault: "loading-after-eight-seconds", expect: "Loading records." }],
+    pages: [{
+      path: "/explore",
+      beforeRecovery: "Loading records.",
+      captureFault: "loading-after-deadline",
+      delayRead: "^/_ref/connector-manifests(?:[?]|$)",
+      expect: "This page didn’t finish loading.",
+      also: ["Reload"],
+    }],
   }),
   defineScene({
     id: "explore-reads-failed",
@@ -136,27 +168,32 @@ export const importantViewScenes = [
     id: "home-server-unavailable",
     title: "Home cannot reach the server",
     steps: [],
-    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Home couldn’t load because DataConnect couldn’t reach your server." }],
+    pages: [{
+      path: "/",
+      unavailableRead: "^/_ref/(?:approvals|connectors|dataset/summary)(?:\\?|$)",
+      captureFault: "server-unavailable",
+      expect: "Home couldn’t load because DataConnect couldn’t reach your server.",
+    }],
   }),
   defineScene({
     id: "source-remove-confirm",
     title: "Remove a data source, with each of the two choices selected in turn",
-    steps: [steam("a", steamRun(2), "Steam"), { clock: "+2d" }],
+    steps: [steam("a", steamRun(2), removeSource), { clock: "+2d" }],
     pages: [
-      { path: removePath, name: "keep-records", actions: [openRemove], expect: "Keep its saved records" },
+      { path: removePath, name: "keep-records", actions: [openRemove], expect: REMOVE_KEEP_CHOICE },
       {
         path: removePath,
         name: "delete-records",
-        actions: [openRemove, { role: "radio", name: "Also delete its saved records" }],
-        expect: "Delete the records and remove",
+        actions: [openRemove, { role: "radio", name: REMOVE_ERASE_LABEL }],
+        expect: REMOVE_ERASE_SUBMIT_LABEL,
       },
       {
         path: removePath,
         name: "keep-records-read-failed",
         actions: [openRemove],
         failReadBeforePress: "^/_ref/connectors[?].*sources_visibility=1",
-        press: "Remove and keep records",
-        expect: "Access could not be removed. Try again.",
+        press: REMOVE_KEEP_LABEL,
+        expect: APP_ACCESS_REMOVAL_FAILED,
       },
     ],
   }),
@@ -182,6 +219,36 @@ export const importantViewScenes = [
           FROM grants g`),
       },
     ],
-    pages: [{ path: "/audit", expect: longAccountNames[1] }],
+    pages: [{ path: "/activity", expect: longAccountNames[1] }],
+  }),
+  defineScene({
+    id: "people-invite-unavailable",
+    title: "An invitation opened without a token",
+    steps: [],
+    pages: [{
+      path: "/invite",
+      heading: "This invite can’t be used any more.",
+      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+    }],
+  }),
+  defineScene({
+    id: "people-sign-in-settings",
+    title: "Choose how invited people sign in",
+    steps: [],
+    pages: [{
+      path: "/settings/how-people-sign-in",
+      heading: PEOPLE_SIGN_IN_TITLE,
+      expect: PEOPLE_SIGN_IN_INTRO,
+    }],
+  }),
+  defineScene({
+    id: "people-roster",
+    title: "See who can sign in to this server",
+    steps: [],
+    pages: [{
+      path: "/settings/people",
+      heading: "People",
+      expect: "Invite someone to keep their own data here.",
+    }],
   }),
 ] as const

@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url);
 require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
 const provider = import("../components/live-provider.tsx");
 const component = import("./refresh-connect.tsx");
-const initial: ConnectModel = { serverAddress: { kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" }, apps: [], readFailed: false, heldKinds: [], heldSources: [], waited: [] };
+const initial: ConnectModel = { serverAddress: { kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" }, apps: [], readFailed: false, waited: [] };
 
 function responseFor(status: number, extra: { redirected?: boolean; url?: string } = {}): Response {
   const response = new Response("{}", { status });
@@ -37,7 +37,7 @@ test("a 401, or a redirect into the sign-in page, is signed out; every other fai
 async function openConnect(t: test.TestContext, answer: () => Response) {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt", pretendToBeVisual: true });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt", pretendToBeVisual: true });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   class QuietEventSource extends EventTarget { close() {} }
   Object.assign(globalThis, { EventSource: QuietEventSource });

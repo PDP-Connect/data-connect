@@ -10,7 +10,7 @@ name: test-scratch-lifecycle
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -20,12 +20,7 @@ on:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
-    paths:
-      - ".github/workflows/test-scratch-lifecycle.yml"
-      - "scripts/test-scratch/**"
-      - "scripts/run-node-tests.mjs"
-      - "scripts/run-node-tests.test.mjs"
-      - "package-lock.json"
+  merge_group: {}
   push:
     branches: [main]
     paths:
@@ -33,19 +28,57 @@ on:
       - "scripts/test-scratch/**"
       - "scripts/run-node-tests.mjs"
       - "scripts/run-node-tests.test.mjs"
-      - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
   workflow_dispatch: {}
 
 concurrency:
-  group: test-scratch-lifecycle-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('test-scratch-lifecycle-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('test-scratch-lifecycle-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
 
 jobs:
+  # GitHub starts this workflow on every pull request and merge group, so its
+  # required check always reports. This job decides whether the jobs below run:
+  # only when a file the pull request or merge group changes matches these paths.
+  # Pushes keep their own trigger paths, and a manual run runs everything.
+  changes:
+    name: decide whether the jobs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history to find the merge base. A sparse checkout fetches no
+          # file contents beyond the two paths below.
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/changed-paths
+            scripts/ci/changed-paths.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide from the changed files
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          paths: |
+            .github/workflows/test-scratch-lifecycle.yml
+            scripts/test-scratch/**
+            scripts/run-node-tests.mjs
+            scripts/run-node-tests.test.mjs
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+
   lifecycle:
     name: test-scratch lifecycle
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -58,19 +91,22 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+      - name: Restore pnpm store downloads and connector release archives
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
+
+      - name: Save missing pnpm store downloads and connector release archives
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
 
       - name: Strict typecheck
-        run: npx tsc --project scripts/test-scratch/tsconfig.json --pretty false
+        run: pnpm exec tsc --project scripts/test-scratch/tsconfig.json --pretty false
 
       - name: Lifecycle owner oracle
         run: node --import tsx --test scripts/test-scratch/run-command.test.ts
@@ -79,3 +115,22 @@ jobs:
       # packages; Vitest does not collect this node:test file, so it runs here.
       - name: run-node-tests worker budget
         run: node --test scripts/run-node-tests.test.mjs
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: test-scratch-lifecycle passed
+    needs:
+      - changes
+      - lifecycle
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
