@@ -906,7 +906,11 @@ export function ConnectorPageView({
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
-  const visibleTotal = recordTotal.count === null ? undefined : countWords(recordTotal.count, { one: "record", other: "records" }, language);
+  // A count waiting for its recount keeps its last number and is worded by the same writer the lists use.
+  const keptStaleTotal = recordTotal.count === null && recordTotal.state === "stale" && Number.isFinite(source.total_records) ? source.total_records : null;
+  const visibleTotal = recordTotal.count !== null
+    ? countWords(recordTotal.count, { one: "record", other: "records" }, language)
+    : keptStaleTotal === null ? undefined : formatTotalRecordsLabel(keptStaleTotal, "stale", keptStaleTotal === 1 ? "record" : "records");
 
   const recoveryAction = interruptedExportHref !== null || pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
