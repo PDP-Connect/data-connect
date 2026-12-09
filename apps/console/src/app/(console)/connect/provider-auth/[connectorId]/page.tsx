@@ -48,7 +48,7 @@ export default async function ProviderAuthPage({
   const connectorIcon = findManifestForConnectorId(manifests, connectorId)?.icon;
   return (
     <RecordroomShellWithPalette>
-      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={query.error} accounts={context.accounts} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
+      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={query.error} accounts={context.accounts} definition={context.definition} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
     </RecordroomShellWithPalette>
   );
 }

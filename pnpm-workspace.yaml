@@ -33,3 +33,5 @@ permissions:
     skills: false
   ultracite:
     skills: false
+minimumReleaseAgeExclude:
+  - "@tnunamak/gozar@0.5.12"

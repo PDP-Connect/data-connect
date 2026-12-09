@@ -217,7 +217,15 @@ export function heldRoutePublicOrigin(
   req: ResolvePublicUrlRequest,
   configuredUrl?: string | null
 ): string | null {
-  const publishedOrigin = getReachabilityRequestContext(req)?.publishedOrigin ?? null;
+  return heldOriginOverConfigured(getReachabilityRequestContext(req)?.publishedOrigin ?? null, configuredUrl);
+}
+
+/**
+ * A held route's published origin outranks the configured address only when configuration names
+ * nothing or only loopback (a desktop install). Used per request (above) and, with no request, for
+ * the one address this server gives apps to paste (`/_ref/server-address`).
+ */
+export function heldOriginOverConfigured(publishedOrigin: string | null, configuredUrl?: string | null): string | null {
   if (!publishedOrigin || !configuredUrl) {
     return publishedOrigin;
   }
