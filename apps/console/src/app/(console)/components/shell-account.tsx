@@ -7,11 +7,11 @@ import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
-import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
+import { OWNER_ACCOUNT_RECHECK_EVENT, OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
 import styles from "./shell-account.module.css";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
-const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
+
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
@@ -115,6 +115,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     let confirmedSignOut = false;
     // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
     let recheckOnReturn = false;
+    // A recheck asked for while a read was on its way runs once that read ends.
+    let recheckAfterRead = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
@@ -253,6 +255,10 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             checking = false;
             setChecking(false);
             if (recheckOnReturn && document.visibilityState !== "hidden") resumeIfVisible();
+            if (recheckAfterRead && !checking) {
+              recheckAfterRead = false;
+              onRecheckRequested();
+            }
           }
         });
     }
@@ -298,8 +304,14 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       }
     }
 
+    // A page that just changed the account (a new name) asks for a fresh read. One already on its way may have
+    // started before the change, so the request waits for it and reads again after it.
     function onRecheckRequested() {
-      if (document.visibilityState === "hidden" || checking) return;
+      if (document.visibilityState === "hidden") return;
+      if (checking) {
+        recheckAfterRead = true;
+        return;
+      }
       refreshAccount(accountVisible);
     }
 

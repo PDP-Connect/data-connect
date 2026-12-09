@@ -186,6 +186,12 @@
 			"slice": "S2",
 			"status": "green_guard"
 		},
+		"with-sign-in-off-only-the-one-active-person-sets-their-name": {
+			"file": "people-read-open-mode.test.ts",
+			"reason": "With sign-in off, POST /owner/me/name changes only the person the account view shows, the install's only active person; with none or several it is refused and no name changes.",
+			"slice": "S2",
+			"status": "green_guard"
+		},
 		"open-install-live-token-stops-when-a-second-person-joins": {
 			"file": "people-live-open.test.ts",
 			"reason": "A live token minted with sign-in off stops attaching and delivering once the install gains a second active person.",

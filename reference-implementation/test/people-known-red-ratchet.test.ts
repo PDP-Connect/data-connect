@@ -134,6 +134,7 @@ const GREEN_GUARD_BASELINE = [
 	"review-8-uninstall-does-not-disclose-source-count",
 	"hosted-open-mode-uses-the-only-active-person",
 	"hosted-open-mode-refuses-ambiguous-people",
+	"with-sign-in-off-only-the-one-active-person-sets-their-name",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
 	"console-app-config-requires-admin",
 	"console-autostart-requires-admin",

@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
-import { useOwnerPreferencesScope } from "./owner-account-context.ts";
+import { OWNER_ACCOUNT_RECHECK_EVENT, useOwnerPreferencesScope } from "./owner-account-context.ts";
 import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
 
 let dom: JSDOM | undefined;
@@ -495,4 +495,20 @@ test("without a server-rendered scope, account data cannot unlock page content",
   assert.doesNotMatch(host?.textContent ?? "", /Home content|Maya/);
   assert.ok(host?.querySelector('[role="status"]'));
   assert.ok(host?.querySelector('button[type="button"]'));
+});
+
+test("a new name asked for while a read is on its way is read again after that read", async () => {
+  const replies: Array<(response: Response) => void> = [];
+  const browser = mount(() => new Promise<Response>(resolve => replies.push(resolve)), undefined, undefined, mayaAnswer);
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  // A focus check starts before the name is saved, so its answer carries the old name.
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  assert.equal(replies.length, 1);
+  act(() => browser.dispatchEvent(new browser.Event(OWNER_ACCOUNT_RECHECK_EVENT)));
+  assert.equal(replies.length, 1, "one read at a time");
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  assert.equal(replies.length, 1, "the asked-for read starts once the earlier one ends");
+  await act(async () => replies.shift()?.(Response.json({ ...mayaAnswer, name: "Maya Lopez" })));
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya Lopez", "Maya Lopez"]);
+  assert.equal(replies.length, 0);
 });

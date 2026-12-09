@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { recordFetches } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
@@ -20,6 +21,20 @@ mock.module("next/headers", {
     headers: async () => new Headers({ host: "localhost" }),
   },
 });
+
+// The rendered pages below keep their real data reads and the caller's real session; only the shell and the
+// interactive widgets, which need the browser runtime, are replaced by markers.
+mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+});
+const widget = (path: string, exportName: string, marker: string) =>
+  mock.module(new URL(path, import.meta.url).href, { namedExports: { [exportName]: () => React.createElement("div", { "data-widget": marker }) } });
+widget("./remote-access-setting.tsx", "RemoteAccessSetting", "remote-access");
+widget("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairing");
+widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions");
+widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password");
+widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings");
+widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode");
 
 const pages = [
   ["/settings/people", () => import("./people/page.tsx")],
@@ -111,6 +126,40 @@ test("each server management page opens for the admin and answers Page not found
       assert.ok(React.isValidElement(await open()));
     });
   }
+
+  await t.test("Settings, For developers and Technical, read with the invited person's own session, hide the server rows", async () => {
+    const render = async (session: string, load: () => Promise<{ default: (props: { searchParams: Promise<object> }) => Promise<React.ReactElement> }>) => {
+      cookie = session;
+      const { default: Page } = await load();
+      return renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+    };
+    const settings = () => import("./page.tsx");
+    const developers = () => import("./for-developers/page.tsx") as never;
+    const technical = () => import("./technical/page.tsx") as never;
+
+    const memberSettings = await render(member, settings);
+    assert.doesNotMatch(memberSettings, /Data source updates/);
+    assert.doesNotMatch(memberSettings, /How people sign in/);
+    assert.match(memberSettings, /Tokens, webhooks and early features/);
+    assert.doesNotMatch(memberSettings, /server checks/);
+    const adminSettings = await render(admin, settings);
+    assert.match(adminSettings, /Data source updates/);
+    assert.match(adminSettings, /How people sign in/);
+    assert.match(adminSettings, /Tokens, webhooks, server checks and early features/);
+
+    const memberDevelopers = await render(member, developers);
+    assert.doesNotMatch(memberDevelopers, /Server checks/);
+    assert.doesNotMatch(memberDevelopers, /Sign-in apps for data sources/);
+    assert.match(memberDevelopers, /Webhooks/);
+    const adminDevelopers = await render(admin, developers);
+    assert.match(adminDevelopers, /Server checks/);
+    assert.match(adminDevelopers, /Sign-in apps for data sources/);
+
+    const memberTechnical = await render(member, technical);
+    assert.doesNotMatch(memberTechnical, /data-widget="remote-access"/);
+    assert.match(memberTechnical, /Versions/);
+    assert.match(await render(admin, technical), /data-widget="remote-access"/);
+  });
 
   const roster = await fetch(new URL("/owner/people?view=management", world.asUrl), {
     headers: { Accept: "application/json", Cookie: admin },

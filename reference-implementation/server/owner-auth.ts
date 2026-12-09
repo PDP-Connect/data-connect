@@ -76,7 +76,7 @@ import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-stor
 import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
-import { openInstancePerson, openInstanceSession, type ReadAuthority } from "./read-authority.ts";
+import { openInstanceSession, readOpenPersonRole as readOpenPersonRoleOf, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
   createOwnerPasswordVerifier,
@@ -446,6 +446,9 @@ function loginErrorCopy(error: string): string {
   }
 }
 
+/** The place on the sign-in-off page that says how to turn sign-in on; the console links to it. */
+export const TURN_ON_SIGN_IN_ANCHOR = "turn-on-sign-in";
+
 function renderOwnerAuthDisabledPage({ themeChoice }: DisabledPageOptions): string {
   const body = [
     renderPageIntro({
@@ -462,6 +465,8 @@ function renderOwnerAuthDisabledPage({ themeChoice }: DisabledPageOptions): stri
       surface: "human",
     }),
     renderActionRow([{ href: "/device", label: "Connect a device", variant: "primary" }]),
+    // Settings links here to say how to turn sign-in on, so that instruction is not folded.
+    `<p id="${TURN_ON_SIGN_IN_ANCHOR}">To turn on sign-in, set <code>PDPP_OWNER_PASSWORD=&lt;password&gt;</code> where this server runs, then restart it.</p>`,
     // RAISE-RULES 1: technical facts move into a folded "Details"; they are not deleted.
     `<details class="hosted-ui-details"><summary>Details</summary>
 ${renderKeyValueList([
@@ -1808,10 +1813,7 @@ export function createOwnerAuthPlaceholder({
     return true;
   }
 
-  async function readOpenPersonRole() {
-    const person = await openInstancePerson(people);
-    return { person, isAdmin: isLiveAdmin(person) };
-  }
+  const readOpenPersonRole = () => readOpenPersonRoleOf(people);
 
   function attachRoutes(app: AuthAppLike): void {
     const context: OwnerAuthRouteContext = {
@@ -2172,12 +2174,16 @@ export function createOwnerAuthPlaceholder({
       ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
-      // Only the two roster-page reads may use the open administrator.
-      // Writes and invite acceptance still use the signed-in session reader.
+      // Only the two roster-page reads may use the open administrator, and only the own-name write may use the
+      // open person, the one the account view shows. Other writes and invite acceptance use the signed-in session.
       ...(!enabled && allowUnauthenticatedWhenDisabled ? {
         readOpenAdministrator: async () => {
           const { person, isAdmin } = await readOpenPersonRole();
           return person && isAdmin ? { sub: person.subjectId } : null;
+        },
+        readOpenPerson: async () => {
+          const { person } = await readOpenPersonRole();
+          return person ? { sub: person.subjectId } : null;
         },
       } : {}),
       providerSignInLabel: context.providerSignInLabel,

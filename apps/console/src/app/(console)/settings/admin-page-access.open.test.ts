@@ -131,7 +131,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   assert.ok(React.isValidElement(await Updates()));
   const signIn = pageMarkup(await SignIn({ searchParams: Promise.resolve({}) }));
   assert.match(signIn, /Turn on sign-in before setting up a sign-in service/);
-  assert.match(signIn, /href="\/owner\/login"/);
+  assert.match(signIn, /href="\/owner\/login#turn-on-sign-in"/);
   assert.doesNotMatch(signIn, /Loading sign-in settings/);
   const otherManagementPages = [
     () => import("./remote-access/page.tsx"),
@@ -291,7 +291,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   const { default: ForDevelopers } = await import("./for-developers/page.tsx");
   const { default: Technical } = await import("./technical/page.tsx");
   const managementLinks = /href="\/(?:settings\/(?:people|data-source-updates|how-people-sign-in|remote-access)|server-checks(?:\/(?:technical|sign-in-apps-for-data-sources|access-for-scripts-and-tools\/technical))?)(?:[?#][^"]*)?"/;
-  const setupLink = /href="\/owner\/login">Turn on sign-in to manage this server\.<\/a>/;
+  const setupLink = /href="\/owner\/login#turn-on-sign-in">Turn on sign-in to manage this server\.<\/a>/;
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   const shellMarkup = (page: React.ReactElement) => renderToStaticMarkup(
     React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never },

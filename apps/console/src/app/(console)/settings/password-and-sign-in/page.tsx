@@ -15,6 +15,9 @@ import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { settingsTrail } from "../settings-trail.ts"
 import { TurnOnServerSignIn } from "../turn-on-server-sign-in.tsx"
+import { saveYourName } from "../your-name-actions.ts"
+import { loadYourName } from "../your-name-data.ts"
+import { YourNameSetting } from "../your-name-setting.tsx"
 
 export const metadata: Metadata = { title: "My sign-in" }
 
@@ -28,9 +31,17 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
       ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
       : [false, null, false] as const
   const passwordOutcome = typeof query?.password === "string" ? query.password : undefined
+  // Each person names themself here: the signed-in person, or with sign-in off the install's only person. The account
+  // view decides who that is and has no answer when nobody can be chosen; the practice pages have no person to name.
+  const yourName = practice ? undefined : await loadYourName()
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
+        {yourName !== undefined ? (
+          <RowGroup id="your-name" label="Your name">
+            <YourNameSetting name={yourName} save={saveYourName} />
+          </RowGroup>
+        ) : null}
         {ownerPasswordState?.source ? (
           <RowGroup id="owner-password" label="Password">
             {ownerPasswordState.source === "provider" ? (
