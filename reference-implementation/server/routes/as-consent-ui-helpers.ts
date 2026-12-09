@@ -16,6 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { isThisDeviceHost } from "../this-device-host.ts";
+import { APPROVAL_SOURCE_STAND_IN } from "../../vendor/brand-react/src/approval-marks.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countOfWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { archivesForConnectionBindings, labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
@@ -30,6 +31,8 @@ import {
   approvalChooseEndDate,
   approvalConfirmFirst,
   approvalCopies,
+  approvalHeldDataDisclosure,
+  approvalHeldDataLabel,
   approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
   approvalEndDateLabel,
@@ -1578,10 +1581,10 @@ interface ConsentSummarySource {
   iconSvg?: string | undefined;
 }
 
-function renderConsentSourceMark(name: string, iconSvg: string | null | undefined, ui: ConsentUiRenderer): string {
+function renderConsentSourceMark(iconSvg: string | null | undefined): string {
   return iconSvg
     ? `<img class="hosted-ui-consent-source-mark" alt="" src="data:image/svg+xml;base64,${Buffer.from(iconSvg).toString("base64")}" />`
-    : `<span class="hosted-ui-client-monogram hosted-ui-consent-source-mark" aria-hidden="true">${ui.escapeHtml(buildClientMonogram(name))}</span>`;
+    : `<span class="hosted-ui-consent-source-mark" aria-hidden="true" data-approval-source-stand-in><svg viewBox="${APPROVAL_SOURCE_STAND_IN.viewBox}"><path d="${APPROVAL_SOURCE_STAND_IN.path}" fill="currentColor"/></svg></span>`;
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
@@ -1589,7 +1592,7 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const servicePrefix = service ? `${service} · ` : "";
     const account = line ?? (servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null);
     const source = account && !line ? service || name : name;
-    const mark = renderConsentSourceMark(service || source, iconSvg, ui);
+    const mark = renderConsentSourceMark(iconSvg);
     const types = streams.map(stream => {
       const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
       const showFieldLimit = fieldLimit || (live && stream.fields?.length);
@@ -1605,7 +1608,8 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
+  const count = !live && sources.length ? `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(sources.length))}</p>` : "";
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${count}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -2781,7 +2785,7 @@ function renderReviewedBatchConsentHtml(
       after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(sources, ui),
     }),
-    renderConsentActionPair(actions, renderReviewedConfirmation(), batchSummaryLine(cards, review.expires_at)),
+    renderConsentPolicyLinks(clientDisplay, ui),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
@@ -2795,7 +2799,7 @@ function renderReviewedBatchConsentHtml(
       ]),
       surface: "human",
     }) + sourceSections),
-    renderConsentPolicyLinks(clientDisplay, ui),
+    renderConsentActionPair(actions, renderReviewedConfirmation(), batchSummaryLine(cards, review.expires_at)),
   ].join("\n");
   return ui.renderHostedDocument({
     body,
@@ -3139,7 +3143,6 @@ function renderReviewedSingleConsentHtml(
       read: renderConsentKinds(groups, ui),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
-    actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
       children: [
@@ -3177,6 +3180,7 @@ function renderReviewedSingleConsentHtml(
       ].join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
+    actions,
   ].join("\n");
   return ui.renderHostedDocument({
     body,
@@ -3303,7 +3307,6 @@ export function renderPendingGrantConsentHtml(
       read: renderConsentKinds(groups, ui),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
-    actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
       children: [
@@ -3315,6 +3318,7 @@ export function renderPendingGrantConsentHtml(
         .join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
+    actions,
   ].join("\n");
 
   return ui.renderHostedDocument({
@@ -3523,49 +3527,21 @@ const RETENTION_ON_EXPIRY_COPY: Record<string, string> = {
  * The single retention sentence, used by both the terms block and the review
  * panel so the two can never drift into saying different things.
  */
-/** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
 export function buildHostedMcpHeldDataDisclosure(clientName: string, retentionSentence = buildHostedMcpRetentionSentence(clientName)) {
-  // "This app" is the generic subject of a sentence that starts with it; inside a sentence it is "this app".
-  const middleName = clientName === approvalSentenceName(null) ? approvalSentenceName(null, "middle") : clientName;
-  return {
-    summary: [
-      // §6:1288,1290: held data and the absence of a stated retention ceiling.
-      `${approvalCopies(clientName)}${retentionSentence ? ` ${retentionSentence}` : ""}`,
-      // §6:1284: independent recipients differ from processors; this is a duty, not prevention.
-      `${clientName} is not allowed to pass your data to anyone else, apart from services working on its behalf. This is a rule it agrees to; DataConnect cannot prevent it.`,
-    ],
-    details: [
-      // §6:1288,1291.
-      `${clientName} may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.`,
-      // §6:1292: reconciliation attempts and retries, not successful delivery.
-      `${clientName} learns of a deletion request made here only when it next gets an answer from this server. While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.`,
-      // §6:1293.
-      `${clientName} may fail to get an answer when it checks. There is no maximum delay before it learns of your request.`,
-      // §6:1294.
-      `${clientName} does not check while it is not running. It learns of your request only when it next runs and gets an answer.`,
-      // §6:1295.
-      `If this server stops answering for good and no time limit was stated, ${middleName} may keep and use the data for the approved purpose indefinitely.`,
-      // §6:1297; §7 Erasure: complete scope and all three stated exclusions plus legal retention.
-      `Deleting data from ${middleName} covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.`,
-      // §6:1298.
-      `${clientName} must still follow any stated time limit for keeping data. You can decline access if no limit is stated.`,
-      // §6:1299. Conditional because the server cannot know whether an app offers deletion.
-      `If ${middleName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
-    ],
-  };
+  return approvalHeldDataDisclosure(clientName, retentionSentence);
 }
 
 function renderFinalHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {
   // Retention promises are shown per source; do not claim the app stated no limit.
   const disclosure = buildHostedMcpHeldDataDisclosure(clientName, "");
   return disclosure.summary.slice(1).map(text => `<p class="pdpp-body"><bdi>${ui.escapeHtml(text)}</bdi></p>`).join("") +
-    `<details><summary>What happens to data it has read</summary><ul>${disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("")}</ul></details>`;
+    `<details class="hosted-ui-details"><summary>${approvalHeldDataLabel}</summary><ul>${disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("")}</ul></details>`;
 }
 
 function renderHostedMcpHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {
   const disclosure = buildHostedMcpHeldDataDisclosure(clientName);
   return disclosure.summary.slice(1).map(text => `<p class="pdpp-body"><bdi>${ui.escapeHtml(text)}</bdi></p>`).join("") +
-    `<section><button type="button" class="hosted-ui-button" data-hosted-held-data-toggle aria-expanded="false" aria-controls="hosted-held-data-details">What happens to data it has read</button><ul class="hosted-ui-held-data-list" id="hosted-held-data-details" hidden>${disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("")}</ul></section>`;
+    `<section><button type="button" class="hosted-ui-button" data-hosted-held-data-toggle aria-expanded="false" aria-controls="hosted-held-data-details">${approvalHeldDataLabel}</button><ul class="hosted-ui-held-data-list" id="hosted-held-data-details" hidden>${disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("")}</ul></section>`;
 }
 
 function buildHostedMcpRetentionSentence(clientName: string): string {
@@ -3713,7 +3689,7 @@ export async function renderHostedMcpSourceSelection(
           const grouped = serviceAccounts > 1;
           const startsService = grouped && rows[index - 1]?.connectorId !== row.connectorId;
           const serviceHead = startsService
-            ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.connectorTypeLabel, row.icon?.svg, ui)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
+            ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.icon?.svg)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
             : "";
           const offered = Array.isArray(row.streams) ? row.streams.length : 0;
           const countBlock = offered > 0
@@ -3768,7 +3744,7 @@ export async function renderHostedMcpSourceSelection(
                   <span class="hosted-ui-option-title">
                     ${grouped
                       ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName || "Account")}</bdi></span>`
-                      : `${renderConsentSourceMark(row.connectorTypeLabel, row.icon?.svg, ui)}<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`}
+                      : `${renderConsentSourceMark(row.icon?.svg)}<span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}`}
                   </span>
                   ${previewBlock}
                   ${countBlock}
