@@ -39,6 +39,7 @@ mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
     loadOwnerPasswordSource: async () => "app",
   },
 })
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US" } });
 mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, {
   namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) },
 })

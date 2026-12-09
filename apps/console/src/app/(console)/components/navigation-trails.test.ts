@@ -124,6 +124,22 @@ test("a deep page renders the current menu label followed by its authored names"
   }
 });
 
+// Sweep B row 175: a wrapped trail never leaves a lone "/" at the end of a line; each separator stays with the item after it.
+test("the page trail puts each separator inside the item it introduces", async () => {
+  const { navTrail } = await import("./navigation-trail.ts");
+  const { ThingPage } = await import("./page-kinds.tsx");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const trail = navTrail("/data-sources", { href: "/data-sources/add", label: "Add a data source" }, { label: "Steam" });
+  const html = renderToStaticMarkup(createElement(ThingPage, { title: "Steam", trail }));
+  const { JSDOM } = await import("jsdom");
+  const items = [...new JSDOM(html).window.document.querySelectorAll(".rr-g-page__trail > span")];
+  assert.equal(items.length, 3, html);
+  assert.equal(items[0]?.querySelector("[aria-hidden]"), null, "the first item has no separator");
+  for (const item of items.slice(1)) assert.equal(item.firstElementChild?.textContent, "/", "a later item starts with its separator");
+  for (const item of items) assert.notEqual(item.lastElementChild?.getAttribute("aria-hidden"), "true", "no item ends with a separator");
+});
+
 test("renaming a menu destination changes its trail without editing the page", async () => {
   const { navTrail } = await import("./navigation-trail.ts");
   const item = NAV_DESTINATIONS[0];

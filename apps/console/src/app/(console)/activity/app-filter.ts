@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { compareNames } from "@pdpp/display/plain-words";
 import { pendingApprovalAppName, UNKNOWN_APP_NAME, type AppAccess } from "../apps/app-access.ts";
 
 export const UNNAMED_ACTIVITY_APP = ":unnamed-apps";
@@ -19,7 +20,7 @@ function unnamed(app: AppAccess): boolean {
 export function appFilterOptions(apps: readonly AppAccess[]) {
   const candidates = apps.filter(offered);
   const named = candidates.filter(app => !unnamed(app))
-    .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))
+    .sort((a, b) => compareNames(a.name, b.name))
     .map(app => ({ value: app.hrefId, label: `${app.name}${apps.some(other => other !== app && other.name === app.name) ? ` (${app.place})` : ""}` }));
   return [
     { value: "", label: "All apps" },

@@ -45,12 +45,12 @@ test("Activity history uses the local date, preserves written clocks and follows
   assert.equal(typeof personHistoryTime, "function");
   const january = "2026-01-15T05:30:00Z";
   const july = Date.parse("2026-07-15T12:00:00Z");
-  assert.equal(personHistoryTime(january, "America/New_York", "en-US", july), "Jan 15");
-  assert.equal(personHistoryTime(january, "America/New_York", "de-DE", july), "15. Jan.");
-  assert.equal(personHistoryTime(january, -240, "en-US", july), "Jan 15");
+  assert.equal(personHistoryTime(january, "America/New_York", "en-US", july), "Jan\u00a015");
+  assert.equal(personHistoryTime(january, "America/New_York", "de-DE", july), "15.\u00a0Jan.");
+  assert.equal(personHistoryTime(january, -240, "en-US", july), "Jan\u00a015");
   assert.equal(personHistoryTime(january, "America/New_York", "de-DE", Date.parse(january) + 120_000), "vor 2 Minuten");
   assert.equal(personHistoryTime(" 2026-01-15 ", "America/New_York", "en-US", july), "");
-  assert.equal(personHistoryTime("2026-01-15T05:30:00", "America/New_York", "en-US", july), "Jan 15, 5:30 AM");
+  assert.equal(personHistoryTime("2026-01-15T05:30:00", "America/New_York", "en-US", july), "Jan\u00a015, 5:30\u00a0AM");
   assert.equal(personHistoryTime("2026-02-30T05:30:00Z", "America/New_York", "en-US", july), "Time not available");
   assert.equal(history.clockLabel("2026-01-15T05:30:00Z", -300), "00:30");
   assert.equal(history.clockLabel("2026-01-15T05:30:00", -300), "05:30");
@@ -62,8 +62,8 @@ test("history crosses midnight in minutes and writes a date for future and week-
   const zone = "America/Los_Angeles";
   for (const [at, words] of [
     ["2026-03-08T07:55:00Z", "10 minutes ago"],
-    ["2026-03-08T08:15:00Z", "Mar 8"],
-    ["2026-03-01T08:05:00Z", "Mar 1"],
+    ["2026-03-08T08:15:00Z", "Mar\u00a08"],
+    ["2026-03-01T08:05:00Z", "Mar\u00a01"],
   ] as const) {
     assert.equal(history.personHistoryTime(at, zone, "en-US", now), words);
   }
@@ -83,9 +83,9 @@ test("the language is the browser's: the first one Accept-Language names that th
 
 const CASES = [
   // [language, this year, another year, with time (this year), with time (another year), time, day heading, heading in another year]
-  ["en-US", "Sep 5", "Sep 5, 2025", "Sep 5, 1:00 PM", "Sep 5, 2025, 1:00 PM", "1:00 PM", "Sunday, December 6", "Sunday, December 7, 2025"],
-  ["en-GB", "5 Sept", "5 Sept 2025", "5 Sept, 13:00", "5 Sept 2025, 13:00", "13:00", "Sunday 6 December", "Sunday, 7 December 2025"],
-  ["de-DE", "5. Sept.", "5. Sept. 2025", "5. Sept., 13:00", "5. Sept. 2025, 13:00", "13:00", "Sonntag, 6. Dezember", "Sonntag, 7. Dezember 2025"],
+  ["en-US", "Sep\u00a05", "Sep\u00a05,\u00a02025", "Sep\u00a05, 1:00\u00a0PM", "Sep\u00a05,\u00a02025, 1:00\u00a0PM", "1:00\u00a0PM", "Sunday, December\u00a06", "Sunday, December\u00a07,\u00a02025"],
+  ["en-GB", "5\u00a0Sept", "5\u00a0Sept\u00a02025", "5\u00a0Sept, 13:00", "5\u00a0Sept\u00a02025, 13:00", "13:00", "Sunday 6\u00a0December", "Sunday, 7\u00a0December\u00a02025"],
+  ["de-DE", "5.\u00a0Sept.", "5.\u00a0Sept.\u00a02025", "5.\u00a0Sept., 13:00", "5.\u00a0Sept.\u00a02025, 13:00", "13:00", "Sonntag, 6.\u00a0Dezember", "Sonntag, 7.\u00a0Dezember\u00a02025"],
 ] as const;
 for (const [language, date, dateOther, withTime, withTimeOther, time, heading, headingOther] of CASES) {
   test(`one helper writes every date in ${language}: the year only when it is not the current one`, () => {
@@ -118,15 +118,15 @@ for (const [language, today, yesterday, todayTitle, yesterdayTitle] of [
 }
 
 test("a date is the day it was for the person: the zone moves the day and the time, and the year follows the zone", () => {
-  assert.equal(personDate("2026-11-26T01:12:00Z", -360, "en-US", NOW), "Nov 25");
-  assert.equal(personDate("2026-11-25T23:12:00Z", 120, "en-US", NOW), "Nov 26");
-  assert.equal(personDateTime(Date.UTC(2026, 11, 7, 3, 30), "America/Los_Angeles", "en-US", NOW), "Dec 6, 7:30 PM");
-  assert.equal(personDateTime(Date.UTC(2026, 11, 7, 3, 30), -480, "en-US", NOW), "Dec 6, 7:30 PM");
+  assert.equal(personDate("2026-11-26T01:12:00Z", -360, "en-US", NOW), "Nov\u00a025");
+  assert.equal(personDate("2026-11-25T23:12:00Z", 120, "en-US", NOW), "Nov\u00a026");
+  assert.equal(personDateTime(Date.UTC(2026, 11, 7, 3, 30), "America/Los_Angeles", "en-US", NOW), "Dec\u00a06, 7:30\u00a0PM");
+  assert.equal(personDateTime(Date.UTC(2026, 11, 7, 3, 30), -480, "en-US", NOW), "Dec\u00a06, 7:30\u00a0PM");
   // New Year's Eve in Los Angeles is already next year in UTC: the year is the person's.
-  assert.equal(personDate("2027-01-01T03:00:00Z", "America/Los_Angeles", "en-US", Date.UTC(2026, 11, 31, 12)), "Dec 31");
+  assert.equal(personDate("2027-01-01T03:00:00Z", "America/Los_Angeles", "en-US", Date.UTC(2026, 11, 31, 12)), "Dec\u00a031");
   // A date with no time of day is a calendar day: no zone moves it, and it has no time to write.
-  assert.equal(personDate("2026-09-05", "Pacific/Auckland", "en-GB", NOW), "5 Sept");
-  assert.equal(personDateTime("2026-09-05", "Pacific/Auckland", "en-GB", NOW), "5 Sept");
+  assert.equal(personDate("2026-09-05", "Pacific/Auckland", "en-GB", NOW), "5\u00a0Sept");
+  assert.equal(personDateTime("2026-09-05", "Pacific/Auckland", "en-GB", NOW), "5\u00a0Sept");
   assert.equal(personTime("2026-09-05", "Pacific/Auckland", "en-GB"), "");
   assert.equal(personDay(" 2026-09-05 ", "Pacific/Auckland"), "2026-09-05");
   assert.equal(personDay("2026-02-30", "Pacific/Auckland"), "");

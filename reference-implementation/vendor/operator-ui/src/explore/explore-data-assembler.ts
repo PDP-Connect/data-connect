@@ -72,6 +72,7 @@ import { buildPeekReadUrl, RECORD_ADDRESS_UNAVAILABLE } from "./peek-read-url.ts
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
 import { isRealCalendarDay } from "./zone-day.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
 // call (listExploreTimeline) capped at FEED_TOTAL_CAP for a cheap first paint;
@@ -3604,7 +3605,7 @@ async function loadExploreConnectionsFacet(
   }
 
   return {
-    connections: labelledPage.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    connections: labelledPage.map(toConnectionFacet).sort((a, b) => compareNames(a.displayName, b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,

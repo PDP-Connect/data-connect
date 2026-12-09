@@ -216,7 +216,7 @@ export const peopleScenes = [
         // Home lists connected data sources only; the archived entry is not one. Its records still count among today's,
         // and the feed names them "Steam (removed)": never by a date or a number, and the live Steam gets no number.
         absent: ["Archived", "Saved from a data source that was removed.", "Account 1", "Account 2"],
-        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1", "Steam (removed)"],
+        also: ["6 new records today from 2 data sources.", "Steam · added Jan\u00a01", "Steam (removed)"],
         expect: "Today",
         name: "before-invite-unowned-home",
         path: "/",

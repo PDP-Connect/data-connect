@@ -193,11 +193,11 @@ test("a child row shows no field hidden on the child: not its title, not its dat
   const html = await render("accounts", "a-1");
   assert.ok(html.includes("/data-sources/cin_1/entries/e-1"), "the child still has its row");
   assert.ok(!html.includes("SECRET-label"), "the child's hidden title is not on the page");
-  assert.ok(!html.includes("Mar 4") && !html.includes("2019"), "the child's hidden date is not on the page");
+  assert.ok(!html.includes("Mar 4") && !html.includes("Mar\u00a04") && !html.includes("2019"), "the child's hidden date is not on the page");
 
   policies.entries = null;
   const unknown = await render("accounts", "a-1");
-  assert.ok(!unknown.includes("SECRET-label") && !unknown.includes("Mar 4"), "rows whose permissions cannot be read are not drawn");
+  assert.ok(!unknown.includes("SECRET-label") && !unknown.includes("Mar 4") && !unknown.includes("Mar\u00a04"), "rows whose permissions cannot be read are not drawn");
 });
 
 test("messages read in order on a record show no field hidden on the messages", async () => {

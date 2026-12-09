@@ -28,6 +28,7 @@
 //     carries its own `logicalNote` so the table is labeled as separately as
 //     `storage-footprint.ts:12-19` demands.
 
+import { compareNames } from "@pdpp/display/plain-words";
 import { formatStorageBytes } from "./storage-footprint.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative, type RefCountState } from "./total-records-label.ts";
 
@@ -185,7 +186,7 @@ export function buildSourceStorageModel(items: readonly SourceStorageInput[]): S
   // Ties (including the all-unmeasured tail) break by label for a stable order.
   rows.sort((a, b) => {
     if (a.bytes === null && b.bytes === null) {
-      return a.label.localeCompare(b.label);
+      return compareNames(a.label, b.label);
     }
     if (a.bytes === null) {
       return 1;
@@ -193,7 +194,7 @@ export function buildSourceStorageModel(items: readonly SourceStorageInput[]): S
     if (b.bytes === null) {
       return -1;
     }
-    return b.bytes - a.bytes || a.label.localeCompare(b.label);
+    return b.bytes - a.bytes || compareNames(a.label, b.label);
   });
 
   return {
