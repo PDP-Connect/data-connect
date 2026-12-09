@@ -500,3 +500,41 @@ withBothBackends("an archived entry says so, is named by no date or number, and 
     [["active", "Household"], ["archived", "Household"], ["archived", ""]],
   );
 });
+
+/** Stored figures for one stream, as a finished recount leaves them: counted, with known first and last saves. */
+async function seedStoredFigures(connectorInstanceId: string, recordCount: number, savedFrom: string, savedUntil: string): Promise<void> {
+  const params = [connectorInstanceId, CONNECTOR_ID, "messages", recordCount, savedFrom, savedUntil];
+  const sql = `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, record_count, dirty, bounds_dirty, earliest_ingested_at, latest_ingested_at)
+     VALUES(?, ?, ?, ?, 0, 0, ?, ?)`;
+  if (isPostgresStorageBackend()) {
+    let n = 0;
+    await postgresQuery(sql.replace(/\?/gu, () => `$${++n}`), params);
+    return;
+  }
+  getDb().prepare(sql).run(...params);
+}
+
+withBothBackends("archived entries that would read the same alone carry the words that tell them apart: last day, then count", async () => {
+  await seedConnector();
+  const archived = { sourceBinding: { kind: "historical_archive", recovery_reason: PURE_FRAGMENT_RECOVERY_REASON }, status: "paused" };
+  await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: CONNECTOR_ID, ...archived });
+  await seedInstance({ connectorInstanceId: OBSERVED_UNEXPECTED_INSTANCE_ID, displayName: CONNECTOR_ID, ...archived });
+  await seedInstance({ connectorInstanceId: PRE_SWEEP_INSTANCE_ID, displayName: CONNECTOR_ID, ...archived });
+  await seedStoredFigures(DECLARED_ONLY_INSTANCE_ID, 1204, "2025-03-03T10:00:00Z", "2025-06-09T08:00:00Z");
+  await seedStoredFigures(OBSERVED_UNEXPECTED_INSTANCE_ID, 88, "2025-06-10T08:00:00Z", "2025-06-10T09:00:00Z");
+  await seedStoredFigures(PRE_SWEEP_INSTANCE_ID, 12, "2025-06-10T07:00:00Z", "2025-06-10T10:00:00Z");
+  for (const profile of ["identity_inventory", undefined] as const) {
+    const page = profile
+      ? await listConnectorSummaryPage(null, { limit: 25, scope: scopeOf(OWNER_SUBJECT_ID), profile })
+      : await listConnectorSourcesSummaryPage(null, { limit: 25, scope: scopeOf(OWNER_SUBJECT_ID) });
+    const archive = new Map(page.data.map(row => [row.connection_id, (row as { archive?: unknown }).archive]));
+    assert.deepEqual(archive.get(DECLARED_ONLY_INSTANCE_ID), {
+      name_detail: "saved until Jun 9, 2025", record_count: 1204, saved_from: "2025-03-03T10:00:00Z", saved_until: "2025-06-09T08:00:00Z",
+    }, `${profile ?? "sources"}: the last day tells this one apart`);
+    assert.deepEqual(
+      [OBSERVED_UNEXPECTED_INSTANCE_ID, PRE_SWEEP_INSTANCE_ID].map(id => (archive.get(id) as { name_detail?: string } | undefined)?.name_detail),
+      ["saved until Jun 10, 2025 · 88 records", "saved until Jun 10, 2025 · 12 records"],
+      `${profile ?? "sources"}: the same last day, so the count tells these apart`,
+    );
+  }
+});

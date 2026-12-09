@@ -1142,6 +1142,21 @@ test("an archived row is its service, then its account: never a date or a number
   assert.deepEqual(views.map(view => view.displayName), ["Steam · added Jan 1", "Steam", "GitHub · scene-account"]);
 });
 
+test("an archived row is listed by its name, with its line under it: what it saved and over which days", () => {
+  const views = toSourcesView([
+    summary({
+      archive: { record_count: 1204, saved_from: "2025-03-03T10:00:00Z", saved_until: "2025-06-09T08:00:00Z" },
+      connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github",
+      connection_account_identity: "scene-account", source_visibility: "archived",
+    }),
+    summary({ archive: { record_count: 1, saved_from: null, saved_until: null }, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_steam", display_name: "steam", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "github", display_name: "GitHub" }, { connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset: 0 });
+  assert.deepEqual(views.map(view => [view.rowTitle, view.rowLabel, view.archiveLine]), [
+    ["GitHub · scene-account", null, "Saved from a data source that was removed. 1,204 records, saved Mar 3, 2025 to Jun 9, 2025."],
+    ["Steam", null, "Saved from a data source that was removed. 1 record."],
+  ]);
+});
+
 test("toSourcesView renders a pure recovered historical fragment as an archived row", () => {
   const views = toSourcesView([
     summary({

@@ -18,6 +18,8 @@ import { isGrantableArchivedEntry } from "../server/recovered-fragment.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { reconcilePersonalRetainedSize } from "../server/retained-size-read-model.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import {
   buildHostedMcpPickerForm,
@@ -162,7 +164,7 @@ onBothStores("the chooser lists an archived entry that holds records; choosing i
     const rows = model.sources.filter((row) => row.connectorId === connectorId);
     const archivedRow = rows.find((row) => row.connectionId === ARCHIVED_ID);
     assert.ok(archivedRow, `the chooser lists the archived entry that holds records (rows: ${JSON.stringify(rows.map((row) => row.connectionId))})`);
-    assert.equal(archivedRow.account, ARCHIVED_SOURCE_SENTENCE, "under the same sentence as Data sources");
+    assert.ok(String(archivedRow.account).startsWith(ARCHIVED_SOURCE_SENTENCE), "under the same sentence as Data sources");
     assert.equal(rows.some((row) => row.connectionId === EMPTY_ARCHIVED_ID), false, "an archived entry with no records is not listed");
     assert.ok(rows.some((row) => row.connectionId === liveId), "the live data source is still listed");
 
@@ -222,7 +224,7 @@ onBothStores("a submitted choice of another person's or a non-archived paused da
   }
 });
 
-onBothStores("after recovery, archived entries of one service that both choosers show alike are not offered, even when their held kinds differ", async (postgresUrl) => {
+onBothStores("after recovery, archived entries of one service are told apart by what they saved; only those alike in every shown fact are withheld", async (postgresUrl) => {
   const server = await startOpenTestServer(postgresUrl);
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -250,8 +252,8 @@ onBothStores("after recovery, archived entries of one service that both choosers
       await ingest(rsUrl, ownerToken, connectorId, id, { mark: `${ARCHIVED.mark}${id}`, secret: `${ARCHIVED.secret}${id}` });
     }
     await ingest(rsUrl, ownerToken, connectorId, liveId, LIVE);
-    // The third also kept a second kind of record. The hosted page shows that count; the Console does not, so it does
-    // not tell the entries apart.
+    // The third also kept a second record, of another kind: two records where the twins hold one each. The kind itself
+    // tells nothing apart (the Console does not show it); the count does.
     const track = await fetchJson(
       `${rsUrl}/v1/ingest/saved_tracks?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${different}`,
       {
@@ -270,11 +272,17 @@ onBothStores("after recovery, archived entries of one service that both choosers
       assert.ok(entry?.ownerSubjectId === "owner_local" && isGrantableArchivedEntry(entry, connectorId), `recovery gave ${id} back as the owner's archived entry`);
     }
 
+    // The stored figures the chooser reads each entry's count and days from.
+    await reconcilePersonalRetainedSize(personScopeFromCheckedSubject("owner_local", "owner_session"));
+
     const client = await registerAuthCodeClient(asUrl);
     const rows = (await fetchPickerConsentModelFor({ asUrl, clientId: client.client_id })).sources.filter((row) => row.connectorId === connectorId);
     const offered = rows.map((row) => String(row.connectionId));
     assert.ok(offered.includes(liveId), "the live data source is still offered");
-    assert.deepEqual(offered.filter((id) => [...twins, different].includes(id)), [], `no look-alike archived entry is offered (rows: ${JSON.stringify(rows)})`);
+    assert.deepEqual(offered.filter((id) => [...twins, different].includes(id)), [different], `only the entry its count tells apart is offered (rows: ${JSON.stringify(rows)})`);
+    const told = rows.find((row) => row.connectionId === different);
+    assert.equal(told?.name, "Spotify", "named by its service; it had no account");
+    assert.match(String(told?.account), /^Saved from a data source that was removed\. 2 records, saved [A-Z][a-z]{2} \d{1,2}(, \d{4})?\.$/u, "its line says what it saved and when");
   } finally {
     await stop(server, postgresUrl);
   }
