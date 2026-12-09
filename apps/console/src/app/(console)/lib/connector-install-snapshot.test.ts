@@ -453,9 +453,10 @@ test("Add data keeps independent sources when install status fails and never off
     display_name: "Published Browser",
     setup_modality: "browser_bound",
   };
-  const priorCatalog = catalogPayload;
-  catalogPayload = { data: [packageOnly], fresh: true, object: "connector_install_catalog" };
-  responseFixtures = { "/v1/owner/connector-templates": { data: [registeredTemplate] } };
+  responseFixtures = {
+    "/v1/owner/connector-install/catalog": { data: [packageOnly], fresh: true, object: "connector_install_catalog" },
+    "/v1/owner/connector-templates": { data: [registeredTemplate] },
+  };
   failingRoutes = { "/status": 503 };
   sentHeaders.length = 0;
   try {
@@ -472,7 +473,6 @@ test("Add data keeps independent sources when install status fails and never off
     assert.ok(sentHeaders.some(({ path }) => path.endsWith("/status")), "the real status read was attempted");
     assert.ok(!sentHeaders.some(({ path }) => path.endsWith("/local-sources")), "Add data did not broaden the read");
   } finally {
-    catalogPayload = priorCatalog;
     failingRoutes = {};
     responseFixtures = {};
   }
