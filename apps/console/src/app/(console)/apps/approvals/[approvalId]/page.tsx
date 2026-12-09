@@ -17,6 +17,7 @@ import { loadGrantConnectorManifests } from "../../load-grant-connector-manifest
 import { ConsentFinished, ConsentUnavailable } from "../../../../../components/consent-screen/consent-screen-client.tsx";
 import { ApprovalReview, hostedApprovalHref } from "./approval-review.tsx";
 import { requestIdentityUnreadable } from "../../request-identity.ts";
+import { readPersonDateSettings } from "../../../history/server-day.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -87,6 +88,7 @@ export default async function ApprovalReviewPage({
     listed ? { client: listed.client ?? null, client_id: listed.client_id, kind: listed.kind } : { client: null, client_id: null, kind: detail.kind },
     clientListFailed,
   );
+  const person = await readPersonDateSettings();
   const now = currentTime();
   return (
     <RecordroomShellWithPalette>
@@ -104,6 +106,7 @@ export default async function ApprovalReviewPage({
         technical={query.technical === "1"}
         canAllow={requestsAgree}
         nameSource={appSourceNamer(connectorManifests)}
+        person={person}
         now={now}
       />
     </RecordroomShellWithPalette>

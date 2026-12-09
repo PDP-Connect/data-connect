@@ -608,7 +608,7 @@ export function formatSourceHeartbeat(
       label: "Check-in · stale",
       // A status with no name is not written into the sentence; the page keeps it as a labelled code.
       title: observed
-        ? `DataConnect there last said ${enumLabel(observed) === null ? "something" : `“${enumLabel(observed)}”`}, but that was more than ${formatLeaseWindow(source.heartbeat_lease_ms)} ago, so it may be out of date.`
+        ? `DataConnect there last said ${enumLabel(observed) === null ? "something" : `“${enumLabel(observed)}”`}, but that is more than ${formatLeaseWindow(source.heartbeat_lease_ms)} old, so it may be out of date.`
         : `No check-in within the last ${formatLeaseWindow(source.heartbeat_lease_ms)}.`,
       tone: "warning",
       value: "stale",

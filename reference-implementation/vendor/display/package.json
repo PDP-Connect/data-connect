@@ -12,6 +12,7 @@
     "./relative-time": "./src/time/relative-time.ts",
     "./date-words": "./src/time/date-words.ts",
     "./plain-words": "./src/text/plain-words.ts",
+    "./product-words": "./src/text/product-words.ts",
     "./run-status": "./src/source/run-status.ts",
     "./binding-kinds": "./src/source/binding-kinds.ts",
     "./standing-words": "./src/identity/standing-words.ts"

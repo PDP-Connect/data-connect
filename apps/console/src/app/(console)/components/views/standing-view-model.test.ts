@@ -39,6 +39,8 @@ import {
 
 const NOW = new Date("2026-11-24T12:00:00Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
+/** The language and zone the Home tests word times in unless a test names its own. */
+const PERSON = { language: "en-US", zone: 0 } as const;
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
@@ -1243,7 +1245,7 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   const app = projectedApps.find(row=>row.name==="Atlas")!;
   const home = buildHomeViewModel({ ...(withApps(inputs,{projectedApps})), language: "en-US" }).apps.find(row=>row.name==="Atlas")!;
   assert.equal(app.lastRead,lastReads[0]!.last_at);
-  assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
+  assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime(),PERSON));
   assert.equal(home.reads,appReadsPhrase(app));
 });
 test("Home counts apps the way Apps does: each verified document is an app, and a lookalike stays apart", async () => {
@@ -1415,7 +1417,7 @@ test("Home uses the same app projection as Apps for counts and last read", async
   app.lastRead = "2026-11-21T00:00:00Z";
   const home = buildHomeViewModel({ ...(base({ projectedApps: [app] })), language: "en-US" });
   assert.equal(home.apps[0]?.reads, appReadsPhrase(app));
-  assert.equal(home.apps[0]?.lastRead, formatAppLastRead(app.lastRead, NOW.getTime()));
+  assert.equal(home.apps[0]?.lastRead, formatAppLastRead(app.lastRead, NOW.getTime(), PERSON));
 });
 
 
@@ -1508,7 +1510,7 @@ test("Home and Apps show active service access and omit removed connections", as
     const [home] = buildHomeViewModel({ ...(withApps(inputs, { projectedApps })), language: "en-US" }).apps;
     assert.ok(app && home);
     assert.equal(home.reads, appReadsPhrase(app));
-    const second = appRowData(app, { language: "en-US", now: NOW.getTime() }).second;
+    const second = appRowData(app, { language: "en-US", now: NOW.getTime(), zone: PERSON.zone }).second;
     assert.ok((typeof second === "string" ? second : renderToStaticMarkup(second as never)).includes(home.reads));
     assert.equal(home.lastRead, "2 hours ago");
     assert.equal(app.sourceAccess.length, 1);
@@ -1659,7 +1661,7 @@ function readingGrant(client: string, source: string, readAt: string): GrantSumm
 test("the subtitle names the app that read most recently, and the source, when it read today", () => {
   const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", new Date(NOW.getTime() - 34 * 60_000).toISOString()), readingGrant("Claude", "Gmail", ago(2))] });
   const groups = homeAppGroups(appsReadsOf(inputs), NOW.getTime());
-  const line = homeActivityLine({ apps: groups, records: { partial: false, records: 12, sources: 6 }, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
+  const line = homeActivityLine({ apps: groups, records: { partial: false, records: 12, sources: 6 }, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null, person: PERSON });
   assert.equal(line, "ChatGPT read your Slack 34 minutes ago.");
 });
 
@@ -1667,7 +1669,7 @@ test("with no app read today the subtitle omits source counts when the page was 
   const inputs = base({ grants: [readingGrant("ChatGPT", "Slack", ago(1.5))] });
   const apps = homeAppGroups(appsReadsOf(inputs), NOW.getTime());
   const line = (records: { partial: boolean; records: number; sources: number } | null) =>
-    homeActivityLine({ apps, records, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null });
+    homeActivityLine({ apps, records, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null, person: PERSON });
   assert.equal(line({ partial: false, records: 12, sources: 6 }), "12 new records today from 6 data sources.");
   assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today from 1 data source.");
   assert.equal(line({ partial: true, records: 33, sources: 4 }), "At least 33 new records today.");
@@ -1685,7 +1687,7 @@ test("the Explore badge shows exact counts through 1,000 and 1,000+ above it", (
 
 test("with neither an app read nor a new record today the subtitle is the counts, and nothing when those are unknown", () => {
   const apps = homeAppGroups(appsReadsOf(base({ grants: [readingGrant("ChatGPT", "Slack", ago(3))] })), NOW.getTime());
-  const input = { apps, counts: "34 data sources · 60 records", now: NOW.getTime(), offset: 0, clock: null };
+  const input = { apps, counts: "34 data sources · 60 records", now: NOW.getTime(), offset: 0, clock: null, person: PERSON };
   assert.equal(homeActivityLine({ ...input, records: null }), "34 data sources · 60 records");
   assert.equal(homeActivityLine({ ...input, records: { partial: false, records: 0, sources: 0 } }), "34 data sources · 60 records");
   assert.equal(homeActivityLine({ ...input, counts: null, records: null }), null);
@@ -1697,7 +1699,7 @@ test("the subtitle names two sources read at once, counts more, and without the 
   const at = new Date(NOW.getTime() - 5 * 60_000).toISOString();
   const line = (sources: string[], readAt = at, offset: number | null = 0) => {
     const inputs = base({ grants: sources.map((source) => readingGrant("ChatGPT", source, readAt)) });
-    return homeActivityLine({ apps: homeAppGroups(appsReadsOf(inputs), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null });
+    return homeActivityLine({ apps: homeAppGroups(appsReadsOf(inputs), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null, person: PERSON });
   };
   assert.equal(line(["Slack", "Gmail"]), "ChatGPT read your Slack and Gmail 5 minutes ago.");
   assert.equal(line(["Slack", "Gmail", "Notion"]), "ChatGPT read 3 of your data sources 5 minutes ago.");
@@ -1720,7 +1722,7 @@ test("a read dated in the future is not the newest activity, in either clock mod
   const future = new Date(NOW.getTime() + 25 * 3_600_000).toISOString();
   const real = new Date(NOW.getTime() - 5 * 60_000).toISOString();
   const line = (grants: GrantSummary[], offset: number | null) =>
-    homeActivityLine({ apps: homeAppGroups(appsReadsOf(base({ grants })), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null });
+    homeActivityLine({ apps: homeAppGroups(appsReadsOf(base({ grants })), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null, person: PERSON });
   for (const offset of [null, 0]) {
     // Control: a normal read from the same day is named.
     assert.equal(line([readingGrant("ChatGPT", "Slack", real)], offset), "ChatGPT read your Slack 5 minutes ago.", `offset ${offset}`);
@@ -1750,4 +1752,42 @@ test("source: on a wide screen the apps stay in the second column while the lead
   const css = await readFile(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
   assert.match(css, /\.rr-g-split__lead,\s*\.rr-g-split__rest\s*\{\s*grid-column: 1;/);
   assert.match(css, /\.rr-g-split__aside\s*\{\s*grid-column: 2;\s*grid-row: 1 \/ span 2;/);
+});
+
+// Risk: Home's server renderer held the viewer's clock and language but worded a time in UTC and en-US, so a read on the
+// evening of Nov 29 in Los Angeles was written as Nov 30. Oracle: the Home model the page builds, for a viewer's own zone.
+test("Home words an app's last read in the viewer's own day and language, on both app paths", async () => {
+  const { buildAppPractice } = await import("../../apps/app-practice.ts");
+  const now = new Date("2026-12-08T20:00:00Z");
+  const projected = buildAppPractice("five").apps[0]!;
+  const fromProjection = (lastRead: string, language: string, zone?: string | number, clock?: { offset: number; timeZone?: string }) => {
+    projected.lastRead = lastRead;
+    return buildHomeViewModel({ ...base({ projectedApps: [projected] }), clock, language, now, zone }).apps[0]?.lastRead;
+  };
+  const fromGrants = (lastRead: string, language: string, zone?: string | number) =>
+    buildHomeViewModel({ ...base({ grants: [readingGrant("ChatGPT", "Slack", lastRead)] }), language, now, zone }).apps[0]?.lastRead;
+  for (const words of [fromProjection, fromGrants]) {
+    // West of UTC: 03:00Z on Nov 30 is still Nov 29 in Los Angeles. The UTC viewer keeps Nov 30.
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", "America/Los_Angeles"), "Nov 29", words.name);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", -480), "Nov 29", `${words.name} fixed offset`);
+    assert.equal(words("2026-11-30T03:00:00Z", "en-US", 0), "Nov 30", `${words.name} UTC viewer`);
+    // East of UTC, in that viewer's language: 20:00Z on Nov 30 is already Dec 1 in Tokyo.
+    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", "Asia/Tokyo"), "1 Dec", `${words.name} east`);
+    assert.equal(words("2026-11-30T20:00:00Z", "en-GB", 0), "30 Nov", `${words.name} east, UTC viewer`);
+    // Inside seven days it is still a distance, not a date.
+    assert.equal(words("2026-12-08T18:00:00Z", "en-GB", "Asia/Tokyo"), "2 hours ago", `${words.name} recent`);
+  }
+  // No request zone: the reported clock's zone speaks, as the day cut does.
+  assert.equal(fromProjection("2026-11-30T03:00:00Z", "en-US", undefined, { offset: -480, timeZone: "America/Los_Angeles" }), "Nov 29");
+});
+
+test("the subtitle words a read that is today for the viewer as today's hours, not as UTC's yesterday", () => {
+  // 21:00Z on Dec 8 is 06:00 on Dec 9 in Tokyo, 3.5 hours before now. A UTC reading calls it "yesterday".
+  const now = new Date("2026-12-09T00:30:00Z").getTime();
+  const apps = homeAppGroups(appsReadsOf(base({ grants: [readingGrant("ChatGPT", "Slack", "2026-12-08T21:00:00Z")] })), now);
+  const tokyo = { language: "en-US", zone: "Asia/Tokyo" };
+  assert.equal(
+    homeActivityLine({ apps, records: null, counts: "counts", now, offset: 540, clock: { offset: 540, timeZone: "Asia/Tokyo" }, person: tokyo }),
+    "ChatGPT read your Slack 3 hours ago.",
+  );
 });

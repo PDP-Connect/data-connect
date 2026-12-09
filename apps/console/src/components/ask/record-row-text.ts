@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { humanizeFieldLabel } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { exploreRecordRow } from "../../app/(console)/explore/explore-presentation.ts";
 import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
 

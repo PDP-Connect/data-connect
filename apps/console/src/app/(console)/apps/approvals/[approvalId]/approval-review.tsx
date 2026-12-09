@@ -30,6 +30,7 @@ import type {
 } from "../../../lib/ref-client.ts";
 import { pendingClientIdentity } from "../../app-access-words.ts";
 import { safeHref } from "../../safe-href.ts";
+import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
 
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
@@ -274,6 +275,7 @@ export function ApprovalReview({
   nameSource = appSourceName,
   now,
   canAllow = true,
+  person,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
   /** Owner-device requests only: whether the owner has already pressed Allow once. */
@@ -296,6 +298,8 @@ export function ApprovalReview({
    * agree (a different id or kind). The owner can then only say no.
    */
   canAllow?: boolean;
+  /** The language and zone the request page is written in. */
+  person: PersonDateSettings;
 }) {
   const reviewHref = `/apps/approvals/${encodeURIComponent(detail.approval_id)}`;
   const technicalHref = `${reviewHref}?technical=1`;
@@ -306,7 +310,7 @@ export function ApprovalReview({
           <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
           {identityUnreadable ? <p>{couldNotCheckWhy}</p> : null}
           {client?.registered_at && Number.isFinite(Date.parse(client.registered_at)) ? (
-            <p>Registered {formatRelative(new Date(client.registered_at), now)}</p>
+            <p>Registered {formatRelative(client.registered_at, now, person)}</p>
           ) : null}
           <ExactArtifactJson artifact={detail.approval_review} />
         </TechnicalPage>

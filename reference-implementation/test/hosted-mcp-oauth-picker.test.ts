@@ -165,7 +165,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
           assert.ok(typeof reviewedAfter.expiresAt === "string", "the 24-hour grant has a cutoff once issued");
         } else if (choice.expiresInMs !== null) {
           assert.ok(typeof reviewedAfter.expiresAt === "string", "the continuous grant has a stored cutoff");
-          const cutoff = new Intl.DateTimeFormat("en-GB", {
+          const cutoff = new Intl.DateTimeFormat("en-US", {
             day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
           }).format(new Date(reviewedAfter.expiresAt));
           assert.ok(text.includes(`Until ${cutoff} UTC.`), `the review states the stored cutoff ${cutoff} in UTC`);
