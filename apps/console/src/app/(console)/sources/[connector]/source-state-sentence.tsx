@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { recordsKept } from "@pdpp/display/standing-words";
 import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { SourceStatusText } from "@/app/(console)/components/source-status-text.tsx";
 import type { SourceStateSentence, SourceStatusWords } from "../../lib/source-status-words.ts";
@@ -31,7 +32,7 @@ export function SourceStateSentenceText({
       {secondText ? <><span> </span><span className="block pdpp-body text-muted-foreground">{secondText}</span></> : null}
       {sentence.slot === "what_is_kept_and_what_set_up_again_does" ? (
         <span className="block pdpp-body text-muted-foreground">
-          Future syncing stops. Your records stay. Set up again starts a new setup for this data source.
+          Future syncing stops. {recordsKept("en-US")} Set up again starts a new setup for this data source.
         </span>
       ) : null}
     </p>

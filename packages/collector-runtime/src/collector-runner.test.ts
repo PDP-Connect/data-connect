@@ -2,21 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { after as afterTest, test } from "node:test";
 
 import { buildAgentVersion } from "./collector-build-info.ts";
+import { createCollectorObservation } from "./collector-observation.ts";
 import type { CollectorConnectorSpec } from "./collector-runner.ts";
 import {
+  buildCollectorGapPayload,
   buildCollectorStartMessage,
   COLLECTOR_STDERR_MAX_BYTES,
   CollectorStateReadError,
   DEFAULT_COLLECTOR_OUTBOX_POLICY,
   drainCollectorOutbox,
+  parseConnectorProtocolLine,
   recoverAndSummarizeOutbox,
   runCollectorConnector,
   transformRecordsToCollectorEnvelopes,
@@ -48,8 +51,9 @@ import {
  * process.cwd()` module constant produced when tests ran from here.
  */
 const TEST_EXECUTION_ROOT = join(import.meta.dirname, "..");
+// Store evidence is an elective extension on Collection Profile 0.1.0 as well.
 const RUN_COVERAGE_DECLARATION = {
-  collectionProfileVersion: "0.2.0",
+  collectionProfileVersion: "0.1.0",
   coverageStoreStreams: ["messages"],
   declaresCoverageStores: true,
   protocol_capabilities: ["RUN_COVERAGE_V1"],
@@ -1134,7 +1138,7 @@ test("runCollectorConnector refuses coverage_stores without RUN_COVERAGE_V1 befo
         baseUrl: harness.url,
         connector: {
           args: [fixture],
-          collectionProfileVersion: "0.2.0",
+          collectionProfileVersion: "0.1.0",
           command: "node",
           connector_id: "fixture-coverage-stores-capability-refused",
           coverageStoreStreams: ["messages"],
@@ -1152,6 +1156,40 @@ test("runCollectorConnector refuses coverage_stores without RUN_COVERAGE_V1 befo
       /coverage_stores requires protocol_capabilities RUN_COVERAGE_V1/u
     );
     await assert.rejects(readFile(spawnedPath, "utf8"));
+    assert.equal(harness.heartbeats.length, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("runCollectorConnector refuses Collection Profile 0.2.0 without runtime OBSERVATION support before spawn", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const spawnedPath = join(await createTempDir("pdpp-profile-020-refused-"), "spawned");
+    const fixture = await writeEvidenceRequiringConnector(spawnedPath);
+    const queuePath = await tempQueuePath();
+    await mkdir(join(dirname(queuePath), "collector-observations"), { mode: 0o755 });
+    await assert.rejects(
+      runCollectorConnector({
+        baseUrl: harness.url,
+        connector: {
+          args: [fixture],
+          collectionProfileVersion: "0.2.0",
+          command: "node",
+          connector_id: "fixture-profile-020-refused",
+          protocol_capabilities: [],
+          runtime_requirements: { bindings: {} },
+          streams: ["messages"],
+        },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        queuePath,
+        sourceInstanceId: "src-profile-020-refused",
+      }),
+      /Collection Profile 0\.2\.0 requires runtime support for OBSERVATION/u
+    );
+    await assert.rejects(readFile(spawnedPath, "utf8"), { code: "ENOENT" });
     assert.equal(harness.heartbeats.length, 0);
   } finally {
     await harness.close();
@@ -1368,7 +1406,7 @@ test("a pass that reuses an acknowledged run id commits no second terminal recor
 });
 
 for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
-  test(`runCollectorConnector records no 0.2.0 positive when it cannot account for ${effectType}`, async () => {
+  test(`runCollectorConnector records no store evidence positive when it cannot account for ${effectType}`, async () => {
     const harness = await startCollectorHarness({ priorState: {} });
     try {
       const startPath = join(await createTempDir(`pdpp-${effectType.toLowerCase()}-start-`), "start.json");
@@ -1411,7 +1449,7 @@ for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
         new RegExp(`unsupported ${effectType}`, "u")
       );
       const start = JSON.parse(await readFile(startPath, "utf8")) as Record<string, unknown>;
-      assert.equal(start.run_coverage_version, 1, "the extension was requested for this 0.2.0 run");
+      assert.equal(start.run_coverage_version, 1, "the extension was requested for this 0.1.0 run");
       assert.equal(harness.terminalCommits.length, 0);
     } finally {
       await harness.close();
@@ -1916,11 +1954,8 @@ test("runCollectorConnector auto-prunes over-retention succeeded rows after a cl
     });
     const baseConfig = {
       // Keep only the two most-recent succeeded rows: one pass's batch and its
-      // terminal run record. The bound is count-only — no age floor — so the
-      // second pass's freshly-acknowledged rows make pass 1's rows eligible the
-      // instant they fall outside the recent set. (v1 needed a
-      // `keepWithinDays: 0` age trick here; the corrected count-only bound does
-      // not.)
+      // terminal run record. The payloads are well below the byte cap and
+      // there is no age floor, so the second pass immediately prunes pass 1.
       autoPrune: { keepRecentCount: 2 },
       baseUrl: harness.url,
       connector: {
@@ -1973,6 +2008,95 @@ test("runCollectorConnector auto-prunes over-retention succeeded rows after a cl
   } finally {
     await harness.close();
   }
+});
+
+test("a skipped capped backfill compacts only when its outbox qualifies", async (t) => {
+  const fetchFixture = t.mock.method(
+    globalThis,
+    "fetch",
+    (url: Parameters<typeof fetch>[0]) =>
+      new Promise<Response>((resolve) => {
+        assert.equal(String(url), "https://collector.invalid/_ref/device-exporters/fixture/heartbeat");
+        resolve(Response.json({ ok: true }));
+      })
+  );
+  const connectorId = "fixture-skip-compact";
+  const sourceInstanceId = "src-skip-compact";
+  async function checkCompaction(shouldCompact: boolean): Promise<void> {
+    const queuePath = await tempQueuePath();
+    const outbox = new LocalDeviceOutbox({ path: queuePath });
+    let pageCount: number;
+    let reclaimableBytes: number;
+    try {
+      const holder = "fixture";
+      for (let index = 0; index < 12; index += 1) {
+        const id = `batch-${index}`;
+        outbox.enqueue({ id, kind: "record_batch", payload: { blob: "x".repeat(48 * 1024) }, sourceInstanceId });
+        const [claim] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
+        assert.ok(claim);
+        outbox.acknowledge({ holder, id, leaseEpoch: claim.lease_epoch });
+      }
+      outbox.pruneSent({ dryRun: false, keepCount: 0, sourceInstanceId });
+      outbox.enqueue({
+        id: "capped-gap",
+        kind: "gap",
+        payload: buildCollectorGapPayload(
+          {
+            connectorId,
+            details: "enqueued 10000 batches >= run batch limit 10000",
+            reason: "policy_budget",
+            retryable: true,
+            sourceInstanceId,
+          },
+          "2026-06-04T00:00:00.000Z"
+        ),
+        sourceInstanceId,
+      });
+      const [gap] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
+      assert.ok(gap);
+      outbox.acknowledge({ holder, id: gap.id, leaseEpoch: gap.lease_epoch });
+      ({ pageCount, reclaimableBytes } = outbox.pageStats());
+      assert.ok(reclaimableBytes > 0, "the fixture contains reclaimable pages");
+    } finally {
+      outbox.close();
+    }
+
+    const result = await runCollectorConnector({
+      autoCompact: { minReclaimableBytes: reclaimableBytes + (shouldCompact ? 0 : 1) },
+      baseUrl: "https://collector.invalid",
+      connector: {
+        args: [],
+        command: "fixture-would-fail-if-started",
+        connector_id: connectorId,
+        protocol_capabilities: [],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "fixture",
+      deviceToken: "fixture-only",
+      executionRoot: TEST_EXECUTION_ROOT,
+      outboxPolicy: { maxEnqueuedBatchesPerRun: 10_000 },
+      queuePath,
+      sourceInstanceId,
+    });
+    assert.equal(result.skippedScanForBacklog, true);
+    const reopened = new LocalDeviceOutbox({ path: queuePath });
+    try {
+      const after = reopened.pageStats();
+      assert.equal(reopened.get("capped-gap")?.status, "succeeded");
+      if (shouldCompact) {
+        assert.ok(after.pageCount < pageCount, "the skip path returns freelist pages");
+      } else {
+        assert.equal(after.pageCount, pageCount, "an outbox below the threshold is not rebuilt");
+        assert.equal(after.reclaimableBytes, reclaimableBytes);
+      }
+    } finally {
+      reopened.close();
+    }
+  }
+  await checkCompaction(true);
+  await checkCompaction(false);
+  assert.equal(fetchFixture.mock.callCount(), 4, "only initial and terminal heartbeats");
 });
 
 test("runCollectorConnector reports the build-derived agent version on every heartbeat", async () => {
@@ -8704,6 +8828,134 @@ test("unreadable connector output stops a connector that ignores SIGTERM", async
     assert.equal(outcome, "failed", "the run must fail once the SIGKILL escalation has stopped the connector");
     const pid = Number(await waitForFile(pidFile, 10_000));
     assert.equal(processIsAlive(pid), false, "the connector process must not outlive the failed run");
+  } finally {
+    await harness.close();
+  }
+});
+
+// These cases exercise only the real parsers and gap projection, never a child or delivery.
+function assertMalformedDoneGaps(readLine: (line: string) => unknown): void {
+  const fixed = "connector exited without terminal DONE";
+  for (const status of ["unrecognized-status", 0]) {
+    assert.throws(
+      () => readLine(JSON.stringify({ type: "DONE", status, records_emitted: 0 })),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        const payload = buildCollectorGapPayload(
+          {
+            connectorId: "fixture",
+            details: error.message,
+            reason: "connector_child_failure",
+            retryable: true,
+            sourceInstanceId: "fixture-source",
+          },
+          "2026-12-09T00:00:00Z"
+        );
+        assert.deepEqual(
+          { details: payload.details, reason: payload.reason },
+          { details: fixed, reason: "connector_child_failure" }
+        );
+        return true;
+      }
+    );
+  }
+}
+
+test("legacy collector rejects unknown and non-string DONE statuses with fixed gap details", () => {
+  assertMalformedDoneGaps((line) => parseConnectorProtocolLine(line, 1, "fixture"));
+});
+
+const OBSERVATION_POSIX_ONLY = process.getuid === undefined ? "owner-local POSIX file permissions unavailable" : false;
+
+test("negotiated collector rejects unknown and non-string DONE statuses with fixed gap details", {
+  skip: OBSERVATION_POSIX_ONLY,
+}, async () => {
+  const observation = createCollectorObservation({
+    baseUrl: "https://fixture.invalid",
+    connectorId: "fixture",
+    declared: true,
+    deviceId: "fixture-device",
+    queuePath: await tempQueuePath(),
+    sourceInstanceId: "fixture-source",
+  });
+  try {
+    assertMalformedDoneGaps((line) => observation.readLine(line, 1));
+  } finally {
+    observation.close();
+  }
+});
+
+test("OBSERVATION is negotiated, retained locally, and absent from generic and uploaded results", {
+  skip: OBSERVATION_POSIX_ONLY,
+}, async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  const queuePath = await tempQueuePath();
+  const startPath = join(dirname(queuePath), "start.json");
+  const localFactId = "inert-owner-fact";
+  const rejectedText = "inert-observation-rejected-marker";
+  const identity = {
+    baseUrl: harness.url,
+    connectorId: "fixture-observation",
+    deviceId: "device-1",
+    queuePath,
+    sourceInstanceId: "source-observation",
+  };
+  const general: unknown[] = [];
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        const { writeFile } = await import("node:fs/promises");
+        let input = "";
+        for await (const chunk of process.stdin) input += chunk;
+        await writeFile(${JSON.stringify(startPath)}, input);
+        const emit = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+        const fact = { attrs: { awaited: "field", budget_ms: 10 }, fact: "wait_expired", id: ${JSON.stringify(localFactId)}, step: "prepare", type: "OBSERVATION" };
+        emit(fact);
+        emit({ ...fact, id: "rejected", extra: ${JSON.stringify(rejectedText)} });
+        emit({ data: { id: "ordinary-record" }, emitted_at: "2026-10-22T12:00:00.000Z", key: "ordinary-record", stream: "messages", type: "RECORD" });
+        emit({ records_emitted: 1, status: "succeeded", type: "DONE" });
+      `,
+    });
+    await runCollectorConnector({
+      baseUrl: identity.baseUrl,
+      connector: {
+        args: [fixture],
+        collectionProfileVersion: "0.2.0",
+        command: "node",
+        connector_id: identity.connectorId,
+        diagnosticDescriptors: { steps: [{ id: "prepare" }] },
+        protocol_capabilities: ["OBSERVATION"],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: identity.deviceId,
+      deviceToken: "synthetic-fixture",
+      executionRoot: TEST_EXECUTION_ROOT,
+      onMessage: (message) => general.push(message),
+      queuePath,
+      runId: "obs-fixture-run",
+      sourceInstanceId: identity.sourceInstanceId,
+    });
+    assert.deepEqual(JSON.parse(await readFile(startPath, "utf8")).protocol_capabilities, ["OBSERVATION"]);
+    assert.equal(harness.ingestedBatches.length, 1);
+    const outputs = JSON.stringify([
+      general,
+      harness.ingestedBatches,
+      harness.heartbeats,
+      harness.terminalCommits,
+      harness.stateOps,
+    ]);
+    assert.match(outputs, /ordinary-record/u);
+    assert.doesNotMatch(outputs, /inert-owner-fact|inert-observation-rejected-marker|wait_expired/u);
+    const { readLatestCollectorObservation } = await import("./index.ts");
+    const diagnostic = readLatestCollectorObservation(identity);
+    assert.equal(diagnostic?.runId, "obs-fixture-run");
+    assert.deepEqual(
+      diagnostic?.snapshot.facts.map(({ id }) => id),
+      [localFactId]
+    );
+    assert.equal(JSON.stringify(diagnostic).includes(rejectedText), false);
+    assert.equal(diagnostic?.snapshot.defects.length, 1);
   } finally {
     await harness.close();
   }

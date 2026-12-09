@@ -350,7 +350,7 @@ test("consent-challenge accept returns a code redirect_url with iss equal to the
 		const accepted = await fetchJson(
 			`${asUrl}/oauth/authorize/consent-challenges/${challenge}/accept`,
 			{
-				body: JSON.stringify(decision),
+				body: JSON.stringify({ ...decision, confirm_reviewed_decision: true }),
 				headers: {
 					Accept: "application/json",
 					"Content-Type": "application/json",
@@ -396,6 +396,7 @@ for (const [label, extra] of [
 			for (const value of decision.form.selection)
 				form.append("selection", value);
 			for (const value of decision.form.stream) form.append("stream", value);
+			form.set("confirm_reviewed_decision", "1");
 			const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
 				body: form.toString(),
 				headers: {
@@ -528,7 +529,7 @@ test("POST /consent/approve code redirect carries iss equal to the metadata issu
 		const approve = await fetch(`${asUrl}/consent/approve`, {
 			body: new URLSearchParams({
 				approval_review_revision: str(review.body, "approval_review_revision"),
-				request_uri: requestUri,
+				confirm_reviewed_decision: "1", request_uri: requestUri,
 			}).toString(),
 			headers: {
 				Accept: "text/html",

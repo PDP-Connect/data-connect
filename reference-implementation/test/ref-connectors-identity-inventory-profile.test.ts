@@ -16,7 +16,8 @@
  * Proves:
  *   1. The pinned field set is exactly `connection_id`, `connector_id`,
  *      `connector_instance_id`, `display_name`, `connector_display_name`,
- *      `streams`, `membership_state`.
+ *      `streams`, `membership_state`, `connection_account_label`,
+ *      `source_visibility`.
  *   2. `streams` equals the stored evidence-row declared∪observed union, or
  *      declared-only + `pending` when no evidence row exists.
  *   3. View-model equivalence: the identity/membership fields are
@@ -58,6 +59,10 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+import { PURE_FRAGMENT_RECOVERY_REASON } from "../server/recovered-fragment.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
+const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "identity-inventory-profile test cursor key";
 
@@ -82,6 +87,7 @@ const PINNED_KEYS = [
   "connector_instance_id",
   "display_name",
   "membership_state",
+  "source_visibility",
   "streams",
 ].sort();
 
@@ -155,6 +161,7 @@ async function seedInstance(options: {
   displayName: string;
   status?: string;
   revokedAt?: string | null;
+  sourceBinding?: Record<string, unknown>;
 }): Promise<void> {
   await getInstanceStore().upsert({
     connectorId: CONNECTOR_ID,
@@ -163,7 +170,7 @@ async function seedInstance(options: {
     displayName: options.displayName,
     ownerSubjectId: OWNER_SUBJECT_ID,
     revokedAt: options.revokedAt ?? null,
-    sourceBinding: { kind: "manual" },
+    sourceBinding: options.sourceBinding ?? { kind: "manual" },
     sourceBindingKey: options.connectorInstanceId,
     sourceKind: "manual",
     status: options.status ?? "active",
@@ -213,7 +220,7 @@ withBothBackends(
   async () => {
     await seedConnector();
     await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: "Declared Only" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const row = await getConnectorSummaryForRoute(DECLARED_ONLY_INSTANCE_ID, null, {
       profile: "identity_inventory",
@@ -241,7 +248,7 @@ withBothBackends(
       key: "rec-1",
       stream: "undeclared_stream",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const row = await getConnectorSummaryForRoute(OBSERVED_UNEXPECTED_INSTANCE_ID, null, {
       profile: "identity_inventory",
@@ -266,7 +273,7 @@ withBothBackends("identity_inventory profile: revoked connections remain resolva
     revokedAt: REVOKED_AT,
     status: "revoked",
   });
-  await reconcileConnectorSummaryEvidence(null);
+  await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
   const row = await getConnectorSummaryForRoute(REVOKED_INSTANCE_ID, null, { profile: "identity_inventory" });
 
@@ -302,7 +309,7 @@ withBothBackends(
   async () => {
     await seedConnector();
     await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: "Declared Only" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const identityRow = await getConnectorSummaryForRoute(DECLARED_ONLY_INSTANCE_ID, null, {
       profile: "identity_inventory",
@@ -331,12 +338,12 @@ withBothBackends(
       // biome-ignore lint/performance/noAwaitInLoops: each backend store call must serialize against the same connector row; batching risks unique-key races on Postgres.
       await seedInstance({ connectorInstanceId: id, displayName: `Page ${i}` });
     }
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // N=0: an owner-scoped page for a subject with no connections.
     const emptyPage = await listConnectorSummaryPage(null, {
       limit: 25,
-      ownerSubjectId: "owner_with_no_connections",
+      scope: scopeOf("owner_with_no_connections"),
       profile: "identity_inventory",
     });
     assert.deepEqual(emptyPage.data, []);
@@ -345,7 +352,7 @@ withBothBackends(
     // N=1.
     const onePage = await listConnectorSummaryPage(null, {
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "identity_inventory",
     });
     assert.equal(onePage.data.length, 1);
@@ -355,7 +362,7 @@ withBothBackends(
     // N=25: one bounded page short of the full seeded set.
     const page25 = await listConnectorSummaryPage(null, {
       limit: 25,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "identity_inventory",
     });
     assert.equal(page25.data.length, 25);
@@ -364,7 +371,7 @@ withBothBackends(
     // N=100: the full seeded set, exactly at the reference's own page-limit cap.
     const page100 = await listConnectorSummaryPage(null, {
       limit: 100,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "identity_inventory",
     });
     assert.equal(page100.data.length, 100);
@@ -385,7 +392,7 @@ withBothBackends(
   async () => {
     await seedConnector();
     await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: "Declared Only" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const statements: { sql: string; kind: "read" | "write" }[] = [];
 
@@ -402,7 +409,7 @@ withBothBackends(
       try {
         await listConnectorSummaryPage(null, {
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "identity_inventory",
         });
       } finally {
@@ -424,7 +431,7 @@ withBothBackends(
       try {
         await listConnectorSummaryPage(null, {
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "identity_inventory",
         });
       } finally {
@@ -451,7 +458,7 @@ withBothBackends("identity inventory keeps equal account captions distinct acros
   for (const id of [DECLARED_ONLY_INSTANCE_ID, OBSERVED_UNEXPECTED_INSTANCE_ID]) {
     await seedInstance({ connectorInstanceId: id, displayName: "Household" });
   }
-  const options = { limit: 1, ownerSubjectId: OWNER_SUBJECT_ID, profile: "identity_inventory" } as const;
+  const options = { limit: 1, scope: scopeOf(OWNER_SUBJECT_ID), profile: "identity_inventory" } as const;
   const first = await listConnectorSummaryPage(null, options);
   assert.ok(first.next_cursor);
   const after = decodeConnectorSummaryPageCursor(first.next_cursor, OWNER_SUBJECT_ID);
@@ -466,5 +473,68 @@ withBothBackends("identity inventory keeps equal account captions distinct acros
     const exact = await getConnectorSummaryForRoute(row.connection_id, null, { profile: options.profile });
     assert.equal(exact?.connection_account_label, row.connection_account_label);
     assert.equal(sources.data.find(source => source.connection_id === row.connection_id)?.connection_account_label, row.connection_account_label);
+  }
+});
+
+withBothBackends("an archived entry says so, is named by no date or number, and numbers no live account", async () => {
+  await seedConnector();
+  await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: "Household" });
+  await seedInstance({
+    connectorInstanceId: OBSERVED_UNEXPECTED_INSTANCE_ID,
+    displayName: "Household",
+    sourceBinding: { kind: "historical_archive", recovery_reason: PURE_FRAGMENT_RECOVERY_REASON },
+    status: "paused",
+  });
+  await seedInstance({
+    connectorInstanceId: PRE_SWEEP_INSTANCE_ID,
+    displayName: CONNECTOR_ID,
+    sourceBinding: { kind: "historical_archive", recovery_reason: PURE_FRAGMENT_RECOVERY_REASON },
+    status: "paused",
+  });
+  const page = await listConnectorSummaryPage(null, { limit: 25, scope: scopeOf(OWNER_SUBJECT_ID), profile: "identity_inventory" });
+  const byId = new Map(page.data.map(row => [row.connection_id, row]));
+  assert.deepEqual(
+    [DECLARED_ONLY_INSTANCE_ID, OBSERVED_UNEXPECTED_INSTANCE_ID, PRE_SWEEP_INSTANCE_ID].map(id => [
+      byId.get(id)?.source_visibility, byId.get(id)?.connection_account_label,
+    ]),
+    [["active", "Household"], ["archived", "Household"], ["archived", ""]],
+  );
+});
+
+/** Stored figures for one stream, as a finished recount leaves them: counted, with known first and last saves. */
+async function seedStoredFigures(connectorInstanceId: string, recordCount: number, savedFrom: string, savedUntil: string): Promise<void> {
+  const params = [connectorInstanceId, CONNECTOR_ID, "messages", recordCount, savedFrom, savedUntil];
+  const sql = `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, record_count, dirty, bounds_dirty, earliest_ingested_at, latest_ingested_at)
+     VALUES(?, ?, ?, ?, 0, 0, ?, ?)`;
+  if (isPostgresStorageBackend()) {
+    let n = 0;
+    await postgresQuery(sql.replace(/\?/gu, () => `$${++n}`), params);
+    return;
+  }
+  getDb().prepare(sql).run(...params);
+}
+
+withBothBackends("archived entries that would read the same alone carry the words that tell them apart: last day, then count", async () => {
+  await seedConnector();
+  const archived = { sourceBinding: { kind: "historical_archive", recovery_reason: PURE_FRAGMENT_RECOVERY_REASON }, status: "paused" };
+  await seedInstance({ connectorInstanceId: DECLARED_ONLY_INSTANCE_ID, displayName: CONNECTOR_ID, ...archived });
+  await seedInstance({ connectorInstanceId: OBSERVED_UNEXPECTED_INSTANCE_ID, displayName: CONNECTOR_ID, ...archived });
+  await seedInstance({ connectorInstanceId: PRE_SWEEP_INSTANCE_ID, displayName: CONNECTOR_ID, ...archived });
+  await seedStoredFigures(DECLARED_ONLY_INSTANCE_ID, 1204, "2025-03-03T10:00:00Z", "2025-06-09T08:00:00Z");
+  await seedStoredFigures(OBSERVED_UNEXPECTED_INSTANCE_ID, 88, "2025-06-10T08:00:00Z", "2025-06-10T09:00:00Z");
+  await seedStoredFigures(PRE_SWEEP_INSTANCE_ID, 12, "2025-06-10T07:00:00Z", "2025-06-10T10:00:00Z");
+  for (const profile of ["identity_inventory", undefined] as const) {
+    const page = profile
+      ? await listConnectorSummaryPage(null, { limit: 25, scope: scopeOf(OWNER_SUBJECT_ID), profile })
+      : await listConnectorSourcesSummaryPage(null, { limit: 25, scope: scopeOf(OWNER_SUBJECT_ID) });
+    const archive = new Map(page.data.map(row => [row.connection_id, (row as { archive?: unknown }).archive]));
+    assert.deepEqual(archive.get(DECLARED_ONLY_INSTANCE_ID), {
+      name_detail: "saved until Jun 9, 2025", record_count: 1204, saved_from: "2025-03-03T10:00:00Z", saved_until: "2025-06-09T08:00:00Z",
+    }, `${profile ?? "sources"}: the last day tells this one apart`);
+    assert.deepEqual(
+      [OBSERVED_UNEXPECTED_INSTANCE_ID, PRE_SWEEP_INSTANCE_ID].map(id => (archive.get(id) as { name_detail?: string } | undefined)?.name_detail),
+      ["saved until Jun 10, 2025 · 88 records", "saved until Jun 10, 2025 · 12 records"],
+      `${profile ?? "sources"}: the same last day, so the count tells these apart`,
+    );
   }
 });

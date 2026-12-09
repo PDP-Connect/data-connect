@@ -3,7 +3,7 @@ name: SPDX headers
 # Guards the Apache-2.0 SPDX header sweep from PR #4 (chore: add Apache-2.0 SPDX
 # license headers): fails when a first-party source file is missing its header.
 # scripts/check-spdx-headers.mjs only reads scripts/spdx-header-config.mjs and
-# `git ls-files` output, so this job needs neither `npm ci` nor a working build —
+# `git ls-files` output, so this job needs neither `pnpm install` nor a working build —
 # a bare checkout and Node are enough.
 
 on:
@@ -15,6 +15,10 @@ on:
   merge_group: {}
   push:
     branches: [main]
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('spdx-headers-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('spdx-headers-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -32,6 +36,25 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Check SPDX headers on first-party source files
-        run: npm run spdx-headers:check
+        run: node scripts/check-spdx-headers.mjs
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: SPDX headers passed
+    needs:
+      - check-spdx-headers
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

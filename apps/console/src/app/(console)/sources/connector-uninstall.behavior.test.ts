@@ -16,6 +16,17 @@ let confirmResult = false;
 let updateCalls = 0;
 const attempts: string[] = [];
 let failMail = false;
+let serverBatch: { id: string; rows: unknown[] } | null = null;
+
+async function updateOutcome(connectorId: string) {
+  updateCalls += 1;
+  attempts.push(connectorId);
+  if (connectorId === "mail" && failMail) return { ok: false as const, reason: "registry" as const, message: "raw details" };
+  if (connectorId === "chatgpt") return { ok: false as const, reason: "source_identity" as const, message: "raw details" };
+  if (connectorId === "amazon") return { ok: false as const, reason: "source_collision" as const, message: "raw details" };
+  if (connectorId === "gmail") return { ok: false as const, reason: "unknown" as const, message: "raw details" };
+  return { ok: true as const, version: "2.1.0" };
+}
 
 const components = (async () => {
   Object.assign(globalThis, { React });
@@ -79,15 +90,23 @@ const components = (async () => {
         uninstallCalls += 1;
         return uninstallResult;
       },
-      updateConnectorAction: async (connectorId: string) => {
-        updateCalls += 1;
-        attempts.push(connectorId);
-        if (connectorId === "mail" && failMail) return { ok: false, reason: "registry", message: "raw details" };
-        if (connectorId === "chatgpt") return { ok: false, reason: "source_identity", message: "raw details" };
-        if (connectorId === "amazon") return { ok: false, reason: "source_collision", message: "raw details" };
-        if (connectorId === "gmail") return { ok: false, reason: "unknown", message: "raw details" };
-        return { ok: true, version: "2.1.0" };
+      updateConnectorAction: async (connectorId: string, digest: string) => {
+        if (digest !== UPDATE_DIGEST) return { ok: false, reason: "no_target", message: "the update did not name the release the row shows" };
+        return updateOutcome(connectorId);
       },
+      // The server runs a batch one data source at a time; the stand-in does the same and returns the finished batch.
+      startConnectorUpdateBatchAction: async (targets: readonly { connector_id: string; digest?: string }[]) => {
+        const rows = [];
+        for (const { connector_id, digest } of targets) {
+          const outcome = digest === UPDATE_DIGEST ? await updateOutcome(connector_id) : { ok: false as const, reason: "no_target" as const };
+          rows.push(outcome.ok
+            ? { connector_id, digest, status: "done" }
+            : { connector_id, digest, status: "failed", reason: outcome.reason });
+        }
+        serverBatch = { id: "batch", rows };
+        return { ok: true, batch: serverBatch };
+      },
+      readConnectorUpdateBatchAction: async () => ({ ok: true, batch: serverBatch }),
     },
   });
   const { PackageTable } = await import("../settings/packages/package-table.tsx");
@@ -114,7 +133,14 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
   return found;
 }
 
+const UPDATE_DIGEST = `sha256:${"a".repeat(64)}`;
 const row: PackageRow = {
+  autoUpdateKnown: true,
+  failedLine: null,
+  held: null,
+  needsYou: false,
+  skippedLine: null,
+  updatedLine: null,
   canUninstall: true,
   upToDate: false,
   canUpdate: false,
@@ -124,6 +150,7 @@ const row: PackageRow = {
   icon: null,
   uninstallBlock: null,
   updateBlock: null,
+  updateDigest: null,
   updateTo: null,
   version: "1.0.0",
 };
@@ -163,7 +190,7 @@ test("package table confirms uninstall and displays refusal or success without o
 test("package table offers Update only when a newer version exists, and it calls the update action", async () => {
   const { PackageTable } = await components;
   updateCalls = 0;
-  await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateTo: "2.0.0" }] }), async (container) => {
+  await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateDigest: UPDATE_DIGEST, updateTo: "2.0.0" }] }), async (container) => {
     const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
     assert.ok(detailsButton);
     assert.equal(detailsButton.getAttribute("aria-expanded"), "false");
@@ -191,28 +218,31 @@ test("package table offers Update only when a newer version exists, and it calls
 });
 
 
-test("Update all retains success and retries only the failed service", async () => {
+test("Update all runs on the server, keeps success, and retries only the failed service", async () => {
   const { PackageTable } = await components;
   attempts.length = 0;
   failMail = true;
-  const updating = { ...row, canUninstall: false, canUpdate: true, updateTo: "2.0.0" };
+  serverBatch = null;
+  const updating = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, updateTo: "2.0.0" };
   const mail = { ...updating, connectorId: "mail", connectorKey: "mail", displayName: "Mail" };
-  await mounted(createElement(PackageTable, { rows: [updating, mail] }), async (container) => {
+  await mounted(createElement(PackageTable, { initialBatch: null, rows: [updating, mail] }), async (container) => {
     await act(async () => button(container, "Update all").click());
     const github = container.querySelector('[data-testid="package-row-github"]');
     const mailRow = container.querySelector<HTMLElement>('[data-testid="package-row-mail"]');
     assert.ok(mailRow);
     assert.deepEqual(attempts, ["github", "mail"]);
-    assert.match(github?.textContent ?? "", /2\.1\.0.*Updated GitHub\./);
-    assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn't update Mail\./);
+    assert.match(github?.textContent ?? "", /Up to date/);
+    assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn't update Mail\. DataConnect couldn't reach the service that provides updates\./);
     assert.ok(mailRow.querySelector('a[href="/server-checks"]'));
     assert.doesNotMatch(mailRow.textContent ?? "", /raw details/);
+    assert.match(container.textContent ?? "", /1 updated\. 1 couldn't update\./);
 
     failMail = false;
-    await act(async () => button(mailRow, "Retry update").click());
+    await act(async () => button(mailRow, "Try again").click());
     assert.deepEqual(attempts, ["github", "mail", "mail"]);
-    assert.match(github?.textContent ?? "", /Updated GitHub\./);
-    assert.match(mailRow.textContent ?? "", /2\.1\.0.*Updated Mail\./);
+    assert.match(github?.textContent ?? "", /Up to date/);
+    assert.match(mailRow.textContent ?? "", /2\.1\.0.*Up to date/);
+    assert.doesNotMatch(mailRow.textContent ?? "", /Couldn't update Mail/);
   });
 });
 
@@ -232,7 +262,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
   test(`an update the source's identity refuses (${refused.displayName}) says nothing changed and offers no retry`, async () => {
     const { PackageTable } = await components;
     attempts.length = 0;
-    const target = { ...row, canUninstall: false, canUpdate: true, connectorKey: refused.connectorId, ...refused };
+    const target = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, connectorKey: refused.connectorId, ...refused };
     await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
       await act(async () => button(container, "Update").click());
       const refusedRow = container.querySelector<HTMLElement>(`[data-testid="package-row-${refused.connectorId}"]`);
@@ -247,17 +277,17 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
   });
 }
 
-test("an update refused for an unrecognised reason claims nothing changed and keeps Retry", async () => {
+test("an update refused for an unrecognised reason claims nothing changed and keeps Try again", async () => {
   const { PackageTable } = await components;
   attempts.length = 0;
-  const target = { ...row, canUninstall: false, canUpdate: true, connectorId: "gmail", connectorKey: "gmail", displayName: "Gmail", updateTo: "0.2.33", version: "0.2.21" };
+  const target = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, connectorId: "gmail", connectorKey: "gmail", displayName: "Gmail", updateTo: "0.2.33", version: "0.2.21" };
   await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
     await act(async () => button(container, "Update").click());
     const gmail = container.querySelector<HTMLElement>('[data-testid="package-row-gmail"]');
     assert.ok(gmail);
-    assert.match(gmail.textContent ?? "", /Couldn't update Gmail\. DataConnect couldn't determine what went wrong\./);
-    assert.doesNotMatch(gmail.textContent ?? "", /Nothing changed|older way|safely replace|raw details/);
+    assert.match(gmail.textContent ?? "", /Couldn't update Gmail\. Check the installed version before trying again\. The server couldn't confirm that the update finished\./);
+    assert.doesNotMatch(gmail.textContent ?? "", /Nothing changed|older way|safely replace|raw details|couldn't determine/);
     assert.ok(gmail.querySelector('a[href="/server-checks"]'));
-    assert.ok(button(gmail, "Retry update"));
+    assert.ok(button(gmail, "Try again"));
   });
 });

@@ -1,0 +1,108 @@
+name: Remote access socket path
+
+on:
+  pull_request:
+  merge_group: {}
+  push:
+    branches:
+      - main
+      - integration
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('reachability-socket-home-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('reachability-socket-home-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # GitHub starts this workflow on every pull request and merge group, so its
+  # required check always reports. This job decides whether the jobs below run:
+  # only when a file the pull request or merge group changes matches these paths.
+  # Pushes keep their own trigger paths, and a manual run runs everything.
+  changes:
+    name: decide whether the jobs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history to find the merge base. A sparse checkout fetches no
+          # file contents beyond the two paths below.
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/changed-paths
+            scripts/ci/changed-paths.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide from the changed files
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          paths: |
+            .github/workflows/reachability-socket-home.yml
+            reference-implementation/server/reachability/socket-home.ts
+            reference-implementation/server/reachability/desktop-host.ts
+            reference-implementation/test/reachability-socket-home.test.ts
+            reference-implementation/test/reachability-fresh-start.test.ts
+            reference-implementation/test/fixtures/reachability-move-child.ts
+            reference-implementation/test/fixtures/reachability-lock-holder.ts
+            scripts/fresh-start.sh
+            scripts/fresh-start-wipe.mjs
+
+  bind:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    # Remote access binds Unix sockets under a per-account folder. macOS allows only 103 bytes of
+    # path, and the default macOS data folder is already 59 bytes plus the account name, so only a
+    # real macOS runner shows whether a default install can turn remote access on.
+    name: bind sockets on ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS arm64, runner: macos-15 }
+          - { name: macOS x64, runner: macos-15-intel }
+          - { name: Linux x64, runner: ubuntu-24.04 }
+          - { name: Windows x64, runner: windows-latest }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Test socket placement
+        working-directory: reference-implementation
+        run: node --test test/reachability-socket-home.test.ts test/reachability-fresh-start.test.ts
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: Remote access socket path passed
+    needs:
+      - changes
+      - bind
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

@@ -553,7 +553,7 @@ test("a saved partial stays paused on refresh and can resume under a tight quota
 		[weightsName]: weights,
 		[`${weightsName}.etag`]: new File([version], "etag"),
 	});
-	const range = t.mock.method(globalThis, "fetch", async (_url: URL | string, _options: RequestInit) =>
+	const range = t.mock.method(globalThis, "fetch", async () =>
 		new Response(null, {
 			headers: {
 				"Content-Range": `bytes ${offset}-${stock.sizeBytes - 1}/${stock.sizeBytes}`,
@@ -641,7 +641,7 @@ test("a model changed after the probe needs a fresh full-file budget before the 
 		[`${weightsName}.etag`]: new File([version], "etag"),
 	});
 	let discarded = false;
-	const get = t.mock.method(globalThis, "fetch", async (_url: URL | string, _init: RequestInit) => {
+	const get = t.mock.method(globalThis, "fetch", async () => {
 		if (get.mock.callCount() === 0) {
 			return new Response(null, {
 				headers: {

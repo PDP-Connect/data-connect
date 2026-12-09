@@ -52,6 +52,7 @@ export type TerminalReason =
   | "controller_terminated_before_run_finished"
   | "owner_cancel_forced"
   | "owner_cancelled"
+  | "system_cancelled"
   | "run_timed_out"
   | "scheduler_dispatch_wedged"
   | "permission_error";
@@ -264,6 +265,13 @@ export type GetForwardEvidenceDebtHandler = (
   scheduleIntervalMs: number
 ) => Promise<boolean> | boolean;
 
+/** The saving stop that ends a source's history, with its automatic-try ordinal (see `getSavingStop`), or null when there is none. */
+export type GetSavingStopHandler = (
+  connectorId: string,
+  connectorInstanceId: string,
+  ownerSubjectId: string
+) => Promise<{ readonly endedAt: number; readonly tries: number } | null> | { readonly endedAt: number; readonly tries: number } | null;
+
 /**
  * Returns the epoch ms of the most recent GENUINELY-SUCCESSFUL run for this
  * connection from a durable cross-path projection (the spine run timeline),
@@ -446,6 +454,8 @@ export type RunManagedConnectorViaController = (
     ownerToken: string;
     priorityClass: "background";
     recoveryOnly?: boolean;
+    /** Which automatic try at resuming a sync that DataConnect could not save this run is; absent for any other run. */
+    savingResumeTry?: number;
     /**
      * The schedule generation the dispatch was admitted under. The adapter passes
      * it to `controller.runNow`, which refuses to start the run (`not_started`)
@@ -512,6 +522,7 @@ export interface SchedulerOptions {
    * failure. Optional: defaults to "no external success known" (legacy
    * in-history-only streak walk).
    */
+  getSavingStop?: GetSavingStopHandler;
   getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;

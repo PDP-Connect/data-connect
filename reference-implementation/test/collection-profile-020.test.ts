@@ -19,6 +19,7 @@ import test, { after, before, mock } from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -212,7 +213,7 @@ async function runStub(
 }
 
 function persistedRecord(runId: string) {
-  return getDefaultConnectorObservationStore().get({
+  return getDefaultConnectorObservationStore().get(personScopeFromCheckedSubject("owner_local", "owner_session"), {
     connectorId: CONNECTOR_ID,
     connectorInstanceId: INSTANCE_ID,
     runId,

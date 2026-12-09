@@ -24,7 +24,7 @@ async function connectOnDesktop(serverAddress: ServerAddress) {
     reads.push(url);
     return new Response(JSON.stringify(url.includes("/api/reachability") ? { ok: true, data: { passwordSet: false } } : {}), { status: 200 });
   };
-  const initial: ConnectModel = { apps: [], heldKinds: [], heldSources: [], readFailed: false, serverAddress, waited: [] };
+  const initial: ConnectModel = { apps: [], readFailed: false, serverAddress, waited: [] };
   const container = dom.window.document.querySelector("#root")!;
   const root = createRoot(container);
   try {
@@ -49,7 +49,8 @@ test("an admin of a desktop-run server sees the password step and the remote-acc
   const seen = await connectOnDesktop({ ...base });
   assert.match(seen.text, /Set a password/);
   assert.equal(seen.hostSetupShown, true);
-  assert.deepEqual(seen.adminReads, ["/api/reachability/state"]);
+  // The password step and the stay-on notice both read the remote-access state; nothing else of it is read.
+  assert.deepEqual([...new Set(seen.adminReads)], ["/api/reachability/state"]);
 });
 
 test("a member of a desktop-run server is shown no host setup and makes no admin-only read", async () => {

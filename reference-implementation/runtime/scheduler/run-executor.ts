@@ -29,6 +29,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
+import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import type { ConnectorEnvironmentBinding } from "../connector-child-environment.ts";
@@ -170,13 +171,13 @@ export interface RunExecutor {
       schedule: ConnectorSchedule,
       isManual: boolean,
       automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-      options?: { recoveryOnly?: boolean }
+      options?: { recoveryOnly?: boolean; savingResumeTry?: number }
     ): Promise<RunRecord>;
     (
       schedule: ConnectorSchedule,
       isManual: boolean,
       automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-      options: { recoveryOnly?: boolean; ticket: DispatchTicket }
+      options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket: DispatchTicket }
     ): Promise<RunRecord | null>;
   };
 }
@@ -376,6 +377,8 @@ interface RunConnectorCall {
   referenceBaseUrl?: string | null;
   rsUrl: string;
   runId?: string;
+  /** Which automatic try at resuming a sync that DataConnect could not save this run is; absent for any other run. */
+  savingResumeTry?: number;
   state: Record<string, unknown> | null;
   staticSecretEnv?: Record<string, string> | null;
   traceContext?: SpineTraceContext;
@@ -628,7 +631,10 @@ function buildSuccessOrFailureRecord({
     // report the same fact twice while erasing "there was no distinct
     // message." See `describeFailedRunResult` above for why the same
     // collapse is additionally unsafe on the retry-classification path.
-    failureReason: result.failure_message || null,
+    failureReason: result.status === "failed" &&
+      (isSignInPageUnexpected(result.connector_error?.code, result.connector_error?.message) ||
+       isSignInPageUnexpected(result.connector_error?.code, result.failure_message))
+        ? SIGN_IN_PAGE_UNEXPECTED : result.failure_message || null,
     knownGaps: result.known_gaps || [],
     recordsEmitted: result.records_emitted || 0,
     reportedRecordsEmitted: result.reported_records_emitted ?? null,
@@ -660,7 +666,9 @@ function buildExhaustedFailureRecord({
     connectorId,
     connectorInstanceId: connectorInstanceId ?? null,
     error: lastError?.message || "unknown",
-    failureReason: lastError?.failure_reason || null,
+    failureReason: isSignInPageUnexpected(lastError?.connector_error?.code, lastError?.connector_error?.message) ||
+      isSignInPageUnexpected(lastError?.connector_error?.code, lastError?.failure_reason)
+      ? SIGN_IN_PAGE_UNEXPECTED : lastError?.failure_reason || null,
     knownGaps: lastError?.known_gaps || [],
     recordsEmitted: lastError?.records_emitted ?? 0,
     reportedRecordsEmitted: lastError?.reported_records_emitted ?? null,
@@ -1575,6 +1583,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     options: {
       maxRetries?: number;
       recoveryOnly?: boolean;
+      savingResumeTry?: number;
       stillAdmitted: () => Promise<boolean>;
       ticket?: DispatchTicket;
     }
@@ -1603,6 +1612,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ownerToken: attemptOwnerToken,
           priorityClass: "background",
           recoveryOnly: options.recoveryOnly === true,
+          ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl,
           rsUrl,
           ...(options.ticket ? { scheduleGeneration: options.ticket.generation } : {}),
@@ -1827,7 +1837,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const { connectorId, connectorInstanceId = connectorId, ownerSubjectId } = schedule;
     if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
@@ -1861,10 +1871,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const recoveryOnly = options.recoveryOnly === true;
-    const { ticket } = options;
+    const { savingResumeTry, ticket } = options;
     // Each await below is a gap in which the scheduler may be stopped or
     // replaced; an invalidated automatic dispatch is dropped with no run, no
     // record and no retry.
@@ -1969,6 +1979,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (runManagedConnectorViaController && !isManual) {
       // Null return means connector is not managed — fall through to runWithRetries.
       const managedRunOptions: Parameters<typeof routeScheduledManagedRun>[5] = { recoveryOnly, stillAdmitted };
+      if (savingResumeTry) {
+        managedRunOptions.savingResumeTry = savingResumeTry;
+      }
       if (ticket) {
         managedRunOptions.ticket = ticket;
       }
@@ -2015,6 +2028,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       recoveryOnly,
       referenceBaseUrl,
       rsUrl,
+      ...(savingResumeTry ? { savingResumeTry } : {}),
       state,
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
+import { definitionOriginNote } from "./connector-definition.ts";
 import type { CatalogPublicTier, ConnectorCatalogEntry } from "./connection-catalog.ts";
 import {
   ConnectorInstallContractError,
@@ -13,6 +14,8 @@ export interface ConnectorInstallLifecycle {
   readonly browserSetupUnavailable?: true;
   readonly catalog: ConnectorInstallCatalogEntry | null;
   readonly installed: ConnectorInstallStatus | null;
+  /** Set by Add data only when the status read failed, not when status confirms no package. */
+  readonly installedStateUnknown?: true;
 }
 
 export type ConnectorInstallActivationState = "active" | "not_installed" | "not_listed" | "update_available";
@@ -53,6 +56,12 @@ export interface ConnectorInstallRowModel {
  */
 export function connectorLookupKey(value: string): string {
   return canonicalConnectorKey(value.trim()).replaceAll("_", "-");
+}
+
+/** Separator folding for a package alias is not evidence that two registered definitions are the same. */
+export function connectorLifecycleLookupKey(value: string, exactFamilies?: ReadonlySet<string>): string {
+  const family = connectorLookupKey(value);
+  return exactFamilies?.has(family) ? canonicalConnectorKey(value.trim()) : family;
 }
 
 function displayBindingName(binding: string): string {
@@ -146,17 +155,26 @@ function selectCatalogTarget(
 
 export function buildConnectorInstallLifecycleByConnector(
   catalog: readonly ConnectorInstallCatalogEntry[],
-  status: readonly ConnectorInstallStatus[]
+  status: readonly ConnectorInstallStatus[],
+  exactFamilies?: ReadonlySet<string>
 ): Readonly<Record<string, ConnectorInstallLifecycle>> {
   const keyByIdentity = new Map<string, string>();
   const rowsByConnector = new Map<string, ConnectorInstallCatalogEntry[]>();
   for (const catalogEntry of catalog) {
-    const connectorKey = connectorLookupKey(catalogEntry.connector_key);
+    const exact = exactFamilies?.has(connectorLookupKey(catalogEntry.connector_key));
+    // This ID is what the install action actually sends. A split family can
+    // offer only a target whose action names that same operational connector.
+    if ((exact || exactFamilies?.has(connectorLookupKey(catalogEntry.connector_id)))
+      && canonicalConnectorKey(catalogEntry.connector_key.trim()) !== canonicalConnectorKey(catalogEntry.connector_id.trim())) {
+      continue;
+    }
+    const connectorKey = connectorLifecycleLookupKey(catalogEntry.connector_key, exactFamilies);
     rowsByConnector.set(connectorKey, [...(rowsByConnector.get(connectorKey) ?? []), catalogEntry]);
+    if (exact) continue;
     for (const identity of [catalogEntry.connector_key, catalogEntry.connector_id, catalogEntry.catalog_connector_id]) {
-      if (identity) {
-        keyByIdentity.set(connectorLookupKey(identity), connectorKey);
-      }
+      if (!identity) continue;
+      const alias = connectorLookupKey(identity);
+      if (!exactFamilies?.has(alias)) keyByIdentity.set(alias, connectorKey);
     }
   }
 
@@ -165,7 +183,7 @@ export function buildConnectorInstallLifecycleByConnector(
     lifecycleByConnector.set(connectorKey, { catalog: selectCatalogTarget(connectorKey, rows), installed: null });
   }
   for (const installed of status) {
-    const installedIdentity = connectorLookupKey(installed.connector_id);
+    const installedIdentity = connectorLifecycleLookupKey(installed.connector_id, exactFamilies);
     const connectorKey = keyByIdentity.get(installedIdentity) ?? installedIdentity;
     const previous = lifecycleByConnector.get(connectorKey);
     // Two installed packages for one connector is a server inconsistency:
@@ -204,11 +222,11 @@ export function connectorInstallRowModel(
   const digest = targetDigest(lifecycle);
   const hostBlockReason = connectorInstallHostBlock(lifecycle)?.reason ?? null;
   let activationState: ConnectorInstallActivationState = "not_listed";
-  // "not_listed" means the OCI catalog has never carried an artifact for
-  // this connector, so there is nothing to install. A registered connector in
-  // this state came with the app; an unregistered one is hidden from the
-  // Add data list (see `isUninstallableCatalogEntry`).
-  let activationLabel = entry.registrationStatus === "registered" ? "Included" : "Not available in this app";
+  // A definition can be registered without coming from a trusted package.
+  // Absence from the package catalogue is not evidence that it shipped.
+  let activationLabel = entry.definition?.origin === "shipped" ? "Included"
+    : definitionOriginNote(entry.definition?.origin ?? (entry.registrationStatus === "registered" ? "unknown" : undefined))
+      ?? "Not available in this app";
   let action: ConnectorInstallAction | null = null;
 
   if (installed) {

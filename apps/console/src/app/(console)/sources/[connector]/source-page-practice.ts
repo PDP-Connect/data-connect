@@ -14,7 +14,7 @@ import { DEVICE_STEPS_LABEL } from "../../lib/source-status-words.ts";
 export const SOURCE_PRACTICE_STATES = [
   ...AGREEMENT_STATES.map(state => `agreement-${state}`),
   "manual-only", "apps-some", "apps-none", "summary-zero-held", "device-zero-pending", "device-no-steps",
-  "raw-error", "settings-machine-change", "settings-migration-choice", "settings-long-list", "waiting-unknown", "waiting-for-code", "archive-leftover", "trouble-unknown", "strong-state-pending", "records-zero-one", "measurement-shortfall", "bookkeeping-kinds", "long-account-name", "own-account",
+  "raw-error", "saving-stopped", "saving-retrying", "saving-final", "settings-machine-change", "settings-migration-choice", "settings-long-list", "waiting-unknown", "waiting-for-code", "archive-leftover", "trouble-unknown", "strong-state-pending", "records-zero-one", "measurement-shortfall", "bookkeeping-kinds", "long-account-name", "own-account", "two-accounts", "busy-waiting", "busy-paused", "busy-stopped", "newest-failed",
   "unmeasured-completeness",
 	"unknown-count", "uncounted-kind",
   "atlas",
@@ -229,7 +229,7 @@ function buildPracticeModel(
   if (state === "strong-state-pending" || state === "archive-leftover") {
     model.connectionHealth = { ...model.connectionHealth!, detail_gap_backlog: { ...buildRecoveryDemoModel(16, true).connectionHealth!.detail_gap_backlog!, pending: 3 } };
     if (state === "strong-state-pending") model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "blocked_maintainer" } };
-    else model.source = { ...model.source, source_visibility: "archived", source_binding_kind: "historical_archive" };
+    else model.source = { ...model.source, connection_account_identity: "scene-account", source_visibility: "archived", source_binding_kind: "historical_archive" };
   }
   if (state === "records-zero-one") model.streams = model.streams.map((stream, i) => ({ ...stream, record_count: i === 0 ? 1 : 0, count_state: i === 0 ? "known" : "known_zero" }));
   if (state === "measurement-shortfall") model.source = { ...model.source, collection_report: [{ stream: "messages", collected: 0, considered: 100, covered: "unknown", checkpoint: "unknown", coverage_condition: "unknown", forward_disposition: "unmeasured", skipped: null, pending_detail_gaps: 0 }] };
@@ -237,7 +237,40 @@ function buildPracticeModel(
     model.streams = [...model.streams, { name: "coverage_diagnostics", object: "stream", record_count: 0, count_state: "known_zero", last_updated: null }];
     model.manifest = { ...model.manifest, streams: [...model.manifest.streams ?? [], { name: "coverage_diagnostics", display: { label: "Copy checks" }, description: "Copy checks" }] };
   }
-  if (state === "long-account-name") model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
+  if (state === "long-account-name") {
+    model.completeAccountCount = 1;
+    model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
+  }
+  // A part of the page that could not be read offers a Try again button, never an instruction to reload.
+  if (state === "newest-failed") model.newestRecordsFailed = true;
+  // A sync that met a busy save path: it waits and carries on; or it stopped and the schedule resumes it; or no schedule can.
+  if (state === "busy-waiting" || state === "busy-paused" || state === "busy-stopped") {
+    const base = fixtureValue(buildRecoveryDemoModel(11).source.last_run);
+    const waiting = state === "busy-waiting";
+    model.source = {
+      ...model.source,
+      last_run: { ...base, event_count: 1, failure_reason: waiting ? null : "ingest_endpoint_saturated", finished_at: waiting ? null : base.last_at, run_id: "run_demo_busy", status: waiting ? "in_progress" : "failed", trigger_kind: "manual", ...(waiting ? { waiting_for_save: { since: base.last_at } } : {}) },
+    };
+    if (state === "busy-stopped" && model.schedule) model.schedule = { ...model.schedule, enabled: false };
+    if (waiting) model.overview = { ...model.overview, isRunning: true };
+  }
+  // DataConnect could not save for 20 minutes: the first stop, a later automatic try that stopped again, and the last one.
+  if (state === "saving-stopped" || state === "saving-retrying" || state === "saving-final") {
+    const base = fixtureValue(buildRecoveryDemoModel(11).source.last_run);
+    model.source = {
+      ...model.source,
+      last_run: { ...base, event_count: 1, failure_reason: "ingest_storage_stalled", run_id: "run_demo_saving", status: "failed", trigger_kind: "manual" },
+      saving_resume_tries: state === "saving-stopped" ? 0 : state === "saving-retrying" ? 2 : 3,
+      saving_stalled_after_ms: 1_200_000,
+    };
+  }
+  // A second connection of this same source: the account goes on the line under the title.
+  if (state === "two-accounts") {
+    model.completeAccountCount = 2;
+    const [first] = buildRecoveryDemoModel(1).sourceInstances;
+    if (first) model.sourceInstances = [first, { ...first, connector_instance_id: "cin_second_account", source_instance_id: "si_second_account" }];
+    model.source = { ...model.source, display_name: "Northwind · Work" };
+  }
   if (state === "own-account") model.otherAccounts = [{ connectionId: model.connectionId, displayName: "Northwind" }, { connectionId: "cin_sample_other", displayName: "Northwind (work)" }];
   if (state === "settings-machine-change" || state === "settings-migration-choice" || state === "settings-long-list") {
     const base = buildPracticeModel("settings-question")!;

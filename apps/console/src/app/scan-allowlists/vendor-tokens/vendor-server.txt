@@ -1,0 +1,5 @@
+# Files in vendor-server that still break "vendor-tokens". Delete a line when its file is fixed; never add one.
+reference-implementation/vendor/brand-react/src/components.css
+reference-implementation/vendor/operator-ui/src/components/pdpp-logo.tsx
+reference-implementation/vendor/operator-ui/src/components/timeline-view.tsx
+reference-implementation/vendor/operator-ui/src/ui/button.tsx

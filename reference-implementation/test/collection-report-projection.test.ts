@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -2632,4 +2633,164 @@ test("a set-aside item stays in the report across clean runs and leaves when its
   assert.equal(entryFor(run2, "messages").set_aside_items, 1, "a clean later run does not clear an open set-aside row");
   const run3 = await project([], "run_3");
   assert.equal(run3.find((entry) => entry.stream === "messages")?.set_aside_items, undefined, "recovered or removed rows leave the report");
+});
+
+// What did not copy, per stream, from the gap rows the summary already reads: items that cannot be copied (by
+// recorded reason) and the open retryable items with when each first failed and the try evidence its row holds.
+test("a Gmail source reports permanent items by reason and each waiting item with its try evidence", async () => {
+  const gmail = readShippedManifests().find((entry) => entry.file === "gmail.json");
+  assert.ok(gmail, "gmail is a shipped manifest");
+  const connection = "cin_gmail_gap_details";
+  const evidence = await getTerminalGapEvidenceForInstanceIds(
+    batchGapStore({
+      gapsByConnectorInstanceId: new Map([[connection, [
+        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
+        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
+        { stream: "attachments", status: "terminal", reason: "quarantined", attempt_count: 8 },
+      ]]]),
+      truncatedConnectorInstanceIds: new Set(),
+    }),
+    [connection]
+  );
+  const entries = projectCollectionReport({
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: (gmail.manifest as { streams: never[] }).streams,
+    pendingDetailGaps: [
+      { stream: "message_bodies", status: "pending", reason: "temporary_unavailable", attempt_count: 0, last_attempt_at: null, created_at: "2026-09-05 08:00:00" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 2, last_attempt_at: "2026-11-20T00:00:00.000Z", created_at: "2026-11-17T21:00:00.000Z" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", attempt_count: 0, created_at: "2026-11-17T09:12:00.000Z" },
+      { stream: "messages", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-18T09:12:00.000Z" },
+      { stream: "labels", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
+    ],
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+    terminalDetailGapsByStream: new Map([["attachments", 3]]),
+    terminalGapEvidence: evidence?.get(connection) ?? null,
+  });
+  assert.equal(entryFor(entries, "attachments").permanent_items, 3);
+  assert.deepEqual(entryFor(entries, "attachments").permanent_reasons, [{ reason: null, count: 3 }], "the set-aside code is not a reason");
+  assert.equal(entryFor(entries, "attachments").permanent_items_is_floor, undefined);
+  assert.deepEqual(entryFor(entries, "message_bodies").waiting_items, [{ first_failed_at: "2026-09-05T08:00:00.000Z", last_attempt_at: null, tried: false }]);
+  assert.deepEqual(entryFor(entries, "messages").waiting_items, [
+    { first_failed_at: "2026-11-17T09:12:00.000Z", last_attempt_at: null, tried: false },
+    { first_failed_at: "2026-11-17T21:00:00.000Z", last_attempt_at: "2026-11-20T00:00:00.000Z", tried: true },
+    { first_failed_at: "2026-11-18T09:12:00.000Z", last_attempt_at: null, tried: null },
+  ], "each row keeps its own times; a row with no try evidence at all is unknown, not never tried");
+  assert.equal(entryFor(entries, "labels").permanent_items, 1, "a pending row that can never be retried is a permanent item");
+  assert.deepEqual(entryFor(entries, "labels").permanent_reasons, [{ reason: "not_found", count: 1 }]);
+  assert.equal(entryFor(entries, "labels").waiting_items, undefined);
+});
+
+test("permanent items keep every recorded reason, and a capped read says its count is a floor", async () => {
+  const connection = "cin_reasons";
+  const project = async (rows: Record<string, unknown>[]) => {
+    const evidence = await getTerminalGapEvidenceForInstanceIds(
+      batchGapStore({ gapsByConnectorInstanceId: new Map([[connection, rows]]), truncatedConnectorInstanceIds: new Set() }),
+      [connection]
+    );
+    return entryFor(projectCollectionReport({
+      connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+      lastRun: null,
+      manifestStreams: [],
+      pendingDetailGaps: [],
+      refreshPolicy: SCHEDULABLE_REFRESH,
+      schedule: { enabled: true },
+      terminalDetailGapsByStream: new Map([["transactions", rows.length]]),
+      terminalGapEvidence: evidence?.get(connection) ?? null,
+    }), "transactions");
+  };
+  const same = await project([
+    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
+    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
+  ]);
+  assert.equal(same.permanent_items, 2);
+  assert.deepEqual(same.permanent_reasons, [{ reason: "not_found", count: 2 }]);
+  const mixed = await project([
+    { stream: "transactions", status: "terminal", reason: "not_found", retryable: false },
+    { stream: "transactions", status: "terminal", reason: "too_large", retryable: false },
+    { stream: "transactions", status: "terminal", reason: "quarantined" },
+    { stream: "transactions", status: "terminal", reason: "too_large", retryable: false },
+  ]);
+  assert.equal(mixed.permanent_items, 4);
+  assert.deepEqual(
+    [...(mixed.permanent_reasons ?? [])].sort((a, b) => b.count - a.count || String(a.reason).localeCompare(String(b.reason))),
+    [{ reason: "too_large", count: 2 }, { reason: "not_found", count: 1 }, { reason: null, count: 1 }],
+    "no cause is dropped when one stream mixes reasons"
+  );
+  assert.equal(mixed.permanent_items_is_floor, undefined, "the batch read withholds a truncated instance, so a read that arrives is whole");
+  // A pending read that stops at its limit cannot say how many permanent pending rows there are.
+  const capped = projectCollectionReport({
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: [],
+    pendingDetailGaps: [
+      { stream: "transactions", status: "pending", retryable: false, reason: "not_found", created_at: "2026-11-01T00:00:00.000Z" },
+      { stream: "transactions", status: "pending", reason: "temporary_unavailable", created_at: "2026-11-01T00:00:00.000Z" },
+    ],
+    pendingDetailGapsReadLimit: 2,
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+  });
+  assert.equal(entryFor(capped, "transactions").permanent_items, 1);
+  assert.equal(entryFor(capped, "transactions").permanent_items_is_floor, true);
+});
+
+test("an exact open-gap count replaces the bounded read: 1,243 waiting is 1,243, never a floor", () => {
+  const rows = Array.from({ length: 100 }, (_, index) => ({
+    stream: "attachments",
+    status: "pending",
+    reason: "temporary_unavailable",
+    attempt_count: 0,
+    created_at: `2026-11-${String(1 + (index % 20)).padStart(2, "0")}T12:00:00.000Z`,
+  }));
+  const base = {
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: [],
+    pendingDetailGaps: rows,
+    pendingDetailGapsReadLimit: 100,
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+  };
+  const exact = entryFor(projectCollectionReport({
+    ...base,
+    openGapCounts: new Map([["attachments", { pending: 1_243, permanentItems: 3, permanentReasons: [{ count: 3, reason: null }], setAside: 3 }]]),
+  }), "attachments");
+  assert.equal(exact.pending_detail_gaps, 1_243);
+  assert.equal(exact.pending_detail_gaps_is_floor, false);
+  assert.equal(exact.permanent_items, 3);
+  assert.equal(exact.set_aside_items, 3);
+  assert.equal(exact.permanent_items_is_floor, undefined);
+  assert.equal(exact.waiting_items?.length, 100, "the bounded rows still carry the per-item detail");
+  // No count query (store lacks it, or it failed): the bounded read is a floor and says so.
+  const bounded = entryFor(projectCollectionReport(base), "attachments");
+  assert.equal(bounded.pending_detail_gaps, 100);
+  assert.equal(bounded.pending_detail_gaps_is_floor, true);
+});
+
+test("the exact current count is the only authority: a stale run's 200 never outvotes an exact 0, and no count means no total", () => {
+  const stale = makeRun({
+    collection_facts: { streams: [fact({ collected: 5, considered: 12_643, covered: 12_643, pending_detail_gaps: 200, stream: "attachments" })] },
+    finished_at: "2026-05-19T12:00:00.000Z",
+    last_at: "2026-05-19T12:00:00.000Z",
+    run_id: "run_stale",
+    status: "succeeded",
+  });
+  const base = {
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: stale,
+    manifestStreams: [{ coverage_strategy: "checkpoint_window", freshness_strategy: "scheduled_window", name: "attachments" } as const],
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+  };
+  const zero = entryFor(projectCollectionReport({ ...base, openGapCounts: new Map() }), "attachments");
+  assert.equal(zero.pending_detail_gaps, 0, "an exact zero, whatever the old run said");
+  assert.equal(zero.pending_detail_gaps_is_floor, false);
+  const exact = entryFor(projectCollectionReport({ ...base, openGapCounts: new Map([["attachments", { pending: 7, permanentItems: 0, permanentReasons: [], setAside: 0 }]]) }), "attachments");
+  assert.equal(exact.pending_detail_gaps, 7, "the current count, not the larger old one");
+  // The count could not be read: the old run's number is history, kept only as a floor the page never says.
+  const unavailable = entryFor(projectCollectionReport({ ...base, openGapCounts: null }), "attachments");
+  assert.equal(unavailable.pending_detail_gaps_is_floor, true);
+  assert.equal(unavailable.set_aside_items, undefined);
 });

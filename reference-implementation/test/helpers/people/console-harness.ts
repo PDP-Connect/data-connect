@@ -23,6 +23,8 @@ import type { PeopleWorld, PersonId } from "./world.ts";
 
 interface RequestScope {
 	readonly cookie: string;
+	/** The address the browser asked for; localhost unless a test says otherwise. */
+	readonly host?: string;
 }
 
 const scope = new AsyncLocalStorage<RequestScope>();
@@ -39,12 +41,13 @@ const SHIM_SOURCES: Record<string, string> = {
         return undefined;
       } };
     }
-    export async function headers() { return new Headers({ host: "localhost" }); }
+    export async function headers() { return new Headers({ host: store.getStore()?.host ?? "localhost" }); }
   `,
 	"next/navigation": `
     export function redirect(to) { const e = new Error("NEXT_REDIRECT:" + to); e.digest = "NEXT_REDIRECT"; throw e; }
     export function unstable_rethrow(error) { if (error?.digest === "NEXT_REDIRECT") throw error; }
   `,
+	"next/cache": `export function revalidatePath() {} export function revalidateTag() {}`,
 	react: `export function cache(fn) { return fn; }`,
 	"server-only": "",
 };
@@ -81,11 +84,22 @@ const CONSOLE_LIB = new URL(
 	import.meta.url,
 );
 
+/** The before-invite actions the page calls (people-actions.ts), as the console runs them against the real server. */
+export interface PeopleActionsModule {
+	checkFirstInvite(signInName: string, displayName: string): Promise<Record<string, unknown>>;
+	claimUnassigned(checked: { displayName: string; signInName: string }): Promise<Record<string, unknown>>;
+	createInvite(name: string, idempotencyKey: string): Promise<Record<string, unknown>>;
+}
+
 export interface ConsoleHarness {
+	/** The console's People actions, loaded on first use so a test that does not call them never loads them. */
+	peopleActions(): Promise<PeopleActionsModule>;
 	/** Run `fn` as one browser request that carries `person`'s session cookie. */
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
 	/** Run `fn` as one browser request that carries this session cookie (`name=value`), for a session the test signed in itself. */
 	asSession<T>(cookie: string, fn: () => Promise<T>): Promise<T>;
+	/** As `asSession`, for a browser that reached the console at `host` (for example an address another person can open). */
+	asSessionAt<T>(cookie: string, host: string, fn: () => Promise<T>): Promise<T>;
 	/** Run `fn` as one browser request that carries this session cookie (a person the world did not seed). */
 	asCookie<T>(sessionCookie: string, fn: () => Promise<T>): Promise<T>;
 	/** The reads Home makes, called as the console calls them. */
@@ -131,7 +145,7 @@ export interface OwnerTokenModule {
 }
 
 export async function startConsoleHarness(
-	world: PeopleWorld,
+	world: Pick<PeopleWorld, "asUrl" | "rsUrl"> & { people?: Partial<PeopleWorld["people"]> },
 ): Promise<ConsoleHarness> {
 	process.env.PDPP_AS_URL = world.asUrl;
 	process.env.PDPP_RS_URL = world.rsUrl;
@@ -149,9 +163,17 @@ export async function startConsoleHarness(
 	return {
 		exportRecoveryKitAction: action.exportRecoveryKitAction,
 		asCookie: (cookie, fn) => scope.run({ cookie }, fn),
-		asRequest: (person, fn) =>
-			scope.run({ cookie: world.people[person].sessionCookie }, fn),
+		asRequest: (person, fn) => {
+			const found = world.people?.[person];
+			if (!found) throw new Error("this world has no seeded people");
+			return scope.run({ cookie: found.sessionCookie }, fn);
+		},
+		peopleActions: async () =>
+			(await import(
+				pathToFileURL(new URL("../settings/people/people-actions.ts", CONSOLE_LIB).pathname).href
+			)) as PeopleActionsModule,
 		asSession: (cookie, fn) => scope.run({ cookie }, fn),
+		asSessionAt: (cookie, host, fn) => scope.run({ cookie, host }, fn),
 		refClient,
 		bootstrap,
 		ownerToken,

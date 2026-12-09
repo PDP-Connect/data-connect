@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ConnectorIcon, type ConnectorIconLike } from "@pdpp/brand-react";
-import { createElement, type CSSProperties } from "react";
-import { resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
+import { createElement, type CSSProperties, type ReactNode } from "react";
+import { connectorMarkLetter, resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
 
 const TEXT_SPACING_CLASSES = { after: "mr-2", around: "mx-1" } as const;
 
@@ -52,13 +52,16 @@ export function ConnectorMark({
   sourceId,
   icon,
   name,
+  fallback,
 }: {
   /** Space between this mark and adjacent inline text; geometry belongs to the renderer. */
   spacing?: keyof typeof TEXT_SPACING_CLASSES;
   icon?: ConnectorIconLike | null;
   name: string;
+  fallback?: ReactNode;
 } & ({ connectorId: string; sourceId?: never } | { sourceId: string; connectorId?: never })) {
   const resolvedIcon = sourceId === undefined ? resolveConnectorIcon(connectorId, icon) : resolveSourceIcon(sourceId, icon);
+  if (!resolvedIcon && fallback !== undefined) return fallback;
   if (resolvedIcon && !resolvedIcon.backgroundColor && isSingleColorConnectorIcon(resolvedIcon)) {
     const mask = `url("data:image/svg+xml,${encodeURIComponent(resolvedIcon.svg ?? "")}")`;
     return createElement("span", {
@@ -81,6 +84,6 @@ export function ConnectorMark({
   return createElement(ConnectorIcon, {
     className: spacing ? TEXT_SPACING_CLASSES[spacing] : undefined,
     icon: resolvedIcon,
-    name: resolvedIcon ? name : Array.from(name.trim())[0] ?? "?",
+    name: resolvedIcon ? name : connectorMarkLetter(name),
   });
 }

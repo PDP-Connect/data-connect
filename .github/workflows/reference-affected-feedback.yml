@@ -74,17 +74,17 @@ jobs:
       # saved without it must not leave the tests with no browser. This is a
       # no-op when the cache already holds the right revision.
       - name: Install Patchright Chromium
-        run: npx --no-install patchright install chromium
+        run: pnpm exec patchright install chromium
 
       - name: Build workspace packages
         if: steps.reference-dependencies.outputs.cache-hit == 'true'
-        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # pnpm install runs workspace prepare scripts on a cache miss. The installed
         # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         if: matrix.console
@@ -96,7 +96,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
           PDPP_WEB_BUILD_WORKERS: "1"
           NEXT_PUBLIC_ASK_E2E: ""
-        run: npm --prefix apps/console run build
+        run: pnpm --dir apps/console run build
 
       - name: Run affected files (feedback only)
         env:
@@ -112,9 +112,9 @@ jobs:
           case "$PROFILE" in
             memory-default)
               PDPP_TEST_PROFILE=memory-default TEST_SANDBOX_DISABLE=1 \
-                npm --prefix reference-implementation run test -- --files-from "$list" --report-feedback-files ;;
+                pnpm --dir reference-implementation run test --files-from "$list" --report-feedback-files ;;
             postgres)
               TEST_SANDBOX_PG_UNSAFE_HOST=1 PDPP_TEST_FILE_TIMEOUT_MS=300000 \
-                npm --prefix reference-implementation run test:postgres -- --files-from "$list" --report-feedback-files ;;
+                pnpm --dir reference-implementation run test:postgres --files-from "$list" --report-feedback-files ;;
             *) echo "::error::unknown affected-test profile"; exit 1 ;;
           esac

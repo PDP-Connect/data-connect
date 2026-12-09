@@ -55,6 +55,11 @@ test("a live status keeps the mounted page polling even when every timeline read
     ...rs, listConnectorManifests: async () => [{ connector_id: "fixture", display_name: "Fixture" }],
   } });
 
+  // The page words times for the person; with no request here, the person is the default language and UTC.
+  const dayUrl = new URL("../app/(console)/history/server-day.ts", import.meta.url).href;
+  const day = await import("../app/(console)/history/server-day.ts");
+  t.mock.module(dayUrl, { namedExports: { ...day, readPersonLanguage: async () => "en-US", readPersonZone: async () => 0 } });
+
   let requestedRefresh: boolean | undefined;
   const router = { refresh() { requestedRefresh = true; } };
   t.mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => router } });

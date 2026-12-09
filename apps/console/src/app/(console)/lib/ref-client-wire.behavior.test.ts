@@ -15,6 +15,7 @@ function loadRefClient(): Promise<typeof import("./ref-client.ts")> {
     });
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       exports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://as.example.test",
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
         ReferenceServerUnreachableError: class extends Error {},
@@ -32,6 +33,27 @@ function loadOperatorApprovals(): Promise<typeof import("./operator-approvals.ts
   })();
   return operatorApprovals;
 }
+
+test("partial grant revocation reports the grouped count and names every remaining authorization", async (t) => {
+  const { revokeGrantPackage } = await loadRefClient();
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    not_revoked_child_count: 2,
+    not_revoked_child_grants: [
+      { error: { code: "first_error", message: "First failure" }, grant_id: "first-grant" },
+      { error: { code: "second_error", message: "Second failure" }, grant_id: "second-grant" },
+    ],
+    object: "grant_package_revoke_result",
+    package_id: "package",
+    revoked_at: null,
+    revoked_child_count: 1234,
+    revoked_child_grants: [],
+    status: "partial_failure",
+  }, { status: 409 }));
+  await assert.rejects(revokeGrantPackage("package"), {
+    message: "Partial revoke: 1,234 source authorizations revoked; 2 not revoked: first-grant (first_error) and second-grant (second_error). Access remains active.",
+    name: "GrantPackageRevokePartialFailureError",
+  });
+});
 
 test("listConnectorSummaries sends a bounded page request and returns its response", async (t) => {
   const client = await loadRefClient();
@@ -65,8 +87,10 @@ test("listConnectorSummaries sends a bounded page request and returns its respon
       [["limit", "100"]],
     ]
   );
-  assert.deepEqual(result, responseBody);
-  assert.deepEqual(defaultPage, responseBody);
+  // Each row read by the owner's session is marked as read by the owner of its runs.
+  const owned = { ...responseBody, data: responseBody.data.map((row) => ({ ...row, viewer_is_run_owner: true })) };
+  assert.deepEqual(result, owned);
+  assert.deepEqual(defaultPage, owned);
 });
 
 test("listConnectorSummaries scopes a known route id without pagination parameters", async (t) => {
@@ -83,7 +107,32 @@ test("listConnectorSummaries scopes a known route id without pagination paramete
   const result = await client.listConnectorSummaries({ connectionRouteId: "route-id" });
 
   assert.equal(fetchMock.mock.callCount(), 1);
-  assert.deepEqual(result, responseBody);
+  assert.deepEqual(result, { data: [{ id: "connection-a", viewer_is_run_owner: true }] });
+});
+
+test("listConnectorSummaries keeps a server's explicit viewer_is_run_owner, and marks only rows that say nothing", async (t) => {
+  const client = await loadRefClient();
+  const rows = [
+    { id: "says-false", viewer_is_run_owner: false },
+    { id: "says-true", viewer_is_run_owner: true },
+    { id: "says-nothing" },
+    { id: "says-junk", viewer_is_run_owner: "no" },
+    { id: "says-null", viewer_is_run_owner: null },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: rows }));
+
+  for (const result of [
+    await client.listConnectorSummaries({ connectionRouteId: "route-id" }),
+    await client.listConnectorSummaries({ limit: 10 }),
+  ]) {
+    const byId = new Map((result.data as unknown as { id: string; viewer_is_run_owner?: unknown }[]).map((row) => [row.id, row.viewer_is_run_owner]));
+    assert.equal(byId.get("says-false"), false, "an explicit false is not overwritten");
+    assert.equal(byId.get("says-true"), true);
+    // Single-person fallback: the owner session owns a run the server did not attribute.
+    assert.equal(byId.get("says-nothing"), true);
+    assert.equal(byId.get("says-null"), true, "null is absent, not an invalid value");
+    assert.equal(byId.get("says-junk"), false, "a value that is not a boolean is unknown, which is not the viewer's run");
+  }
 });
 
 test("listConnectionsByConnector binds the full connector-scoped response", async (t) => {
@@ -152,6 +201,7 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
     await approvals.approvePendingApproval({
       approvalId: "approval-9",
       approvalReviewRevision: "review-revision-2",
+      confirmed: true,
       kind: "consent",
       requestUri: "urn:request:9",
     }),
@@ -164,8 +214,26 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
   assert.equal(init?.method, "POST");
   assert.deepEqual(JSON.parse(String(init?.body)), {
     approval_review_revision: "review-revision-2",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:9",
   });
+});
+
+test("approvePendingApproval never sends the confirmation unless the person ticked it", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));
+  for (const confirmed of [undefined, false]) {
+    await approvals.approvePendingApproval({
+      approvalId: "approval-9",
+      approvalReviewRevision: "review-revision-2",
+      kind: "consent",
+      requestUri: "urn:request:9",
+      ...(confirmed === undefined ? {} : { confirmed }),
+    });
+  }
+  for (const call of fetchMock.mock.calls) {
+    assert.equal(JSON.parse(String(call.arguments[1]?.body)).confirm_reviewed_decision, false);
+  }
 });
 
 test("an owner-device approval posts the code the owner typed, and sends nothing without one", async (t) => {
@@ -200,7 +268,7 @@ test("approveConsentRequest uses the signed-in owner for staged consent review",
     return requests.length === 1 ? Response.json(review) : Response.json({ ok: true });
   });
 
-  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged"), { ok: true });
+  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged", true), { ok: true });
 
   assert.equal(fetchMock.mock.callCount(), 2);
   assert.deepEqual(requests.map(({ path, method }) => [path, method]), [
@@ -212,8 +280,34 @@ test("approveConsentRequest uses the signed-in owner for staged consent review",
   });
   assert.deepEqual(JSON.parse(requests[1]?.body ?? "{}"), {
     approval_review_revision: "revision-staged",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:staged",
   });
+});
+
+test("an approval of a staged request sends false unless the person ticked, and the server's refusal is an error, not a grant", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const sent: Array<Record<string, unknown>> = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname;
+    if (path === "/consent/review") {
+      return Response.json({
+        approval_review: { client: { client_id: "client-staged" } },
+        approval_review_revision: "revision-staged",
+        request_uri: "urn:request:staged",
+      });
+    }
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    sent.push(body);
+    // The authorization server grants nothing unless the field is true.
+    return body.confirm_reviewed_decision === true
+      ? Response.json({ ok: true })
+      : Response.json({ error: "invalid_request" }, { status: 400 });
+  });
+  await assert.rejects(approvals.approveConsentRequest("urn:request:staged", false), /Consent approval failed \(400\)/);
+  assert.equal(sent[0]?.confirm_reviewed_decision, false, "an unticked approval is a false on the wire");
+  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged", true), { ok: true });
+  assert.equal(sent[1]?.confirm_reviewed_decision, true, "only the ticked approval sends true");
 });
 
 test("staged consent review does not expose authorization-server error details", async (t) => {
@@ -226,7 +320,7 @@ test("staged consent review does not expose authorization-server error details",
   );
 
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent review failed (403)." },
   );
   assert.equal(fetchMock.mock.callCount(), 1);
@@ -245,7 +339,7 @@ test("malformed staged consent review does not expose response text", async (t) 
   );
 
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent review returned an invalid response." },
   );
   assert.equal(fetchMock.mock.callCount(), 1);
@@ -280,14 +374,14 @@ test("staged consent approval and denial failures do not expose response text", 
   responses = [Response.json(review), jsonFailure(403)];
   requestIndex = 0;
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent approval failed (403)." },
   );
 
   responses = [Response.json(review), malformedSuccess()];
   requestIndex = 0;
   await assert.rejects(
-    approvals.approveConsentRequest("urn:request:staged"),
+    approvals.approveConsentRequest("urn:request:staged", true),
     { message: "Consent approval returned an invalid response." },
   );
 

@@ -117,12 +117,12 @@ async function approvalIdFor(requestUri: string): Promise<string> {
   throw new Error(`no pending approval for ${requestUri}`);
 }
 
-/** Press Allow in the console review, exactly as the form posts it. */
-async function allowInConsole(approvalId: string): Promise<string> {
+/** Press Allow in the console review, exactly as the form posts it; the tick is the person's own and is sent only when set. */
+async function allowInConsole(approvalId: string, ticked = true): Promise<string> {
   const review = await asRequest(null, () => getPendingApprovalReview(approvalId));
   assert.equal(review.kind, "consent");
   const form = new FormData();
-  form.set("approval_confirmation", "approve");
+  if (ticked) form.set("confirm_reviewed_decision", "1");
   form.set("approval_id", approvalId);
   form.set("approval_review_revision", review.approval_review_revision);
   form.set("kind", "consent");
@@ -186,7 +186,7 @@ async function requestAppAccess() {
   const pending = await asRequest(null, () => listPendingApprovals());
   const clientFacts = pending.data.find((item) => item.approval_id === approvalId)?.client;
   assert.equal(clientFacts?.display_name, "Callback App");
-  assert.equal(clientFacts?.return_host, "127.0.0.1");
+  assert.equal(clientFacts?.return_host, "this computer");
   return { approvalId, clientId, redirectUri, verifier };
 }
 
@@ -213,6 +213,16 @@ test("an app's request allowed in the console sends the browser back to the app 
     method: "POST",
   });
   assert.equal(token.status, 200, `the app can still redeem its code: ${await token.clone().text()}`);
+});
+
+test("Allow pressed without the tick shares nothing; the tick alone lets the same request through", async () => {
+  const { approvalId } = await requestAppAccess();
+  const refused = new URL(await allowInConsole(approvalId, false), "http://console.test");
+  assert.match(refused.searchParams.get("approval_error") ?? "", /Nothing was shared/);
+  const pending = await json(`${reference.asUrl}/_ref/approvals/${approvalId}/outcome`);
+  assert.equal(pending.state, "waiting", "no grant is created by Allow alone");
+  const allowed = new URL(await allowInConsole(approvalId));
+  assert.ok(allowed.searchParams.get("code"), "the same request is allowed once the person ticks");
 });
 
 test("denying a request from review redirects to Apps with its refusal confirmation", async () => {

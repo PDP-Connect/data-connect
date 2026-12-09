@@ -3,7 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
-import { type PersonScope, sqlitePersonConnectionFilter } from "../server/person-scope.ts";
+import { type PersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
@@ -46,6 +46,7 @@ import {
   postgresSearchSpine,
   type RunRecordOutcomesRow,
 } from "./postgres-spine.ts";
+import { findSavingResumeTry } from "./saving-resume-try.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
 
 /**
@@ -294,6 +295,8 @@ export interface SpineSummary {
   event_count: number;
   failure: SpineFailureSummary | null;
   first_at: string;
+  /** Which automatic try this run was, when the scheduler started it to resume a saving stop (`findSavingResumeTry`). */
+  saving_resume_try?: number;
   grant_id: string | null;
   /**
    * Parent grant-package id when the grant's binding token carries
@@ -568,7 +571,7 @@ export function appendSqliteSpineEventInTransaction(
   execNamedOn(db, referenceQueries.spineInsertEvent, event);
   hooks.afterEventInsert?.();
   if (isRunHistoryRelevantEventType(event.event_type)) {
-    writeSqliteRunHistoryForSpineEventOn(toRunHistorySpineEvent(event, input.data), db);
+    writeSqliteRunHistoryForSpineEventOn(RUN_HISTORY_PROJECTION_SCOPE, toRunHistorySpineEvent(event, input.data), db);
     hooks.afterRunHistoryWrite?.();
   }
   return hydrateNormalizedEvent(event);
@@ -615,6 +618,8 @@ export function emitSqliteSpineEventSynchronously(
   assertRunStartedIsStamped(input);
   return insertSqliteSpineEvent(input, dbHandle);
 }
+
+const RUN_HISTORY_PROJECTION_SCOPE = systemScope("project a run event into run history");
 
 function toRunHistorySpineEvent(event: NormalizedSpineEvent, rawData: unknown): RunHistorySpineEvent {
   const data =
@@ -1238,7 +1243,7 @@ export function summarizeRunForBackfill(
   events: readonly SpineEventRecord[],
   connectorInstanceId: string | null
 ): SpineSummary | null {
-  return summarizeEvents(events, { connectorInstanceId });
+  return summarizeEvents(events, { connectorInstanceId }, true);
 }
 
 /**
@@ -1500,7 +1505,11 @@ function findFirstConnectionId(events: readonly SpineEventRecord[]): string | nu
 // (server/stores/run-history-backfill-stage.ts,
 // terminal-read-architecture-fable-0730.md §9/R9.2), which reuses this fold
 // UNCHANGED rather than re-deriving run status from spine events itself.
-function summarizeEvents(events: readonly SpineEventRecord[], scope: RunLeaseScope): SpineSummary | null {
+function summarizeEvents(
+  events: readonly SpineEventRecord[],
+  scope: RunLeaseScope,
+  runCorrelation = false
+): SpineSummary | null {
   if (events.length === 0) {
     return null;
   }
@@ -1512,7 +1521,12 @@ function summarizeEvents(events: readonly SpineEventRecord[], scope: RunLeaseSco
   }
   const kinds = Array.from(new Set(events.map((e) => e.event_type))).slice(0, 16);
   const status = pickSummaryStatus(events, scope);
-  const terminalFailure = events.find((e) => e.status === "failed" || e.status === "rejected");
+  // A rejected request is still a failure when viewing its own trace, but
+  // once joined to a run it is attempt evidence, not that run's failure.
+  const terminalFailure = events.find(
+    (e) => (!runCorrelation || e.event_type !== "mutation.rejected") &&
+      (e.status === "failed" || e.status === "rejected")
+  );
   const inferredOrphanFailure =
     !terminalFailure && status === "failed" && events.some((e) => e.event_type === "run.started")
       ? { event_type: "run.started", reason: "orphaned_started_run" }
@@ -1520,6 +1534,7 @@ function summarizeEvents(events: readonly SpineEventRecord[], scope: RunLeaseSco
   const source = findFirstSource(events);
   const browserSurface = findLatestBrowserSurfaceProjection(events);
   const connectionId = findFirstConnectionId(events) ?? connectionIdFromBrowserSurfaceProfileKey(browserSurface);
+  const savingResumeTry = findSavingResumeTry(events);
 
   return {
     client_id: pickFirstNonNull(events, "client_id") as string | null,
@@ -1543,6 +1558,7 @@ function summarizeEvents(events: readonly SpineEventRecord[], scope: RunLeaseSco
     actor_id: first.actor_id,
     actor_type: first.actor_type,
     ...pickBrowserSurfaceFields(browserSurface),
+    ...(savingResumeTry === undefined ? {} : { saving_resume_try: savingResumeTry }),
     failure: terminalFailure
       ? {
           event_type: terminalFailure.event_type,
@@ -1914,7 +1930,7 @@ function hydrateAggregateRow(
   if (events.length === 0) {
     return null;
   }
-  const s = summarizeEvents(events, { subjectId: filters.subjectId });
+  const s = summarizeEvents(events, { subjectId: filters.subjectId }, key === "run");
   if (!s) {
     return null;
   }
@@ -2161,7 +2177,7 @@ function summariesForLike(column: "trace_id" | "grant_id" | "run_id", q: string,
     if (events.length === 0) {
       continue;
     }
-    const s = summarizeEvents(events, { subjectId });
+    const s = summarizeEvents(events, { subjectId }, column === "run_id");
     if (!s) {
       continue;
     }

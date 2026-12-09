@@ -12,6 +12,7 @@
 // posture, contract metadata, response envelopes, status codes, error
 // mapping, and query-string parsing are unchanged.
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { BROWSE_TEXT_HEADER } from "../browse-content.ts";
 import { executeRefApprovalDetail, type RefApprovalDetail } from "../../operations/ref-approval-detail/index.ts";
 import { executeRefApprovalsList, type RefApproval } from "../../operations/ref-approvals-list/index.ts";
@@ -112,6 +113,7 @@ export interface MountRefAdminContext {
   readonly ownerPersonScope: (req: RouteRequest) => PersonScope;
   /** The MCP address this server publishes (the deployment report's `mcp_resource`), or null when it has none. */
   readonly getMcpResource: () => string | null;
+  readonly resolveSameWifiPaused?: (resource: string | null) => Promise<import("../reachability/lan-pause.ts").DesktopLanPauseReason | undefined>;
   /** Whether this person is an admin of the server (an admin, not a member, sets up the server's address). */
   readonly isServerAdmin: (scope: PersonScope) => Promise<boolean>;
   readonly getPendingApprovalDetail: (approvalId: string, scope: PersonScope) => Promise<RefApprovalDetail | null>;
@@ -214,8 +216,7 @@ function isLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
   }
-  const host = url.hostname.toLowerCase();
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+  return isThisDeviceHost(url.hostname);
 }
 
 function validateRedirectUri(uri: string): string {
@@ -472,8 +473,14 @@ export function mountRefServerAddress(app: AppLike, ctx: MountRefAdminContext): 
   app.get("/_ref/server-address", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const youRunThisServer = await ctx.isServerAdmin(ctx.ownerPersonScope(req));
+      const resource = ctx.getMcpResource();
+      const sameWifiPaused = await ctx.resolveSameWifiPaused?.(resource);
       res.set("Cache-Control", "no-store");
-      res.json({ object: "server_address", mcp_resource: ctx.getMcpResource(), you_run_this_server: youRunThisServer });
+      res.json({
+        object: "server_address",
+        you_run_this_server: youRunThisServer,
+        ...(sameWifiPaused ? { same_wifi_paused: sameWifiPaused } : { mcp_resource: resource }),
+      });
     } catch (err) {
       ctx.handleError(res, err);
     }
@@ -741,6 +748,8 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // When present, this request pages ONLY the future set (the main feed is not
         // re-traversed) — count==reachability for "188 upcoming, all reachable".
         const upcomingCursor = parseQueryCursor(req.query, "upcoming_cursor");
+        // The first cursor of the Upcoming trail this page's Upcoming head is shown with: its ordering must match.
+        const upcomingTrailHead = parseQueryCursor(req.query, "upcoming_trail_head");
 
         const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req), req.headers?.[BROWSE_TEXT_HEADER] === "1");
 
@@ -776,6 +785,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
             rewindToFirstPage,
             streams,
             upcomingLimit,
+            upcomingTrailHead,
           },
           deps
         );

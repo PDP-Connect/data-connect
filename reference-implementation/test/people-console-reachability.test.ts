@@ -25,16 +25,21 @@ test("only the admin can read and change host settings through the console reach
 	};
 	let changes = 0;
 	const service = {
-		hostSettings: async () => ({ known: true, value: settings }),
-		applyHostSettings: async ({ mode, port }: Pick<HostSettings, "mode"> & { port: number | null }) => {
+		publishedOrigins: () => [],
+		mayCarryOutsideRequests: () => false,
+		snapshot: () => null,
+		stop: async () => null,
+	};
+	const hostSettings = {
+		read: async () => settings,
+		apply: async ({ mode, port }: Pick<HostSettings, "mode"> & { port: number | null }) => {
 			changes++;
 			settings = { ...settings, revision: "updated-revision", mode, port: { known: true, value: port } };
 			return settings;
 		},
-		reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
 	};
 	const world = await startPeopleWorld({
-		reachability: { service: service as never, usage: () => { throw new Error("unused"); } },
+		reachability: { service: service as never, hostSettings },
 	});
 	try {
 		const consoleHarness = await startConsoleHarness(world);

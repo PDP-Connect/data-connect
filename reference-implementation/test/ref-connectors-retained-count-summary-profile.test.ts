@@ -16,8 +16,8 @@
  * Proves:
  *   1. The pinned field set is exactly `connection_id`, `connector_id`,
  *      `connector_instance_id`, `display_name`, `connector_display_name`,
- *      `status`, `revoked_at`, `total_records`, `total_records_state`,
- *      `acquisition_coverage`.
+ *      `status`, `revoked_at`, `source_visibility`, `total_records`,
+ *      `total_records_state`, `acquisition_coverage`.
  *   2. `total_records`/`total_records_state` mirror the evidence-first
  *      derivation exactly (known/known_zero/stale/unobserved).
  *   3. `acquisition_coverage.latest_batch` is the most recent acquisition
@@ -41,7 +41,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -76,6 +76,9 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
+const scopeOf = (subject: string) => personScopeFromCheckedSubject(subject, "owner_session");
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "retained-count-summary-profile test cursor key";
 
@@ -99,6 +102,7 @@ const PINNED_KEYS = [
   "connector_instance_id",
   "display_name",
   "revoked_at",
+  "source_visibility",
   "status",
   "total_records",
   "total_records_state",
@@ -144,6 +148,11 @@ async function seedConnector(connectorId: string, streams: readonly string[] = [
     streams: streams.map((name) => ({ name, primary_key: ["id"] })),
     version: "1.0.0",
   };
+  await seedRegisteredManifest(manifest);
+}
+
+async function seedRegisteredManifest(manifest: { connector_id: string }): Promise<void> {
+  const connectorId = manifest.connector_id;
   if (isPostgresStorageBackend()) {
     await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES($1, $2::jsonb, $3)", [
       connectorId,
@@ -288,7 +297,7 @@ withBothBackends("retained_count_summary profile: pinned field set and known-cou
     key: "rec-1",
     stream: "messages",
   });
-  await reconcileConnectorSummaryEvidence(null);
+  await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
   const row = await getConnectorSummaryForRoute("cin_rcs_known", null, { profile: "retained_count_summary" });
 
@@ -332,7 +341,7 @@ withBothBackends("retained_count_summary profile: known_zero when evidence exist
     connectorInstanceId: "cin_rcs_zero",
     stream: "messages",
   });
-  await reconcileConnectorSummaryEvidence(null);
+  await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
   const row = await getConnectorSummaryForRoute("cin_rcs_zero", null, { profile: "retained_count_summary" });
 
@@ -358,7 +367,7 @@ withBothBackends(
       createdAt: "2026-05-20T13:00:00.000Z",
       uploadedFileName: "newer.zip",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const row = await getConnectorSummaryForRoute("cin_rcs_batches", null, { profile: "retained_count_summary" });
 
@@ -386,7 +395,7 @@ withBothBackends(
       createdAt: "2026-05-20T12:10:00.000Z",
       uploadedFileName: "parity.zip",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const retainedRow = await getConnectorSummaryForRoute("cin_rcs_parity", null, {
       profile: "retained_count_summary",
@@ -405,6 +414,7 @@ withBothBackends(
     assert.equal(retainedRow.connector_display_name, fullRow.connector_display_name);
     assert.equal(retainedRow.status, fullRow.status);
     assert.equal(retainedRow.revoked_at, fullRow.revoked_at ?? null);
+    assert.equal(retainedRow.source_visibility, fullRow.source_visibility);
     assert.equal(retainedRow.total_records, fullRow.total_records);
     assert.equal(retainedRow.total_records_state, fullRow.total_records_state);
     assert.equal(
@@ -415,6 +425,30 @@ withBothBackends(
       retainedRow.acquisition_coverage?.latest_batch?.status,
       fullRow.acquisition_coverage?.latest_batch?.status
     );
+  }
+);
+
+withBothBackends(
+  "connection summaries say Discord using the shipped browser sign-in manifest",
+  async () => {
+    const manifest = JSON.parse(readFileSync(
+      new URL("./fixtures/shipped-manifests/connectors/discord_browser/manifest.json", import.meta.url),
+      "utf8"
+    )) as { connector_id: string };
+    await seedRegisteredManifest(manifest);
+    const connectionId = "cin_rcs_discord";
+    await seedInstance({ connectorId: manifest.connector_id, connectorInstanceId: connectionId, displayName: "Weekends" });
+
+    const summaries = await Promise.all([
+      getConnectorSummaryForRoute(connectionId),
+      getConnectorSummaryForRoute(connectionId, null, { profile: "identity_inventory" }),
+      getConnectorSummaryForRoute(connectionId, null, { profile: "retained_count_summary" }),
+    ]);
+    for (const summary of summaries) {
+      assert.ok(summary);
+      assert.equal(summary.connector_display_name, "Discord");
+      assert.equal(summary.display_name, "Weekends");
+    }
   }
 );
 
@@ -429,13 +463,13 @@ withBothBackends(
       // biome-ignore lint/performance/noAwaitInLoops: each backend store call must serialize against the same connector row; batching risks unique-key races on Postgres.
       await seedInstance({ connectorId: CONNECTOR_A, connectorInstanceId: id, displayName: `Page ${i}` });
     }
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     // N=0: a foreign owner has none of these connections.
     const emptyPage = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A],
       limit: 25,
-      ownerSubjectId: FOREIGN_OWNER_SUBJECT_ID,
+      scope: scopeOf(FOREIGN_OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.deepEqual(emptyPage.data, []);
@@ -445,7 +479,7 @@ withBothBackends(
     const onePage = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A],
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.equal(onePage.data.length, 1);
@@ -456,7 +490,7 @@ withBothBackends(
     const page25 = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A],
       limit: 25,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.equal(page25.data.length, 25);
@@ -474,7 +508,7 @@ withBothBackends(
         after,
         connectorId: [CONNECTOR_A],
         limit: 100,
-        ownerSubjectId: OWNER_SUBJECT_ID,
+        scope: scopeOf(OWNER_SUBJECT_ID),
         profile: "retained_count_summary",
       });
       rows.push(...page.data);
@@ -510,12 +544,12 @@ withBothBackends(
       displayName: "Foreign",
       ownerSubjectId: FOREIGN_OWNER_SUBJECT_ID,
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const page = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A, CONNECTOR_B, CONNECTOR_EMPTY],
       limit: 100,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
 
@@ -560,12 +594,12 @@ withBothBackends(
         displayName: `Fleet ${i}`,
       });
     }
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const page = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A, CONNECTOR_B],
       limit: 100,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
 
@@ -641,12 +675,12 @@ withBothBackends(
         displayName: `A${i}`,
       });
     }
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const firstPage = await listConnectorSummaryPage(null, {
       connectorId: [CONNECTOR_A, CONNECTOR_B],
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.equal(firstPage.has_more, true);
@@ -660,7 +694,7 @@ withBothBackends(
       after: reorderedAfter,
       connectorId: [CONNECTOR_B, CONNECTOR_A],
       limit: 1,
-      ownerSubjectId: OWNER_SUBJECT_ID,
+      scope: scopeOf(OWNER_SUBJECT_ID),
       profile: "retained_count_summary",
     });
     assert.ok(reordered.data.length >= 0); // resolves without throwing
@@ -708,7 +742,7 @@ withBothBackends(
       createdAt: "2026-05-20T12:00:00.000Z",
       uploadedFileName: "cost.zip",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const statements: { sql: string; kind: "read" | "write" }[] = [];
 
@@ -726,7 +760,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {
@@ -746,7 +780,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {
@@ -790,7 +824,7 @@ withBothBackends(
         displayName: `Fleet ${i}`,
       });
     }
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const statements: { sql: string; kind: "read" | "write" }[] = [];
     if (isPostgresStorageBackend()) {
@@ -807,7 +841,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {
@@ -827,7 +861,7 @@ withBothBackends(
         await listConnectorSummaryPage(null, {
           connectorId: [CONNECTOR_A],
           limit: 25,
-          ownerSubjectId: OWNER_SUBJECT_ID,
+          scope: scopeOf(OWNER_SUBJECT_ID),
           profile: "retained_count_summary",
         });
       } finally {

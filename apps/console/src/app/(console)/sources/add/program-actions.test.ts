@@ -3,9 +3,10 @@
 
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { onAt } from "../../settings/remote-access-snapshots.fixture.ts";
 
 const origin = { value: "http://127.0.0.1:7664" };
-let route: { origin: string; state: string; routeState: string; cleanup: { state: string }; published: string | null; verification: { status: string; validUntil: { known: boolean; value: string } } } | null = null;
+let route: ReturnType<typeof onAt> | null = null;
 let minted = 0;
 const stub = (path: string, exports: Record<string, unknown>) => mock.module(new URL(path, import.meta.url).href, { exports });
 stub("../../lib/dashboard-access.ts", { requireDashboardAccess: async () => {} });
@@ -17,7 +18,7 @@ stub("../../lib/ref-client.ts", {
   listConnectorSummaries() {},
   listDeviceExporterSourceInstances() {},
 });
-stub("../../settings/reachability-forward.ts", { forwardReachability: async () => ({ result: { ok: true, data: { routes: route ? [route] : [] } } }) });
+stub("../../settings/reachability-forward.ts", { forwardReachability: async () => ({ result: { ok: true, data: { route, stayOn: null } } }) });
 
 test("setup never issues a loopback command as an address for another computer", async () => {
   const saved = process.env.PDPP_MANAGED_DESKTOP_HOST;
@@ -35,17 +36,10 @@ test("setup never issues a loopback command as an address for another computer",
     assert.equal(minted, 1);
 
     process.env.PDPP_MANAGED_DESKTOP_HOST = "1";
-    route = {
-      origin: "https://data.example.test",
-      state: "active",
-      routeState: "verified",
-      cleanup: { state: "none" },
-      published: "https://data.example.test",
-      verification: { status: "verified", validUntil: { known: true, value: new Date(Date.now() + 30_000).toISOString() } },
-    };
+    route = onAt("https://data.example.test", { validUntil: new Date(Date.now() + 30_000).toISOString() });
     const remote = await createProgramCommandAction("practice");
-    assert.ok(remote.kind === "waiting" && remote.reach === "public" && remote.command.includes(route.origin));
-    route.verification.validUntil.value = new Date(Date.now() - 30_000).toISOString();
+    assert.ok(remote.kind === "waiting" && remote.reach === "public" && remote.command.includes("https://data.example.test"));
+    route = onAt("https://data.example.test", { validUntil: new Date(Date.now() - 30_000).toISOString() });
     assert.deepEqual(await createProgramCommandAction("practice"), { kind: "local-only" });
     assert.equal(minted, 2);
 

@@ -46,18 +46,15 @@ for (const demo of settingsPracticeNames) {
     assert.equal(container.querySelectorAll("main").length, 1);
     assert.ok(container.querySelector("#remote-access"), "keeps the #remote-access anchor");
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
-    assert.deepEqual([...container.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter((node) => node.querySelector("summary")?.textContent !== "Use a different way"), [], "no disclosure other than More ways and Use a different way");
+    assert.deepEqual([...container.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter(() => true), [], "no disclosure on the page");
     if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
-    else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
+    else assert.match(text, /Off|On|Turn on|Turning on|Needs you|did not turn on|Choose your own password|Sign in|ngrok|Down|couldn.t confirm|Opening the address|Checked this computer/);
     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
     if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /To turn on remote access, choose your own password first/); }
     if (demo === "on-private") { assert.match(text, /Works on your devices/); assert.doesNotMatch(text, /Next: connect ChatGPT/); }
     if (demo.startsWith("on-")) {
       assert.equal(container.querySelector("[aria-label='Choose a way']"), null, "a way that is on never opens on the chooser");
-      const fold = [...container.querySelectorAll("details")].find((node) => node.querySelector("summary")?.textContent === "Use a different way");
-      assert.ok(fold, "another way is one folded step away");
-      assert.equal(fold.hasAttribute("open"), false);
       assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn off"));
     }
     if (demo === "windows") {

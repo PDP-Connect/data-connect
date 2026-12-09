@@ -7,7 +7,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Field } from "./field.tsx";
 import { OpenExternalLink } from "./open-external-link.tsx";
 import { Input } from "@pdpp/operator-ui/ui/input";
+import React from "react";
 import { Select } from "../../../components/ui/select.tsx";
+
+// The shared UI package is compiled outside this app's tsconfig, so its JSX reads a global React.
+Object.assign(globalThis, { React });
 
 test("the existing Input keeps its label association and accepts a search class when requested", () => {
   const text = renderToStaticMarkup(

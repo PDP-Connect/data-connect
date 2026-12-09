@@ -114,6 +114,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Verified connector catalog high-water state prevents catalog rollback after restore.",
   },
+  connector_auto_update_state: {
+    classification: "backup_required",
+    reason: "The owner's automatic-update switch, the skipped releases and the rollback history are install state; losing them would install a release again that stopped a sync.",
+  },
   connector_lifecycle_locks: {
     classification: "backup_required",
     reason: "Lifecycle fences remain durable until their owning process exits and stale owners are reclaimed.",
@@ -179,6 +183,18 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason:
       "Chunked whale-repair resume state. A restore that drops it is safe — an absent cursor simply restarts that connection's scan from the beginning — but it is captured like every other table so the inventory stays a complete census rather than a judgement call about which rows matter.",
+  },
+  connector_definition_origins: {
+    classification: "backup_required",
+    reason: "How a connector definition was added is not recoverable from manifest bytes.",
+  },
+  connector_definition_app_settings: {
+    classification: "backup_required",
+    reason: "Explicit app-setting ownership is needed to avoid removing shared settings.",
+  },
+  connector_definition_removals: {
+    classification: "backup_required",
+    reason: "Activity records a completed server administration change.",
   },
   connectors: {
     classification: "backup_required",
@@ -422,6 +438,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason: "Current records are durable owner data.",
   },
   retained_size_connection: {
+    classification: "backup_required",
+    reason: "Retained-size rows are rebuildable projections.",
+  },
+  retained_size_epoch: {
     classification: "backup_required",
     reason: "Retained-size rows are rebuildable projections.",
   },

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
 import type { ModelMessage, ToolCall } from "./types.ts";
 
 /**
@@ -46,7 +47,7 @@ export function lookupSummary(
 		? "it returned an error"
 		: outcome.recordCount === undefined
 			? "result"
-			: `${outcome.recordCount} ${outcome.recordCount === 1 ? "record" : "records"} found`;
+			: `${countWords(outcome.recordCount, { one: "record", other: "records" }, "en-US")} found`;
 	return `[Looked up with ${asked}: ${found}. The full result was set aside to make room; look again if you need it.]`;
 }
 

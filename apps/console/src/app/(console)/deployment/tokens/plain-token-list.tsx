@@ -1,6 +1,7 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react"
@@ -17,6 +18,7 @@ import { madeDate, type TokenGroup, type TokenRemoval } from "./token-model.ts"
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx"
 import { Field } from "../../components/field.tsx"
 import { Button } from "../../components/button.tsx";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export function PlainTokenList({
   groups,
   practice = false,
@@ -136,14 +138,15 @@ function TokenRow({
   const [rename, setRename] = useState(false)
   const [remove, setRemove] = useState(false)
   const [open, setOpen] = useState(false)
-  const removeLabel = group.count > 1 ? `Remove all ${group.count}` : "Remove"
+  const multiple = group.count > 1
+  const removeLabel = multiple ? `Remove all ${formatCount(group.count, language)}` : "Remove"
   return (
     <Row
       expanded={open}
       label="token"
       name={group.name}
       onClick={() => setOpen(!open)}
-      second={`Can read everything · ${madeDate(group.createdAt, zone, language)}${group.count > 1 ? ` · ${group.count} tokens` : ""}`}
+      second={`Can read everything · ${madeDate(group.createdAt, zone, language)}${multiple ? ` · ${countWords(group.count, { one: "token", other: "tokens" }, language)}` : ""}`}
     >
       {open ? (
         <div className="rr-g-group__body">
@@ -167,7 +170,7 @@ function TokenRow({
               ) : null}
             </Row>
           ) : null}
-          {group.count > 1 ? (
+          {multiple ? (
             <Row expanded={show} name={show ? "Hide them" : "Show them"} onClick={() => setShow(!show)}>
               {show ? (
                 <ul className="rr-g-group__body">
@@ -185,12 +188,12 @@ function TokenRow({
               ) : null}
             </Row>
           ) : null}
-          {group.clientId || group.count > 1 ? (
+          {group.clientId || multiple ? (
             <Row
               expanded={remove}
               name={removeLabel}
               onClick={() => setRemove(true)}
-              second={group.count > 1 ? "Anything using them stops working at once." : "Anything using it stops working at once."}
+              second={multiple ? "Anything using them stops working at once." : "Anything using it stops working at once."}
               tone="danger"
             >
               {remove && !group.clientId ? <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}><p>Remove all {group.count} tokens for {group.name}? Anything using them stops working at once.</p><div className="rr-g-buttons"><Button tone="danger" disabled={practice} onClick={removeAll}>Remove all {group.count}</Button><Button tone="outlined" onClick={() => setRemove(false)}>Cancel</Button></div></div> : null}
@@ -212,12 +215,14 @@ function TokenRow({
           ) : group.count === 1 && group.tokens[0] ? (
             <RemoveOne token={group.tokens[0]} name={group.name} practice={practice} />
           ) : null}
-          {groupError ? <div role="status"><p>Some tokens could not be removed. Refresh this page to check before trying again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</Button></div> : null}
+          {groupError ? <div role="status"><p>Some tokens could not be removed. Try again to check which are left.</p><TryAgain /><Button tone="outlined" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</Button></div> : null}
           {group.incomplete ? (
+            <>
             <p className="rr-g-second">
-              Some individual tokens could not be loaded. Refresh this page to try
-              again. You can still remove the whole script.
+              Some individual tokens could not be loaded. You can still remove the whole script.
             </p>
+            <TryAgain />
+            </>
           ) : null}
         </div>
       ) : null}

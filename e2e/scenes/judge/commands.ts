@@ -265,7 +265,7 @@ export async function ledgerCommand(context: JudgeContext) {
     const only = cli.flags.get("id")
     const { observe, NOT_REPLAYED } = await import("../ledger/verify.ts")
     const { modelConfig } = await import("../walk/model.ts")
-    let config: ReturnType<typeof modelConfig> | null = null
+    let config: ReturnType<typeof modelConfig> | null
     try {
       config = modelConfig()
     } catch {
