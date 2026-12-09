@@ -213,6 +213,10 @@ function buildStore({
       }
       const rows = await read.listGroup(identityGroup);
       await readHook?.({ identityGroup, logicalKey: null });
+      if (rows.length === 0) {
+        // Like `get`: nothing saved needs no key, so environment-only settings work without one.
+        return new Map();
+      }
       const c = cipher();
       return new Map(rows.map((row) => [row.logical_key, c.open(row.sealed_value)]));
     },
