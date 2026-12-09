@@ -75,7 +75,7 @@ async function call(request: APIRequestContext, method: string, url: string, dat
   // The consent routes answer a page unless JSON is asked for; the others ignore it.
   const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method, ...options })
   const text = await response.text()
-  let body: any
+  let body: any = null
   try {
     body = JSON.parse(text)
   } catch {
