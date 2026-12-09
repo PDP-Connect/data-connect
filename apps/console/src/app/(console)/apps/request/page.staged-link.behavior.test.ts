@@ -27,7 +27,7 @@ mock.module(new URL("../../lib/owner-account-scope.ts", import.meta.url).href, {
   namedExports: { readDashboardOwnerAccountScope: async () => ({ preferencesScope: "person-1" }) },
 });
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
-  namedExports: { getOwnerLoginPath: () => "/login", readDashboardOwnerSession: async () => true },
+  namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getOwnerLoginPath: () => "/login", readDashboardOwnerSession: async () => true },
 });
 const noop = async () => undefined;
 mock.module(new URL("./actions.ts", import.meta.url).href, {

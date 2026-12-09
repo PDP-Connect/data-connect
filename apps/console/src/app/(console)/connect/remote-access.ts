@@ -1,7 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
+
 const PRIVATE_172_ADDRESS = /^172\.(1[6-9]|2\d|3[01])\./;
+// The URL parser folds every IPv4 spelling to four decimal parts, so this matches an address, never a name.
+const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const PLAIN_HTTP_ADDRESS = /^https?:\/\/(?:[a-z0-9._~-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?(?:\/[a-z0-9._~:/-]*)?$/i;
 
 export const SAME_COMPUTER_ADDRESS_NOTE = "This address works only on this computer.";
@@ -23,13 +27,16 @@ export function addressReach(origin: string): { kind: AddressKind; phrase: strin
   let host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   host = host.replace(/\.+$/, "");
   if (host === "0.0.0.0" || host === "::" || host === "") return { kind: "unusable", phrase: null };
-  if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || host.startsWith("127.") || host.startsWith("::ffff:7f")) return { kind: "this-computer", phrase: "only works on this computer" };
+  // A name under `.localhost` (RFC 6761) never leaves the computer in a browser, so it gets the same words. This
+  // only picks the words shown; no gate reads it.
+  if (isThisDeviceHost(host) || host.endsWith(".localhost")) return { kind: "this-computer", phrase: "only works on this computer" };
   const firstHextet = host.includes(":") ? Number.parseInt(host.split(":")[0] || "0", 16) : Number.NaN;
   const secondOctet = /^100\.(\d+)\./.exec(host)?.[1];
+  const ipv4 = IPV4_LITERAL.test(host);
   const privateName =
-    host.endsWith(".local") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.") ||
-    PRIVATE_172_ADDRESS.test(host) ||
-    (secondOctet !== undefined && Number(secondOctet) >= 64 && Number(secondOctet) <= 127) ||
+    host.endsWith(".local") ||
+    (ipv4 && (host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.") || PRIVATE_172_ADDRESS.test(host))) ||
+    (ipv4 && secondOctet !== undefined && Number(secondOctet) >= 64 && Number(secondOctet) <= 127) ||
     // fc00::/7 (unique local) and fe80::/10 (link local)
     (firstHextet >= 0xfc00 && firstHextet <= 0xfdff) || (firstHextet >= 0xfe80 && firstHextet <= 0xfebf) ||
     (!host.includes(".") && !host.includes(":"));

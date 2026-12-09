@@ -5,7 +5,7 @@ import "server-only";
 
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts";
-import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts";
 
 export interface OwnerSessionView {
   id: string;
@@ -33,7 +33,7 @@ export interface OwnerSessionInventory {
 export async function loadOwnerSessionInventory(returnTo = "/settings"): Promise<OwnerSessionInventory> {
   await requireDashboardAccess(returnTo);
   const asUrl = getAsInternalUrl();
-  const response = await fetch(
+  const response = await referenceFetch(
     `${asUrl}/owner/sessions`,
     await withOwnerSessionCookie({
       cache: "no-store",
