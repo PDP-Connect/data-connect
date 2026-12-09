@@ -12,11 +12,11 @@
  *   3. drift from the binding-derived modality the backend intent route uses.
  */
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
+import { readShippedManifests } from "../../../../../../reference-implementation/test/helpers/shipped-manifests.ts";
 import {
   browserBoundRunbookEntries,
   browserCollectorEntries,
@@ -121,16 +121,9 @@ function canonicalKeyFromManifestId(connectorId: string): string {
 }
 
 async function loadCommittedManifests(): Promise<CatalogManifestLike[]> {
-  const manifestsDir = resolveCommittedManifestsDirForTests();
-  const files = await readdir(manifestsDir);
-  const jsonFiles = files.filter((file) => file.endsWith(".json"));
-  const parsed = await Promise.all(
-    jsonFiles.map(async (file) => {
-      const raw = await readFile(`${manifestsDir}/${file}`, "utf8");
-      return JSON.parse(raw) as CatalogManifestLike;
-    })
-  );
-  return parsed.filter((m) => m.connector_id);
+  return readShippedManifests()
+    .map(({ manifest }) => manifest as CatalogManifestLike)
+    .filter((manifest) => manifest.connector_id);
 }
 
 function ownerTemplate(

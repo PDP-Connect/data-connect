@@ -34,7 +34,7 @@ import {
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
 import { getOne, referenceQueries } from "../lib/db.ts";
-import { RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../lib/run-refusals.ts";
+import { RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../lib/run-refusals.ts";
 import { createTraceContext, emitSpineEvent, getInstanceRunTerminalStatusForMaintenance, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
 import {
   approveOwnerDeviceAuthorization,
@@ -2634,11 +2634,19 @@ async function listActiveConnectorInstanceIds(ownerSubjectId: string, connectorI
 /**
  * Create a new controller instance.
  */
+/** Installation changed after admission; keep the existing outward error and distinguish it in run history. */
+export class ConnectorImplementationChangedBeforeLaunchError extends ControllerError {
+  constructor(connectorId: string) {
+    super(`Connector implementation changed before launch for ${connectorId}`, "connector_install_invalid");
+  }
+}
+
 /**
  * The stored terminal reason of a launch that threw. A refusal because the installed code was in flux gets its own
  * reason, so the run history can tell it from a failed launch and the update verifier does not count it as evidence.
  */
 export function launchFailureReason(err: unknown): string {
+  if (err instanceof ConnectorImplementationChangedBeforeLaunchError) return RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH;
   return err instanceof ControllerError && err.code === RUN_REFUSED_BEFORE_LAUNCH_CODE
     ? RUN_REFUSED_BEFORE_LAUNCH
     : LAUNCH_FAILED_RUN_REASON;
@@ -4468,10 +4476,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           async () => {
             const current = await resolveRunImplementation(connectorId, options);
             if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
-              throw new ControllerError(
-                `Connector implementation changed before launch for ${connectorId}`,
-                "connector_install_invalid"
-              );
+              throw new ConnectorImplementationChangedBeforeLaunchError(connectorId);
             }
             // An interrupted update is settled at start, after the listeners are up. A run queued before that must not
             // start on bytes nothing has verified as the update yet. It is refused like any change of the installed
