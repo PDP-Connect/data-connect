@@ -36,6 +36,7 @@ import {
 	initPostgresStorage,
 	postgresQuery,
 } from "../server/postgres-storage.ts";
+import { eachBackend } from "./helpers/people/both-backends.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -365,55 +366,50 @@ function sqliteIdentitySnapshot() {
 	);
 }
 
-test("AS context slot rejects identity use before initialization and registers clients afterward", async () => {
-	initDb(":memory:");
-	try {
-		const slot = new PairwiseAsIdentityContextSlot();
-		assert.throws(() => slot.issuer, PairwiseIdentityContextError);
-		assert.throws(
-			() => slot.resolveClientSector("new-client"),
-			PairwiseIdentityContextError,
-		);
-		assert.throws(
-			() =>
-				slot.resolveCanonicalSourceForInstance("cin-slot", INTERNAL_SUBJECT),
-			PairwiseIdentityContextError,
-		);
-		await assert.rejects(
-			slot.registerOAuthClient("new-client"),
-			PairwiseIdentityContextError,
-		);
-		await slot.initializeFromStorage(SETUP_SCOPE, ISSUER);
-		assert.equal(slot.issuer, ISSUER);
-		assert.equal(slot.resolveClientSector("@owner"), "owner-account:v1");
-		assert.throws(
-			() => slot.resolveClientSector("new-client"),
-			PairwiseIdentityContextError,
-		);
-		await slot.registerOAuthClient("new-client");
-		assert.equal(
-			slot.resolveClientSector("new-client"),
-			"oauth-client:new-client",
-		);
-		await recordPairwiseAsInstanceAuthority({
-			canonicalSourceId: SOURCE,
-			declarationVersion: "slot-v1",
-			internalInstanceId: "cin-slot",
-			subjectId: INTERNAL_SUBJECT,
-		});
-		assert.equal(
-			(
-				await slot.resolveCanonicalSourceForInstance(
-					"cin-slot",
-					INTERNAL_SUBJECT,
-					"slot-v1",
-				)
-			)?.canonicalSourceId,
-			SOURCE,
-		);
-	} finally {
-		closeDb();
-	}
+eachBackend("AS context slot rejects identity use before initialization and registers clients afterward", async () => {
+	const slot = new PairwiseAsIdentityContextSlot();
+	assert.throws(() => slot.issuer, PairwiseIdentityContextError);
+	assert.throws(
+		() => slot.resolveClientSector("new-client"),
+		PairwiseIdentityContextError,
+	);
+	assert.throws(
+		() =>
+			slot.resolveCanonicalSourceForInstance("cin-slot", INTERNAL_SUBJECT),
+		PairwiseIdentityContextError,
+	);
+	await assert.rejects(
+		slot.registerOAuthClient("new-client"),
+		PairwiseIdentityContextError,
+	);
+	await slot.initializeFromStorage(SETUP_SCOPE, ISSUER);
+	assert.equal(slot.issuer, ISSUER);
+	assert.equal(slot.resolveClientSector("@owner"), "owner-account:v1");
+	assert.throws(
+		() => slot.resolveClientSector("new-client"),
+		PairwiseIdentityContextError,
+	);
+	await slot.registerOAuthClient("new-client");
+	assert.equal(
+		slot.resolveClientSector("new-client"),
+		"oauth-client:new-client",
+	);
+	await recordPairwiseAsInstanceAuthority({
+		canonicalSourceId: SOURCE,
+		declarationVersion: "slot-v1",
+		internalInstanceId: "cin-slot",
+		subjectId: INTERNAL_SUBJECT,
+	});
+	assert.equal(
+		(
+			await slot.resolveCanonicalSourceForInstance(
+				"cin-slot",
+				INTERNAL_SUBJECT,
+				"slot-v1",
+			)
+		)?.canonicalSourceId,
+		SOURCE,
+	);
 });
 
 async function listening() {
