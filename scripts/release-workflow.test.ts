@@ -443,7 +443,8 @@ describe("release workflow", () => {
     expect(scripts[3].script).toContain("pwsh -NoProfile")
   })
 
-  it("builds installers on a pull request only when it changes a file the build uses", () => {
+  // Walking the TypeScript build graph can exceed five seconds inside the mutation sandbox.
+  it("builds installers on a pull request only when it changes a file the build uses", { timeout: 15_000 }, () => {
     const paths = pullRequestPaths()
     const files = filesRunByInstallerBuild()
 
