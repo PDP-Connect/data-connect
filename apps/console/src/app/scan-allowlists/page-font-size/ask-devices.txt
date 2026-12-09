@@ -1,0 +1,13 @@
+# Files in ask-devices that still break "page-font-size", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/chat/ask-lazy.tsx 1
+apps/console/src/app/(console)/chat/ask-surface.tsx 1
+apps/console/src/app/(console)/device-exporters/enrollment-form.tsx 17
+apps/console/src/app/(console)/device-exporters/reenroll-button.tsx 9
+apps/console/src/components/ask/answer-footer.tsx 1
+apps/console/src/components/ask/ask-model-prompt.tsx 2
+apps/console/src/components/ask/ask-model-settings.tsx 14
+apps/console/src/components/ask/ask-record-row.tsx 2
+apps/console/src/components/ask/ask-thread.tsx 1
+apps/console/src/components/ask/record-sheet.tsx 8
+apps/console/src/components/ask/tool-step.tsx 5
+apps/console/src/components/consent-screen/consent-screen-client.tsx 12

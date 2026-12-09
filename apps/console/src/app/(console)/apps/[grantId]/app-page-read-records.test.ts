@@ -129,15 +129,17 @@ test("the sentence about what removing access does is in the confirm step, not s
 test("an unverified app says so once in plain text, with no warning mark", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);
-  const html = await renderApp({ app: { ...app, verified: false } });
-  assert.equal(html.match(/couldn’t confirm who runs this app/g)?.length, 1);
+  const html = await renderApp({ app: { ...app, verified: false, verifiedHost: null } });
+  assert.equal(html.match(/This app gave its own name\./g)?.length, 1);
+  assert.match(html, /Its access goes to [^<]+\./);
+  assert.doesNotMatch(html, /not confirmed|not verified|Returns to|couldn’t confirm/);
   assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
 });
 
 test("an unverified app puts Remove access right under the sentence that asks for it, and nowhere else", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);
-  const html = await renderApp({ app: { ...app, verified: false } });
+  const html = await renderApp({ app: { ...app, verified: false, verifiedHost: null } });
   const sentence = html.indexOf("remove its access.");
   const action = html.indexOf("Remove access</button>");
   assert.ok(sentence >= 0 && action > sentence, "the action follows the sentence");

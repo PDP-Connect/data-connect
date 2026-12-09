@@ -120,7 +120,7 @@ export interface ConsentReviewFacts {
   readonly approvalId: string;
   /** What "everything" means for a request that asks for all kinds today; empty when it does not. */
   readonly breadth: string;
-  /** One line after the trust word: when the app registered, or that who is asking could not be checked. */
+  /** An additional explanation if requester details could not be loaded. */
   readonly askingNote: string;
   /** When the request ends, or null when its saved review states no end. */
   readonly expiresAt: string | null;

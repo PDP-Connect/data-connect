@@ -46,6 +46,31 @@ function looksBase64(text: string): boolean {
   return text.length >= BASE64_WORD_MIN_CHARS && LETTERS_ONLY_RE.test(text) && (text.match(CASE_CHANGE_RE)?.length ?? 0) >= BASE64_CASE_CHANGES;
 }
 
+function looksOpaque(text: string): boolean {
+  return (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text) && ID_MARK_RE.test(text)) ||
+    (text.length >= HEX_MIN_CHARS && HEX_RE.test(text) && (/\d/.test(text) || text.length >= OPAQUE_TOKEN_MIN_CHARS)) ||
+    looksBase64(text);
+}
+
+const HIDDEN_ACTOR_MARK = /[\p{Cc}\p{Cf}]/u;
+const SPACED_HEX_ID = /^(?=[\da-f ]*\d)(?=(?: *[\da-f]){12})[\da-f]+(?: +[\da-f]+)+$/iu;
+
+/** An undeclared actor may be readable as a field even when it cannot name a sender. */
+export function undeclaredActorPresentation(value: string): { name?: string; hide: boolean } {
+  const text = value.trim();
+  if (!text) return { hide: false };
+  const segments = text.split("/");
+  const readablePath = segments.length > 1 && segments.every(segment => PLAIN_WORD_RE.test(segment) && !looksOpaque(segment));
+  const hide = HIDDEN_ACTOR_MARK.test(value) || EMAIL_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) ||
+    URL_RE.test(text) || EMBEDDED_URL_RE.test(text) || SPACED_HEX_ID.test(text) ||
+    (!readablePath && !/\s/u.test(text) && looksOpaque(text));
+  if (hide || readablePath || /[@<>]/u.test(text) || !/\p{L}/u.test(text)) return { hide };
+  const name = humanTitleText(text, true);
+  if (!name) return { hide };
+  const first = String.fromCodePoint(name.codePointAt(0)!);
+  return { hide, name: first.toUpperCase() + name.slice(first.length) };
+}
+
 /**
  * Text a person reads as a name. A declared title is the author's word, so it is screened only for
  * shapes no one would call a name (placeholders, ids, a whole address or link, hashes); it is shown as
@@ -58,10 +83,7 @@ function humanTitleText(value: string | undefined, strict = false): string | und
   if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
   if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
   if (!/\s/.test(text)) {
-    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS) return undefined;
-    if (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text) && ID_MARK_RE.test(text)) return undefined;
-    if (text.length >= HEX_MIN_CHARS && HEX_RE.test(text) && (/\d/.test(text) || text.length >= OPAQUE_TOKEN_MIN_CHARS)) return undefined;
-    if (looksBase64(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
+    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS || looksOpaque(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
   }
   return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
 }
@@ -83,11 +105,11 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
 };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
-function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undefined {
+function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: string; fromActor?: true } | undefined {
   const named = humanTitleText(preview?.title);
   const fallback = preview?.titleFallback;
   const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
-  const fromActor = actor ? `From ${actor}` : undefined;
+  const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview);
   const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
@@ -95,15 +117,19 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
   // Explicit title/body keeps the existing ordering. Files replace only the
   // synthetic actor name when the record contains no readable text of its own.
   const files = preview?.hasDeclaredText === false ? preview.attachments : undefined;
-  return named ?? fieldText ?? files ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
+  const title = named ?? fieldText ?? files;
+  const fromBody = bodyText ? { title: bodyText } : undefined;
+  return title ? { title } : fallback?.titleRoleDeclared ? fromActor ?? fromBody : fromBody ?? fromActor;
 }
 
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
-export type TitleDates = { language: string; now?: number };
+export type TitleDates = { language: string; now?: number | undefined };
 
-function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
-  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
-  if (named) return { fromKind: false, title: named };
+export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
+  const named = namedRecordTitle(preview);
+  if (named) return { fromKind: false, ...named };
+  const parentTitle = humanTitleText(parentFacts?.title);
+  if (parentTitle) return { fromKind: false, title: parentTitle };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
   return { fromKind: true, title: `${recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream)} from ${from}` };
@@ -336,7 +362,7 @@ export function exploreRecordSecond(
   // Only whether the record has a name of its own matters here; the date a nameless one is "from" is not used.
   const named = namedRecordTitle(entry.preview);
   const fromKind = named === undefined;
-  const title = named ?? "";
+  const title = named?.title ?? "";
   const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.

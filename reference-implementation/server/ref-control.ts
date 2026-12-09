@@ -21,7 +21,6 @@ import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } fr
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
-import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
 import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
 import { normalizeTerminalCoverageFacts } from "../operations/local-device-terminal-collection.ts";
@@ -118,6 +117,7 @@ import {
   getPendingConsent,
   getRegisteredClient,
   readPendingConsentRequest,
+  pendingOAuthReturnHost,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -1354,7 +1354,7 @@ interface PendingOwnerDeviceRow {
 }
 
 interface ConsentRequestEnvelope {
-  client?: { client_id?: string };
+  client?: { client_id?: string; set_up_on_server?: true };
   entries?: unknown[];
   request_kind?: string;
   selection?: {
@@ -1414,6 +1414,10 @@ interface OwnerDeviceApproval {
 }
 
 type Approval = ConsentApproval | OwnerDeviceApproval;
+type PendingConsentApproval = ConsentApproval & {
+  readonly setUpOnServer?: true;
+  readonly requestReturnHost: string | null;
+};
 
 export interface TimelineOptions {
   connectorId?: string | null;
@@ -10232,7 +10236,7 @@ export async function getOwnerConnectionDiagnostics(
   };
 }
 
-function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
+async function buildConsentApproval(row: PendingConsentRow): Promise<PendingConsentApproval | null> {
   // approval_id is populated for every row created after the
   // device-code-exposure fix. Pre-existing rows from an older DB schema
   // have approval_id = NULL; we drop those from the projection rather
@@ -10249,11 +10253,16 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   }
   const request = (stored ?? {}) as ConsentRequestEnvelope;
   const source = sourcePreviewFromConsentRequest(request);
+  const requestReturnHost = request.client?.client_id
+    ? await pendingOAuthReturnHost(row.device_code, request.client.client_id).catch(() => null)
+    : undefined;
   return {
     approval_id: row.approval_id,
     batch: request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries),
     client: null,
     client_id: request.client?.client_id || null,
+    ...(request.client?.set_up_on_server === true ? { setUpOnServer: true as const } : {}),
+    requestReturnHost: requestReturnHost ?? null,
     created_at: row.created_at,
     damaged: stored === null,
     grant_preview: {
@@ -10301,7 +10310,7 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
 interface RegisteredClientFacts {
   readonly client_id: string;
   readonly created_at: string | null;
-  readonly metadata: { client_name?: string | null; redirect_uris?: unknown };
+  readonly metadata: { client_name?: string | null };
   readonly registration_mode: string;
 }
 
@@ -10310,7 +10319,7 @@ export function projectRefApprovalClient(registered: RegisteredClientFacts): Ref
   return {
     display_name: registered.metadata.client_name?.trim() || null,
     registered_at: registered.created_at,
-    return_host: redirectHost(registered.metadata.redirect_uris),
+    return_host: null,
     verified_domain: resolveClientTrust({
       client_id: registered.client_id,
       registration_mode: registered.registration_mode,
@@ -10360,12 +10369,25 @@ export async function listPendingApprovals(
       })
     )
   );
-  return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
+  return approvals.map((approval) => {
+    const client = clients.get(approval.client_id ?? "") ?? null;
+    if (approval.kind !== "consent") return { ...approval, client };
+    const { requestReturnHost, setUpOnServer, ...row } = approval;
+    if (!client) return { ...row, client };
+    return {
+      ...row,
+      client: {
+        ...client,
+        return_host: requestReturnHost,
+        ...(client.verified_domain && setUpOnServer ? { set_up_on_server: setUpOnServer } : {}),
+      },
+    };
+  });
 }
 
-function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Approval[]> {
+function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
   const now = new Date().toISOString();
-  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
+  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
     const [consentRows, deviceRows] = await Promise.all([
       Promise.all(consents.map(async (row) =>
         (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null

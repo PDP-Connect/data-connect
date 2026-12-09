@@ -20,6 +20,8 @@ import { readPersonDateSettings } from "../../../history/server-day.ts";
 
 export const dynamic = "force-dynamic";
 
+const currentTime = () => Date.now();
+
 export default async function ApprovalReviewPage({
   params,
   searchParams,
@@ -81,8 +83,10 @@ export default async function ApprovalReviewPage({
   // code, and the server checks that code against this exact request (as-device-decision).
   const requestsAgree =
     detail.approval_id === approvalId && (listed === null || (listed.approval_id === detail.approval_id && listed.kind === detail.kind));
-  const client = requestsAgree ? (listed?.client ?? null) : null;
+  const detailClientId = detail.kind === "consent" ? detail.approval_review.client.client_id : detail.client_id;
+  const client = requestsAgree && listed?.client_id === detailClientId ? listed.client ?? null : null;
   const person = await readPersonDateSettings();
+  const now = currentTime();
   return (
     <RecordroomShellWithPalette>
       <ApprovalReview
@@ -99,6 +103,7 @@ export default async function ApprovalReviewPage({
         canAllow={requestsAgree}
         nameSource={appSourceNamer(connectorManifests)}
         person={person}
+        now={now}
       />
     </RecordroomShellWithPalette>
   );
