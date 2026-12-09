@@ -464,6 +464,10 @@ async function capture(
             }
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(prolongedLoading ? 8_000 : 1500)
+            if (prolongedLoading) {
+              // The deadline starts on first paint, which can follow the navigation commit.
+              await page.getByText(scenePage.expect, { exact: true }).first().waitFor({ timeout: 1_500 }).catch(() => null)
+            }
           } else {
             if (scenePage.holdFirstAction) {
               let held = false
@@ -562,7 +566,7 @@ async function capture(
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
-          // A prolonged-loading fault explicitly expects loading text and has no settled shot.
+          // A prolonged-loading fault expects its recovery state and has no settled shot.
           const expect = await captureExpectation(page, text, scenePage, !loading || prolongedLoading)
           const checks = loading && !prolongedLoading ? [] : ownerChecks(facts, text, path)
           const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)

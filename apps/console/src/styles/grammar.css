@@ -1215,25 +1215,14 @@ button.rr-g-chip:focus-visible {
   border-top: var(--hairline) solid var(--border);
 }
 
-/* Change status once, even when the page script fails to load. Nothing moves or fades. */
-.rr-g-bounded-loading {
-	animation: rr-g-loading-deadline 0s forwards;
-	min-width: 0;
-	--rr-loading-pending: block;
-	--rr-loading-expired: none;
+/* If the document clock is unavailable, show the recovery action immediately. */
+.rr-g-bounded-loading { min-width: 0; }
+.rr-g-bounded-loading > .rr-g-bounded-loading__pending { display: none; }
+
+html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .rr-g-bounded-loading__pending {
+  display: block;
 }
 
-.rr-g-bounded-loading > .rr-g-bounded-loading__pending {
-	display: var(--rr-loading-pending);
-}
-
-.rr-g-bounded-loading > .rr-g-bounded-loading__expired {
-	display: var(--rr-loading-expired);
-}
-
-@keyframes rr-g-loading-deadline {
-	to {
-		--rr-loading-pending: none;
-		--rr-loading-expired: flex;
-	}
+html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .rr-g-bounded-loading__expired {
+  display: none;
 }

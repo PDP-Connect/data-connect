@@ -4,20 +4,24 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import tailwindPostcss from "@tailwindcss/postcss";
 import { chromium } from "playwright";
+import postcss from "postcss";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "../../reference-implementation/vendor/operator-ui/css-stub-register.ts";
 import { findChromium } from "./shoot.ts";
 
-const [{ BoundedLoading, BoundedLoadingReloadScript }, { LoadingRegion }, { OwnerAccountGate }] = await Promise.all([
+const [{ BoundedLoading, BoundedLoadingScript }, { LoadingRegion }, { OwnerAccountGate }] = await Promise.all([
   import("../../apps/console/src/app/(console)/components/bounded-loading.tsx"),
   import("../../apps/console/src/app/(console)/components/route-loading.tsx"),
   import("../../apps/console/src/app/(console)/components/shell-account.tsx"),
 ]);
 
-const cssPath = new URL("../../apps/console/src/styles/grammar.css", import.meta.url);
+const consoleRoot = new URL("../../apps/console/", import.meta.url);
+const cssPath = new URL("src/app/globals.css", consoleRoot);
 const routes = [
   {
     path: "/connect-an-app?client_id=example",
@@ -39,19 +43,21 @@ const routes = [
   },
 ] as const;
 
-test("a stalled console page replaces its pending line with Reload even when its script is blocked", { timeout: 14_000 }, async (t) => {
+test("a stalled console page replaces its pending line with Reload even when its script is blocked", { timeout: 20_000 }, async (t) => {
+  const { css } = await postcss([tailwindPostcss({ base: fileURLToPath(consoleRoot) })]).process(
+    await readFile(cssPath, "utf8"), { from: fileURLToPath(cssPath) },
+  );
   const browser = await chromium.launch({ executablePath: findChromium() });
   t.after(() => browser.close());
-  const css = await readFile(cssPath, "utf8");
   // This tooling suite runs outside the console's JSX transform.
   Object.assign(globalThis, { React });
   t.after(() => { Reflect.deleteProperty(globalThis, "React"); });
 
+  const script = renderToStaticMarkup(createElement(BoundedLoadingScript));
   await Promise.all(routes.map(async ({ path, render, pending, reducedMotion }) => {
     const url = new URL(path, "http://console.test");
     const requestUrl = new URL(url);
     requestUrl.hash = "";
-    const script = url.hash ? renderToStaticMarkup(createElement(BoundedLoadingReloadScript)) : "";
     const page = await browser.newPage({ reducedMotion });
     let blockedScripts = 0;
     await page.route("**/*", async (route) => {
