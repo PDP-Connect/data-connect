@@ -67,7 +67,7 @@ import {
   type ArchivedEntryFacts,
 } from "@pdpp/display";
 import { archivedSourceName } from "@pdpp/display/data-source-service-name";
-import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
+import { approvalReturnsTo, approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import {
   approvalNothingCopied,
   approvalSourceCount,
@@ -2514,9 +2514,12 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
     })
     .join("\n");
 
+  // Tells the server this source showed type choices, so a source left with none ticked reads as "not shared"
+  // there, the same as it does in the live count, rather than as "no choice made".
+  const choiceMarker = `<input type="hidden" name="narrow_choice_${index}" value="1"${formAttribute} />`;
   return `<details class="hosted-ui-narrow"><summary class="pdpp-title">Narrow this source (optional)</summary>
 <p class="pdpp-body">Untick anything you don't want to share. You can only share less than the app asked for.</p>
-${streamRows}</details>`;
+${choiceMarker}${streamRows}</details>`;
 }
 
 const APPROVE_ALL_SUPPRESSION_LABELS: Record<string, string> = {
@@ -3045,7 +3048,7 @@ ${hiddenInputs(hidden, ui)}
         read: renderConsentKinds(sources, ui),
       }),
       renderConsentDetails(ui.renderKeyValueList([
-        { label: "Returns to", value: returnTo },
+        { label: approvalReturnsTo, value: returnTo },
         ...sources.map(source => ({
           label: source.name,
           value: source.streams.map(stream => stream.name).join(", "),

@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../server/index.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 interface PageElement {
@@ -24,15 +25,24 @@ interface Page {
   querySelectorAll(selector: string): Iterable<PageElement>;
 }
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
-  JSDOM: new (html: string, options: { runScripts: "dangerously" }) => { window: { document: Page } };
+  JSDOM: new (
+    html: string,
+    options: { runScripts: "dangerously" }
+  ) => { window: { document: Page; FormData: new (form: unknown) => Iterable<[string, unknown]> } };
 };
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "seed-manifests");
 const MANIFESTS = ["spotify", "reddit", "github"] as const;
 
-// The review screen's "What it can read" caption says how many data sources the person is still
-// sharing. The page script hides the sources they untick; the caption has to follow it.
-test("batch review: the data-source count follows the sources still selected, down to none", async () => {
+interface BatchPage {
+  asUrl: string;
+  document: Page;
+  form: unknown;
+  requestUri: string;
+  window: { FormData: new (form: unknown) => Iterable<[string, unknown]> };
+}
+
+async function withBatchPage(fn: (page: BatchPage) => Promise<void>): Promise<void> {
   const server = (await startServer({
     asPort: 0,
     dbPath: ":memory:",
@@ -55,6 +65,22 @@ test("batch review: the data-source count follows the sources still selected, do
         method: "POST",
       });
       assert.ok(registered.status < 400);
+      // Each source needs a connection of the person's own, or the request has nothing to be granted against.
+      const connectorId = new URL(manifest.connector_id).pathname.split("/").filter(Boolean).at(-1);
+      assert.ok(connectorId);
+      const now = new Date().toISOString();
+      await createSqliteConnectorInstanceStore().upsert({
+        connectorId,
+        connectorInstanceId: `cin_count_${connectorId}`,
+        createdAt: now,
+        displayName: `${connectorId} count fixture`,
+        ownerSubjectId: "owner_local",
+        sourceBinding: { fixture: connectorId },
+        sourceBindingKey: `count:${connectorId}`,
+        sourceKind: "manual",
+        status: "active",
+        updatedAt: now,
+      });
       details.push({
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -70,33 +96,10 @@ test("batch review: the data-source count follows the sources still selected, do
     });
     const { request_uri: requestUri } = (await par.json()) as { request_uri: string };
     const html = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text();
-
-    const { document } = new JSDOM(html, { runScripts: "dangerously" }).window;
-    const caption = () => document.querySelector("[data-approval-source-count]");
-    const shown = () => [...document.querySelectorAll("[data-approval-source]")].filter((group) => !group.hidden).length;
-    const boxes = [...document.querySelectorAll('input[name="approved_source_indexes"]')];
-    assert.equal(boxes.length, 3);
-    assert.equal(caption()?.textContent, "3 data sources");
-
-    const untick = (box: PageElement) => {
-      box.checked = false;
-      box.dispatchEvent(new document.defaultView.Event("change", { bubbles: true }));
-    };
-    untick(boxes[0]!);
-    untick(boxes[1]!);
-    assert.equal(shown(), 1);
-    assert.equal(caption()?.hidden, false);
-    assert.equal(caption()?.textContent, "1 data source", "two of three offers unticked says one data source");
-
-    untick(boxes[2]!);
-    assert.equal(shown(), 0);
-    assert.equal(caption()?.hidden, true, "with nothing selected the count is gone and only the empty message remains");
-    assert.equal(document.querySelector("[data-hosted-consent-summary]")?.hidden, false);
-
-    boxes[1]!.checked = true;
-    boxes[1]!.dispatchEvent(new document.defaultView.Event("change", { bubbles: true }));
-    assert.equal(caption()?.hidden, false);
-    assert.equal(caption()?.textContent, "1 data source");
+    const window = new JSDOM(html, { runScripts: "dangerously" }).window;
+    const form = window.document.querySelector("#hosted-ui-batch-per-source-form");
+    assert.ok(form);
+    await fn({ asUrl, document: window.document, form, requestUri, window });
   } finally {
     server.asServer.closeAllConnections();
     server.rsServer.closeAllConnections();
@@ -105,4 +108,64 @@ test("batch review: the data-source count follows the sources still selected, do
       new Promise((resolve) => server.rsServer.close(resolve)),
     ]);
   }
+}
+
+function change(page: BatchPage, box: PageElement, checked: boolean) {
+  box.checked = checked;
+  box.dispatchEvent(new page.document.defaultView.Event("change", { bubbles: true }));
+}
+
+// The review screen's "What it can read" caption says how many data sources the person is still
+// sharing. The page script hides the sources they untick; the caption has to follow it.
+test("batch review: the data-source count follows the sources still selected, down to none", async () => {
+  await withBatchPage(async (page) => {
+    const { document } = page;
+    const caption = () => document.querySelector("[data-approval-source-count]");
+    const shown = () => [...document.querySelectorAll("[data-approval-source]")].filter((group) => !group.hidden).length;
+    const boxes = [...document.querySelectorAll('input[name="approved_source_indexes"]')];
+    assert.equal(boxes.length, 3);
+    assert.equal(caption()?.textContent, "3 data sources");
+
+    change(page, boxes[0]!, false);
+    change(page, boxes[1]!, false);
+    assert.equal(shown(), 1);
+    assert.equal(caption()?.hidden, false);
+    assert.equal(caption()?.textContent, "1 data source", "two of three offers unticked says one data source");
+
+    change(page, boxes[2]!, false);
+    assert.equal(shown(), 0);
+    assert.equal(caption()?.hidden, true, "with nothing selected the count is gone and only the empty message remains");
+    assert.equal(document.querySelector("[data-hosted-consent-summary]")?.hidden, false);
+
+    change(page, boxes[1]!, true);
+    assert.equal(caption()?.hidden, false);
+    assert.equal(caption()?.textContent, "1 data source");
+  });
+});
+
+// A source left ticked with every type of data unticked shares nothing. The page's count says so, and the
+// review that follows has to list the same sources, not fall back to what the app first asked for.
+test("batch review: a source with its last type unticked is left out of the review, as the page's count leaves it out", async () => {
+  await withBatchPage(async (page) => {
+    const { document } = page;
+    const shown = () =>
+      [...document.querySelectorAll("[data-approval-source]")].filter((group) => !group.hidden).length;
+    const typeBoxes = [...document.querySelectorAll('input[name="narrow_streams_0"]')];
+    assert.ok(typeBoxes.length >= 1);
+    assert.equal(document.querySelector('input[name="approved_source_indexes"][value="0"]')?.checked, true);
+    for (const box of typeBoxes) change(page, box, false);
+    assert.equal(shown(), 2, "the page counts two sources once the first has no type left");
+    assert.equal(document.querySelector("[data-approval-source-count]")?.textContent, "2 data sources");
+
+    const posted = new URLSearchParams();
+    for (const [key, value] of new page.window.FormData(page.form)) posted.append(key, String(value));
+    const response = await fetch(`${page.asUrl}/consent/review`, {
+      body: posted,
+      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    const { approval_review: review } = (await response.json()) as { approval_review: { approved_source_indexes: number[] } };
+    assert.deepEqual(review.approved_source_indexes, [1, 2], "the review lists the two sources the page counted");
+  });
 });
