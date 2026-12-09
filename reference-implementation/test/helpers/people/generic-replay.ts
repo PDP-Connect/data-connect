@@ -1151,13 +1151,12 @@ async function seedPerson(
 		snapshot: { defects: [], facts: [], truncated: false },
 	});
 	ids.challenge = `challenge_people_${Label}`;
-	await createConsentChallengeStore().create({
+	await createConsentChallengeStore().create(scopeFor(P.subject), {
 		authorizeParams: {},
 		client: {},
 		createdAt: Date.now(),
 		expiresAt: Date.now() + 600_000,
 		id: ids.challenge,
-		ownerSubjectId: P.subject,
 		renderModelInputs: {},
 	});
 	await emitSpineEvent({
