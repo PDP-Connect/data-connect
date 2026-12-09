@@ -500,29 +500,25 @@ test("without a server-rendered scope, account data cannot unlock page content",
 
 // jsdom has no layout: give each name box 100 px and each character on show 10 px, so "fits" is decided by the page's own measuring.
 function tenPixelsACharacter(window: JSDOM["window"]) {
-  const visibleCharacters = (box: Element) => [...box.childNodes].reduce((count, node) => {
-    if (node.nodeType === window.Node.TEXT_NODE) return count + (node.textContent?.length ?? 0);
-    const hidden = (node as Element).hasAttribute("data-first-only");
-    return count + (hidden ? 0 : (node.textContent?.length ?? 0));
-  }, 0);
   Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
-  Object.defineProperty(window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return visibleCharacters(this) * 10; } });
+  Object.defineProperty(window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * 10; } });
 }
 
-for (const [name, firstOnly] of [
-  ["Maya R", false],
-  ["Maya Rivera", true],
-  ["Maya", false],
-  ["Maya Rivera-Castellanos", true],
+for (const [name, shown] of [
+  ["Maya R", "Maya R"],
+  ["Maya Rivera", "Maya"],
+  ["Maya", "Maya"],
+  ["Maya Rivera-Castellanos", "Maya"],
 ] as const) {
-  test(`the header shows ${name} ${firstOnly ? "as the first name, never with dots" : "whole"}`, async () => {
+  test(`the header shows ${name} as ${shown}, never with dots`, async () => {
     mount(async () => Response.json({ ...mayaAnswer, name }), undefined, { kind: "signed", preferencesScope: "scope-maya" }, { ...mayaAnswer, name }, tenPixelsACharacter);
     await flush();
     const summary = host?.querySelector('aside[aria-label="Mobile account"] summary');
     assert.ok(summary, "the account control is drawn");
-    // The whole name stays in the page for a screen reader either way.
-    assert.equal(summary.textContent, name);
-    assert.equal(summary.querySelector("span span")?.hasAttribute("data-first-only") ?? false, firstOnly, `${firstOnly ? "the rest is moved out of sight" : "nothing is moved out of sight"}: ${summary.innerHTML}`);
+    assert.equal(summary.textContent, shown);
+    // Cut or not, the control is still named by the whole name.
+    const label = summary.querySelector("[aria-label]")?.getAttribute("aria-label");
+    assert.equal(label ?? summary.textContent, name);
     assert.doesNotMatch(summary.textContent ?? "", /[….]/u);
   });
 }

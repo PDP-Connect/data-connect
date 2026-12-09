@@ -49,15 +49,6 @@
   white-space: nowrap;
 }
 
-/* What follows the first name when the whole name has no room: out of sight, still read aloud. */
-.name > [data-first-only] {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
 /* The header gives the name the room the brand and the menu button leave: the viewport less the
    header's side padding (2 x 16px), the brand (about 128px), the gaps (16px, 8px) and the 44px button. */
 .headerName,

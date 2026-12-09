@@ -369,8 +369,9 @@ export function ShellAccountDrawerAction() {
 
 /**
  * The person's name as the account control shows it: the whole name when it fits in the room it has,
- * the first name when it does not. A name is never cut mid-word and never ends in dots. The rest of a
- * longer name stays in the page for a screen reader. `key` the part by name: a new name starts whole.
+ * the first name when it does not. A name is never cut mid-word and never ends in dots. When only the
+ * first name shows, the whole name is still the control's accessible name. `key` the part by name: a
+ * new name starts whole.
  */
 function FittedName({ name, className }: { name: string; className: string | undefined }) {
   const element = useRef<HTMLSpanElement>(null);
@@ -386,11 +387,8 @@ function FittedName({ name, className }: { name: string; className: string | und
     window.addEventListener("resize", remeasure);
     return () => window.removeEventListener("resize", remeasure);
   }, []);
-  const [, first = name, rest = ""] = /^(\S+)(\s[\s\S]*)?$/u.exec(name.trim()) ?? [];
-  return <span className={className} ref={element}>
-    {first}
-    {rest ? <span data-first-only={firstOnly ? "" : undefined}>{rest}</span> : null}
-  </span>;
+  const first = /^\S+/u.exec(name.trim())?.[0] ?? name;
+  return <span aria-label={firstOnly ? name : undefined} className={className} ref={element}>{firstOnly ? first : name}</span>;
 }
 
 function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
