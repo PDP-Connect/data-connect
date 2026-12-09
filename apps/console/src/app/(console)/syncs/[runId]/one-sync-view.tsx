@@ -19,7 +19,7 @@ import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
-import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, type OneSyncModel } from "./one-sync-model.ts";
+import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
 export function OneSyncView({ model, offset, zone = offset, language, now = new Date().getTime(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed);
   // The one sentence and tone the source page uses for this state, from the shared status words.
@@ -41,11 +41,13 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
     : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE
     : m.total && m.total > 0 ? `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;
+  const storedCount = storedSourceCountSentence(m);
   const tone = m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
     state={<div className="rr-g-stack" data-testid="sync-state">
       <p><LiveRunStatus active={m.outcome === "syncing" || m.outcome === "needs_you"}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
+      {storedCount ? <p>{storedCount}</p> : null}
       {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
       {unexpectedSignIn ? <p>{SIGN_IN_PAGE_BROWSER_UNAVAILABLE}</p> : null}
       {unexpectedSignIn && viewerIsRunOwner && m.updateSignInHref ? <p>Changed your {m.name} password? <Link href={m.updateSignInHref}>Update sign-in</Link></p> : null}

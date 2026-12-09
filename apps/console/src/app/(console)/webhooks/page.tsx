@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { PendingButton } from "../components/pending-button.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
+import { COULD_NOT_BE_LOADED } from "../components/load-failure-words.ts";
 
 import { ListPage } from "../components/page-kinds.tsx"
 import { developersTrail } from "../settings/settings-trail.ts"
@@ -141,7 +142,7 @@ export default async function WebhooksPage({
         {failed ? (
           <div>
           <p>
-            This could not be loaded.{" "}
+            {COULD_NOT_BE_LOADED}{" "}
             <a href="/webhooks">Try again</a>.
           </p>
           <SupportCopy kind="load_failed" />

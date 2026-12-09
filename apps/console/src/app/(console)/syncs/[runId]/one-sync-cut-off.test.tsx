@@ -49,3 +49,22 @@ test("the day view says the cut-off sentence once, across rows", async () => {
   const html = renderToStaticMarkup(React.createElement(SyncDayRows, { name: "Northwind", day: "2026-12-01", offset: 0, rows: [entry(1), entry(2), entry(3)] as never, sources: sources as never }));
   assert.equal(times(textOf(html), CUT_OFF_BY_CLOSE), 1, textOf(html));
 });
+
+test("a syncing page shows the source's stored total beneath Syncing now, but not when only a copy receipt exists", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const base = oneSyncPractice("syncing");
+  const source = { id: "fixture-source", connector: "northwind", name: "Northwind" };
+  const kind = { copied: 0, count: 12_400, held: 12_400, line: "12,400 records", missing: false };
+  const rendered = (storedTotal: number | null) => textOf(renderToStaticMarkup(React.createElement(OneSyncView, {
+    language: "en-US", model: { ...base, total: null, kindNames: { messages: "Messages" }, currentSource: {
+      ...source, storedTotal, currentKinds: { messages: kind },
+    } }, offset: 0, practice: true,
+  })));
+  const known = rendered(12_400);
+  assert.match(known, /Syncing now\.[\s\S]*12,400 records in Northwind\./);
+  assert.doesNotMatch(known, /so far/);
+  const unknown = rendered(null);
+  assert.match(unknown, /Syncing now\./);
+  assert.doesNotMatch(unknown, /12,400 records in Northwind/);
+});
