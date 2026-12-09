@@ -246,5 +246,5 @@ test("a record from a single filtered source omits that source; the otherwise id
   const run = groupDateFallbackRuns([{ ...entry, preview: undefined }, { ...entry, recordId: "entry-2", preview: undefined }])[0];
   assert.ok(run && "run" in run);
   assert.equal(run.label, "2 messages from Northwind Workspace");
-  assert.equal(dateFallbackRunLabel(run.run, true), "2 messages");
+  assert.equal(dateFallbackRunLabel(run.run, "en-US", null), "2 messages");
 });
