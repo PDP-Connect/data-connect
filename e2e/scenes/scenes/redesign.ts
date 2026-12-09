@@ -87,7 +87,7 @@ export const redesignScenes = [
     id: "app-request-refused-on-apps",
     title: "Apps confirms a request was refused",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don’t allow", expect: "You didn't allow Practice Notebook." }],
   }),
   defineScene({
     id: "assistant-existing-grant",
