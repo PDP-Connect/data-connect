@@ -150,6 +150,28 @@ test("the source preview and its All apps link count verified sign-ins as one ap
   assert.equal(source.querySelector('a[href="/apps?source=mail"]')?.textContent, "All 3 apps");
 });
 
+test("removal uses the exact source Apps rows and formatted names, excluding another connection", async () => {
+  const { appsReadingSource, presentSourceApps, sourceRemovalAppNames, SourceAppsList } = await import("./source-apps.tsx");
+  const registrations = [
+    claude("one-client-id", "Claude"),
+    claude("another-client-id", "Claude"),
+    registration("another-source-client", {
+      client_name: "Other Reader",
+      sources: [{ ...grant("other-grant", "2026-11-05T00:00:00Z"), source: { kind: "connector", id: "gmail", connector_id: "gmail", connection_id: "other" } }],
+    }),
+  ];
+  const appAccess = appsReadingSource(registrations, new Map([["mail", "Gmail"], ["other", "Other account"]]), "mail");
+  assert.ok(appAccess);
+  const names = sourceRemovalAppNames(presentSourceApps(appAccess, "mail"));
+  const html = renderToStaticMarkup(React.createElement(SourceAppsList, { language: "en-US", apps: appAccess, connectionId: "mail" }));
+  const document = new JSDOM(html).window.document;
+  assert.deepEqual(names, ["Claude"]);
+  assert.deepEqual(names, [...document.querySelectorAll("a[href^='/apps/'] .rr-g-row__name")].map((row) => row.textContent));
+  assert.doesNotMatch(document.body.textContent ?? "", /one-client-id|Other Reader/);
+  assert.deepEqual(sourceRemovalAppNames(presentSourceApps(appAccess, "unrelated")), []);
+  assert.equal(sourceRemovalAppNames(null), null);
+});
+
 test("an inventory that does not hold this data source cannot say who reads it: could not check, never no access", async () => {
   const { appsReadingSource } = await import("./source-apps.tsx");
   const reading = [claude("claude-code-client-metadata", "Claude Code")];
