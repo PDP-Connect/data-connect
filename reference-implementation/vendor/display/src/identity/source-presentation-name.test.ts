@@ -60,7 +60,8 @@ test("an archived entry is never named by a date or a number, and never numbers 
     { id: "live-2", service: "mail", displayName: "Personal" },
     { id: "removed-2", service: "mail", displayName: "Personal", archived: true },
   ]);
-  assert.deepEqual(Object.fromEntries(labels), { live: "added Jan\u00a01", removed: "", "live-2": "Personal", "removed-2": "Personal" });
+  // An archive is no second connection, so the one live connection needs no date to tell it apart.
+  assert.deepEqual(Object.fromEntries(labels), { live: "", removed: "", "live-2": "Personal", "removed-2": "Personal" });
   assert.equal(sourceAccountLabels([live, removed]).get("cin_removed"), "");
 });
 
