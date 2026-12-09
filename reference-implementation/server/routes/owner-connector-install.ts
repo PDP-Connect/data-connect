@@ -115,11 +115,14 @@ export function mountOwnerConnectorInstall(
   app: App,
   options: {
     readonly service: ConnectorInstallService;
-    /** Uninstall, developer-local sources and the listing of them (it names server folders): an admin's own session. */
+    /**
+     * Every change to an installed connector, and to what code the server runs: update, install of a chosen version,
+     * uninstall, developer-local sources and the listing of them (it names server folders). An admin's own session.
+     */
     readonly requireAdmin: MiddlewareHandler;
-    /** Install and update, which take only verified catalog artifacts: any signed-in person's own session. */
+    /** Adding a service whose connector is not installed yet, from the verified catalog: any signed-in person's own session. */
     readonly requirePerson: MiddlewareHandler;
-    /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
+    /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may replace an installed release. */
     readonly callerIsAdmin: (req: unknown) => Promise<boolean>;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
@@ -192,12 +195,13 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      // A person who is not an admin may install only the current version; choosing another is a rollback for everyone.
+      // A person who is not an admin may add only the current release of a connector that is not installed:
+      // replacing an installed release (an update, or a rollback) changes what runs for everyone.
       const installed = await options.service.install(
         connectorId,
         digest,
         mode,
-        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
+        (await options.callerIsAdmin(req)) ? undefined : { addOnly: true, currentVersionOnly: true }
       );
       implementationChanged();
       res.status(201).json({ data: projectStatus(installed), object: "connector_install" });
@@ -227,11 +231,7 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      const restriction = (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true };
-      const updated = await options.service.update(
-        connectorId,
-        expectDigest === undefined ? restriction : { ...restriction, expectDigest }
-      );
+      const updated = await options.service.update(connectorId, expectDigest === undefined ? undefined : { expectDigest });
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
@@ -380,9 +380,9 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
   app.get("/v1/owner/connector-install/local-sources", options.requireAdmin, localSourcesHandler);
-  app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler("pinned"));
+  app.post("/v1/owner/connector-install/install", options.requireAdmin, installHandler("pinned"));
   app.post("/v1/owner/connector-install/install-for-add", options.requirePerson, installHandler("add"));
-  app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
+  app.post("/v1/owner/connector-install/update", options.requireAdmin, updateHandler);
   app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
   app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);
   app.post("/v1/owner/connector-install/local-sources/reload", options.requireAdmin, localReloadHandler);
