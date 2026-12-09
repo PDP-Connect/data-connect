@@ -1065,9 +1065,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const choiceKey = JSON.stringify(buildChoice());
   const confirmed = confirmedFor === choiceKey;
   // A tick left over from a different choice is dropped, so undoing an edit does not bring the old tick back.
-  useEffect(() => {
-    if (confirmedFor !== null && confirmedFor !== choiceKey) setConfirmedFor(null);
-  }, [choiceKey, confirmedFor]);
+  // React allows this guarded update while rendering; it re-renders at once, before anything is shown.
+  if (confirmedFor !== null && confirmedFor !== choiceKey) setConfirmedFor(null);
   const busy = submitState === "submitting";
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
