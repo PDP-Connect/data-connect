@@ -17,6 +17,7 @@ import {
 import { connectorLifecycleDataDir, withConnectorLifecycleLock } from "../connector-lifecycle-lock.ts";
 import { lockConnectorManifestPublication, storedConnectorManifestRevision } from "../connector-manifest-write-fence.ts";
 import { getDb } from "../db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import {
   isPostgresStorageBackend,
   type PostgresTransactionClient,
@@ -130,10 +131,10 @@ function displayName(row: DefinitionRow): string {
 
 const ACTIVE_ADMIN = "is_admin=1 AND paused_at IS NULL AND removed_at IS NULL AND purged_at IS NULL";
 
-function removeSqlite(connectorId: string, expectedRevision: string, subjectId: string): RemoveConnectorDefinitionResult {
+function removeSqlite(connectorId: string, expectedRevision: string, actorScope: PersonScope): RemoveConnectorDefinitionResult {
   return writeTransaction(() => {
     const db = getDb();
-    const actor = db.prepare(`SELECT person_id FROM people WHERE subject_id=? AND ${ACTIVE_ADMIN}`).get<ActorRow>(subjectId);
+    const actor = db.prepare(`SELECT person_id FROM people WHERE subject_id=? AND ${ACTIVE_ADMIN}`).get<ActorRow>(actorScope.personId);
     if (!actor) return { kind: "not_admin" };
     const row = db.prepare(`${factsSql(true)} WHERE c.connector_id=?`).get<FactRow>(connectorId);
     if (!row) return { kind: "not_found" };
@@ -153,10 +154,10 @@ function removeSqlite(connectorId: string, expectedRevision: string, subjectId: 
   });
 }
 
-async function removePostgres(client: PostgresTransactionClient, connectorId: string, expectedRevision: string, subjectId: string): Promise<RemoveConnectorDefinitionResult> {
+async function removePostgres(client: PostgresTransactionClient, connectorId: string, expectedRevision: string, actorScope: PersonScope): Promise<RemoveConnectorDefinitionResult> {
   await lockConnectorDefinitionOwnership(client);
   await lockConnectorManifestPublication(client, connectorId);
-  const actor = (await client.query<ActorRow>(`SELECT person_id FROM people WHERE subject_id=$1 AND ${ACTIVE_ADMIN} FOR SHARE`, [subjectId])).rows[0];
+  const actor = (await client.query<ActorRow>(`SELECT person_id FROM people WHERE subject_id=$1 AND ${ACTIVE_ADMIN} FOR SHARE`, [actorScope.personId])).rows[0];
   if (!actor) return { kind: "not_admin" };
   // A racing connection insert must take a compatible connector FK lock.
   // It either commits first and is counted, or cannot insert the removed key.
@@ -179,11 +180,12 @@ async function removePostgres(client: PostgresTransactionClient, connectorId: st
   return { kind: "removed", connectorId, displayName: name };
 }
 
-export async function removeConnectorDefinition(connectorId: string, expectedRevision: string, subjectId: string): Promise<RemoveConnectorDefinitionResult> {
+export async function removeConnectorDefinition(connectorId: string, expectedRevision: string, actorScope: PersonScope): Promise<RemoveConnectorDefinitionResult> {
+  const checkedActor = requirePersonScope(actorScope);
   return withConnectorLifecycleLock(connectorLifecycleDataDir(), connectorId, async () =>
     isPostgresStorageBackend()
-      ? withPostgresTransaction((client) => removePostgres(client, connectorId, expectedRevision, subjectId))
-      : removeSqlite(connectorId, expectedRevision, subjectId)
+      ? withPostgresTransaction((client) => removePostgres(client, connectorId, expectedRevision, checkedActor))
+      : removeSqlite(connectorId, expectedRevision, checkedActor)
   );
 }
 

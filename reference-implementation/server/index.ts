@@ -316,7 +316,7 @@ import {
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
@@ -8796,11 +8796,17 @@ function buildRsApp(opts: ServerOpts = {}) {
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
     removeDefinition: (value: string, revision: string, req: unknown) => {
+      const authority = (req as { readAuthority?: ReadAuthority }).readAuthority;
+      if (!isMintedReadAuthority(authority) || authority.access !== "server_pages_only" || authority.reader.kind !== "admin_session") {
+        return Promise.resolve({ kind: "not_admin" } as const);
+      }
       const connectorId = canonicalConnectorKey(value);
-      const subjectId = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
-      return connectorId && isConnectorKey(connectorId) && subjectId
-        ? removeConnectorDefinition(connectorId, revision, subjectId)
-        : Promise.resolve({ kind: subjectId ? "not_found" : "not_admin" } as const);
+      if (!connectorId || !isConnectorKey(connectorId)) {
+        return Promise.resolve({ kind: "not_found" } as const);
+      }
+      // The guard checks the actor, including the sole local admin when sign-in is off. The store
+      // still decides whether this person is an active admin inside the removal transaction.
+      return removeConnectorDefinition(connectorId, revision, personScopeFromCheckedSubject(authority.reader.subjectId, "read_authority"));
     },
     listDefinitionRemovals: listConnectorDefinitionRemovals,
     requireAdminBearer: requireInstallAdminBearer,

@@ -32,10 +32,14 @@ import {
 import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
 import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
+import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, removeConnectorDefinition } from "../server/connector-definition-store.ts";
 import { getDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { postgresQuery } from "../server/postgres-storage.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
+import { resolveReadAuthority } from "../server/read-authority.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { changePersonAccess, createPeopleStore, setPersonAdmin } from "../server/stores/people-store.ts";
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
 import { withFixtureSourceDeclaration, withReauthoredFixtureDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { type PeopleWorld, type PersonId, startPeopleWorld } from "./helpers/people/world.ts";
@@ -424,6 +428,43 @@ test("an admin can remove an unused data source definition without changing save
   const nextInstant = new Date(Date.parse(item.occurred_at) + 1).toISOString();
   assert.equal(await showsRemoval({ from: item.occurred_at, before: nextInstant }), true, "both date bounds apply together");
 });
+
+
+// The live role check must not inherit the result of the earlier request check.
+for (const state of ["demoted", "paused"] as const) {
+  test(`a checked admin who is ${state} before removal leaves the definition, settings and Activity unchanged`, async (t) => {
+    t.diagnostic(`Definition removal recheck exercised on ${world.backend}`);
+    const id = `fixture-checked-admin-${state}`;
+    await added(id);
+    await settingsFor(id);
+    const [definition, settings, activity] = await Promise.all([
+      listConnectorDefinitionFacts(true).then((items) => items.get(id)),
+      providerSettings().readGroup(id),
+      listConnectorDefinitionRemovals({ from: null, before: null }),
+    ]);
+    assert.ok(definition?.removal, "the unused definition was removable before the actor changed");
+    assert.equal(settings.get("fixture_client"), "fixture-value");
+
+    const people = createPeopleStore();
+    const actor = await people.createPerson({
+      isAdmin: true, name: "Fixture admin", signInName: null, subjectId: `subject:${id}`, verifier: null,
+    });
+    const checked = await resolveReadAuthority(
+      { purpose: "server_page", req: { headers: {} }, source: "request" },
+      { people, readSession: async () => ({ sub: actor.subjectId }) },
+    );
+    assert.ok(checked.ok && checked.authority.access === "server_pages_only" && checked.authority.reader.kind === "admin_session");
+    const scope = personScopeFromCheckedSubject(checked.authority.reader.subjectId, "read_authority");
+    const changed = state === "demoted"
+      ? await setPersonAdmin(world.people.A.subject, actor.personId, false)
+      : await changePersonAccess({ action: "pause", actorSubject: world.people.A.subject, targetPersonId: actor.personId });
+    assert.equal(changed.kind, "changed");
+    assert.deepEqual(await removeConnectorDefinition(id, definition.removal.revision, scope), { kind: "not_admin" });
+    assert.deepEqual((await listConnectorDefinitionFacts(true)).get(id), definition);
+    assert.deepEqual(await providerSettings().readGroup(id), settings);
+    assert.deepEqual(await listConnectorDefinitionRemovals({ from: null, before: null }), activity);
+  });
+}
 
 test("a data source definition in use is not removed", async () => {
   const id = "fixture-added-in-use";
