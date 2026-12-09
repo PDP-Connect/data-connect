@@ -28,7 +28,14 @@
 import { writeTransaction } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
 import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "../local-collection-scope.ts";
-import { requireSystemScope, type SystemScope } from "../person-scope.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  requireSystemScope,
+  sqlitePersonConnectionFilter,
+  type SystemScope,
+} from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 
 export type CollectionRevisionEvent =
@@ -198,26 +205,30 @@ function runOrderObservation(
  * exists. Throws when the stored revision is not advanceable.
  */
 export function advanceSqliteCollectionRevisionInTransaction(
+  scope: PersonScope,
   db: SqliteHandle,
   connectorInstanceId: string,
   input: CollectionRevisionEventInput
 ): AdvancedRevision | null {
+  requirePersonScope(scope);
+  const filter = sqlitePersonConnectionFilter(scope);
   const row = db
     .prepare(
       `UPDATE connector_instances SET ${ADVANCE_SET}
         WHERE connector_instance_id = ?
           AND ${SQLITE_ADVANCEABLE}
+          AND ${filter.sql}
         RETURNING collection_revision, manifest_generation`
     )
-    .get(input.event, input.runId ?? null, input.at, connectorInstanceId) as
+    .get(input.event, input.runId ?? null, input.at, connectorInstanceId, ...filter.binds) as
     | { collection_revision: unknown; manifest_generation: unknown }
     | undefined;
   const advanced = advancedRevision(
     row,
     () =>
       db
-        .prepare("SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = ?")
-        .get(connectorInstanceId) !== undefined,
+        .prepare(`SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = ? AND ${filter.sql}`)
+        .get(connectorInstanceId, ...filter.binds) !== undefined,
     connectorInstanceId,
     input.event
   );
@@ -234,8 +245,8 @@ export function advanceSqliteCollectionRevisionInTransaction(
   db.prepare(
     `UPDATE connector_instances
         SET run_order_sequence = ?, run_order_event = ?, run_order_run_id = ?, run_order_revision = ?
-      WHERE connector_instance_id = ? AND run_order_sequence <= ?`
-  ).run(observation.seq, input.event, observation.runId, advanced.revision, connectorInstanceId, observation.seq);
+      WHERE connector_instance_id = ? AND run_order_sequence <= ? AND ${filter.sql}`
+  ).run(observation.seq, input.event, observation.runId, advanced.revision, connectorInstanceId, observation.seq, ...filter.binds);
   return { ...advanced, runSequence: observation.runSequence, storageEpoch: observation.storageEpoch };
 }
 
@@ -247,10 +258,13 @@ export function advanceSqliteCollectionRevisionInTransaction(
  * upgrades a FOR SHARE lock.
  */
 export async function advancePostgresCollectionRevisionInTransaction(
+  scope: PersonScope,
   client: PostgresHandle,
   connectorInstanceId: string,
   input: CollectionRevisionEventInput
 ): Promise<AdvancedRevision | null> {
+  requirePersonScope(scope);
+  const advanceFilter = postgresPersonConnectionFilter(scope, 5);
   const result = await client.query(
     `UPDATE connector_instances
         SET collection_revision = collection_revision + 1,
@@ -259,16 +273,19 @@ export async function advancePostgresCollectionRevisionInTransaction(
             collection_revision_at = $3
       WHERE connector_instance_id = $4
         AND ${POSTGRES_ADVANCEABLE}
+        AND ${advanceFilter.sql}
       RETURNING collection_revision::text AS collection_revision, manifest_generation`,
-    [input.event, input.runId ?? null, input.at, connectorInstanceId]
+    [input.event, input.runId ?? null, input.at, connectorInstanceId, advanceFilter.param]
   );
   const row = result.rows[0] as { collection_revision: unknown; manifest_generation: unknown } | undefined;
+  const existsFilter = postgresPersonConnectionFilter(scope, 2);
   const exists = row
     ? true
     : (
-        await client.query("SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = $1", [
-          connectorInstanceId,
-        ])
+        await client.query(
+          `SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = $1 AND ${existsFilter.sql}`,
+          [connectorInstanceId, existsFilter.param]
+        )
       ).rows.length > 0;
   const advanced = advancedRevision(row, () => exists, connectorInstanceId, input.event);
   if (!advanced) {
@@ -283,22 +300,24 @@ export async function advancePostgresCollectionRevisionInTransaction(
     connectorInstanceId,
     input.event
   );
+  const runOrderFilter = postgresPersonConnectionFilter(scope, 6);
   await client.query(
     `UPDATE connector_instances
         SET run_order_sequence = $1, run_order_event = $2, run_order_run_id = $3, run_order_revision = $4
-      WHERE connector_instance_id = $5 AND run_order_sequence <= $1`,
-    [observation.seq, input.event, observation.runId, advanced.revision, connectorInstanceId]
+      WHERE connector_instance_id = $5 AND run_order_sequence <= $1 AND ${runOrderFilter.sql}`,
+    [observation.seq, input.event, observation.runId, advanced.revision, connectorInstanceId, runOrderFilter.param]
   );
   return { ...advanced, runSequence: observation.runSequence, storageEpoch: observation.storageEpoch };
 }
 
 /** Advance on an open SQLite transaction, or throw (also when no connection row exists) so the caller's event rolls back with it. */
 export function requireSqliteCollectionObservationInTransaction(
+  scope: PersonScope,
   db: SqliteHandle,
   connectorInstanceId: string,
   input: CollectionRevisionEventInput
 ): AdvancedRevision {
-  const advanced = advanceSqliteCollectionRevisionInTransaction(db, connectorInstanceId, input);
+  const advanced = advanceSqliteCollectionRevisionInTransaction(scope, db, connectorInstanceId, input);
   if (!advanced) {
     throw new CollectionRevisionUnavailableError(connectorInstanceId, input.event);
   }
@@ -307,20 +326,22 @@ export function requireSqliteCollectionObservationInTransaction(
 
 /** `requireSqliteCollectionObservationInTransaction`, returning only the revision. */
 export function requireSqliteCollectionRevisionInTransaction(
+  scope: PersonScope,
   db: SqliteHandle,
   connectorInstanceId: string,
   input: CollectionRevisionEventInput
 ): number {
-  return requireSqliteCollectionObservationInTransaction(db, connectorInstanceId, input).revision;
+  return requireSqliteCollectionObservationInTransaction(scope, db, connectorInstanceId, input).revision;
 }
 
 /** Advance on an open Postgres transaction, or throw (also when no connection row exists) so the caller's event rolls back with it. */
 export async function requirePostgresCollectionObservationInTransaction(
+  scope: PersonScope,
   client: PostgresHandle,
   connectorInstanceId: string,
   input: CollectionRevisionEventInput
 ): Promise<AdvancedRevision> {
-  const advanced = await advancePostgresCollectionRevisionInTransaction(client, connectorInstanceId, input);
+  const advanced = await advancePostgresCollectionRevisionInTransaction(scope, client, connectorInstanceId, input);
   if (!advanced) {
     throw new CollectionRevisionUnavailableError(connectorInstanceId, input.event);
   }
@@ -329,11 +350,12 @@ export async function requirePostgresCollectionObservationInTransaction(
 
 /** `requirePostgresCollectionObservationInTransaction`, returning only the revision. */
 export async function requirePostgresCollectionRevisionInTransaction(
+  scope: PersonScope,
   client: PostgresHandle,
   connectorInstanceId: string,
   input: CollectionRevisionEventInput
 ): Promise<number> {
-  return (await requirePostgresCollectionObservationInTransaction(client, connectorInstanceId, input)).revision;
+  return (await requirePostgresCollectionObservationInTransaction(scope, client, connectorInstanceId, input)).revision;
 }
 
 /**
@@ -342,17 +364,19 @@ export async function requirePostgresCollectionRevisionInTransaction(
  * answer the event as if the server had observed it.
  */
 export async function recordCollectionRevisionEvent(
+  scope: PersonScope,
   connectorInstanceId: string,
   input: CollectionRevisionEventInput
 ): Promise<number> {
+  requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(
       async (client) =>
-        await requirePostgresCollectionRevisionInTransaction(client as PostgresHandle, connectorInstanceId, input)
+        await requirePostgresCollectionRevisionInTransaction(scope, client as PostgresHandle, connectorInstanceId, input)
     );
   }
   // The revision and the run-order marker commit together.
-  return writeTransaction(() => requireSqliteCollectionRevisionInTransaction(getDb(), connectorInstanceId, input));
+  return writeTransaction(() => requireSqliteCollectionRevisionInTransaction(scope, getDb(), connectorInstanceId, input));
 }
 
 /** The sequence the server issued to one run at its start. */
@@ -406,42 +430,50 @@ function issuedFromRow(
  * so runs from several devices get distinct sequences in start order. A run id
  * registered to a different device or source is a conflict.
  */
-export async function issueCollectionRunSequence(input: {
-  readonly connectorInstanceId: string;
-  readonly deviceId: string;
-  readonly runId: string;
-  readonly sourceInstanceId: string;
-}): Promise<{ readonly issued: IssuedRunSequence; readonly replayed: boolean }> {
+export async function issueCollectionRunSequence(
+  scope: PersonScope,
+  input: {
+    readonly connectorInstanceId: string;
+    readonly deviceId: string;
+    readonly runId: string;
+    readonly sourceInstanceId: string;
+  }
+): Promise<{ readonly issued: IssuedRunSequence; readonly replayed: boolean }> {
+  requirePersonScope(scope);
   const issuedAt = new Date().toISOString();
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
       const handle = client as PostgresHandle;
+      const lockFilter = postgresPersonConnectionFilter(scope, 2);
       const locked = await handle.query(
-        "SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE",
-        [input.connectorInstanceId]
+        `SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = $1 AND ${lockFilter.sql} FOR UPDATE`,
+        [input.connectorInstanceId, lockFilter.param]
       );
       if (locked.rows.length === 0) {
         throw new Error(`no connection for run start connector_instance_id=${input.connectorInstanceId}`);
       }
+      const existingFilter = postgresPersonConnectionFilter(scope, 3);
       const existing = await handle.query(
         `SELECT device_id, source_instance_id, run_sequence, storage_epoch
-           FROM collection_run_sequences WHERE connector_instance_id = $1 AND run_id = $2`,
-        [input.connectorInstanceId, input.runId]
+           FROM collection_run_sequences WHERE connector_instance_id = $1 AND run_id = $2 AND ${existingFilter.sql}`,
+        [input.connectorInstanceId, input.runId, existingFilter.param]
       );
       if (existing.rows[0]) {
         return { issued: issuedFromRow(input, existing.rows[0] as IssuedRow), replayed: true };
       }
+      const advanceFilter = postgresPersonConnectionFilter(scope, 2);
       const advanced = await handle.query(
         `UPDATE connector_instances SET run_sequence_issued = run_sequence_issued + 1
-          WHERE connector_instance_id = $1
+          WHERE connector_instance_id = $1 AND ${advanceFilter.sql}
           RETURNING run_sequence_issued AS run_sequence, storage_epoch`,
-        [input.connectorInstanceId]
+        [input.connectorInstanceId, advanceFilter.param]
       );
       const row = advanced.rows[0] as { run_sequence: unknown; storage_epoch: unknown };
-      await handle.query(
+      const insertFilter = postgresPersonConnectionFilter(scope, 8, "$1");
+      const inserted = await handle.query(
         `INSERT INTO collection_run_sequences
            (connector_instance_id, run_id, run_sequence, storage_epoch, device_id, source_instance_id, issued_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+         SELECT $1, $2, $3, $4, $5, $6, $7 WHERE ${insertFilter.sql}`,
         [
           input.connectorInstanceId,
           input.runId,
@@ -450,8 +482,12 @@ export async function issueCollectionRunSequence(input: {
           input.deviceId,
           input.sourceInstanceId,
           issuedAt,
+          insertFilter.param,
         ]
       );
+      if ((inserted as { rowCount?: number | null }).rowCount === 0) {
+        throw new Error(`run-sequence insert blocked by person scope connector_instance_id=${input.connectorInstanceId}`);
+      }
       return {
         issued: issuedFromRow(input, { ...row, device_id: input.deviceId, source_instance_id: input.sourceInstanceId }),
         replayed: false,
@@ -460,38 +496,47 @@ export async function issueCollectionRunSequence(input: {
   }
   return writeTransaction(() => {
     const db = getDb();
+    const filter = sqlitePersonConnectionFilter(scope);
     const existing = db
       .prepare(
         `SELECT device_id, source_instance_id, run_sequence, storage_epoch
-           FROM collection_run_sequences WHERE connector_instance_id = ? AND run_id = ?`
+           FROM collection_run_sequences WHERE connector_instance_id = ? AND run_id = ? AND ${filter.sql}`
       )
-      .get(input.connectorInstanceId, input.runId) as IssuedRow | undefined;
+      .get(input.connectorInstanceId, input.runId, ...filter.binds) as IssuedRow | undefined;
     if (existing) {
       return { issued: issuedFromRow(input, existing), replayed: true };
     }
     const row = db
       .prepare(
         `UPDATE connector_instances SET run_sequence_issued = run_sequence_issued + 1
-          WHERE connector_instance_id = ?
+          WHERE connector_instance_id = ? AND ${filter.sql}
           RETURNING run_sequence_issued AS run_sequence, storage_epoch`
       )
-      .get(input.connectorInstanceId) as { run_sequence: unknown; storage_epoch: unknown } | undefined;
+      .get(input.connectorInstanceId, ...filter.binds) as { run_sequence: unknown; storage_epoch: unknown } | undefined;
     if (!row) {
       throw new Error(`no connection for run start connector_instance_id=${input.connectorInstanceId}`);
     }
-    db.prepare(
-      `INSERT INTO collection_run_sequences
-         (connector_instance_id, run_id, run_sequence, storage_epoch, device_id, source_instance_id, issued_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      input.connectorInstanceId,
-      input.runId,
-      row.run_sequence,
-      row.storage_epoch,
-      input.deviceId,
-      input.sourceInstanceId,
-      issuedAt
-    );
+    const insertFilter = sqlitePersonConnectionFilter(scope, "?");
+    const result = db
+      .prepare(
+        `INSERT INTO collection_run_sequences
+           (connector_instance_id, run_id, run_sequence, storage_epoch, device_id, source_instance_id, issued_at)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${insertFilter.sql}`
+      )
+      .run(
+        input.connectorInstanceId,
+        input.runId,
+        row.run_sequence,
+        row.storage_epoch,
+        input.deviceId,
+        input.sourceInstanceId,
+        issuedAt,
+        input.connectorInstanceId,
+        ...insertFilter.binds
+      ) as { changes: number | bigint };
+    if (result.changes === 0n || result.changes === 0) {
+      throw new Error(`run-sequence insert blocked by person scope connector_instance_id=${input.connectorInstanceId}`);
+    }
     return {
       issued: issuedFromRow(input, { ...row, device_id: input.deviceId, source_instance_id: input.sourceInstanceId }),
       replayed: false,
@@ -636,8 +681,10 @@ function readRunOrderMarker(row: {
 
 /** Batched fence read for one page of connections, keyed by connector instance. */
 export async function readLocalCoverageRevisionFences(
+  scope: PersonScope,
   connectorInstanceIds: readonly string[]
 ): Promise<Map<string, LocalCoverageRevisionFence>> {
+  requirePersonScope(scope);
   interface Row {
     collection_revision: unknown;
     collection_revision_at: string | null;
@@ -687,22 +734,24 @@ export async function readLocalCoverageRevisionFences(
         AND rh.run_id = ci.run_order_run_id
         AND ci.run_order_event = ${runTerminal}`;
   if (isPostgresStorageBackend()) {
+    const pgFilter = postgresPersonConnectionFilter(scope, 3, "ci.connector_instance_id");
     const result = await postgresQuery<Row>(
       `${select({ json: "::text", revision: "::text" }, "$2")}
-        WHERE ci.connector_instance_id = ANY($1::text[])`,
-      [ids, "terminal_run"]
+        WHERE ci.connector_instance_id = ANY($1::text[]) AND ${pgFilter.sql}`,
+      [ids, "terminal_run", pgFilter.param]
     );
     rows.push(...result.rows);
   } else {
+    const sqFilter = sqlitePersonConnectionFilter(scope, "ci.connector_instance_id");
     for (let start = 0; start < ids.length; start += 900) {
       const chunk = ids.slice(start, start + 900);
       rows.push(
         ...(getDb()
           .prepare(
             `${select({ json: "", revision: "" }, "?")}
-              WHERE ci.connector_instance_id IN (${chunk.map(() => "?").join(", ")})`
+              WHERE ci.connector_instance_id IN (${chunk.map(() => "?").join(", ")}) AND ${sqFilter.sql}`
           )
-          .all("terminal_run", "terminal_run", ...chunk) as Row[])
+          .all("terminal_run", "terminal_run", ...chunk, ...sqFilter.binds) as Row[])
       );
     }
   }
