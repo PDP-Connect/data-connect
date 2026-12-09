@@ -4,12 +4,14 @@
 import assert from "node:assert/strict";
 import { emitSpineEvent } from "../../lib/spine.ts";
 import { foldConnectorSummaryStreamFacts } from "../../server/connector-summary-read-model.ts";
+import { systemScope } from "../../server/person-scope.ts";
 import {
   getConnectorSummaryForRoute,
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
   listConnectorSummaryPage,
 } from "../../server/ref-control.ts";
+import { scopeFor } from "./scope-for.ts";
 
 export function recountManifest(connectorId: string, version: string, cursorField?: string) {
   return {
@@ -36,8 +38,8 @@ export async function readRecountSummary(instanceId: string) {
   invalidateConnectorSummariesCache();
   const [detail, fullList, retainedPage] = await Promise.all([
     getConnectorSummaryForRoute(instanceId),
-    listConnectorSummaries(),
-    listConnectorSummaryPage(null, { limit: 10, ownerSubjectId: "owner_local", profile: "retained_count_summary" }),
+    listConnectorSummaries(null, { scope: scopeFor("owner_local") }),
+    listConnectorSummaryPage(null, { limit: 10, scope: scopeFor("owner_local"), profile: "retained_count_summary" }),
   ]);
   assert.ok(detail);
   for (const entries of [fullList, retainedPage.data]) {
@@ -74,5 +76,5 @@ export async function recordEmptyFullInventorySync(instanceId: string, connector
     run_id: runId,
     status: "succeeded",
   });
-  await foldConnectorSummaryStreamFacts([instanceId]);
+  await foldConnectorSummaryStreamFacts(systemScope("fold stream facts for recount test fixture"), [instanceId]);
 }

@@ -49,6 +49,8 @@ import {
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-18T00:00:00.000Z";
@@ -167,7 +169,7 @@ test(
       );
 
       await assert.rejects(
-        () => reconcileConnectorSummaryEvidence([id], { deadline: 0 }),
+        () => reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id], { deadline: 0 }),
         PostgresStatementTimeoutError,
         "an expired admission must not begin discovery"
       );
@@ -177,7 +179,7 @@ test(
       );
       assert.equal(beforeRetry.rows[0]?.count, 0, "an expired admission leaves the dirty row for a later retry");
 
-      const retry = await reconcileConnectorSummaryEvidence([id]);
+      const retry = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [id]);
       assert.ok(retry.repaired >= 1, "an unbounded retry repairs the dirty row");
 
       const row = await postgresQuery<{ dirty: number; state: string }>(

@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts"
+import { ownPersonScope } from "../person-scope.ts"
+import type { ReadAuthority } from "../read-authority.ts"
 import type { OwnerShowOnTodayStore } from "../stores/owner-show-on-today-store.ts"
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts"
 
@@ -30,7 +31,7 @@ export function mountOwnerShowOnToday<Request extends Req, Response extends Res>
   const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireReadAuthority] as const
   app.get("/v1/owner/show-on-today", ...guarded, async (req: Request, res: Response) => {
     try {
-      res.json({ data: await ctx.store.listHidden(ownDataOwner(req)), object: "show_on_today_preferences" })
+      res.json({ data: await ctx.store.listHidden(ownPersonScope(req)), object: "show_on_today_preferences" })
     } catch (err) { ctx.handleError(res, err instanceof Error ? err : new Error(String(err))) }
   })
   app.post("/v1/owner/show-on-today", ...guarded, async (req: Request, res: Response) => {
@@ -40,7 +41,7 @@ export function mountOwnerShowOnToday<Request extends Req, Response extends Res>
       return
     }
     try {
-      await ctx.store.set(ownDataOwner(req), body.connectionId, body.stream, body.show)
+      await ctx.store.set(ownPersonScope(req), body.connectionId, body.stream, body.show)
       res.json({ data: { connectionId: body.connectionId, stream: body.stream, show: body.show }, object: "show_on_today_preference" })
     } catch (err) { ctx.handleError(res, err instanceof Error ? err : new Error(String(err))) }
   })
