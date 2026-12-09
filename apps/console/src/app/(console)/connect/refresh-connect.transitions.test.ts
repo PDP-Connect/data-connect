@@ -89,7 +89,7 @@ test("an approval completed outside the page between polls updates the waiting p
   try {
     await act(async () => { root.render(React.createElement(LiveProvider, { mintAction: async () => ({ eventsPath: "/events" }), children: React.createElement(RefreshConnect, { initial, appId: "other" }) })); await Promise.resolve(); });
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
-    assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
+    assert.ok(dom.window.document.body.textContent?.includes("This app can read 1 data source."));
     assert.equal(dom.window.document.querySelector('a[href="/apps"]')?.textContent, "See it in Apps");
     assert.match([...dom.window.document.querySelectorAll('a[href="/apps"]')].find((link) => link.textContent === "See it in Apps")?.className ?? "", /pdpp-btn/, "See it in Apps looks pressable");
     assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
