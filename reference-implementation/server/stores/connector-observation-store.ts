@@ -120,9 +120,9 @@ export interface ConnectorObservationRunStore {
   /**
    * Writes one completed run. A repeat of the same key with the same payload
    * is a no-op. The same key with a different payload rejects with
-   * `record_conflict`.
+   * `record_conflict`. The connection must belong to the caller's scope.
    */
-  put: (record: ConnectorObservationRunInput) => Promise<void>;
+  put: (scope: PersonScope, record: ConnectorObservationRunInput) => Promise<void>;
 }
 
 interface RunRow {
@@ -151,27 +151,37 @@ interface NextSequenceRow {
 // scope yet: the runtime write path gets its scope in a later change.
 // Retention prunes within one connection (connector_instance_id), across the
 // connector_id's retired spellings.
-const SQLITE_SQL = {
-  existing:
-    "SELECT payload_json FROM connector_observation_runs WHERE connector_id = ? AND connector_instance_id = ? AND run_id = ?",
-  insert:
-    "INSERT INTO connector_observation_runs (connector_id, connector_instance_id, run_id, recorded_seq, record_version, recorded_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  nextSequence:
-    "SELECT COALESCE(MAX(recorded_seq), 0) + 1 AS next_seq FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?))",
-  prune:
-    "DELETE FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?)",
-} as const;
+// nextSequence is install-wide (the unique index (connector_id, recorded_seq) is per connector, not per person).
+const SQLITE_NEXT_SEQUENCE_SQL =
+  "SELECT COALESCE(MAX(recorded_seq), 0) + 1 AS next_seq FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?))";
+const POSTGRES_NEXT_SEQUENCE_SQL =
+  "SELECT COALESCE(MAX(recorded_seq), 0) + 1 AS next_seq FROM connector_observation_runs WHERE connector_id = ANY($1::text[])";
 
-const POSTGRES_SQL = {
-  existing:
-    "SELECT payload_json FROM connector_observation_runs WHERE connector_id = $1 AND connector_instance_id = $2 AND run_id = $3",
-  insert:
-    "INSERT INTO connector_observation_runs (connector_id, connector_instance_id, run_id, recorded_seq, record_version, recorded_at, payload_json) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-  nextSequence:
-    "SELECT COALESCE(MAX(recorded_seq), 0) + 1 AS next_seq FROM connector_observation_runs WHERE connector_id = ANY($1::text[])",
-  prune:
-    "DELETE FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND connector_instance_id = $4 AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id = ANY($2::text[]) AND connector_instance_id = $4 ORDER BY recorded_seq DESC, connector_id ASC LIMIT $3)",
-} as const;
+// Write SQL scoped to the caller's connections. Each function builds SQL that
+// includes the person filter so writes are gated to connections the caller owns.
+function sqliteWriteSql(scope: PersonScope) {
+  const mine = sqlitePersonConnectionFilter(scope);
+  return {
+    binds: mine.binds,
+    // Check whether a row for this run already exists in the person's connections.
+    existing: `SELECT payload_json FROM connector_observation_runs WHERE connector_id = ? AND connector_instance_id = ? AND run_id = ? AND ${mine.sql}`,
+    // INSERT ... SELECT ... WHERE <person_filter> rejects writes for connections outside the caller's scope.
+    insert: `INSERT INTO connector_observation_runs (connector_id, connector_instance_id, run_id, recorded_seq, record_version, recorded_at, payload_json) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${sqlitePersonConnectionFilter(scope, "?").sql}`,
+    insertInstanceBinds: sqlitePersonConnectionFilter(scope, "?").binds,
+    // Prune only within the caller's connections.
+    prune: `DELETE FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id IN (SELECT value FROM json_each(?)) AND connector_instance_id = ? ORDER BY recorded_seq DESC, connector_id ASC LIMIT ?) AND ${mine.sql}`,
+  };
+}
+
+function postgresWriteSql(scope: PersonScope) {
+  // existing: $1=connectorId, $2=instanceId, $3=runId, $4=personId
+  const existing = postgresPersonConnectionFilter(scope, 4);
+  // insert: values $1-$7, person filter checks $2 (the connector_instance_id value being inserted), $8=personId
+  const insert = postgresPersonConnectionFilter(scope, 8, "$2");
+  // prune: $1=spellings, $2=spellings, $3=limit, $4=instanceId, $5=personId
+  const prune = postgresPersonConnectionFilter(scope, 5);
+  return { existing, insert, prune };
+}
 
 function sqliteReadSql(scope: PersonScope) {
   const mine = sqlitePersonConnectionFilter(scope);
@@ -416,26 +426,30 @@ function createSqliteConnectorObservationRunStore(): ConnectorObservationRunStor
         return decodeReadableRows(rows);
       });
     },
-    put(input: ConnectorObservationRunInput): Promise<void> {
+    put(scope: PersonScope, input: ConnectorObservationRunInput): Promise<void> {
       return settle(() => {
+        requirePersonScope(scope);
         const { key, payload } = encodeRecord(input);
         const recordedAt = new Date().toISOString();
         const spellings = JSON.stringify(connectorObservationSpellings(key.connectorId));
+        const sql = sqliteWriteSql(scope);
         writeTransaction(() => {
           const [existing] = [
-            ...iterateDynamicSqlAcknowledged<PayloadRow>(SQLITE_SQL.existing, [
+            ...iterateDynamicSqlAcknowledged<PayloadRow>(sql.existing, [
               key.connectorId,
               key.connectorInstanceId,
               key.runId,
+              ...sql.binds,
             ]),
           ];
           if (existing) {
             assertSamePayload(existing.payload_json, payload);
             return;
           }
-          const [sequence] = [...iterateDynamicSqlAcknowledged<NextSequenceRow>(SQLITE_SQL.nextSequence, [spellings])];
-          // REVIEWED-DYNAMIC: fixed static statements; every value is bound.
-          execDynamicSqlAcknowledged(SQLITE_SQL.insert, [
+          // REVIEWED-DYNAMIC: nextSequence is install-wide (per connector_id), no person filter.
+          const [sequence] = [...iterateDynamicSqlAcknowledged<NextSequenceRow>(SQLITE_NEXT_SEQUENCE_SQL, [spellings])];
+          // REVIEWED-DYNAMIC: INSERT ... SELECT ... WHERE <person_filter>; rejects when connection is outside scope.
+          const inserted = execDynamicSqlAcknowledged(sql.insert, [
             key.connectorId,
             key.connectorInstanceId,
             key.runId,
@@ -443,14 +457,23 @@ function createSqliteConnectorObservationRunStore(): ConnectorObservationRunStor
             RECORD_VERSION,
             recordedAt,
             payload,
+            key.connectorInstanceId,
+            ...sql.insertInstanceBinds,
           ]);
-          // REVIEWED-DYNAMIC: fixed static statement; retention is per connection, across its spellings.
-          execDynamicSqlAcknowledged(SQLITE_SQL.prune, [
+          if (inserted.changes === 0) {
+            throw new ConnectorObservationStoreError(
+              "record_invalid",
+              "connector observation connection is outside the caller's scope"
+            );
+          }
+          // REVIEWED-DYNAMIC: prune is per connection, across its spellings, within the caller's scope.
+          execDynamicSqlAcknowledged(sql.prune, [
             spellings,
             key.connectorInstanceId,
             spellings,
             key.connectorInstanceId,
             CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR,
+            ...sql.binds,
           ]);
         });
       });
@@ -491,9 +514,11 @@ function createPostgresConnectorObservationRunStore(writeTimeoutMs: number): Con
             ]);
       return decodeReadableRows(result.rows);
     },
-    async put(input: ConnectorObservationRunInput): Promise<void> {
+    async put(scope: PersonScope, input: ConnectorObservationRunInput): Promise<void> {
+      requirePersonScope(scope);
       const { key, payload } = encodeRecord(input);
       const recordedAt = new Date().toISOString();
+      const sql = postgresWriteSql(scope);
       await withPostgresTransaction(async (client) => {
         // The record is optional reporting, and the runtime waits for this write
         // before it publishes a terminal result. Bound the wait for the writer lock
@@ -508,34 +533,49 @@ function createPostgresConnectorObservationRunStore(writeTimeoutMs: number): Con
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
           `${LOCK_NAMESPACE}${key.connectorId}`,
         ]);
-        const existing = await client.query<PayloadRow>(POSTGRES_SQL.existing, [
-          key.connectorId,
-          key.connectorInstanceId,
-          key.runId,
-        ]);
+        const existing = await client.query<PayloadRow>(
+          `SELECT payload_json FROM connector_observation_runs WHERE connector_id = $1 AND connector_instance_id = $2 AND run_id = $3 AND ${sql.existing.sql}`,
+          [key.connectorId, key.connectorInstanceId, key.runId, sql.existing.param]
+        );
         const [current] = existing.rows;
         if (current) {
           assertSamePayload(current.payload_json, payload);
           return;
         }
-        const sequence = await client.query<NextSequenceRow>(POSTGRES_SQL.nextSequence, [
+        // nextSequence is install-wide (per connector_id); no person filter.
+        const sequence = await client.query<NextSequenceRow>(POSTGRES_NEXT_SEQUENCE_SQL, [
           connectorObservationSpellings(key.connectorId),
         ]);
-        await client.query(POSTGRES_SQL.insert, [
-          key.connectorId,
-          key.connectorInstanceId,
-          key.runId,
-          Number(sequence.rows[0]?.next_seq ?? 1),
-          RECORD_VERSION,
-          recordedAt,
-          payload,
-        ]);
-        await client.query(POSTGRES_SQL.prune, [
-          connectorObservationSpellings(key.connectorId),
-          connectorObservationSpellings(key.connectorId),
-          CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR,
-          key.connectorInstanceId,
-        ]);
+        // INSERT ... SELECT ... WHERE <person_filter>; rejects when connection is outside scope.
+        const inserted = await client.query(
+          `INSERT INTO connector_observation_runs (connector_id, connector_instance_id, run_id, recorded_seq, record_version, recorded_at, payload_json) SELECT $1, $2, $3, $4, $5, $6, $7 WHERE ${sql.insert.sql}`,
+          [
+            key.connectorId,
+            key.connectorInstanceId,
+            key.runId,
+            Number(sequence.rows[0]?.next_seq ?? 1),
+            RECORD_VERSION,
+            recordedAt,
+            payload,
+            sql.insert.param,
+          ]
+        );
+        if ((inserted.rowCount ?? 0) === 0) {
+          throw new ConnectorObservationStoreError(
+            "record_invalid",
+            "connector observation connection is outside the caller's scope"
+          );
+        }
+        await client.query(
+          `DELETE FROM connector_observation_runs WHERE connector_id = ANY($1::text[]) AND connector_instance_id = $4 AND (connector_id, recorded_seq) NOT IN (SELECT connector_id, recorded_seq FROM connector_observation_runs WHERE connector_id = ANY($2::text[]) AND connector_instance_id = $4 ORDER BY recorded_seq DESC, connector_id ASC LIMIT $3) AND ${sql.prune.sql}`,
+          [
+            connectorObservationSpellings(key.connectorId),
+            connectorObservationSpellings(key.connectorId),
+            CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR,
+            key.connectorInstanceId,
+            sql.prune.param,
+          ]
+        );
       });
     },
   };

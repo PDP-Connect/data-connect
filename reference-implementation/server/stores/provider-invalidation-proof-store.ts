@@ -9,6 +9,12 @@ import {
 } from "../../lib/db.ts";
 import type { ProviderInvalidationProof } from "../../runtime/browser-surface/repair-decision.ts";
 import {
+	type PersonScope,
+	postgresPersonConnectionFilter,
+	requirePersonScope,
+	sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
+import {
 	getStorageBackendKind,
 	isPostgresStorageBackend,
 	postgresQuery,
@@ -26,10 +32,10 @@ export interface LoadedProviderInvalidationProofs {
 }
 
 export interface ProviderInvalidationProofStore {
-	load: (connectionId: string) => Promise<LoadedProviderInvalidationProofs>;
+	load: (scope: PersonScope, connectionId: string) => Promise<LoadedProviderInvalidationProofs>;
 	/** Marks every unrepaired proof for the connection repaired (replay suppression). */
-	markRepaired: (connectionId: string, repairedAt: string) => Promise<void>;
-	record: (proof: ProviderInvalidationProof) => Promise<void>;
+	markRepaired: (scope: PersonScope, connectionId: string, repairedAt: string) => Promise<void>;
+	record: (scope: PersonScope, proof: ProviderInvalidationProof) => Promise<void>;
 }
 
 interface ProofRow {
@@ -67,34 +73,43 @@ const SELECT_COLUMNS =
 
 function createSqliteStore(): ProviderInvalidationProofStore {
 	return {
-		load(connectionId) {
-			// REVIEWED-DYNAMIC: fixed, parameterised lookup keyed by the connection id.
+		load(scope, connectionId) {
+			requirePersonScope(scope);
+			const filter = sqlitePersonConnectionFilter(scope, "connection_id");
+			// REVIEWED-DYNAMIC: fixed, parameterised lookup keyed by the connection id, filtered to the caller's scope.
 			const rows = [
 				...iterateDynamicSqlAcknowledged<ProofRow>(
-					`SELECT ${SELECT_COLUMNS} FROM provider_invalidation_proofs WHERE connection_id = ? ORDER BY seq`,
-					[connectionId],
+					`SELECT ${SELECT_COLUMNS} FROM provider_invalidation_proofs WHERE connection_id = ? AND ${filter.sql} ORDER BY seq`,
+					[connectionId, ...filter.binds],
 				),
 			];
 			return Promise.resolve(toLoaded(rows));
 		},
-		markRepaired(connectionId, repairedAt) {
-			// REVIEWED-DYNAMIC: fixed, parameterised update keyed by the connection id.
+		markRepaired(scope, connectionId, repairedAt) {
+			requirePersonScope(scope);
+			const filter = sqlitePersonConnectionFilter(scope, "connection_id");
+			// REVIEWED-DYNAMIC: fixed, parameterised update keyed by the connection id, filtered to the caller's scope.
 			execDynamicSqlAcknowledged(
-				"UPDATE provider_invalidation_proofs SET repaired_at = ? WHERE connection_id = ? AND repaired_at IS NULL",
-				[repairedAt, connectionId],
+				`UPDATE provider_invalidation_proofs SET repaired_at = ? WHERE connection_id = ? AND repaired_at IS NULL AND ${filter.sql}`,
+				[repairedAt, connectionId, ...filter.binds],
 			);
 			return Promise.resolve();
 		},
-		record(proof) {
-			// REVIEWED-DYNAMIC: fixed, parameterised insert; replays of one run id are ignored.
+		record(scope, proof) {
+			requirePersonScope(scope);
+			const filter = sqlitePersonConnectionFilter(scope, "?");
+			// REVIEWED-DYNAMIC: fixed, parameterised insert; replays of one run id are ignored via OR IGNORE.
+			// INSERT OR IGNORE ... SELECT ... WHERE <person_filter> rejects writes for connections outside the caller's scope.
 			execDynamicSqlAcknowledged(
-				`INSERT INTO provider_invalidation_proofs (connection_id, run_id, provider, observed_at)
-         VALUES (?, ?, ?, ?) ON CONFLICT(connection_id, run_id) DO NOTHING`,
+				`INSERT OR IGNORE INTO provider_invalidation_proofs (connection_id, run_id, provider, observed_at)
+         SELECT ?, ?, ?, ? WHERE ${filter.sql}`,
 				[
 					proof.connection_id,
 					proof.evidence_id,
 					proof.provider,
 					proof.observed_at,
+					proof.connection_id,
+					...filter.binds,
 				],
 			);
 			return Promise.resolve();
@@ -104,28 +119,36 @@ function createSqliteStore(): ProviderInvalidationProofStore {
 
 function createPostgresStore(): ProviderInvalidationProofStore {
 	return {
-		async load(connectionId) {
+		async load(scope, connectionId) {
+			requirePersonScope(scope);
+			const filter = postgresPersonConnectionFilter(scope, 2, "connection_id");
 			const result = await postgresQuery<ProofRow>(
-				`SELECT ${SELECT_COLUMNS} FROM provider_invalidation_proofs WHERE connection_id = $1 ORDER BY seq`,
-				[connectionId],
+				`SELECT ${SELECT_COLUMNS} FROM provider_invalidation_proofs WHERE connection_id = $1 AND ${filter.sql} ORDER BY seq`,
+				[connectionId, filter.param],
 			);
 			return toLoaded(result.rows);
 		},
-		async markRepaired(connectionId, repairedAt) {
+		async markRepaired(scope, connectionId, repairedAt) {
+			requirePersonScope(scope);
+			const filter = postgresPersonConnectionFilter(scope, 3, "connection_id");
 			await postgresQuery(
-				"UPDATE provider_invalidation_proofs SET repaired_at = $2 WHERE connection_id = $1 AND repaired_at IS NULL",
-				[connectionId, repairedAt],
+				`UPDATE provider_invalidation_proofs SET repaired_at = $2 WHERE connection_id = $1 AND repaired_at IS NULL AND ${filter.sql}`,
+				[connectionId, repairedAt, filter.param],
 			);
 		},
-		async record(proof) {
+		async record(scope, proof) {
+			requirePersonScope(scope);
+			// INSERT ... SELECT ... WHERE <person_filter>; $2 is connection_id being inserted.
+			const filter = postgresPersonConnectionFilter(scope, 5, "$1");
 			await postgresQuery(
 				`INSERT INTO provider_invalidation_proofs (connection_id, run_id, provider, observed_at)
-         VALUES ($1, $2, $3, $4) ON CONFLICT (connection_id, run_id) DO NOTHING`,
+         SELECT $1, $2, $3, $4 WHERE ${filter.sql} ON CONFLICT (connection_id, run_id) DO NOTHING`,
 				[
 					proof.connection_id,
 					proof.evidence_id,
 					proof.provider,
 					proof.observed_at,
+					filter.param,
 				],
 			);
 		},
