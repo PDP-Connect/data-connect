@@ -90,3 +90,9 @@ export const wayTitle = (providerId: string): string | null => WAY_TEXT[provider
 export const serviceHeading = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "The service";
 /** Who may read what passes through, as the subject of a sentence. */
 export const readerName = (providerId: string): string => WAY_TEXT[providerId]?.reader ?? serviceHeading(providerId);
+
+export const SETUP_APPROVAL_DETAILS = "Everything this approval covers";
+export const PARTIAL_SETUP_APPROVAL_DETAILS = "What is known so far about this approval";
+export const READER_UNSTATED = "This way does not say who can read what passes through.";
+export const SETUP_INPUT_SOURCE = "Where to get it";
+export const TRAFFIC_READERS_LABEL = "Who can read the traffic";
