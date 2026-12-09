@@ -61,9 +61,30 @@ test("no admin-help sentence says or implies that an admin cannot use the link",
   const sentences = everySentence();
   assert.ok(sentences.length > 10, "the words file was read");
   const server = await readFile(new URL("../../../../../../../reference-implementation/server/owner-people-routes.ts", import.meta.url), "utf8");
-  const forgot = server.match(/const RECOVER_ADMIN_HELP_WAY = `([\s\S]*?)`;/)?.[1];
+  // Found by what it shows, not by the constant that holds it.
+  const forgot = server.match(/<section[^>]*>\s*<h2>Ask the person who manages this DataConnect<\/h2>[\s\S]*?<\/section>/)?.[0];
   assert.ok(forgot, "the Forgot password page's help section was found");
   for (const sentence of [...sentences, forgot.replace(/<[^>]+>/g, " ")]) {
     assert.equal(claimIn(sentence), undefined, sentence);
   }
+});
+
+/** A sentence that names who set the password. The server knows only that the link was used in that browser. */
+const SAYS_WHO = /\b(?:you|maya|sam|someone|an admin|the admin)\s+(?:chose|set|reset|changed)\b|\breset your sign-in\b/i;
+
+test("no Activity line or Home notice says who set the new password", () => {
+  const lines: string[] = [];
+  for (const role of ["helper", "person"] as const) {
+    for (const kind of ["issued", "used", "expired", "cancelled"] as const) {
+      for (const otherName of ["Sam", ""]) {
+        lines.push(words.activitySentence({ id: "hlp_1", at: 0, kind, otherName, reason: kind === "cancelled" ? "turned_off" : null, role }));
+      }
+    }
+  }
+  lines.push(words.noticeSentence("Sam", "3 Dec 2026"), words.noticeSentence("", "3 Dec 2026"));
+  for (const line of lines) {
+    assert.equal(SAYS_WHO.test(line), false, line);
+  }
+  assert.equal(words.noticeSentence("Sam", "3 Dec 2026"),
+    "The sign-in help link Sam made was used to set a new password on 3 Dec 2026. If this wasn’t you, change your password and turn off admin help.");
 });
