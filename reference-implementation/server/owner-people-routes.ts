@@ -47,7 +47,6 @@ import {
 import { type OwnerSessionPayload, parseCookieHeader } from "./owner-session.ts";
 import { fenceGaveUp } from "./people-fence-retry.ts";
 import {
-	anyoneCanRecoverWithCode,
 	dismissSignInHelpNotice,
 	issueSignInHelpLink,
 	newSignInHelpDeviceSecret,
@@ -257,6 +256,11 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		);
 	}
 
+	/** Who the recovery form can let back in: someone who may sign in, with the app's own password and a stored code. */
+	function mayRecoverWithCode(person: PersonRecord): boolean {
+		return person.hasRecoveryCode && person.removedAt === null && person.pausedAt === null && deps.credentialSourceFor(person) === "app";
+	}
+
 	async function recoverForm(
 		req: R,
 		res: S,
@@ -268,7 +272,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		// With several people the page lists the ways back in that work without the old password, in order. Change
 		// password asks for the old one, so a signed-in device is not one of them. The code way is offered only while
 		// someone has a code. One person alone keeps today's page.
-		const codeWay = !askName || (await anyoneCanRecoverWithCode());
+		// Offered while someone could use it: the same rule the form's answer applies (signed-in person, the app's own
+		// password, a stored code). The page does not know who is asking, so it says nothing about any one person.
+		const codeWay = !askName || (await deps.people.list()).some(mayRecoverWithCode);
 		page(
 			req,
 			res,
@@ -363,7 +369,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const newCode = generateRecoveryCode();
 		const recovered =
 			person !== null &&
-			deps.credentialSourceFor(person) === "app" &&
+			mayRecoverWithCode(person) &&
 			(await deps.people.recoverPassword({
 				newRecoveryCodeHash: hashRecoveryCode(newCode),
 				newVerifier,
@@ -458,15 +464,20 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	const pageAdmin = requireOpenServerRequest
 		? Object.assign(
 				async (req: R, res: S, next: () => void) => {
-					let admitted = false;
-					await requireOpenServerRequest(req, res, () => {
-						admitted = true;
-					});
-					if (admitted) await requirePageAdmin(req, res, next);
+					if (await openServerAdmits(req, res)) await requirePageAdmin(req, res, next);
 				},
 				{ [READS_THROUGH_READ_AUTHORITY]: true as const },
 			)
 		: requirePageAdmin;
+	/** With no password, the owner gate's own decision, run before a route reads anything of the request. */
+	async function openServerAdmits(req: R, res: S): Promise<boolean> {
+		if (!requireOpenServerRequest) return true;
+		let admitted = false;
+		await requireOpenServerRequest(req, res, () => {
+			admitted = true;
+		});
+		return admitted;
+	}
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -764,6 +775,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	});
 
 	post("/owner/sign-in-help", async (req, res) => {
+		if (!(await openServerAdmits(req, res))) return;
 		if (!deps.csrfAuthorized(req, res)) return;
 		// The session gate comes before the body, as for every other owner write.
 		const person = await signedInWithAppPassword(req, res);
@@ -824,6 +836,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	/** A link is used signed out, like an invitation: nobody's session is in the browser that sets the password. */
 	async function mayUseHelpLink(req: R, res: S): Promise<boolean> {
 		res.setHeader("Cache-Control", "no-store");
+		if (!(await openServerAdmits(req, res))) return false;
 		if (!deps.enabled) {
 			error(res, 404, "owner_auth_disabled", "Owner sign-in is disabled.");
 			return false;

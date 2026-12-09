@@ -390,18 +390,6 @@ export async function listSignInHelpActivity(person: PersonRecord): Promise<Sign
 	return events.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
 }
 
-/**
- * Whether a recovery code can get anyone back in: someone active, whose password DataConnect keeps, has one. The
- * Forgot password page of a server with several people does not know who is asking, so it offers the code way
- * only while this holds.
- */
-export async function anyoneCanRecoverWithCode(): Promise<boolean> {
-	const rows = await sqlAll<{ person_id: string }>(
-		`SELECT p.person_id FROM people p WHERE ${mayHaveHelp("p")} AND p.recovery_code_hash IS NOT NULL LIMIT 1`,
-	);
-	return rows.length > 0;
-}
-
 /** Which people have help on and can be helped now, for the admin's People list. */
 export async function listPeopleWhoCanBeHelped(): Promise<Set<string>> {
 	const rows = await sqlAll<{ person_id: string }>(`SELECT p.person_id FROM people p WHERE ${CAN_BE_HELPED}`);
