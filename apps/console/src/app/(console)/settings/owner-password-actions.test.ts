@@ -223,7 +223,7 @@ for (const [label, run, words] of [
 ] as const) {
   test(`${label} that cannot be requested shows words, and the error goes to the log`, async () => {
     const actions = await loadActions()
-    const logged = mock.method(console, "error", () => {})
+    const logged = mock.method(console, "error", (..._args: unknown[]) => {})
     writerFailure = new Error(INTERNAL)
     try {
       const { result } = await onDesktop(
