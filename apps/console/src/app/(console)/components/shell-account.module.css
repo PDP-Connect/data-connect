@@ -47,8 +47,16 @@
   white-space: nowrap;
 }
 
+.headerName,
 .headerSummary {
   max-width: clamp(4rem, 24vw, 9rem);
+}
+
+.headerName {
+  padding: 0 .25rem;
+}
+
+.headerSummary {
   min-height: 44px;
   padding: 0 .25rem;
 }
