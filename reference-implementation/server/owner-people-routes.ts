@@ -709,7 +709,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		else res.status(204).end();
 	});
 
-	async function mayAcceptInvite(req: R, res: S): Promise<boolean> {
+	/**
+	 * With `heldToken`, a browser that is signed in here also learns whether that invite is still open, and
+	 * nothing else about it: the invite page keeps a saved invite it can still use after signing out, and
+	 * forgets one that was used, cancelled or has expired.
+	 */
+	async function mayAcceptInvite(req: R, res: S, heldToken?: string): Promise<boolean> {
 		res.setHeader("Cache-Control", "no-store");
 		if (!deps.enabled) {
 			error(res, 404, "owner_auth_disabled", "Owner sign-in is disabled.");
@@ -717,12 +722,18 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		if (!deps.csrfAuthorized(req, res)) return false;
 		if (!(await deps.readSession(req))) return true;
-		error(res, 409, "already_signed_in", "Sign out to accept this invite.");
+		const message = "Sign out to accept this invite.";
+		if (heldToken === undefined) {
+			error(res, 409, "already_signed_in", message);
+			return false;
+		}
+		const invite = (await previewPeopleInvite(heldToken)) ? "open" : "ended";
+		res.status(409).setHeader("Content-Type", "application/json").json({ error: { code: "already_signed_in", message, invite } });
 		return false;
 	}
 
 	post("/owner/invite/preview", async (req, res) => {
-		if (!(await mayAcceptInvite(req, res))) return;
+		if (!(await mayAcceptInvite(req, res, field(req, "token")))) return;
 		const invite = await previewPeopleInvite(field(req, "token"));
 		if (!invite) {
 			unavailableInvite(res);
