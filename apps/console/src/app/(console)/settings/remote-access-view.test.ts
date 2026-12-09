@@ -140,8 +140,8 @@ test("a blocked secret step says the store was unavailable; a step with no snaps
 test("links are https only; values are checked by their format; answers echo the step", () => {
   assert.equal(safeLink("https://example.test/a"), "https://example.test/a");
   const withLogin = new URL("https://example.test/");
-  withLogin.username = "placeholder-user";
-  withLogin.password = "placeholder-not-secret";
+  withLogin.username = "u";
+  withLogin.password = "x";
   for (const bad of ["http://example.test", "javascript:alert(1)", withLogin.href, "", undefined]) assert.equal(safeLink(bad), null);
   assert.equal(valueProblem("domain", "my.example.test"), null);
   assert.notEqual(valueProblem("domain", "not a domain"), null);

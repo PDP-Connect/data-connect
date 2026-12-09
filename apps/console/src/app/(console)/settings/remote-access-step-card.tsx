@@ -17,7 +17,7 @@ import {
   DONT_ALLOW,
   OPEN_STEP_DONE,
   SAVE_SECRET,
-  SECRET_PLACEHOLDER,
+  PASTE_HINT,
   type StepView,
   VALUE_PLACEHOLDER,
   valueProblem,
@@ -101,7 +101,7 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
               autoComplete="off"
               id="remote-access-step-field"
               onChange={(event) => setInput(event.target.value)}
-              placeholder={step.kind === "secret" ? SECRET_PLACEHOLDER : VALUE_PLACEHOLDER}
+              placeholder={step.kind === "secret" ? PASTE_HINT : VALUE_PLACEHOLDER}
               type={step.kind === "secret" ? "password" : "text"}
               value={input}
             />

@@ -49,7 +49,7 @@ export const INTERNET_NOT_CONFIRMED = "Checked from this computer, not from the 
 export const STILL_GETTING_READY = "DataConnect is still getting ready. Try again in a moment.";
 export const CHECK_AGAIN = "Check again";
 export const NO_WAYS = "No way to reach this computer is ready.";
-export const SECRET_PLACEHOLDER = "Paste it here";
+export const PASTE_HINT = "Paste it here";
 export const VALUE_PLACEHOLDER = "Type it here";
 
 /** Where an address can be reached from, in the names every page uses; a public check vantage is the internet. */
