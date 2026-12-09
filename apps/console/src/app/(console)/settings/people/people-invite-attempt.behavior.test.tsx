@@ -50,6 +50,7 @@ mock.module("./people-actions.ts", {
 
 const admin = {
   canRestore: false,
+  canHelpSignIn: false,
   current: true,
   id: "per_admin",
   name: "Sam Rivera",
@@ -107,6 +108,7 @@ async function mountPage() {
     <PeopleRoster
       cancelInvite={async () => ({ ok: true })}
       changePerson={async () => ({ ok: true })}
+      helpSignIn={async () => ({ ok: false, message: "unused" })}
       inviteOffered
       inviteAction={<PeopleInvite canInvite desktop={false} invitingAllowed inviterId={admin.id} outside startOpen={false} />}
       roster={rosterFromServer()}

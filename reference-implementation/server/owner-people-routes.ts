@@ -64,7 +64,7 @@ import {
 import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
-import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { listPeopleRetainedBytes, readServerStoredBytes } from "./retained-size-read-model.ts";
 import { type JoinedByRule, listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
 import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
@@ -558,11 +558,14 @@ ${elsewhere}
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
 			: personScopeFromCheckedSubject(subjectId, "read_authority");
-		const [people, totals, invites, activeProvider, canBeHelped] = await Promise.all([
+		const [people, totals, serverStorageBytes, invites, activeProvider, canBeHelped] = await Promise.all([
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
 			listPeopleRetainedBytes(rosterScope),
+			// The server's total covers everyone's data, so only the signed-in administrator's install-wide roster
+			// carries it. With sign-in off the read is the open administrator's own, and the total is not sent.
+			rosterScope.kind === "system" ? readServerStoredBytes(rosterScope) : undefined,
 			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 			// With sign-in off the roster is the administrator's own row, and nobody can be helped.
@@ -634,6 +637,7 @@ ${elsewhere}
 					state: "invited",
 					storageBytes: 0,
 				})),
+				...(serverStorageBytes === undefined ? {} : { serverStorageBytes }),
 			});
 			return;
 		}

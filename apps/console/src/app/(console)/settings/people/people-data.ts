@@ -11,7 +11,7 @@ import { getAsInternalUrl, getReferencePublicOrigin, withOwnerSessionCookie } fr
 import { forwardReachability } from "../reachability-forward.ts";
 import { hasCurrentRouteProof } from "../route-display.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
-import { firstInviteState, PEOPLE_PATH, peopleRoster } from "./people-model.ts";
+import { firstInviteState, PEOPLE_PATH, peopleRoster, peopleStorage, STORAGE_PATH } from "./people-model.ts";
 
 /**
  * How long the console waits for the server on one people request. A little above the server's own
@@ -91,6 +91,25 @@ export async function loadFirstInvite(path: string) {
   }
   const state = firstInviteState.safeParse(await response.json().catch(() => null));
   return state.success ? state.data : null;
+}
+
+/** The admin's Storage page. Anyone else gets "Page not found", as on People. */
+export async function loadStorage() {
+  const list = await requestPeople("/owner/people?view=management");
+  if (list.status === 401) {
+    await redirectToOwnerLogin(STORAGE_PATH);
+  }
+  if (list.status === 404) {
+    notFound();
+  }
+  if (!list.ok) {
+    return null;
+  }
+  const storage = await list
+    .json()
+    .then((body: unknown) => peopleStorage.safeParse(body))
+    .catch(() => null);
+  return storage?.success ? storage.data : null;
 }
 
 // On a desktop, the listener can be loopback-only even after a separate

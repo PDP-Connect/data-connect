@@ -16,6 +16,7 @@ import {
   listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeTop,
   markRetainedSizeConnectionDirty,
+  readServerStoredBytes,
   rebuildRetainedSize,
   reconcilePersonalRetainedSize,
 } from "../server/retained-size-read-model.ts";
@@ -545,7 +546,13 @@ test("People storage distinguishes first delta, dirty or missing rows, zero and 
   );
 });
 
+/** A server with no data source stores nothing: its total is a known 0, not "never measured". */
+async function freshServerTotal() {
+  assert.equal(await readServerStoredBytes(systemScope("test: the server's stored total")), 0);
+}
+
 for (const [name, body] of [
+  ["a fresh server's total is 0", freshServerTotal],
   ["a normal reconcile publishes a full measurement", normalPath],
   ["a measured-zero connection that owns blob bytes is still listed", blobOwnerMarker],
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],

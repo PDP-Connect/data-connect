@@ -247,6 +247,20 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   });
 
 
+  await t.test("open Storage shows only the administrator’s own figure and no server total", async () => {
+    const { default: Storage } = await import("./storage/page.tsx");
+    const view = new JSDOM(pageMarkup(await Storage()));
+    try {
+      const { document } = view.window;
+      assert.equal(document.querySelector('[data-row="server-total"]'), null, "the total covers everyone's data");
+      const text = document.body.textContent ?? "";
+      assert.match(text, /137 B/);
+      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+    } finally {
+      view.window.close();
+    }
+  });
+
   await t.test("open People returns only the administrator and hides retained people and pending invites", async () => {
     await sqlAll("INSERT INTO people_invites (invite_id, token_hash, inviter_id, name, expires_at) VALUES (?, ?, ?, ?, ?) RETURNING invite_id",
       [inviteId, tokenHash, owner.person_id, "Pending Open Fixture", now + 3600]);

@@ -1,0 +1,346 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The space figures People and Storage show, on two people sharing one server (SQLite, or PostgreSQL
+// when the runner names one). The admin gets each person's total and the server's total, nothing
+// finer; a member gets neither. Per-source sizes stay each person's own (people-access-replay.test.ts).
+// The server's total is what is stored, each stored thing once; it is not the people's sizes added.
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { issueOwnerToken } from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import {
+  applyRetainedSizeBlobDelta,
+  getPersonalRetainedSize,
+  rebuildRetainedSize,
+  reconcilePersonalRetainedSize,
+} from "../server/retained-size-read-model.ts";
+import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
+import type { PeopleWorld } from "./helpers/people/world.ts";
+import { startPeopleWorld } from "./helpers/people/world.ts";
+
+// The member test runs first: pausing B (below) ends B's sessions.
+let world: PeopleWorld;
+const people = createPeopleStore();
+
+before(async () => {
+  world = await startPeopleWorld();
+});
+after(async () => {
+  await world?.close();
+});
+
+interface Listed {
+  name: string;
+  signInName: string | null;
+  state: string;
+  storageBytes: number | null;
+}
+interface Listing {
+  people: Listed[];
+  serverStorageBytes?: number | null;
+}
+
+function get(route: string, cookie: string) {
+  return fetch(new URL(route, world.asUrl), {
+    redirect: "manual",
+    headers: { Accept: "application/json", Cookie: cookie },
+  });
+}
+async function listing(cookie: string, view = ""): Promise<{ raw: string; body: Listing }> {
+  const response = await get(`/owner/people${view}`, cookie);
+  assert.equal(response.status, 200);
+  const raw = await response.text();
+  return { raw, body: JSON.parse(raw) as Listing };
+}
+const FIGURE_FIELDS = /storageBytes|serverStorageBytes/u;
+
+function deleteSource(person: { subject: string }, connectorInstanceId: string) {
+  return issueOwnerToken(person.subject, { clientId: "pdpp_cli" }).then((token) =>
+    fetch(`${world.rsUrl}/v1/owner/connections/${connectorInstanceId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  );
+}
+
+function uploadAs(person: { subject: string; connectorId: string }, connectorInstanceId: string, key: string, bytes: Buffer) {
+  return issueOwnerToken(person.subject, { clientId: "pdpp_cli" }).then((token) =>
+    fetch(
+      `${world.rsUrl}/v1/blobs?${new URLSearchParams({
+        connector_id: person.connectorId,
+        connector_instance_id: connectorInstanceId,
+        record_key: key,
+        stream: "attachments",
+      })}`,
+      { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/plain" }, body: bytes }
+    )
+  );
+}
+
+/** Adds a data source for a person, holding nothing. */
+function addSource(person: { connectorId: string; subject: string }, connectorInstanceId: string) {
+  const now = new Date().toISOString();
+  return createRequestConnectorInstanceStore().upsert({
+    connectorId: person.connectorId,
+    connectorInstanceId,
+    createdAt: now,
+    displayName: connectorInstanceId,
+    ownerSubjectId: person.subject,
+    sourceBinding: { kind: "test_account", label: `${connectorInstanceId}@example.invalid` },
+    sourceBindingKey: `${connectorInstanceId}@example.invalid`,
+    sourceKind: "account",
+    status: "active",
+    updatedAt: now,
+  });
+}
+// People are found by sign-in name: the roster words a default name for display ("Admin" shows as "Account").
+const entryOf = (body: Listing, signInName: string | null) => body.people.find((entry) => entry.signInName === signInName);
+const bytesOf = (body: Listing, signInName: string | null) => entryOf(body, signInName)?.storageBytes;
+
+test("a member gets no one's total and no server total", async () => {
+  const { A, B } = world.people;
+  const unknown = await get("/owner/people-no-such-route", B.sessionCookie);
+  const unknownText = await unknown.text();
+  const views = ["", "?view=management"];
+  const denied = await Promise.all(
+    views.map(async (view) => {
+      const response = await get(`/owner/people${view}`, B.sessionCookie);
+      return { view, status: response.status, text: await response.text() };
+    })
+  );
+  for (const { view, status, text } of denied) {
+    assert.equal(status, unknown.status, view);
+    assert.equal(text.replace(`/owner/people${view}`, "/owner/people-no-such-route"), unknownText, view);
+    assert.doesNotMatch(text, FIGURE_FIELDS);
+  }
+  // The admin still gets the figures, so the refusal above is about who asks.
+  assert.ok("serverStorageBytes" in (await listing(A.sessionCookie)).body);
+});
+
+test("an admin gets each person's total and the server's total, and nothing finer", async () => {
+  const { A, B } = world.people;
+  const [a, b] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
+  assert.ok(a && b);
+  // A third person who has not connected anything yet.
+  const invite = await createPeopleInvite(A.subject, "Cam Empty");
+  assert.ok(invite);
+  const joined = await redeemPeopleInvite({
+    token: invite.token,
+    name: "Cam Empty",
+    signInName: "cam-empty",
+    verifier: await createOwnerPasswordVerifier("people storage figures password"),
+    recoveryCodeHash: "synthetic-recovery-hash",
+  });
+  assert.equal(joined.kind, "joined");
+
+  // B's new source holds something that was never measured: no size for B and no server total, not 0.
+  // A person with no data source stores nothing: 0.
+  await addSource(B, "cin_people_b_cold");
+  await applyRetainedSizeBlobDelta({
+    blobBytesDelta: 5,
+    connectorId: B.connectorId,
+    connectorInstanceId: "cin_people_b_cold",
+    stream: "attachments",
+  });
+  const cold = (await listing(A.sessionCookie)).body;
+  assert.equal(typeof bytesOf(cold, a.signInName), "number", "A's sources were all measured");
+  assert.equal(bytesOf(cold, b.signInName), null);
+  assert.equal(bytesOf(cold, "cam-empty"), 0, "nothing to measure is a known 0, not never measured");
+  assert.equal(cold.serverStorageBytes, null, "no server total while anyone's size was never measured");
+
+  await rebuildRetainedSize();
+  const { raw, body } = await listing(A.sessionCookie);
+  assert.deepEqual(Object.keys(body).sort(), ["invites", "people", "serverStorageBytes"]);
+  const aBytes = bytesOf(body, a.signInName);
+  const bBytes = bytesOf(body, b.signInName);
+  assert.ok(typeof aBytes === "number" && aBytes > 0);
+  assert.ok(typeof bBytes === "number" && bBytes > 0);
+  assert.equal(bytesOf(body, "cam-empty"), 0);
+  // What is stored, once: the sum of what each owner's own Storage page says they store.
+  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(A.subject), getPersonalRetainedSize(B.subject)]);
+  assert.equal(body.serverStorageBytes, ownA.total_retained_bytes + ownB.total_retained_bytes);
+  for (const person of [A, B]) {
+    for (const marker of [person.connectionId, person.connectorId, person.recordKey, "attachments"]) {
+      assert.ok(!raw.includes(marker), `no per-source detail: ${marker}`);
+    }
+  }
+
+  // The People list (management view) and Storage (plain view) read the same figures.
+  const managed = (await listing(A.sessionCookie, "?view=management")).body;
+  assert.equal(managed.serverStorageBytes, body.serverStorageBytes);
+  for (const entry of body.people) {
+    assert.equal(bytesOf(managed, entry.signInName), entry.storageBytes, entry.name);
+  }
+
+  // B adds a data source that holds nothing yet: a known 0, so B's size and the server total stay, with no pass.
+  await addSource(B, "cin_people_b_empty");
+  const withEmpty = (await listing(A.sessionCookie)).body;
+  assert.equal(bytesOf(withEmpty, b.signInName), bBytes, "an empty new source keeps the person's size");
+  assert.equal(withEmpty.serverStorageBytes, body.serverStorageBytes, "and the server total");
+
+  // A recount pending after B binds more: B's size stays at the last full measurement.
+  await applyRetainedSizeBlobDelta({
+    blobBytesDelta: 731,
+    connectorId: B.connectorId,
+    connectorInstanceId: B.connectionId,
+    stream: "attachments",
+  });
+  const pending = (await listing(A.sessionCookie)).body;
+  assert.equal(bytesOf(pending, b.signInName), bBytes);
+
+  // A paused person's data is still stored: their figure and the total stay.
+  const pause = await fetch(new URL(`/owner/people/${b.personId}/access`, world.asUrl), {
+    method: "POST",
+    redirect: "manual",
+    headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: A.sessionCookie },
+    body: JSON.stringify({ action: "pause" }),
+  });
+  assert.equal(pause.status, 204);
+  try {
+    const paused = (await listing(A.sessionCookie)).body;
+    assert.equal(entryOf(paused, b.signInName)?.state, "paused");
+    assert.equal(bytesOf(paused, b.signInName), bBytes);
+    assert.equal(paused.serverStorageBytes, body.serverStorageBytes);
+  } finally {
+    const restore = await fetch(new URL(`/owner/people/${b.personId}/access`, world.asUrl), {
+      method: "POST",
+      redirect: "manual",
+      headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: A.sessionCookie },
+      body: JSON.stringify({ action: "restore" }),
+    });
+    assert.equal(restore.status, 204);
+  }
+});
+
+test("one stored thing that two people's sources bind counts for each of them, and once in the server total", async () => {
+  const { A, B } = world.people;
+  const [a, b] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
+  assert.ok(a && b);
+  await rebuildRetainedSize();
+  const earlier = (await listing(A.sessionCookie)).body;
+
+  // B's source stores the exact bytes A's source stored: content-addressed, so it binds A's blob, not a copy.
+  const shared = Buffer.from("secret bytes of a");
+  const upload = await fetch(
+    `${world.rsUrl}/v1/blobs?${new URLSearchParams({
+      connector_id: B.connectorId,
+      connector_instance_id: B.connectionId,
+      record_key: "attach_b_shared",
+      stream: "attachments",
+    })}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${await issueOwnerToken(B.subject, { clientId: "pdpp_cli" })}`,
+        "Content-Type": "text/plain",
+      },
+      body: shared,
+    }
+  );
+  assert.equal(upload.status, 200);
+  assert.equal(((await upload.json()) as { blob_id: string }).blob_id, A.blobId, "one stored thing, two sources");
+  await rebuildRetainedSize();
+  const later = (await listing(A.sessionCookie)).body;
+
+  assert.equal(bytesOf(later, a.signInName), bytesOf(earlier, a.signInName), "A's size is unchanged");
+  assert.equal(bytesOf(later, b.signInName), Number(bytesOf(earlier, b.signInName)) + shared.byteLength, "B's size counts it");
+  assert.equal(later.serverStorageBytes, earlier.serverStorageBytes, "the server total counts it once");
+  assert.ok(Number(bytesOf(later, a.signInName)) + Number(bytesOf(later, b.signInName)) > Number(later.serverStorageBytes));
+});
+
+test("deleting the source that first stored a shared file leaves it counted once, for the person who still keeps it", async () => {
+  // Runs after the test above: A's source stored the file and B's source binds it too.
+  const { A, B } = world.people;
+  const shared = Buffer.byteLength("secret bytes of a");
+  const reconcile = () =>
+    Promise.all(
+      [A, B].map((person) =>
+        reconcilePersonalRetainedSize(personScopeFromCheckedSubject(person.subject, "owner_session"))
+      )
+    );
+  await reconcile();
+  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(A.subject), getPersonalRetainedSize(B.subject)]);
+  const earlier = (await listing(A.sessionCookie)).body;
+
+  const deleted = await fetch(`${world.rsUrl}/v1/owner/connections/${A.connectionId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${await issueOwnerToken(A.subject, { clientId: "pdpp_cli" })}` },
+  });
+  assert.equal(deleted.status, 200);
+
+  // At once, and again after each person's automatic pass: the file is still stored, so it stays in the total
+  // once and now counts as what B's source keeps.
+  for (const moment of ["after the delete", "after the pass"]) {
+    if (moment === "after the pass") {
+      await reconcile();
+    }
+    const later = (await listing(A.sessionCookie)).body;
+    assert.equal(
+      later.serverStorageBytes,
+      Number(earlier.serverStorageBytes) - ownA.total_retained_bytes + shared,
+      `${moment}: the total loses A's own data but keeps the shared file`
+    );
+    assert.equal(
+      (await getPersonalRetainedSize(B.subject)).total_retained_bytes,
+      ownB.total_retained_bytes + shared,
+      `${moment}: B's own Storage page now counts the file B keeps`
+    );
+  }
+});
+
+test("when the last source that uses a file is deleted, the total drops by the file only if the server reclaims it", async () => {
+  // Runs after the tests above. B's main source stores a file and B's empty source binds it too; then the main
+  // source stops using it (a stream reset does that; here its binding row is removed). Deleting the empty source
+  // drops the file's last binding: PostgreSQL reclaims the file, SQLite keeps it on disk.
+  const { A, B } = world.people;
+  const lonely = Buffer.from("kept only by the second source");
+  assert.equal((await uploadAs(B, B.connectionId, "attach_b_lonely", lonely)).status, 200);
+  assert.equal((await uploadAs(B, "cin_people_b_empty", "attach_b_lonely_2", lonely)).status, 200);
+  const unbind = "DELETE FROM blob_bindings WHERE connector_instance_id = ? AND record_key = 'attach_b_lonely'";
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(unbind.replace("?", "$1"), [B.connectionId]);
+  } else {
+    getDb().prepare(unbind).run(B.connectionId);
+  }
+  const reconcileB = () => reconcilePersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"));
+  await reconcileB();
+  const earlier = Number((await listing(A.sessionCookie)).body.serverStorageBytes);
+  const ownB = (await getPersonalRetainedSize(B.subject)).total_retained_bytes;
+
+  assert.equal((await deleteSource(B, "cin_people_b_empty")).status, 200);
+  const reclaimed = isPostgresStorageBackend() ? lonely.byteLength : 0;
+  for (const moment of ["after the delete", "after the pass"]) {
+    if (moment === "after the pass") {
+      await reconcileB();
+    }
+    const later = (await listing(A.sessionCookie)).body;
+    assert.equal(later.serverStorageBytes, earlier - reclaimed, `${moment}: the total follows what is stored`);
+    assert.equal((await getPersonalRetainedSize(B.subject)).total_retained_bytes, ownB - reclaimed, moment);
+  }
+});
+
+test("a server whose last data source is deleted says 0 B, not that it is working the size out", async () => {
+  const { A, B } = world.people;
+  for (const [person, id] of [
+    [A, A.upload.connectionId],
+    [B, B.connectionId],
+    [B, B.upload.connectionId],
+    [B, "cin_people_b_cold"],
+    [A, A.collector.connectorInstanceId],
+    [B, B.collector.connectorInstanceId],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: one delete at a time, as a person would.
+    assert.equal((await deleteSource(person, id)).status, 200, id);
+  }
+  const body = (await listing(A.sessionCookie)).body;
+  assert.equal(body.serverStorageBytes, 0);
+  for (const entry of body.people) {
+    assert.equal(entry.storageBytes, 0, entry.name);
+  }
+});

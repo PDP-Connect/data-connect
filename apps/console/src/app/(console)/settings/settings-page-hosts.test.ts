@@ -171,12 +171,15 @@ test("settings keeps the required section order and leaves the developer pages t
   }
 })
 
-test("only an admin can open the server sign-in settings", async () => {
+test("only an admin can open the server sign-in settings and Storage", async () => {
   const admin = await render(false, false, true)
   assert.match(admin, /href="\/settings\/how-people-sign-in"[\s\S]*?How people sign in/)
 
+  assert.match(admin, /href="\/settings\/storage"[\s\S]*?Storage/)
+
   const member = await render(false, false, false)
   assert.doesNotMatch(member, /href="\/settings\/how-people-sign-in"/)
+  assert.doesNotMatch(member, /href="\/settings\/storage"/)
 })
 
 test("the Experimental data sources switch lives on For developers, not on Settings", async () => {

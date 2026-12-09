@@ -13,51 +13,6 @@ const base = { canRestore: false, canHelpSignIn: false, current: false, role: "p
 
 async function renderRoster(roster: PeopleRosterModel) {
   const { PeopleRoster } = await import("./people-roster.tsx");
-  const roster: PeopleRosterModel = {
-    now: 1_000_000,
-    people: [
-      {
-        id: "owner",
-        current: true,
-        canRestore: false,
-        canHelpSignIn: false,
-        name: "Sam Rivera",
-        signInName: "sam",
-        signInContact: null,
-        signInMethod: "Password",
-        role: "admin",
-        state: "active",
-        storageBytes: 6_400_000_000,
-      },
-      {
-        id: "member",
-        current: false,
-        canRestore: false,
-        canHelpSignIn: false,
-        name: "Maya Rivera",
-        signInName: null,
-        signInContact: "maya@household.invalid",
-        signInMethod: "Pocket ID",
-        role: "person",
-        state: "active",
-        storageBytes: 1_200_000_000,
-      },
-      {
-        id: "removed",
-        current: false,
-        canRestore: true,
-        canHelpSignIn: false,
-        name: "Jo Rivera",
-        signInName: "jo",
-        signInContact: "jo",
-        signInMethod: "Password",
-        role: "person",
-        state: "being removed",
-        storageBytes: 512,
-      },
-    ],
-    invites: [{ id: "invite", name: "Alex Rivera", expiresAt: 1_000_000 + 7 * 86_400 }],
-  };
   const { document } = new JSDOM(
     renderToStaticMarkup(
       <PeopleRoster
@@ -266,4 +221,30 @@ test("a person whose size is not known yet shows no figure and no waiting word",
   assert.ok(row.includes("Sam Rivera") && row.includes("sam"), "the row still shows who they are");
   assert.ok(!/calculating|measuring|counting|\bGB\b|\bMB\b|\bB\b/i.test(row), "no size and no waiting word");
   assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
+});
+
+test("a person with nothing connected shows 0 B, and no sign-in line is a dash", async () => {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  // As the server sends it: a person with no data source stores nothing (0), and has no sign-in name.
+  const person = { current: false, canRestore: false, canHelpSignIn: false, signInContact: null, signInMethod: "Password", role: "person", state: "paused" } as const;
+  const roster: PeopleRosterModel = {
+    now: 1_000_000,
+    people: [{ ...person, id: "empty", name: "Jo Rivera", signInName: null, storageBytes: 0 }],
+    invites: [],
+  };
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async () => ({ ok: true })}
+        helpSignIn={async () => ({ ok: false, message: "unused" })}
+        inviteAction={null}
+        inviteOffered={false}
+        roster={roster}
+      />
+    )
+  ).window;
+  const row = document.querySelector("li")?.textContent ?? "";
+  assert.ok(row.includes("0 B"), "a person with nothing connected stores nothing");
+  assert.ok(!(document.body.textContent ?? "").includes("—"), "no dash anywhere");
 });

@@ -152,6 +152,7 @@ import {
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
+  applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
@@ -6843,6 +6844,10 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   // again. Repairing this needs a returning-many read primitive the bounded
   // `lib/db.ts` layer does not expose yet.
   exec(referenceQueries.recordsDeleteDeleteBlobsByInstance, [connectorInstanceId]);
+  // A blob this connection stored that another still binds stays stored: hand it on, bytes first, so it is still
+  // counted once (see hand-on-shared-blobs-by-instance.sql).
+  exec(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance, [connectorInstanceId, connectorInstanceId]);
+  exec(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
   return count;
@@ -6861,6 +6866,11 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
  * never see again, and nothing else in the codebase collects orphans. Keying on
  * the unbound set reclaims exactly the bytes this delete stranded, whoever
  * uploaded them.
+ *
+ * A reclaimed blob leaves the stored-by figure (`blob_owned_bytes`) of the connection that holds it, in this same
+ * transaction: that connection may still be live (it stopped binding the blob earlier), and the server total and
+ * its person's Storage page count what it holds. A holder that is not a person's live connection has no figure a
+ * page reads, so it is left to the next full measurement.
  */
 async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBlobIds: string[]): Promise<void> {
   if (unboundBlobIds.length === 0) {
@@ -6875,11 +6885,12 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
   const batchSize = 256;
   let offset = 0;
   let hasMore = true;
+  const released = new Map<string, { connectorId: string; bytes: number }>();
   try {
     while (hasMore) {
       const batch = orderedBlobIds.slice(offset, offset + batchSize);
       if (batch.length === 0) {
-        return;
+        break;
       }
       // The FK takes KEY SHARE when a writer adds a binding. Wait here, then
       // check references in a NEW READ COMMITTED statement so committed writers
@@ -6894,17 +6905,37 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
       );
       const blobIds = candidates.rows.map((row) => row.blob_id);
       if (blobIds.length > 0) {
-        await client.query(
-          `DELETE FROM blobs
-          WHERE blob_id = ANY($1::text[])
-            AND NOT EXISTS (
-              SELECT 1 FROM blob_bindings WHERE blob_bindings.blob_id = blobs.blob_id
-            )`,
+        const reclaimed = await client.query<{ connector_id: string; connector_instance_id: string; size_bytes: string }>(
+          `WITH reclaimed AS (
+             DELETE FROM blobs
+              WHERE blob_id = ANY($1::text[])
+                AND NOT EXISTS (
+                  SELECT 1 FROM blob_bindings WHERE blob_bindings.blob_id = blobs.blob_id
+                )
+             RETURNING connector_id, connector_instance_id, size_bytes
+           )
+           SELECT reclaimed.connector_id, reclaimed.connector_instance_id, reclaimed.size_bytes
+             FROM reclaimed
+             JOIN connector_instances ci ON ci.connector_instance_id = reclaimed.connector_instance_id
+            WHERE ci.owner_subject_id IS NOT NULL`,
           [blobIds]
         );
+        for (const row of reclaimed.rows) {
+          const holder = released.get(row.connector_instance_id) ?? { connectorId: row.connector_id, bytes: 0 };
+          holder.bytes += Number(row.size_bytes);
+          released.set(row.connector_instance_id, holder);
+        }
       }
       offset += batchSize;
       hasMore = offset < orderedBlobIds.length;
+    }
+    for (const [connectorInstanceId, { connectorId, bytes }] of released) {
+      // biome-ignore lint/performance/noAwaitInLoops: one transaction client; each holder's figure in turn.
+      await applyRetainedSizeDeltaWithin(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], {
+        blobOwnedBytesDelta: -bytes,
+        connectorId,
+        connectorInstanceId,
+      });
     }
   } catch (err) {
     if ((err as { code?: string } | null)?.code === "55P03") {
@@ -6913,6 +6944,12 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
     }
     throw err;
   }
+}
+
+/** A registered statement is written with `?` placeholders; PostgreSQL wants `$n`. */
+function postgresPlaceholders(sql: string): string {
+  let index = 0;
+  return sql.replace(/\?/gu, () => `$${++index}`);
 }
 
 /**
@@ -6940,6 +6977,14 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     client,
     unbound.rows.map((row) => row.blob_id)
   );
+  // The same two statements as the SQLite arm: a shared blob this connection stored is handed on, bytes first.
+  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance.sql), [
+    connectorInstanceId,
+    connectorInstanceId,
+  ]);
+  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance.sql), [
+    connectorInstanceId,
+  ]);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;

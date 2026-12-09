@@ -689,6 +689,30 @@ export async function listPeopleRetainedBytes(scope: StorageScope): Promise<Map<
   ]));
 }
 
+/**
+ * What the server stores, each stored thing once: every owned connection's records, history and rejections, plus
+ * only the blobs it stored itself (`blob_owned_bytes`), the same count each person's own Storage page uses. A blob is
+ * content-addressed, so two people's connections can bind one blob; `listPeopleRetainedBytes` counts it for both,
+ * so the people's sizes can add up to more than this. Null until every owned connection was measured once or holds
+ * nothing, the same rule as a person's size; a server with no owned connection stores nothing, 0. One summary row
+ * per connection is read; no record is. Install-wide: the caller declares it with a `SystemScope`.
+ */
+export async function readServerStoredBytes(scope: SystemScope): Promise<number | null> {
+  if (requireStorageScope(scope).kind !== "system") {
+    throw new Error("The server's stored total is install-wide.");
+  }
+  const [row] = await sqlAll<{ stored_bytes: number | string | null }>(
+    `SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
+              THEN COALESCE(SUM(
+                r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes
+                + r.blob_owned_bytes), 0) END AS stored_bytes
+       FROM connector_instances ci
+       LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
+       WHERE ci.owner_subject_id IS NOT NULL`
+  );
+  return row?.stored_bytes == null ? null : Number(row.stored_bytes);
+}
+
 export async function listRetainedSizeConnections({ connectorInstanceId }: ConnectionFilter = {}) {
   const rows = await getRetainedSizeStore().listConnectionRows({ connectorInstanceId });
   return (rows as RetainedSizeRow[]).map(shapeConnectionRow);

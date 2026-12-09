@@ -65,6 +65,7 @@ test("the signed-in person's row comes first even when an earlier admin is liste
     id,
     current,
     canRestore: false,
+    canHelpSignIn: false,
     name: id,
     signInName: id,
     signInContact: null,

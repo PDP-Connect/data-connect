@@ -61,6 +61,7 @@ for (const source of ["desktop", "env", "app"] as const) test(`the Forgot passwo
   await peopleStore.adoptInstallOwner("owner_local");
   try {
     const auth = createOwnerAuthPlaceholder({
+      instanceIdentity: () => ephemeralIdentity,
       peopleStore,
       ...(source === "app" ? { passwordVerifier: await createOwnerPasswordVerifier("test-only-not-a-real-password") } : { password: "test-only-not-a-real-password", passwordManagedByDesktop: source === "desktop" }),
       sessionStore: createMemoryOwnerSessionStore(),

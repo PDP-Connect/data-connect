@@ -38,6 +38,7 @@ widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode")
 
 const pages = [
   ["/settings/people", () => import("./people/page.tsx")],
+  ["/settings/storage", () => import("./storage/page.tsx")],
   ["/settings/data-source-updates", () => import("./data-source-updates/page.tsx")],
   ["/settings/how-people-sign-in", () => import("./how-people-sign-in/page.tsx")],
   ["/settings/remote-access", () => import("./remote-access/page.tsx")],
@@ -88,7 +89,7 @@ test("each server management page opens for the admin and answers Page not found
   assert.equal(first.status, 200);
   assert.equal((await first.json() as { invitingAllowed: boolean }).invitingAllowed, true);
   cookie = admin;
-  for (const [, load] of pages.slice(0, 3)) {
+  for (const [, load] of pages.slice(0, 4)) {
     assert.ok(React.isValidElement(await openPage(load)), "the sole signed-in admin can open this page");
   }
   const invite = await post("/owner/people/invites", { name: "Bea" }, admin);

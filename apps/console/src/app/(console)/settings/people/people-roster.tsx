@@ -57,6 +57,11 @@ function initials(name: string) {
     .join("");
 }
 
+/** The line under a name: how the person is known at sign-in, each value once. No line when there is none. */
+function signInLine(person: PeopleRosterModel["people"][number]) {
+  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
+}
+
 function expiryLabel(expiresAt: number, now: number) {
   const days = Math.max(0, Math.ceil((expiresAt - now) / 86_400));
   if (days === 0) {
@@ -372,9 +377,4 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
       </Dialog>
     </ListPage>
   );
-}
-
-/** What a person signs in with, as they know it: the service's contact, the sign-in name, or both once. Nothing when neither exists. */
-function signInLine(person: { signInContact: string | null; signInName: string | null }): string {
-  return [...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ");
 }
