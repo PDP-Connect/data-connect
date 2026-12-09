@@ -1423,6 +1423,13 @@ async function handleDesktopPairingRedeem(
     });
 }
 
+/** The refusal for an owner request that does not come from this device while the server has no owner password. */
+export const LOCAL_REQUESTS_ONLY = {
+  code: "local_requests_only",
+  message:
+    "This server has no owner password, so it answers owner requests only from the device it runs on. Set an owner password to reach it from anywhere else.",
+} as const;
+
 function handleDisabledOwnerSession(
   req: AuthRequest,
   res: AuthResponse,
@@ -1441,12 +1448,7 @@ function handleDisabledOwnerSession(
       .status(403)
       .setHeader("Content-Type", "application/json")
       .json({
-        error: {
-          code: "local_requests_only",
-          message:
-            "This server has no owner password, so it answers owner requests only from the device it runs on. Set an owner password to reach it from anywhere else.",
-          type: "permission_error",
-        },
+        error: { ...LOCAL_REQUESTS_ONLY, type: "permission_error" },
       });
     return;
   }

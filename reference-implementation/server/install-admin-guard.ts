@@ -18,7 +18,7 @@ import {
 	openInstanceSession,
 	readAuthorityMiddleware,
 } from "./read-authority.ts";
-import type { createOwnerAuthPlaceholder } from "./owner-auth.ts";
+import { LOCAL_REQUESTS_ONLY, type createOwnerAuthPlaceholder } from "./owner-auth.ts";
 import { createPeopleStore } from "./stores/people-store.ts";
 
 type OwnerAuth = ReturnType<typeof createOwnerAuthPlaceholder>;
@@ -35,6 +35,11 @@ export interface InstallAdminGuardDeps<Res> {
 	readonly refuse: (res: Res, status: number, code: string, message: string) => void;
 	/** Writes the server's error body for an error thrown while checking. */
 	readonly fail: (res: Res, error: Error) => void;
+	/**
+	 * Whether the request comes from the device the server runs on. With owner sign-in off the install's
+	 * only person is the caller, so only such a request may act as them.
+	 */
+	readonly isFromThisDevice: (req: GuardRequest) => boolean;
 }
 
 export type InstallGuardPurpose = "person_data" | "server_page";
@@ -46,6 +51,10 @@ export function createInstallAdminGuard<Res>(deps: InstallAdminGuardDeps<Res>) {
 				const auth = deps.ownerAuth();
 				if (!auth) {
 					deps.refuse(res, 401, "no_credential", installAdminRefusalMessage("no_credential", ""));
+					return;
+				}
+				if (!auth.enabled && !deps.isFromThisDevice(req)) {
+					deps.refuse(res, 403, LOCAL_REQUESTS_ONLY.code, LOCAL_REQUESTS_ONLY.message);
 					return;
 				}
 				const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, Res>(

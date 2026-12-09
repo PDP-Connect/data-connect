@@ -14,7 +14,8 @@
  * whatever they resolve to. Shorthand IPv4 (`127.1`, `0x7f.1`) is refused too:
  * a URL parser has already folded those to the dotted form.
  *
- * It takes a bare host or address: no port, no scheme; IPv6 may be bracketed.
+ * It takes a bare host or address: no port, no scheme. Brackets are for IPv6
+ * only, so `[localhost]` and `[127.0.0.1]` are refused.
  * It has no imports so the server and the console (also in the browser) load it.
  */
 const OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
@@ -28,6 +29,9 @@ export function isThisDeviceHost(value: string | null | undefined): boolean {
   let host = value.trim().toLowerCase()
   if (host.startsWith("[") && host.endsWith("]")) {
     host = host.slice(1, -1)
+    if (!host.includes(":")) {
+      return false
+    }
   }
   if (host === "localhost") {
     return true
