@@ -1155,14 +1155,14 @@ test("Update all does not reinstall a data source that was removed after the bat
     w.catalog = [entryFor(2, "2.0.0")];
     await service.uninstall(ID); // the owner removes it after the batch row was queued
     const activations = w.activations.length;
-    for (const options of [{ bulk: true, expectDigest: digestOf(2) }, { expectDigest: digestOf(2) }, {}]) {
+    for (const options of [{ bulk: true, expectDigest: digestOf(2) }, { expectDigest: digestOf(2) }]) {
       // biome-ignore lint/performance/noAwaitInLoops: Each refusal is checked on its own.
       await assert.rejects(service.update(ID, options), ConnectorNotInstalledError);
     }
     assert.equal(w.activations.length, activations, "nothing was activated");
     assert.deepEqual(await service.status(), []);
-    // Add is how it comes back, and it is the person's own choice.
-    assert.equal((await service.install(ID, digestOf(2))).digest, digestOf(2));
+    // An update that names no release shows no version: it is the repair of a missing package, and it installs.
+    assert.equal((await service.update(ID, {})).digest, digestOf(2));
   }));
 
 test("an update that names no digest is classified too, and a named one is the person's own review", () =>

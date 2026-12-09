@@ -312,14 +312,14 @@ test("a stopped sync is reported only to the person whose sync it was, an admin 
 	}
 });
 
-test("an update that names the release the person saw passes it to the service, an admin's too; a malformed digest is refused", async () => {
+test("an update that names the release the admin saw passes it to the service; a member is refused; a malformed digest is refused", async () => {
 	updateOptions.length = 0;
 	const named = { connector_id: CONNECTOR, digest: CURRENT_DIGEST };
-	assert.equal((await post("B", "update", true, named)).status, 200);
+	assert.equal((await post("B", "update", true, named)).status, 403, "updating is for an admin: a member's named release is refused too");
 	assert.equal((await post("A", "update", true, named)).status, 200);
-	assert.deepEqual(updateOptions, [{ currentVersionOnly: true, expectDigest: CURRENT_DIGEST }, { expectDigest: CURRENT_DIGEST }]);
+	assert.deepEqual(updateOptions, [{ expectDigest: CURRENT_DIGEST }]);
 	updateOptions.length = 0;
-	const malformed = await post("B", "update", true, { connector_id: CONNECTOR, digest: "latest" });
+	const malformed = await post("A", "update", true, { connector_id: CONNECTOR, digest: "latest" });
 	assert.equal(malformed.status, 400);
 	assert.deepEqual(updateOptions, [], "a malformed digest never reaches the service");
 });
