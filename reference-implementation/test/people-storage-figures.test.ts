@@ -9,8 +9,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
   applyRetainedSizeBlobDelta,
@@ -56,6 +58,29 @@ async function listing(cookie: string, view = ""): Promise<{ raw: string; body: 
   return { raw, body: JSON.parse(raw) as Listing };
 }
 const FIGURE_FIELDS = /storageBytes|serverStorageBytes/u;
+
+function deleteSource(person: { subject: string }, connectorInstanceId: string) {
+  return issueOwnerToken(person.subject, { clientId: "pdpp_cli" }).then((token) =>
+    fetch(`${world.rsUrl}/v1/owner/connections/${connectorInstanceId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  );
+}
+
+function uploadAs(person: { subject: string; connectorId: string }, connectorInstanceId: string, key: string, bytes: Buffer) {
+  return issueOwnerToken(person.subject, { clientId: "pdpp_cli" }).then((token) =>
+    fetch(
+      `${world.rsUrl}/v1/blobs?${new URLSearchParams({
+        connector_id: person.connectorId,
+        connector_instance_id: connectorInstanceId,
+        record_key: key,
+        stream: "attachments",
+      })}`,
+      { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/plain" }, body: bytes }
+    )
+  );
+}
 
 /** Adds a data source for a person, holding nothing. */
 function addSource(person: { connectorId: string; subject: string }, connectorInstanceId: string) {
@@ -263,5 +288,56 @@ test("deleting the source that first stored a shared file leaves it counted once
       ownB.total_retained_bytes + shared,
       `${moment}: B's own Storage page now counts the file B keeps`
     );
+  }
+});
+
+test("when the last source that uses a file is deleted, the total drops by the file only if the server reclaims it", async () => {
+  // Runs after the tests above. B's main source stores a file and B's empty source binds it too; then the main
+  // source stops using it (a stream reset does that; here its binding row is removed). Deleting the empty source
+  // drops the file's last binding: PostgreSQL reclaims the file, SQLite keeps it on disk.
+  const { A, B } = world.people;
+  const lonely = Buffer.from("kept only by the second source");
+  assert.equal((await uploadAs(B, B.connectionId, "attach_b_lonely", lonely)).status, 200);
+  assert.equal((await uploadAs(B, "cin_people_b_empty", "attach_b_lonely_2", lonely)).status, 200);
+  const unbind = "DELETE FROM blob_bindings WHERE connector_instance_id = ? AND record_key = 'attach_b_lonely'";
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(unbind.replace("?", "$1"), [B.connectionId]);
+  } else {
+    getDb().prepare(unbind).run(B.connectionId);
+  }
+  const reconcileB = () => reconcilePersonalRetainedSize(personScopeFromCheckedSubject(B.subject, "owner_session"));
+  await reconcileB();
+  const earlier = Number((await listing(A.sessionCookie)).body.serverStorageBytes);
+  const ownB = (await getPersonalRetainedSize(B.subject)).total_retained_bytes;
+
+  assert.equal((await deleteSource(B, "cin_people_b_empty")).status, 200);
+  const reclaimed = isPostgresStorageBackend() ? lonely.byteLength : 0;
+  for (const moment of ["after the delete", "after the pass"]) {
+    if (moment === "after the pass") {
+      await reconcileB();
+    }
+    const later = (await listing(A.sessionCookie)).body;
+    assert.equal(later.serverStorageBytes, earlier - reclaimed, `${moment}: the total follows what is stored`);
+    assert.equal((await getPersonalRetainedSize(B.subject)).total_retained_bytes, ownB - reclaimed, moment);
+  }
+});
+
+test("a server whose last data source is deleted says 0 B, not that it is working the size out", async () => {
+  const { A, B } = world.people;
+  for (const [person, id] of [
+    [A, A.upload.connectionId],
+    [B, B.connectionId],
+    [B, B.upload.connectionId],
+    [B, "cin_people_b_cold"],
+    [A, A.collector.connectorInstanceId],
+    [B, B.collector.connectorInstanceId],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: one delete at a time, as a person would.
+    assert.equal((await deleteSource(person, id)).status, 200, id);
+  }
+  const body = (await listing(A.sessionCookie)).body;
+  assert.equal(body.serverStorageBytes, 0);
+  for (const entry of body.people) {
+    assert.equal(entry.storageBytes, 0, entry.name);
   }
 });
