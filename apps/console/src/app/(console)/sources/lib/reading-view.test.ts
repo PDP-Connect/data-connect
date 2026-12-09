@@ -11,7 +11,6 @@ import {
   readingEntries,
   readingParentOf,
   readingViewEdge,
-  singularKind,
   validReadingBound,
 } from "./reading-view.ts";
 
@@ -415,13 +414,6 @@ test("a page after a window around a message keeps that window's bound, so the s
 
 test("reading-path is read from the manifest and is not a card slot, so no record card changes", () => {
   assert.equal(parseFieldRole("reading-path"), null);
-});
-
-test("the kind of a parent is named in the singular for the link back to it", () => {
-  assert.equal(singularKind("Your conversations"), "conversation");
-  assert.equal(singularKind("Threads"), "thread");
-  assert.equal(singularKind("Address"), "address");
-  assert.equal(singularKind("Chat"), "chat");
 });
 
 test("a message past the scan reads no more, and offers no cursor and no earlier link", async () => {

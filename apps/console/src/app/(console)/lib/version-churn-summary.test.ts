@@ -20,6 +20,7 @@
  * `record-version-stats.test.ts`.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { RefRecordVersionDisposition, RefRecordVersionStatsRow } from "./ref-client.ts";
 import {
@@ -50,7 +51,6 @@ const ONE_STREAM_NEEDS_REVIEW_RE = /1 stream need(s)? review/;
 const TWO_STREAMS_NEED_REVIEW_RE = /2 streams need review/;
 const ONE_COMPACTION_CANDIDATE_RE = /1 compaction candidate/;
 const ONE_EXPECTED_RETAINED_RE = /1 expected retained history/;
-const BALANCE_RE = /balance/;
 const REVIEWED_RESIDUE_RE = /reviewed residue/;
 const COMPACTION_CANDIDATE_RE = /compaction candidate/;
 const EXPECTED_RETAINED_HISTORY_RE = /expected retained history/;
@@ -329,7 +329,7 @@ test("buildChurnDrilldownRows omits the dry-run command for point-in-time rows a
   const guidance = built[0]?.pointInTimeGuidance ?? "";
   assert.match(guidance, NOT_COMPACTABLE_RE);
   assert.match(guidance, APPEND_KEYED_RE);
-  assert.match(guidance, FOLLOWER_RE);
+  assert.doesNotMatch(guidance, FOLLOWER_RE);
 });
 
 test("buildChurnDrilldownRows omits the dry-run command for recurring snapshots and carries guidance", () => {
@@ -376,11 +376,11 @@ test("pointInTimeGuidance returns null for reviewed residue", () => {
   assert.equal(pointInTimeGuidance(reviewedRow({ connector_id: "usaa", stream: "accounts" })), null);
 });
 
-test("pointInTimeGuidance names the ynab/accounts balance fields", () => {
+test("pointInTimeGuidance without a manifest note omits the parenthetical", () => {
   const guidance = pointInTimeGuidance(expectedRow({ connector_id: "ynab", stream: "accounts" })) ?? "";
   assert.match(guidance, NOT_COMPACTABLE_RE);
   assert.match(guidance, APPEND_KEYED_RE);
-  assert.match(guidance, BALANCE_RE);
+  assert.ok(guidance.startsWith("Real-field point-in-time churn."));
 });
 
 test("pointInTimeGuidance describes recurring snapshots as expected non-compactable history", () => {
@@ -575,4 +575,18 @@ test("remediation never changes the disposition or the needs-review headline", (
   const summary = summarizeVersionChurn([fingerprintChaseRow(), fingerprintUsaaRow(), migrationRow(), retentionRow()]);
   assert.ok(summary);
   assert.equal(summary.needsReview, false);
+});
+
+test("point-in-time notes follow the shipped stream declaration, not the connector name", () => {
+  for (const [connector, stream] of [["github", "user"], ["slack", "channels"], ["slack_browser", "channels"]] as const) {
+    const manifest = JSON.parse(readFileSync(new URL(
+      `../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${connector}/manifest.json`,
+      import.meta.url,
+    ), "utf8")) as { connector_id: string; streams: { name: string; compaction_class_note?: string }[] };
+    const note = manifest.streams.find((entry) => entry.name === stream)?.compaction_class_note;
+    assert.ok(note);
+    const row = expectedRow({ connector_id: manifest.connector_id, stream });
+    assert.ok(pointInTimeGuidance(row, [manifest])?.includes(`(${note})`));
+    assert.ok(buildChurnDrilldownRows([row], [manifest])[0]?.pointInTimeGuidance?.includes(`(${note})`));
+  }
 });

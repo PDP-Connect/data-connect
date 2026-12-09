@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
@@ -380,9 +381,11 @@ test("review mode shows the choices as made: no ticks, no select-all, no filter 
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
   // The terms come before the sources, so the pinned Allow never comes before them.
-  assert.ok(html.indexOf("For how long") < html.indexOf("After you allow"));
-  assert.ok(html.indexOf("After you allow") < html.indexOf("What it can read"));
-  assert.ok(html.indexOf("What it can read") < html.indexOf("Allow</button>"));
+  const expected = APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]);
+  const headings = Array.from(html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g), ([, heading]) => heading)
+    .filter(heading => heading !== undefined && expected.includes(heading));
+  assert.deepEqual(headings, expected);
+  assert.ok(html.indexOf(approvalLabels.read) < html.indexOf("Allow</button>"));
 });
 
 test("a review of more than 12 data sources gets a filter box and still no ticks", () => {

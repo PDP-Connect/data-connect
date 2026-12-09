@@ -952,7 +952,7 @@ export function ConnectorPageView({
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
-        intro={header.account}
+        sourceHeading={{ under: header.account }}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
         state={
           <>
