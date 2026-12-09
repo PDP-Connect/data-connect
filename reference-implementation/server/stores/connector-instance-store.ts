@@ -10,6 +10,11 @@ import {
   resolveCanonicalConnectorInstanceId,
 } from "../connector-instance-canonicalization.ts";
 import { assertRemoteControlSupported } from "../connector-instance-placement.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+} from "../person-scope.ts";
 
 // Type definitions
 interface ConnectorInstance {
@@ -1912,28 +1917,30 @@ export function createSqliteConnectorInstanceStore() {
     // cross-request identity claim; a concurrent claim for the same verified
     // identity raises the backend's normal unique-constraint error for the
     // route to resolve to the winner.
-    updateStaticSecretBinding({
-      connectorInstanceId,
-      connectorId,
-      ownerSubjectId,
-      sourceBinding,
-      sourceBindingKey,
-      updatedAt,
-    }: {
-      connectorId: string;
-      connectorInstanceId: string;
-      ownerSubjectId: string;
-      sourceBinding: Record<string, unknown>;
-      sourceBindingKey: string;
-      updatedAt: string;
-    }): ConnectorInstance | null {
+    updateStaticSecretBinding(
+      scope: PersonScope,
+      {
+        connectorInstanceId,
+        connectorId,
+        sourceBinding,
+        sourceBindingKey,
+        updatedAt,
+      }: {
+        connectorId: string;
+        connectorInstanceId: string;
+        sourceBinding: Record<string, unknown>;
+        sourceBindingKey: string;
+        updatedAt: string;
+      }
+    ): ConnectorInstance | null {
+      requirePersonScope(scope);
       writeTransaction(() => {
         const result = exec(referenceQueries.connectorInstancesUpdateStaticSecretBinding, [
           sourceBindingKey,
           stableJson(sourceBinding),
           updatedAt,
           connectorInstanceId,
-          ownerSubjectId,
+          scope.personId,
           connectorId,
         ]);
         if (result.changes) {
@@ -1943,7 +1950,7 @@ export function createSqliteConnectorInstanceStore() {
           ]);
         }
       });
-      return this.get(connectorInstanceId);
+      return this.getForOwner(connectorInstanceId, scope.personId);
     },
 
     // Terminal-gate revision (2026-07-29): the status write and its
@@ -2878,21 +2885,23 @@ export function createPostgresConnectorInstanceStore() {
     // unique constraint is enforced by the database, not by a process-local
     // read/then-write sequence, so concurrent owners/processes cannot both
     // claim one verified identity.
-    async updateStaticSecretBinding({
-      connectorInstanceId,
-      connectorId,
-      ownerSubjectId,
-      sourceBinding,
-      sourceBindingKey,
-      updatedAt,
-    }: {
-      connectorId: string;
-      connectorInstanceId: string;
-      ownerSubjectId: string;
-      sourceBinding: Record<string, unknown>;
-      sourceBindingKey: string;
-      updatedAt: string;
-    }): Promise<ConnectorInstance | null> {
+    async updateStaticSecretBinding(
+      scope: PersonScope,
+      {
+        connectorInstanceId,
+        connectorId,
+        sourceBinding,
+        sourceBindingKey,
+        updatedAt,
+      }: {
+        connectorId: string;
+        connectorInstanceId: string;
+        sourceBinding: Record<string, unknown>;
+        sourceBindingKey: string;
+        updatedAt: string;
+      }
+    ): Promise<ConnectorInstance | null> {
+      requirePersonScope(scope);
       await withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
           const result = await client.query(
@@ -2904,18 +2913,20 @@ export function createPostgresConnectorInstanceStore() {
                AND owner_subject_id = $5
                AND connector_id = $6
                AND status IN ('active', 'draft', 'paused')`,
-            [sourceBindingKey, stableJson(sourceBinding), updatedAt, connectorInstanceId, ownerSubjectId, connectorId]
+            [sourceBindingKey, stableJson(sourceBinding), updatedAt, connectorInstanceId, scope.personId, connectorId]
           );
           if (result.rowCount) {
+            const owner = postgresPersonConnectionFilter(scope, 3);
             await client.query(
-              `UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', last_error = $1 WHERE connector_instance_id = $2`,
-              ["static-secret binding updated", connectorInstanceId]
+              `UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', last_error = $1
+               WHERE connector_instance_id = $2 AND ${owner.sql}`,
+              ["static-secret binding updated", connectorInstanceId, owner.param]
             );
           }
         },
         { lockConnectorInstanceId: connectorInstanceId }
       );
-      return await this.get(connectorInstanceId);
+      return await this.getForOwner(connectorInstanceId, scope.personId);
     },
 
     async updateStatus(

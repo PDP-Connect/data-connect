@@ -21,6 +21,7 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { listSpineEventsPage } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import { activateDraftConnection, startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { mountRefStaticSecretCredentialCapture } from "../server/routes/ref-static-secret-credentials.ts";
 import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -1424,10 +1425,10 @@ test("a paused historical-archive row with a residual verified identity refuses 
       // real established id so the capture below targets the actual row.
       const established_instance = await instanceStore.get(draftConnectionId);
       const activeBinding = established_instance?.sourceBinding as { verified_identity?: string };
-      await instanceStore.updateStaticSecretBinding({
+      const scope = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
+      await instanceStore.updateStaticSecretBinding(scope, {
         connectorId: "gmail",
         connectorInstanceId: draftConnectionId,
-        ownerSubjectId: OWNER_SUBJECT_ID,
         sourceBinding: {
           kind: "historical_archive",
           original_connector_instance_id: draftConnectionId,
