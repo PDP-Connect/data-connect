@@ -96,12 +96,14 @@ export default {
   // the `package.json` of every lockstep package `.releaserc.yaml` publishes,
   // and some of those roots are under `reference-implementation/vendor/`.
   //
-  // The last exception is the changed-file classifier the reference workflow runs
+  // Include the changed-file classifier the reference workflow runs
   // from a relative path (`node reference-implementation/scripts/run-tests-impact-paths.ts`).
   // `scripts/reference-classifier.test.ts` executes that workflow step in the
   // sandbox working directory. With the script excluded the step failed to start,
   // fell back to "reference_impacting=true", and the baseline rejected every run
   // whose selection included that test. The script imports only Node built-ins.
+  // Also include the artifact receipt module that release-checkout-history.test.ts
+  // imports for its fixed baseline commit. It depends only on Node built-ins.
   ignorePatterns: [
     "reference-implementation/**",
     "!reference-implementation/stryker.config.mjs",
@@ -111,6 +113,7 @@ export default {
     "!reference-implementation/connector-dependency-loader-bootstrap.mjs",
     "!reference-implementation/vendor/*/package.json",
     "!reference-implementation/scripts/run-tests-impact-paths.ts",
+    "!reference-implementation/vendor/mcp-server/scripts/artifact-receipt.ts",
     "src-tauri/target",
     "packages/*/dist",
     "reports",
