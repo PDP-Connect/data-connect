@@ -57,7 +57,7 @@ import {
   resolveTerminalGapPolicy,
 } from "../server/stores/terminal-gap-classifier.ts";
 import type { AttentionWriterOptions } from "./attention-writer.ts";
-import { createAttentionWriter } from "./attention-writer.ts";
+import { createAttentionWriter, requireAttentionConnectionId } from "./attention-writer.ts";
 import {
   CHECKPOINT_STALL_RUNS,
   type CheckpointCommitDecision,
@@ -3073,7 +3073,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     connectorInstanceId: claimedConnectorInstanceId,
     ownerSubjectId,
   });
-  const resolvedConnectorInstanceId = admittedConnection.connectorInstanceId;
+  const resolvedConnectorInstanceId = requireAttentionConnectionId(admittedConnection.connectorInstanceId, "runConnector");
 
   // Section 3.3: a required binding this runtime cannot supply is refused before spawn.
   const bindingInstances = normalizeBindingDeclarations(manifest.runtime_requirements?.bindings);
@@ -3667,7 +3667,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const attentionStore = opts.connectorAttentionStore || getDefaultConnectorAttentionStore();
   const attentionWriter = createAttentionWriter({
     connectorId,
-    connectorInstanceId: normalizedConnectorInstanceId,
+    connectorInstanceId: resolvedConnectorInstanceId,
     log: console,
     runId,
     store: attentionStore,
