@@ -251,7 +251,7 @@ onBothStores("after recovery, two archived entries of one service that read alik
     await ingest(rsUrl, ownerToken, connectorId, liveId, LIVE);
     // The third also kept a second kind of record, so the chooser reads it differently.
     const track = await fetchJson(
-      `${rsUrl}/v1/ingest/top_tracks?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${different}`,
+      `${rsUrl}/v1/ingest/saved_tracks?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${different}`,
       {
         body: `${JSON.stringify({ data: { id: "track_kept", name: "A track" }, key: "track_kept" })}\n`,
         headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
