@@ -20,7 +20,8 @@ export const installFailureCopy = {
 export const gettingReadyCopy = {
   add: (name: string) => `Add ${name}`,
   installingNext: "The first time this can take up to a minute. The form opens by itself when it is ready.",
-  installing: (name: string) => `Installing support for ${name}…`,
+  needsAdding: (name: string) => `DataConnect needs to add ${name} before you can connect it. This takes a moment.`,
+  installing: (name: string) => `Adding ${name}…`,
   checking: (name: string) => `Checking that ${name} is ready…`,
   failure: {
     "download-failed": (name: string) => `Couldn't download support for ${name}.`,

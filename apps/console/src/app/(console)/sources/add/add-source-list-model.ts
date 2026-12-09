@@ -21,8 +21,14 @@ export interface AddSourceRow {
   readonly accountCount: number;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
+  /** The name as supplied by the selected catalog entry. */
+  readonly catalogLabel?: string;
   readonly connectorKey: string;
   readonly displayName: string;
+  readonly collisionWay?: {
+    readonly title: string;
+    readonly accessibleName: string;
+  };
   readonly group: SetupGroup;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly method: string | null;
@@ -198,23 +204,37 @@ function setupMethod(entry: ConnectorCatalogEntry): string | null {
   return SETUP_METHOD[group];
 }
 
+const WAY_TITLE = {
+  browser: "From your signed-in browser",
+  file: "From an export file",
+  export: "Request a full export",
+  token: "With an access token",
+} as const;
+const COLLISION_WAY_ORDER: readonly string[] = [WAY_TITLE.browser, WAY_TITLE.file, WAY_TITLE.export, WAY_TITLE.token];
+
 function describeWay(entry: ConnectorCatalogEntry, group: SetupGroup): AddSourceRow["way"] {
   if (entry.modality === "browser_bound") {
     return entry.browserExport
-      ? { title: "Request a full export", summary: "Sign in in your browser and wait for the service to prepare its export." }
-      : { title: "From your signed-in browser", summary: "Copy records the service makes available in your browser session." };
+      ? { title: WAY_TITLE.export, summary: "Sign in in your browser and wait for the service to prepare its export." }
+      : { title: WAY_TITLE.browser, summary: "Copy records the service makes available in your browser session." };
   }
   if (group === "file") {
-    return { title: "From an export file", summary: "Choose a file you already exported from the service." };
+    return { title: WAY_TITLE.file, summary: "Choose a file you already exported from the service." };
   }
   if (group === "key" && entry.singlePastedKey) {
-    return { title: "With an access token", summary: "Copy the records your token allows." };
+    return { title: WAY_TITLE.token, summary: "Copy the records your token allows." };
   }
   return undefined;
 }
 
-function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
-  return SETUP_GROUP_ORDER[a.group] - SETUP_GROUP_ORDER[b.group] || compareByName(a, b);
+function visibleNameKey(displayName: string): string {
+  return displayName.toLowerCase();
+}
+
+function wayRank(row: AddSourceRow): number {
+  const title = row.collisionWay?.title;
+  const rank = title ? COLLISION_WAY_ORDER.indexOf(title) : -1;
+  return rank < 0 ? COLLISION_WAY_ORDER.length : rank;
 }
 
 /** The page of a data source the person already has (also where "You already have ..." links). */
@@ -250,8 +270,14 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     accounts.set(identity, group);
   }
   const groups = new Map<string, ConnectorCatalogEntry[]>();
+  const byVisibleName = new Map<string, Set<string>>();
   for (const entry of input.catalog) {
     const identity = connectorLookupKey(entry.connectorKey);
+    const displayName = formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey });
+    const visible = visibleNameKey(displayName);
+    const identities = byVisibleName.get(visible) ?? new Set<string>();
+    identities.add(identity);
+    byVisibleName.set(visible, identities);
     const group = groups.get(identity);
     if (group) group.push(entry);
     else groups.set(identity, [entry]);
@@ -273,6 +299,11 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const firstAccount = serviceAccounts?.entries().next().value;
     const accountCount = serviceAccounts?.size ?? 0;
     const method = setupMethod(entry);
+    const group = setupGroup(entry);
+    const way = describeWay(entry, group);
+    const displayName = formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey });
+    // Use the existing method when the catalog does not claim one of the four named ways (e.g. saved sign-in details).
+    const collisionTitle = (byVisibleName.get(visibleNameKey(displayName))?.size ?? 0) > 1 ? way?.title ?? method : null;
     const action = block
       ? firstAccount && {
         href: accountCount > 1 ? "/data-sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
@@ -283,15 +314,17 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       accountCount,
       action: action ?? null,
       block,
+      catalogLabel: entry.displayName.trim() || entry.connectorKey,
       connectorKey: entry.connectorKey,
-      displayName: formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey }),
-      group: setupGroup(entry),
+      displayName,
+      ...(collisionTitle ? { collisionWay: { title: collisionTitle, accessibleName: `${displayName}, ${collisionTitle.toLowerCase()}` } } : {}),
+      group,
       icon: entry.icon,
       method,
       publicTier: entry.publicTier,
       serviceId,
       serviceName,
-      way: describeWay(entry, setupGroup(entry)),
+      way,
     };
     // Keep known services visible when the catalog couldn't confirm a package.
     if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
@@ -314,8 +347,21 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       publicTier: "development",
     });
   }
-  rows.sort(compareByGroupThenName);
-  blocked.sort(compareByName);
+  // Give a colliding name one setup-group position before sorting ways.
+  // A pairwise override of the old comparator would not be transitive.
+  const groupByVisibleName = new Map<string, number>();
+  for (const row of rows) {
+    if (!row.collisionWay) continue;
+    const key = visibleNameKey(row.displayName);
+    const rank = SETUP_GROUP_ORDER[row.group];
+    groupByVisibleName.set(key, Math.min(rank, groupByVisibleName.get(key) ?? rank));
+  }
+  const position = (row: AddSourceRow) => row.collisionWay
+    ? groupByVisibleName.get(visibleNameKey(row.displayName)) ?? SETUP_GROUP_ORDER[row.group]
+    : SETUP_GROUP_ORDER[row.group];
+  const nameThenWay = (a: AddSourceRow, b: AddSourceRow) => compareByName(a, b) || wayRank(a) - wayRank(b);
+  rows.sort((a, b) => position(a) - position(b) || nameThenWay(a, b));
+  blocked.sort(nameThenWay);
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
     blocked,
@@ -346,7 +392,8 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
+  const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
