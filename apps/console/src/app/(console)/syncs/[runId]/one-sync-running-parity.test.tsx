@@ -5,6 +5,7 @@ import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { currentSourceWords } from "../../history/current-source-words.ts";
 import { sourceAnswer, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 import { SourceStateSentenceText } from "../../sources/[connector]/source-state-sentence.tsx";
 import { buildSourcesDemoSummaries } from "../../sources/sources-demo-data.ts";
@@ -28,14 +29,17 @@ function runningSource(waiting: boolean) {
   };
 }
 
-async function bothPages(waiting: boolean) {
+async function bothPages(waiting: boolean, matchesRun = true) {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");
-  const source = runningSource(waiting);
   const options = { language: "en-US", now: NOW, zone: 0 };
-  const answer = sourceAnswer(source, options);
   const base = oneSyncPractice("syncing", NOW.getTime())!;
-  const model = { ...base, started: STARTED, currentSource: { currentAnswer: answer } } as unknown as Parameters<typeof OneSyncView>[0]["model"];
+  const running = runningSource(waiting);
+  const source = { ...running, last_run: { ...running.last_run, run_id: matchesRun ? base.id : "newer-sync" } };
+  const answer = sourceAnswer(source, options);
+  const identity = { id: base.connection!, connector: base.connector, name: base.name };
+  const currentSource = { ...identity, ...currentSourceWords(source, identity, [identity], 0, NOW) };
+  const model = { ...base, started: STARTED, currentSource };
   const syncPage = new JSDOM(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, now: NOW.getTime(), offset: 0, practice: true }))).window.document;
   const sourcePage = new JSDOM(renderToStaticMarkup(React.createElement(SourceStateSentenceText, {
     connectionId: "practice-source-4", sentence: answer.sentence, status: answer,
@@ -43,6 +47,7 @@ async function bothPages(waiting: boolean) {
   return {
     sourceMark: sourcePage.querySelector('[data-testid="source-state-sentence"] [data-tone]'),
     syncMark: syncPage.querySelector('[data-testid="sync-state"] [data-tone]'),
+    syncState: syncPage.querySelector('[data-testid="sync-state"]')?.textContent ?? "",
   };
 }
 
@@ -56,9 +61,17 @@ test("a running sync has the same words and the same mark tone on the source pag
 });
 
 test("a sync waiting for DataConnect to finish saving keeps its sentence and its tone on both pages", async () => {
-  const { sourceMark, syncMark } = await bothPages(true);
+  const { sourceMark, syncMark, syncState } = await bothPages(true);
   assert.equal(syncMark?.textContent, WAITING_FOR_SAVE);
   assert.equal(sourceMark?.textContent, WAITING_FOR_SAVE);
+  assert.equal(syncState.split(WAITING_FOR_SAVE).length - 1, 1);
   assert.equal(syncMark?.getAttribute("data-tone"), "none");
   assert.equal(sourceMark?.getAttribute("data-tone"), "none");
+});
+
+test("an older running sync does not borrow the newer sync’s waiting status", async () => {
+  const { sourceMark, syncMark, syncState } = await bothPages(true, false);
+  assert.equal(sourceMark?.textContent, WAITING_FOR_SAVE);
+  assert.equal(syncMark?.textContent, "Syncing now. Started 3 minutes ago.");
+  assert.ok(!syncState.includes(WAITING_FOR_SAVE));
 });

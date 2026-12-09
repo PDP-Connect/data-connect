@@ -24,8 +24,10 @@ function clockNow(): number { return Date.now(); }
 export function OneSyncView({ model, offset, zone = offset, language, now = clockNow(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed,language);
   const heading = oneSyncHeading(m, zone, language, now);
-  // The one sentence and tone the source page uses for this state, from the shared status words.
-  const answer = m.currentSource?.currentAnswer;
+  const runActive = m.outcome === "syncing" || m.outcome === "needs_you";
+  // Status and actions for a live run must come from that run’s snapshot.
+  const current = runActive && m.currentSource?.lastRunId !== m.id ? undefined : m.currentSource;
+  const answer = current?.currentAnswer;
   const sourceHref = practice && m.connection
     ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
@@ -45,21 +47,22 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE
     : m.total && m.total > 0 ? `Copied ${countWords(m.total, { one: "record", other: "records" }, language)} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;
+  const shownRunSentence = m.outcome === "syncing" ? sentence : cause.sentence;
   const storedCount = storedSourceCountSentence(m, language);
   const tone = ownerGap || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
     state={<div className="rr-g-stack" data-testid="sync-state">
-      <p><LiveRunStatus active={m.outcome === "syncing" || m.outcome === "needs_you"}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
+      <p><LiveRunStatus active={runActive}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
       {storedCount ? <p>{storedCount}</p> : null}
       {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
       {unexpectedSignIn ? <p>{SIGN_IN_PAGE_BROWSER_UNAVAILABLE}</p> : null}
       {unexpectedSignIn && viewerIsRunOwner && m.updateSignInHref ? <p>Changed your {m.name} password? <Link href={m.updateSignInHref}>Update sign-in</Link></p> : null}
       {setAsideSentence && m.knownGaps === undefined && m.outcome === "finished" ? <p data-testid="set-aside-items">{setAsideSentence}</p> : null}
-      {!unexpectedSignIn && m.currentSource?.currentState && m.outcome !== "needs_you" && !(m.outcome === "finished" && (ownerGap || sections.incomplete || sections.stillToCome.length > 0 || sections.brought.some(row => row.gap === "automatic_retry"))) && currentStateAddsToFailure(m.outcome, cause.sentence, m.currentSource.currentState) ? <p>{m.currentSource.currentState}</p> : null}
-      {!unexpectedSignIn && m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} retryOlderItems={m.currentSource.currentAnswer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
+      {!unexpectedSignIn && current?.currentState && m.outcome !== "needs_you" && !(m.outcome === "finished" && (ownerGap || sections.incomplete || sections.stillToCome.length > 0 || sections.brought.some(row => row.gap === "automatic_retry"))) && currentStateAddsToFailure(m.outcome, shownRunSentence, current.currentState) ? <p>{current.currentState}</p> : null}
+      {!unexpectedSignIn && answer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{answer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={answer.action.label} retryOlderItems={answer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{answer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
-      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
+      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{answer?.action?.label ?? "Continue"}</Link></div> : null}
       {!unexpectedSignIn && m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
       {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? `${startedByHandWords(viewerIsRunOwner)}.` : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
     </div>}

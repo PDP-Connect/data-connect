@@ -69,9 +69,9 @@ export function storedSourceCountSentence(model: OneSyncModel, language = "en-US
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
 
 /** A run says what happened once, in its headline: a failure its cause, a cut-off run the cut-off sentence. The source's current line is shown only when it says something else. */
-export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], causeSentence: string, currentState: string): boolean {
+export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], runSentence: string, currentState: string): boolean {
   if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(currentState)) return false;
-  const saidAbove = outcome === "failed" ? causeSentence : outcome === "interrupted" ? CUT_OFF_BY_CLOSE : null;
+  const saidAbove = outcome === "failed" || outcome === "syncing" ? runSentence : outcome === "interrupted" ? CUT_OFF_BY_CLOSE : null;
   return !(saidAbove && currentState.includes(saidAbove));
 }
 

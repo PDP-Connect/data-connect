@@ -19,7 +19,7 @@ test("a run that needs the person says what the source page says, in the same to
   const base = oneSyncPractice("needs-you", Date.now())!;
   const model = {
     ...base,
-    currentSource: { currentAnswer: { row: 8, tone: "attention", words: "Needs a code", action: null, needsYou: true, problem: true, sentence: { slot: null, text: "Venmo is waiting for a security code. Enter it to continue." } } },
+    currentSource: { id: base.connection, name: base.name, connector: base.connector, lastRunId: base.id, currentAnswer: { row: 8, tone: "attention", words: "Needs a code", action: null, needsYou: true, problem: true, sentence: { slot: null, text: "Venmo is waiting for a security code. Enter it to continue." } } },
   } as unknown as Parameters<typeof OneSyncView>[0]["model"];
   const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   const { window } = new JSDOM(html);
