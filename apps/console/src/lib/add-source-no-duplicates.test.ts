@@ -32,8 +32,9 @@ test("registry and bundled aliases retain the declared service and its distinct 
     const key = name.toLowerCase();
     for (const query of ["", name]) {
       const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query }));
-      assert.equal(html.split(`>${name}<`).length - 1, 1, `${name} has one heading for query "${query}"`);
-      assert.match(html, new RegExp(`How do you want to copy your ${name} data\\?`, "u"));
+      // The two aliases of one way are one row; the two ways are two rows, and there is no chooser between them.
+      assert.equal(html.split(`>${name}<`).length - 1, 2, `${name} has one row per way for query "${query}"`);
+      assert.doesNotMatch(html, /How do you want to copy/u);
       for (const way of ["live", "export"]) {
         assert.ok(html.includes(`href="/data-sources/add/${key}-${way}"`), `${name} keeps its ${way} setup path`);
       }
