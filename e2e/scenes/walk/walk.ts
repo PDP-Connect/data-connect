@@ -22,7 +22,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { call, startWorld, stopWorld } from "../hands/commands.ts"
+import { call, type HandsReply, startWorld, stopWorld } from "../hands/commands.ts"
 import type { SeeControl } from "../hands/see.ts"
 import type { Job, Outcome } from "../jobs/types.ts"
 import type { Dials } from "../world/dials.ts"
@@ -162,7 +162,7 @@ const parse = (text: string): Record<string, unknown> | null => {
 }
 
 /** A hands request whose failure is the tool's: anything but 2xx stops the walk as error. */
-export async function must(id: string, path: string, body: unknown = {}): Promise<any> {
+export async function must<Path extends string>(id: string, path: Path, body: unknown = {}): Promise<HandsReply<Path>> {
   const answer = await call(id, path, body)
   if (answer.status < 200 || answer.status >= 300) throw new ToolError(`${path} answered ${answer.status}: ${answer.body?.error?.message ?? "no message"}`)
   return answer.body
@@ -228,7 +228,7 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     stopLiveOnSignal()
     startMs = Date.now() - started
     if (options.job.start !== "/") await must(id, "/act", { args: ["open", options.job.start] })
-    before = (await must(id, "/facts")) as WorldFacts
+    before = await must(id, "/facts")
     const messages: Message[] = [
       { content: PERSONA, role: "system" },
       { content: `${options.job.sentence}${options.job.knows ? `\n${options.job.knows}` : ""}`, role: "user" },
@@ -279,7 +279,7 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
         const body = await must(id, "/see", { marks: options.view === "picture" })
         controls = body.controls ?? []
         observation = body.observation
-        const pictures = body.pictures as { marked: string; plain: string } | null
+        const pictures = body.pictures
         content = options.view === "picture" ? "The screen is in the next message, with each control numbered in red." : body.screen
         step = { args, change: null, control: null, modelMs: reply.ms, n, picture: pictures?.marked ?? null, screen: body.screen, thought: reply.message.content, tool: "see", toolMs: Date.now() - toolStarted, url: body.url }
         messages.push({ content, role: "tool", tool_call_id: toolCall.id })
@@ -313,7 +313,7 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
       trace.push(step)
     }
     const world = id
-    after = await settledFacts(async () => (await must(world, "/facts")) as WorldFacts)
+    after = await settledFacts(async () => await must(world, "/facts"))
   } catch (failure) {
     stop = "error"
     error = failure instanceof ModelError ? `model: ${failure.message}` : `tool: ${(failure as Error).message}`

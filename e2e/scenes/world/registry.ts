@@ -34,7 +34,37 @@ const CATALOG_REPOSITORY = "pdp-connect/connector-catalog"
 /** Longer than the install service's 12 s fallback wait, so a kept catalog is served instead. */
 export const SLOW_REGISTRY_MS = 15_000
 
-export type Manifest = Record<string, any>
+export interface ManifestFieldSchema {
+  readonly type?: string | string[]
+  readonly enum?: readonly unknown[]
+  readonly format?: string
+}
+
+export interface Manifest {
+  readonly [field: string]: unknown
+  readonly connector_id?: string
+  readonly connector_key?: string
+  readonly display_name?: string
+  readonly version?: string
+  readonly streams?: readonly {
+    readonly name: string
+    readonly primary_key?: string[]
+    readonly schema?: { readonly properties?: Readonly<Record<string, ManifestFieldSchema>>; readonly required?: readonly string[] }
+  }[]
+  readonly capabilities?: {
+    readonly auth?: { readonly provider_identity_group?: string }
+    readonly public_listing?: { readonly tier?: string }
+    readonly refresh_policy?: { readonly background_safe?: boolean; readonly minimum_interval_seconds?: number }
+  }
+  readonly runtime_requirements?: {
+    readonly bindings?: Readonly<Record<string, { readonly required?: boolean }>>
+    readonly external_tools?: readonly unknown[]
+  }
+  readonly setup?: {
+    readonly modality?: string
+    readonly deployment_config?: readonly unknown[]
+  }
+}
 
 /** Shipped manifests by their directory name (the key scenes use, e.g. "apple_contacts"). */
 export function readShippedManifests(codeRoot: string): Map<string, Manifest> {
