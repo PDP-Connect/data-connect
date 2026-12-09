@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
-import { CANT_RESTORE_NO_WAY_IN, NO_WAY_IN } from "pdpp-reference-implementation/sign-in-service-words";
+import { NO_WAY_IN, REMOVE_PERSON_RETENTION_WORDS, removedPersonDateLine } from "pdpp-reference-implementation/sign-in-service-words";
 import { Menu } from "@base-ui/react/menu";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -47,7 +47,7 @@ interface Confirmation {
 export function confirmationWords(change: Confirmation["change"], name: string): string {
   return change === "pause"
     ? `${name} can’t sign in, their sources stop syncing, and their apps, tokens and collectors lose access now. Nothing is deleted. You can let them back in any time.`
-    : "Their data sources stop syncing, and their apps and anything else they connected lose access now. Their data here is deleted in 7 days. Until then you can bring them back.";
+    : `Their data sources stop syncing, and their apps and anything else they connected lose access now. ${REMOVE_PERSON_RETENTION_WORDS}`;
 }
 
 const nameParts = /\s+/;
@@ -79,17 +79,18 @@ function SignInLine({ person }: { person: PeopleRosterModel["people"][number] })
  * proven are inside the method sentence and nowhere else. On a phone the size sits beside the method when it fits and
  * drops whole to its own line when it does not; on a wider screen it is in its own column.
  */
-function WaysAndSpace({ person, service }: { person: RosterPerson; service: string | null | undefined }) {
+function WaysAndSpace({ person, service, removalDate }: { person: RosterPerson; service: string | null | undefined; removalDate: string | null }) {
   const way = person.cantRestoreReason === "no_way_in"
     ? { words: NO_WAY_IN, waiting: null }
     : signInWay(person.signInWays, service);
+  const removalLine = person.state === "being removed" ? removedPersonDateLine(removalDate, person.canRestore, person.cantRestoreReason) : "";
   return (
     <div className={styles.ways}>
-      {way ? (
-        <p className={styles.method}>
-          {way.words}
-          {way.waiting ? <> <span className={styles.waiting}>{way.waiting}</span></> : null}
-        </p>
+      {way || removalLine ? (
+        <div className={styles.method}>
+          {way ? <p>{way.words}{way.waiting ? <> <span className={styles.waiting}>{way.waiting}</span></> : null}</p> : null}
+          {removalLine ? <p>{removalLine}</p> : null}
+        </div>
       ) : null}
       {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
       <p className={styles.space}>
@@ -182,7 +183,7 @@ function PersonActions({
     </Button>
   ) : null;
   if (person.state === "being removed") {
-    return person.cantRestoreReason === "no_way_in" ? <p className={styles.restoreReason}>{CANT_RESTORE_NO_WAY_IN}</p> : restore;
+    return person.cantRestoreReason === "no_way_in" ? null : restore;
   }
   return (
     <>
@@ -196,7 +197,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
   const router = useRouter();
   const { language, zone } = usePersonDate();
   // An instant from the server, in the page's language and zone: "Dec 8", with the year when it is not this one.
-  const shortDate = (at: string) => personDate(at, zone, language, roster.now * 1000);
+  const shortDate = (at: string | number) => personDate(at, zone, language, roster.now * 1000);
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [helpLink, setHelpLink] = useState<{ name: string; link: string }>();
   const [pending, setPending] = useState(false);
@@ -294,7 +295,11 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
                   ) : null}
                 </div>
               </div>
-              <WaysAndSpace person={person} service={roster.activeSignInService} />
+              <WaysAndSpace
+                person={person}
+                removalDate={person.deletesAt === undefined ? null : shortDate(person.deletesAt * 1000)}
+                service={roster.activeSignInService}
+              />
               <div className={styles.actions}>
                 <PersonActions
                   onChange={(change) => choose(person, change)}

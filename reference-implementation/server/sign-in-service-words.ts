@@ -25,6 +25,21 @@ export const NO_WAY_IN = "No way to sign in";
 /** Why a removed person in the restore window has no Bring back control. */
 export const CANT_RESTORE_NO_WAY_IN = "Can’t be brought back: they would have no way to sign in.";
 
+const UNTIL_THEN = "Until then you can bring them back.";
+
+function personDataDeleted(when: string): string {
+	return `Their data here is deleted ${when}.`;
+}
+
+/** The Remove confirmation and the dated roster line describe the same deletion and restore window. */
+export const REMOVE_PERSON_RETENTION_WORDS = `${personDataDeleted("in 7 days")} ${UNTIL_THEN}`;
+
+export function removedPersonDateLine(date: string | null, canRestore: boolean, cantRestoreReason?: "no_way_in"): string {
+	const deadline = date === null ? "" : personDataDeleted(`on ${date}`);
+	const restore = cantRestoreReason === "no_way_in" ? CANT_RESTORE_NO_WAY_IN : canRestore && date !== null ? UNTIL_THEN : "";
+	return [deadline, restore].filter(Boolean).join(" ");
+}
+
 /** A person's ways in, as People's roster sends them: a password they can sign in with, and their link to the active service. */
 export interface SignInWays {
 	readonly password: boolean;

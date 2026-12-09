@@ -1609,7 +1609,10 @@ peopleTest("a-removed-person-is-put-back-only-while-they-still-have-a-way-in", (
 	// Putting her back would report success and leave her shut out, so it is refused and she stays out.
 	const restore = await access("restore");
 	assert.equal(restore.status, 409);
-	assert.equal(((await restore.json()) as { error: { code: string } }).error.code, "person_has_no_way_in");
+	assert.deepEqual(((await restore.json()) as { error: { code: string; message: string } }).error, {
+		code: "person_has_no_way_in",
+		message: "This person could not sign in if restored: they have no password, and the sign-in service they used is no longer set up here.",
+	});
 	assert.notEqual((await people.findBySubject(maya.subjectId))?.removedAt, null);
 	// Her row still says how she signs in: that she has no way to.
 	assert.equal(await rosterWords(world, maya.personId), NO_WAY_IN);

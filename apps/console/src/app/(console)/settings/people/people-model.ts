@@ -15,6 +15,8 @@ const person = z.object({
   current: z.boolean(),
   canRestore: z.boolean(),
   cantRestoreReason: z.literal("no_way_in").optional(),
+  /** The scheduled deletion instant, in epoch seconds, only on a removed person’s management row. */
+  deletesAt: z.number().int().nonnegative().optional(),
   /** The person turned on admin help, has their own password and is active (people-sign-in-help.ts on the server). */
   canHelpSignIn: z.boolean(),
   name: z.string(),
