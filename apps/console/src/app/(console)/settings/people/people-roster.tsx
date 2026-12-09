@@ -168,8 +168,10 @@ function PersonActions({
 }
 
 export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson, cancelInvite, helpSignIn }: Props) {
-  const { language, zone } = usePersonDate();
   const router = useRouter();
+  const { language, zone } = usePersonDate();
+  // An instant from the server, in the page's language and zone: "Dec 8", with the year when it is not this one.
+  const shortDate = (at: string) => personDate(at, zone, language, roster.now * 1000);
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [helpLink, setHelpLink] = useState<{ name: string; link: string }>();
   const [pending, setPending] = useState(false);
@@ -260,10 +262,10 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
                   </p>
                   <SignInLine person={person} />
                   {person.joinedThroughService && person.signInService ? (
-                    <p className={styles.signInName}>{joinedThrough(person.signInService, personDate(person.joinedThroughService, zone, language, roster.now * 1000))}</p>
+                    <p className={styles.signInName}>{joinedThrough(person.signInService, shortDate(person.joinedThroughService))}</p>
                   ) : null}
                   {person.noLongerIn ? (
-                    <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, personDate(person.noLongerIn.since, zone, language, roster.now * 1000))}</p>
+                    <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, shortDate(person.noLongerIn.since))}</p>
                   ) : null}
                 </div>
               </div>

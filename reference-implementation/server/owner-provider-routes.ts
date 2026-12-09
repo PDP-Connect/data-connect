@@ -839,7 +839,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				return replyAttemptError(req, res, purpose, 409, "provider_test_conflict");
 			}
 			// What the test sign-in carried tells "Who can join" whether this service sends groups at all (R26 item 3).
-			await recordTestGroups(identity, admin.personId, revision)
+			await recordTestGroups(identity, admin, revision)
 				.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 			browserCookie(res, "", 0);
 			if (returnsHtml(req)) returnToSettings(res, "success");
@@ -879,7 +879,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			// A name from the service follows it on every sign-in, through the link this sign-in proved: should the link
 			// have moved since, nobody changes. Its groups are kept with the link. A failure here never blocks the sign-in.
 			await applyServiceProfile(identity, person, revision).catch(() => console.warn("[people] could not update a person from their sign-in service"));
-			await recordLastGroups(identity, person.personId, revision)
+			await recordLastGroups(identity, person, revision)
 				.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
@@ -943,7 +943,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			if (outcome === "linked") {
 				const linked = await deps.people.findBySubject(purpose.session.sub);
 				if (linked) {
-					await recordLastGroups(identity, linked.personId, revision)
+					await recordLastGroups(identity, linked, revision)
 						.catch(() => console.warn("[people] could not keep the groups a sign-in service sent"));
 				}
 				if (returnsHtml(req)) returnToMySignIn(res, "success");

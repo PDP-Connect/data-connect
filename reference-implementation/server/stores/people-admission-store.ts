@@ -36,7 +36,7 @@ import {
 	UPSERT_LAST_GROUPS_SQL,
 	UPSERT_LINKED_LAST_GROUPS_SQL,
 } from "./people-admission-sql.ts";
-import { ACTIVE_ADMIN, sqlAll } from "./people-store.ts";
+import { ACTIVE_ADMIN, type PersonRecord, sqlAll } from "./people-store.ts";
 
 /** "Turned away recently" keeps this long and this many rows (R26 item 6). */
 export const TURNED_AWAY_DAYS = 7;
@@ -109,12 +109,12 @@ export async function saveAdmission(actorSubject: string, input: {
  */
 export async function recordLastGroups(
 	identity: Pick<OidcIdentity, "issuer" | "subject" | "groups">,
-	personId: string,
+	person: PersonRecord,
 	revision: string,
 ): Promise<void> {
 	if (!identity.groups) return;
 	await sqlAll(`${UPSERT_LINKED_LAST_GROUPS_SQL} RETURNING person_id`, [
-		personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer, identity.subject, personId,
+		person.personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer, identity.subject, person.personId,
 	]);
 }
 
@@ -124,11 +124,11 @@ export async function recordLastGroups(
  */
 export async function recordTestGroups(
 	identity: Pick<OidcIdentity, "issuer" | "groups">,
-	personId: string,
+	admin: PersonRecord,
 	revision: string,
 ): Promise<void> {
 	if (!identity.groups) return;
-	await sqlAll(`${UPSERT_LAST_GROUPS_SQL} RETURNING person_id`, [personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer]);
+	await sqlAll(`${UPSERT_LAST_GROUPS_SQL} RETURNING person_id`, [admin.personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer]);
 }
 
 function whoHash(identity: Pick<OidcIdentity, "issuer" | "subject">): string {
