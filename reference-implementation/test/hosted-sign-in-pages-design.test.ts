@@ -14,36 +14,26 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 
 const SPOTIFY_MANIFEST = JSON.parse(
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../fixtures/seed-manifests/spotify.json"), "utf8"),
 );
 const PASSWORD = "hosted-sign-in-design-password";
 
-type Closeable = { close: (cb: () => void) => void; closeAllConnections?: () => void };
-
 async function withServer(fn: (asUrl: string) => Promise<void>): Promise<void> {
-  const server = (await startServer({
+  const server = await startServer({
     asPort: 0,
     dbPath: ":memory:",
     ownerAuthPassword: PASSWORD,
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
-  })) as unknown as { asPort: number; asServer: Closeable; rsServer: Closeable };
+  });
   try {
     await fn(`http://localhost:${server.asPort}`);
   } finally {
-    for (const s of [server.asServer, server.rsServer]) {
-      s.closeAllConnections?.();
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 2000);
-        s.close(() => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
+    await closeTestServer(server);
   }
 }
 
