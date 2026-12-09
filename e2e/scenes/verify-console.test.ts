@@ -89,7 +89,7 @@ test("the checker requires each state at a route, including intentional prolonge
     ],
   }, {
     id: "slow-explore",
-    pages: [{ path: "/explore", expect: "Loading records.", captureFault: "loading-after-eight-seconds" }],
+    pages: [{ path: "/explore", expect: "Loading records.", captureFault: "loading-after-deadline" }],
   }] as const
   const keep = { scene: "source-removal", page: "/data-sources/123", loading: false, expect: { text: "Keep its saved records", found: true } }
   const remove = { ...keep, expect: { text: "Delete the records and remove", found: true } }
