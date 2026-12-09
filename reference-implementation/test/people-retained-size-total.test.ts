@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
 import { ingestRecord } from "../server/records.ts";
 import { mountRefDatasetSummary } from "../server/routes/ref-dataset.ts";
@@ -13,6 +13,7 @@ import {
   applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   listPeopleRetainedBytes,
+  listPersonRetainedBytes,
   listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeTop,
   markRetainedSizeConnectionDirty,
@@ -26,6 +27,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/people-retained-size";
 const NOW = "2026-05-20T12:00:00.000Z";
+const rosterScope = systemScope("test the signed-in administrator’s full People roster");
 type Dialect = "sqlite" | "postgres";
 const manifest = { connector_id: CONNECTOR_ID, streams: [], version: "1.0.0" };
 const delta = (connectorInstanceId: string, bytes: number) => ({
@@ -109,7 +111,7 @@ async function contract(dialect: Dialect) {
   assert.equal(partial.measured_at, null);
   assert.equal((await save("small")).accepted, true);
 
-  const cold = await listPeopleRetainedBytes();
+  const cold = await listPeopleRetainedBytes(rosterScope);
   assert.equal(cold.get("person_a"), null);
   assert.equal(cold.get("person_zero"), 0, "a source that holds nothing is a known 0, with no measurement");
   // PostgreSQL's fallback leaves a dirty placeholder row: unknown. SQLite's leaves no row, and this fixture wrote no
@@ -119,20 +121,26 @@ async function contract(dialect: Dialect) {
   assert.equal(cold.get("person_without_connections") ?? null, null);
 
   await rebuildRetainedSize();
-  const measured = await listPeopleRetainedBytes();
+  const measured = await listPeopleRetainedBytes(rosterScope);
   const original = measured.get("person_a");
   assert.ok(typeof original === "number" && original > 0);
   assert.equal(measured.get("person_zero"), 0);
   assert.equal(measured.get("person_partial"), 0, "rebuild measures canonical data rather than projection-only deltas");
   assert.equal(measured.get("person_dirty"), 0);
+  const measuredOwner = personScopeFromCheckedSubject("person_a", "read_authority");
+  assert.deepEqual(await listPersonRetainedBytes(measuredOwner), new Map([["person_a", original]]));
+  await exec(dialect, "INSERT INTO people (person_id, subject_id, name, created_at) VALUES (?, ?, ?, ?)",
+    ["person_without_connections", "person_without_connections", "No connections", 0]);
+  const emptyOwner = personScopeFromCheckedSubject("person_without_connections", "read_authority");
+  assert.deepEqual(await listPersonRetainedBytes(emptyOwner), new Map([["person_without_connections", 0]]));
   const measuredRow = await storedSize(dialect, "cin_people_a");
   assert.ok(measuredRow?.measured_at);
 
   // One connection measured, a second never measured: a sum over just the measured one would be a misleading partial number.
   await seedConnection(dialect, "cin_people_a_unmeasured", "person_a");
   await applyRetainedSizeRecordDelta(delta("cin_people_a_unmeasured", 123_456));
-  assert.equal((await listPeopleRetainedBytes()).get("person_a"), null, "one connection was never measured");
-  assert.equal((await listPeopleRetainedBytes()).get("person_zero"), 0, "different owner is unaffected");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_a"), null, "one connection was never measured");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_zero"), 0, "different owner is unaffected");
   assert.equal(await storedSize(dialect, "cin_people_a_unmeasured").then((row) => row?.measured_at ?? null), null);
 
   // Both measured: the sum of both measurements.
@@ -145,7 +153,7 @@ async function contract(dialect: Dialect) {
   const secondRow = await storedSize(dialect, "cin_people_a_unmeasured");
   assert.ok(Number(secondRow?.measured_bytes) > 0);
   const both = Number(firstRow?.measured_bytes) + Number(secondRow?.measured_bytes);
-  assert.equal((await listPeopleRetainedBytes()).get("person_a"), both);
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_a"), both);
   assert.ok(both > Number(secondRow?.measured_bytes));
 
   // A recount pending after both were measured still shows the last full sum.
@@ -155,11 +163,11 @@ async function contract(dialect: Dialect) {
   assert.equal(Number(pending?.dirty), 1);
   assert.notEqual(pending?.current_record_json_bytes, firstRow?.current_record_json_bytes);
   assert.equal(Number((await storedSize(dialect, "cin_people_a"))?.measured_bytes), Number(firstRow?.measured_bytes));
-  assert.equal((await listPeopleRetainedBytes()).get("person_a"), both, "last full sum until the recount runs");
-  assert.equal((await listPeopleRetainedBytes()).get("person_zero"), 0);
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_a"), both, "last full sum until the recount runs");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_zero"), 0);
 
   await rebuildRetainedSize();
-  assert.ok(Number((await listPeopleRetainedBytes()).get("person_a")) > both);
+  assert.ok(Number((await listPeopleRetainedBytes(rosterScope)).get("person_a")) > both);
 }
 
 async function insertConnector(dialect: Dialect): Promise<void> {
@@ -194,7 +202,7 @@ async function normalPath(dialect: Dialect) {
     stream: "items", key, data: { id: key, value }, emitted_at: NOW,
   });
   assert.equal((await save("small")).accepted, true);
-  assert.equal((await listPeopleRetainedBytes()).get("person_n"), null, "nothing was fully measured yet");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_n"), null, "nothing was fully measured yet");
 
   await reconcileAll();
   const data = await storedSize(dialect, "cin_n_data");
@@ -204,15 +212,15 @@ async function normalPath(dialect: Dialect) {
   assert.ok(empty?.measured_at, "an empty connection is measured at zero without a rebuild");
   assert.equal(Number(empty.measured_bytes), 0);
   const first = Number(data.measured_bytes);
-  assert.equal((await listPeopleRetainedBytes()).get("person_n"), first);
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_n"), first);
 
   // New data and a pending recount: the last full sum stays until the reconcile completes, then the new one shows.
   // A second successful write to a measured, clean connection, with no explicit dirty mark.
   assert.equal((await save("a much larger payload than before".repeat(10), "row2")).accepted, true);
   assert.equal(Number((await storedSize(dialect, "cin_n_data"))?.dirty), 0, "an ordinary write leaves a clean row clean");
-  assert.equal((await listPeopleRetainedBytes()).get("person_n"), first, "last full sum until the reconcile runs");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_n"), first, "last full sum until the reconcile runs");
   await reconcileAll();
-  const second = Number((await listPeopleRetainedBytes()).get("person_n"));
+  const second = Number((await listPeopleRetainedBytes(rosterScope)).get("person_n"));
   assert.ok(second > first, "the reconcile after a second write published the new measurement");
   assert.equal(Number((await storedSize(dialect, "cin_n_data"))?.dirty), 0);
 }
@@ -231,11 +239,11 @@ async function blobOwnerMarker(dialect: Dialect) {
     ["blob_shared", CONNECTOR_ID, "cin_b_second"]);
   const scope = personScopeFromCheckedSubject("person_b", "owner_session");
   const check = async (how: string) => {
-    const ids = (await listPersonalRetainedSizeConnections("person_b")).map((row) => row.connector_instance_id);
+    const ids = (await listPersonalRetainedSizeConnections(scope)).map((row) => row.connector_instance_id);
     assert.deepEqual(ids, ["cin_b_owner"], `${how}: the blob-owning connection is listed; the truly empty one is not`);
-    const top = (await listPersonalRetainedSizeTop("person_b", { scope: "connection", measure: "total_retained_bytes", limit: 10 })).map((row) => row.connector_instance_id);
+    const top = (await listPersonalRetainedSizeTop(scope, { scope: "connection", measure: "total_retained_bytes", limit: 10 })).map((row) => row.connector_instance_id);
     assert.deepEqual(top, ["cin_b_owner"], `${how}: and ranked`);
-    assert.equal((await listPeopleRetainedBytes()).get("person_b"), 0, `${how}: measured zero, not blank`);
+    assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_b"), 0, `${how}: measured zero, not blank`);
   };
   await rebuildRetainedSize();
   await check("after a full rebuild");
@@ -273,7 +281,7 @@ async function overlappingPasses(dialect: Dialect) {
   });
   assert.equal((await write("items", "first")).accepted, true);
   await reconcileAll();
-  const before = Number((await listPeopleRetainedBytes()).get("person_o"));
+  const before = Number((await listPeopleRetainedBytes(rosterScope)).get("person_o"));
   assert.ok(before > 0);
 
   // A dirty stream for pass A to pick (it is what holds pass A in its stream phase).
@@ -308,7 +316,7 @@ async function overlappingPasses(dialect: Dialect) {
     assert.equal(Number(row.measured_bytes), truth, "a measurement stamped current must be the streams' current sum");
   }
   await reconcileAll();
-  const after = Number((await listPeopleRetainedBytes()).get("person_o"));
+  const after = Number((await listPeopleRetainedBytes(rosterScope)).get("person_o"));
   assert.equal(after, await streamTotal(dialect, "cin_o"), "People ends at the new sum");
   assert.ok(after > before);
 }
@@ -328,7 +336,7 @@ async function rebuildFence(dialect: Dialect) {
   await rebuildRetainedSize();
   // Rows measured before the measurement columns existed: clean, generation 0, no measured_at.
   await exec(dialect, "UPDATE retained_size_connection SET initialised = 1, measured_at = NULL, measured_bytes = NULL WHERE connector_instance_id = ?", ["cin_f"]);
-  assert.equal((await listPeopleRetainedBytes()).get("person_f"), null, "an unmeasured connection shows no size");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_f"), null, "an unmeasured connection shows no size");
   const old = await streamTotal(dialect, "cin_f");
 
   let landed = false;
@@ -346,10 +354,10 @@ async function rebuildFence(dialect: Dialect) {
   const truth = await streamTotal(dialect, "cin_f");
   assert.ok(truth > old);
   assert.equal(Number(row?.measured_bytes), truth, "the rebuild's measurement stands; the parked pass did not overwrite it");
-  assert.equal((await listPeopleRetainedBytes()).get("person_f"), truth);
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_f"), truth);
   const retry = await reconcilePersonalRetainedSize(scope, {});
   assert.equal(retry.residual, undefined, "the retry finds nothing left");
-  assert.equal((await listPeopleRetainedBytes()).get("person_f"), truth);
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_f"), truth);
 }
 
 /** A bounded call that loses its publish once says so; its retry brings the size up to date. */
@@ -370,7 +378,7 @@ async function attachmentOnlyWrite(dialect: Dialect) {
   for (let pass = 0; pass < 6 && (await reads.refreshStoredFigures()).residual; pass += 1) {
     // Repeat until the pass reports nothing left.
   }
-  const first = Number((await listPeopleRetainedBytes()).get("person_t"));
+  const first = Number((await listPeopleRetainedBytes(rosterScope)).get("person_t"));
   assert.ok(first > 0);
   assert.equal((await reads.getDatasetSummaryProjection()).metadata.state, "fresh");
 
@@ -398,10 +406,10 @@ async function attachmentOnlyWrite(dialect: Dialect) {
   }
   assert.equal(projection.metadata.state, "stale", "work is left, so the automatic refresh starts");
   assert.equal(projection.counts.record_count, 1, "the page's figures come from the size rows, not from records");
-  assert.equal((await listPeopleRetainedBytes()).get("person_t"), first, "the old size stays until a new one is published");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_t"), first, "the old size stays until a new one is published");
 
   await reads.refreshStoredFigures();
-  assert.equal((await listPeopleRetainedBytes()).get("person_t"), first + 4096, "the refresh published the new size");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_t"), first + 4096, "the refresh published the new size");
   assert.equal((await reads.getDatasetSummaryProjection()).metadata.state, "fresh");
 }
 
@@ -422,11 +430,11 @@ async function newEmptySourceThroughSummaryRoute(dialect: Dialect) {
   for (let pass = 0; pass < 6 && (await reads.refreshStoredFigures()).residual; pass += 1) {
     // Repeat until the pass reports nothing left.
   }
-  const first = Number((await listPeopleRetainedBytes()).get("person_e"));
+  const first = Number((await listPeopleRetainedBytes(rosterScope)).get("person_e"));
   assert.ok(first > 0);
 
   await seedConnection(dialect, "cin_e_empty", "person_e");
-  assert.equal((await listPeopleRetainedBytes()).get("person_e"), first, "an empty new source adds a known 0");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_e"), first, "an empty new source adds a known 0");
 
   const capture: { handler?: (req: unknown, res: { json: (value: unknown) => unknown }) => Promise<unknown> } = {};
   const pass = (_req: unknown, _res: unknown, next: () => void) => next();
@@ -457,18 +465,18 @@ async function newEmptySourceThroughSummaryRoute(dialect: Dialect) {
   );
   assert.match(JSON.stringify(sent.body), /"rebuild_status":"idle"/u, "nothing to do: opening the summary starts no job");
   assert.match(JSON.stringify(sent.body), /"state":"fresh"/u);
-  assert.equal((await listPeopleRetainedBytes()).get("person_e"), first);
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_e"), first);
 
   // The source gains data: it is no longer a known 0, so the size is blank until a pass measures it.
   const later = await ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_e_empty" }, {
     stream: "items", key: "row", data: { id: "row", value: "payload" }, emitted_at: NOW,
   });
   assert.equal(later.accepted, true);
-  assert.equal((await listPeopleRetainedBytes()).get("person_e"), null, "a source with data and no measurement: no size");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_e"), null, "a source with data and no measurement: no size");
   for (let pass = 0; pass < 6 && (await reads.refreshStoredFigures()).residual; pass += 1) {
     // Repeat until the pass reports nothing left.
   }
-  assert.ok(Number((await listPeopleRetainedBytes()).get("person_e")) > first);
+  assert.ok(Number((await listPeopleRetainedBytes(rosterScope)).get("person_e")) > first);
 }
 
 async function lostPublishSignalsRetry(dialect: Dialect) {
@@ -480,7 +488,7 @@ async function lostPublishSignalsRetry(dialect: Dialect) {
   });
   assert.equal((await write("first")).accepted, true);
   assert.equal((await reads.refreshStoredFigures({ limit: 256 })).residual ?? 0, 0);
-  const first = Number((await listPeopleRetainedBytes()).get("person_l"));
+  const first = Number((await listPeopleRetainedBytes(rosterScope)).get("person_l"));
   assert.ok(first > 0);
 
   assert.equal((await write("second")).accepted, true);
@@ -495,11 +503,11 @@ async function lostPublishSignalsRetry(dialect: Dialect) {
   });
   assert.ok(landed, "a write landed between the read and the publish");
   assert.equal(lost.residual, 1, "the bounded call reports the work left after losing its publish");
-  assert.equal((await listPeopleRetainedBytes()).get("person_l"), first, "the last measurement stays while work is left");
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_l"), first, "the last measurement stays while work is left");
 
   const retry = await reads.refreshStoredFigures({ limit: 256 });
   assert.equal(retry.residual ?? 0, 0, "the retry completes");
-  assert.equal((await listPeopleRetainedBytes()).get("person_l"), await streamTotal(dialect, "cin_l"));
+  assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_l"), await streamTotal(dialect, "cin_l"));
 }
 
 test("People storage distinguishes first delta, dirty or missing rows, zero and a full recount (SQLite)", async () => {

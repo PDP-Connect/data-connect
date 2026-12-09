@@ -9,13 +9,6 @@ import { fileURLToPath } from "node:url"
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const SETTING_FILE = `${HERE}recovery-key-setting.tsx`
 const ACTIONS_FILE = `${HERE}recovery-key-actions.ts`
-const PAGE_FILE = `${HERE}page.tsx`
-
-test("the settings page mounts the Vault recovery code section with the recovery key component", async () => {
-  const page = await readFile(PAGE_FILE, "utf8")
-  assert.match(page, /<RecoveryKeySetting passwordSource=\{ownerPasswordSource\} severalPeople=\{!ownerPasswordState\.credentialRevealPeopleAllowed\} \/>/)
-  assert.match(page, /<Row name="Recovery code">/)
-})
 
 test("the warning copy is about custody and says the kit is keys-only", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")

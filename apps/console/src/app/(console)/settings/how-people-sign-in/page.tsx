@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import Link from "next/link";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
 import { loadOwnerPasswordState } from "../owner-password-data.ts";
@@ -17,15 +18,17 @@ export default async function ProviderSettingsPage({
 }: {
   searchParams: Promise<{ test?: string | string[] }>;
 }) {
-  const [{ isAdmin, source }, { test }] = await Promise.all([loadOwnerPasswordState(), searchParams]);
-  if (!isAdmin) {
-    notFound();
-  }
+  const { enabled } = await requireAdminConsolePage("/settings/how-people-sign-in");
+  const { test } = await searchParams;
+  const password = enabled ? await loadOwnerPasswordState() : null;
 
   return (
     <RecordroomShellWithPalette>
-      <TaskPage intro="Use a sign-in service your home already uses." title={title} trail={settingsTrail(title)}>
-        <ProviderSettings hasPassword={source !== null && source !== "provider"} testResult={typeof test === "string" ? test : undefined} />
+      <TaskPage intro="Use a sign-in service your people already use." title={title} trail={settingsTrail(title)}>
+        {enabled
+          // A person who signs in only through the service has no password of their own ("provider").
+          ? <ProviderSettings hasPassword={password?.source != null && password.source !== "provider"} testResult={typeof test === "string" ? test : undefined} />
+          : <p>Turn on sign-in before setting up a sign-in service. See <Link href="/owner/login">how to turn on sign-in on this server</Link>.</p>}
       </TaskPage>
     </RecordroomShellWithPalette>
   );

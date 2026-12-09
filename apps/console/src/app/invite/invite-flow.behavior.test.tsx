@@ -389,6 +389,24 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
   );
 });
 
+test("names the person who invited them, and reads plainly when that person has no name yet", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect");
+    }
+  );
+  await withInvite(
+    () => Response.json({ ...preview, invitedBy: null }),
+    async (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "You are invited to DataConnect");
+      await act(async () => button(container, "Continue").click());
+      // No sign-in service is set up here, so there is no choice to make: the next step is the password form.
+      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+    }
+  );
+});
+
 test("allows preview retry after a temporary server failure", async () => {
   let attempts = 0;
   await withInvite(

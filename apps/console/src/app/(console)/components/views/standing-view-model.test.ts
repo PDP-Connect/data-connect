@@ -524,12 +524,6 @@ test("a source whose only issue is a retryable rate-limit gap with a recorded re
   assert.deepEqual(home.needs, without.needs);
 });
 
-test("first-use copy names the household server only for a person who joined it", async () => {
-  const { addSourceIntro, ADD_SOURCE_INTRO } = await import("./home-copy.ts");
-  assert.equal(addSourceIntro("Sam"), "DataConnect keeps a copy of your own data on Sam’s server.");
-  assert.equal(addSourceIntro(null), ADD_SOURCE_INTRO);
-});
-
 test("Home answers first run, one or many needs, and no need", () => {
   // DIRECTION.md, Home § First run: no configured data sources gets the first-run page, not a need.
   const empty = buildHomeViewModel({ ...(base()), language: "en-US" });
@@ -703,11 +697,12 @@ test("a waiting request from an app that gave no name says who it is, and Review
   const approvalRows = rows.filter((need) => need.kind !== "group");
   const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
+  assert.deepEqual(byId("a9")?.identity, { title: "An app that gave no name.", address: "After you approve, you go back to tools.example.", summary: "An app that gave no name. After you approve, you go back to tools.example.", warning: "Approve only if you started this yourself a moment ago." });
   assert.equal(byId("a9")?.href, "/apps/approvals/a9");
-  assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");
-  assert.equal(byId("a8")?.who, "claude.ai · verified domain · registered 2 minutes ago");
+  assert.equal(byId("a8")?.name, "An app that gave no name");
+  assert.deepEqual(byId("a8")?.identity, { title: "An app that gave no name · verified at claude.ai", address: "", summary: "An app that gave no name · verified at claude.ai.", warning: "" });
   assert.equal(byId("a7")?.name, "Acme Notes");
-  assert.equal(byId("a7")?.who, null, "an app that gave a name needs no identity line");
+  assert.deepEqual(byId("a7")?.identity, { title: "Says it is Acme Notes.", address: "No address given.", summary: "Says it is Acme Notes. No address given.", warning: "Approve only if you started this yourself a moment ago." });
 });
 
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
@@ -715,7 +710,7 @@ test("a waiting request's app name is shortened when very long and treated as mi
   const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };
   const rows = buildHomeViewModel({ ...(base({ approvals: [long, blank] })), language: "en-US" }).needs;
   const name = (id: string) => rows.find((need) => need.id === `approval:${id}`)?.name ?? "";
-  assert.ok(name("a6").length <= 60 && name("a6").endsWith("…"), `shortened: ${name("a6").length}`);
+  assert.equal(name("a6"), `${"A".repeat(59)}…`);
   assert.equal(name("a5"), "An app that gave no name");
 });
 

@@ -75,7 +75,7 @@ import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
-import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
+import { openInstancePerson, openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
   createOwnerPasswordVerifier,
@@ -91,7 +91,7 @@ import {
   foundAtPasswordSignIn,
   type PeopleStore,
   type PersonRecord,
-  serverOwnerName,
+  personDisplayName,
   signInNameRequiredFor,
 } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
@@ -1805,6 +1805,11 @@ export function createOwnerAuthPlaceholder({
     return true;
   }
 
+  async function readOpenPersonRole() {
+    const person = await openInstancePerson(people);
+    return { person, isAdmin: isLiveAdmin(person) };
+  }
+
   function attachRoutes(app: AuthAppLike): void {
     const context: OwnerAuthRouteContext = {
       csrfPairValid,
@@ -2033,28 +2038,24 @@ export function createOwnerAuthPlaceholder({
     app.get("/owner/sessions", async (req, res) => {
       // The shell reads account details and Explore's preference scope without the session inventory.
       const accountView = req.query?.view === "account";
-      if (accountView) res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Cache-Control", "private, no-store");
       if (!context.enabled) {
-        if (accountView) {
-          let admitted = false;
-          await requireOwnerSession(req, res, () => {
-            admitted = true;
+        let admitted = false;
+        await requireOwnerSession(req, res, () => { admitted = true; });
+        if (!admitted) return;
+
+        const { person, isAdmin } = await readOpenPersonRole();
+        if (accountView && person) {
+          res.status(200).json({
+            object: "owner_account",
+            name: personDisplayName(person),
+            csrfToken: null,
+            preferencesScope: accountPreferencesScope(person),
           });
-          if (!admitted) return;
-          const candidates = await people.list();
-          const current = await openInstanceSession({ list: () => Promise.resolve(candidates) }, () => {});
-          const person = candidates.find((candidate) => candidate.subjectId === current?.sub);
-          if (person) {
-            res.status(200).json({
-              object: "owner_account",
-              name: null,
-              csrfToken: null,
-              preferencesScope: accountPreferencesScope(person),
-            });
-            return;
-          }
+          return;
         }
         res.status(404).json({
+          isAdmin,
           error: {
             code: "owner_sessions_disabled",
             message: "Owner sessions are not enabled.",
@@ -2075,15 +2076,13 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
-        // A member also learns whose server this is (`serverOwnerName`); an admin's own account carries no such line.
-        const serverOwner = person.isAdmin ? null : serverOwnerName(await people.list());
         res.status(200).json({
           object: "owner_account",
-          name: person.name,
+          // An admin who has not chosen a name yet has none to show.
+          name: personDisplayName(person),
           sessionRef: session.publicId,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
-          ...(serverOwner ? { serverOwner } : {}),
         });
         return;
       }
@@ -2158,6 +2157,7 @@ export function createOwnerAuthPlaceholder({
 
     attachPeopleRoutes(app, {
       credentialSourceFor,
+      passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
       csrfAuthorized: (req, res) => isCsrfAuthorized(req, res, context),
       enabled,
       ensureCsrfToken,
@@ -2170,6 +2170,14 @@ export function createOwnerAuthPlaceholder({
       ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
+      // Only the two roster-page reads may use the open administrator.
+      // Writes and invite acceptance still use the signed-in session reader.
+      ...(!enabled && allowUnauthenticatedWhenDisabled ? {
+        readOpenAdministrator: async () => {
+          const { person, isAdmin } = await readOpenPersonRole();
+          return person && isAdmin ? { sub: person.subjectId } : null;
+        },
+      } : {}),
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,

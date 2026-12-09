@@ -39,6 +39,16 @@ import {
 	UPSERT_LAST_GROUPS_SQL,
 } from "./people-admission-sql.ts";
 
+/** The name an adopted install owner carries until they choose one. */
+export const PLACEHOLDER_ADMIN_NAME = "Admin";
+
+type ChosenNameSource = "invite" | "provider" | "typed";
+type NameSource = "default" | ChosenNameSource;
+
+export function personDisplayName(person: Pick<PersonRecord, "name" | "nameSource">): string | null {
+	return person.nameSource === "default" ? null : person.name;
+}
+
 /** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
 export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
 
@@ -73,6 +83,7 @@ export interface PersonRecord {
 	readonly isAdmin: boolean;
 	readonly lastSignedInAt: number | null;
 	readonly name: string;
+	readonly nameSource: NameSource;
 	readonly personId: string;
 	readonly pausedAt: number | null;
 	readonly purgedAt: number | null;
@@ -89,6 +100,7 @@ interface PersonRow {
 	is_admin: number | string;
 	last_signed_in_at: number | string | null;
 	name: string;
+	name_source: NameSource;
 	person_id: string;
 	paused_at: number | string | null;
 	purged_at: number | string | null;
@@ -97,7 +109,7 @@ interface PersonRow {
 	subject_id: string;
 }
 
-const PERSON_COLUMNS = `person_id, subject_id, name, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at, paused_at, purged_at,
+const PERSON_COLUMNS = `person_id, subject_id, name, name_source, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at, paused_at, purged_at,
   (verifier_json IS NOT NULL) AS has_verifier, (recovery_code_hash IS NOT NULL) AS has_recovery_code`;
 
 function toPerson(row: PersonRow): PersonRecord {
@@ -109,6 +121,7 @@ function toPerson(row: PersonRow): PersonRecord {
 		lastSignedInAt:
 			row.last_signed_in_at === null ? null : Number(row.last_signed_in_at),
 		name: row.name,
+		nameSource: row.name_source,
 		personId: row.person_id,
 		pausedAt: row.paused_at === null ? null : Number(row.paused_at),
 		purgedAt: row.purged_at === null ? null : Number(row.purged_at),
@@ -228,19 +241,6 @@ function decideAdoption(input: {
 	);
 }
 
-/**
- * The name a member is shown as the person whose server this is. An accepted invite keeps no record of who
- * made it, so this is a rule over the people now on the install: the earliest-created admin who is neither
- * paused nor removed (ties broken by person id). null when there is none; callers then say nothing about
- * whose server it is.
- */
-export function serverOwnerName(everyone: readonly PersonRecord[]): string | null {
-	const owner = everyone
-		.filter((person) => person.isAdmin && person.removedAt === null && person.pausedAt === null)
-		.sort((a, b) => a.createdAt - b.createdAt || (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0))[0];
-	return owner?.name ?? null;
-}
-
 export function newPersonId(): string {
 	return `per_${randomBytes(9).toString("base64url")}`;
 }
@@ -266,7 +266,7 @@ export interface NewPerson {
 	readonly isAdmin: boolean;
 	readonly name: string;
 	/** Where the name came from. Default: the person chose it. */
-	readonly nameSource?: "default" | "invite" | "provider" | "typed";
+	readonly nameSource?: NameSource;
 	readonly signInName: string | null;
 	readonly subjectId: string;
 	readonly verifier: OwnerPasswordVerifier | null;
@@ -398,7 +398,28 @@ const LET_BACK_INTO_RULE = `DELETE FROM people_oidc_not_let_back WHERE EXISTS (
 export type PersonAccessAction = "pause" | "remove" | "restore";
 type AccessChange =
 	| { readonly kind: "changed" | "already"; readonly subjectId: string }
-	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" };
+	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" | "no_way_in" };
+
+/**
+ * A link to the sign-in service that is on: one made under its client, or one from before links carried a client,
+ * which sign-in takes for the active client's (`findOidcLoginSubject`). It is the same link that counts as a way in
+ * before the service is turned off or its client changes.
+ */
+const ACTIVE_SERVICE_LINK = `SELECT 1 FROM people_oidc_identities i JOIN people_oidc_config c
+	ON c.slot = 'active' AND c.issuer = i.issuer AND (i.client_id = c.client_id OR i.client_id IS NULL)
+	WHERE i.person_id = ? LIMIT 1`;
+
+/**
+ * Whether a person put back could sign in. A removed person is not counted when the service is turned off or its
+ * client changes, so their link can be gone by now; putting them back with no way in would report a success that
+ * leaves them shut out.
+ */
+function canSignInWhenRestored(
+	person: PersonRecord,
+	facts: { readonly peopleCount: number; readonly serviceLinked: boolean; readonly passwordBackedInstallOwner: string | null },
+): boolean {
+	return person.subjectId === facts.passwordBackedInstallOwner || facts.serviceLinked || canSignInWithPassword(person, facts.peopleCount);
+}
 
 /**
  * Whether `action` already holds for this person. When a change committed but its answer was lost, the request
@@ -487,7 +508,10 @@ export async function changePersonAccess(input: {
 	readonly actorSubject: string;
 	/** Omitted only from the signed-in person's own delete route. */
 	readonly targetPersonId?: string;
+	/** The install owner's password lives outside the people table; their subject counts as having one. */
+	readonly passwordBackedInstallOwner?: string | null;
 }): Promise<AccessChange> {
+	const installOwner = input.passwordBackedInstallOwner ?? null;
 	if (!isPostgresStorageBackend()) {
 		return await withSqlitePeopleFence((tx): AccessChange => {
 			const [actorRow] = tx.query<PersonRow>(
@@ -508,6 +532,11 @@ export async function changePersonAccess(input: {
 			if (input.action === "restore") {
 				if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
 					return { kind: "invalid_state" };
+				}
+				const [count] = tx.query<{ n: number }>("SELECT COUNT(*) AS n FROM people", []);
+				const serviceLinked = tx.query(ACTIVE_SERVICE_LINK, [person.personId]).length > 0;
+				if (!canSignInWhenRestored(person, { peopleCount: Number(count?.n ?? 0), serviceLinked, passwordBackedInstallOwner: installOwner })) {
+					return { kind: "no_way_in" };
 				}
 				endPersonAccessSqlite(tx, person, now);
 				tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
@@ -544,6 +573,11 @@ export async function changePersonAccess(input: {
 		if (input.action === "restore") {
 			if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
 				return { kind: "invalid_state" };
+			}
+			const [count] = await tx.query<{ n: number | string }>("SELECT COUNT(*) AS n FROM people", []);
+			const serviceLinked = (await tx.query(ACTIVE_SERVICE_LINK, [person.personId])).length > 0;
+			if (!canSignInWhenRestored(person, { peopleCount: Number(count?.n ?? 0), serviceLinked, passwordBackedInstallOwner: installOwner })) {
+				return { kind: "no_way_in" };
 			}
 			await endPersonAccess(tx, person, now);
 			await tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
@@ -665,12 +699,15 @@ export async function cancelPeopleInvite(adminSubject: string, inviteId: string)
 
 export async function previewPeopleInvite(token: string) {
 	if (!INVITE_TOKEN_PATTERN.test(token)) return null;
-	const row = await first<{ expires_at: number | string; invited_by: string; name: string }>(
-		`SELECT i.name, i.expires_at, p.name AS invited_by FROM people_invites i
+	const row = await first<{ expires_at: number | string; invited_by: string; inviter_name_source: NameSource; name: string }>(
+		`SELECT i.name, i.expires_at, p.name AS invited_by, p.name_source AS inviter_name_source FROM people_invites i
 		 JOIN people p ON p.person_id = i.inviter_id WHERE ${LIVE_INVITE}`,
 		[hashInviteToken(token), nowSeconds()],
 	);
-	return row ? { name: row.name, expiresAt: Number(row.expires_at), invitedBy: row.invited_by } : null;
+	if (!row) return null;
+	// An admin who has not chosen a name still carries the placeholder; the invited person is not shown it.
+	const invitedBy = personDisplayName({ name: row.invited_by, nameSource: row.inviter_name_source });
+	return { name: row.name, expiresAt: Number(row.expires_at), invitedBy };
 }
 
 type RedeemInviteResult =
@@ -751,7 +788,7 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 	// A name typed on the join form is the person's own only when it differs from the invitation's: the form
 	// arrives filled with the invitation's name, and sending it back untouched is not a choice. Someone who joins
 	// by the rule has no invitation name; with none from the service they start on a placeholder the service replaces.
-	const nameFor = (invitedName: string | null): { name: string; nameSource: "default" | "invite" | "typed" | "provider" } => {
+	const nameFor = (invitedName: string | null): { name: string; nameSource: NameSource } => {
 		if (provider?.name) return { name: provider.name, nameSource: "provider" };
 		if (invitedName === null) return { name: RULE_JOIN_PLACEHOLDER_NAME, nameSource: "default" };
 		if ("name" in input && input.name && input.name !== invitedName) return { name: input.name, nameSource: "typed" };
@@ -768,9 +805,11 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 	const providerCurrent = `SELECT 1 FROM people_oidc_config
 		WHERE slot = 'active' AND revision = ? AND issuer = ?
 		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
-	// A link made under another client names no one under the active one, so it does not hold the subject.
+	// A link made under another client names no one under the active one, so it does not hold the subject. A link with
+	// no client does: sign-in takes it for the active client's (`findOidcLoginSubject`), and it may be its person's only
+	// way in, so it stays and the join is refused.
 	const dropStaleLink = `DELETE FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?
-		AND (client_id IS NULL OR client_id <> (SELECT client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?))`;
+		AND client_id <> (SELECT client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?)`;
 	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact, client_id)
 		SELECT ?, ?, ?, ?, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?
 		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
@@ -972,8 +1011,8 @@ export function createPeopleStore(): PeopleStore {
 					).rows[0];
 					await client.query(
 						`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
-             VALUES($1, $2, 'Admin', $3, 1, $4)`,
-						[personId, subjectId, legacy?.verifier_json ?? null, now],
+             VALUES($1, $2, $3, $4, 1, $5)`,
+						[personId, subjectId, PLACEHOLDER_ADMIN_NAME, legacy?.verifier_json ?? null, now],
 					);
 					checkpoint("person_inserted");
 					await client.query(
@@ -1032,9 +1071,9 @@ export function createPeopleStore(): PeopleStore {
 						database
 							.prepare(
 								`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
-                 VALUES(?, ?, 'Admin', ?, 1, ?)`,
+                 VALUES(?, ?, ?, ?, 1, ?)`,
 							)
-							.run(personId, subjectId, legacy?.verifier_json ?? null, now);
+							.run(personId, subjectId, PLACEHOLDER_ADMIN_NAME, legacy?.verifier_json ?? null, now);
 						checkpoint("person_inserted");
 						database
 							.prepare("DELETE FROM owner_password_verifier WHERE singleton = 1")

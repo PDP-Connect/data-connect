@@ -494,7 +494,7 @@
 		},
 		"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "A sign-in link from an older client does not show as linked, signs no one in and is replaced when its person links again with their password. One with no client does not show as linked either; its own person's next sign-in through the service proves it, and linking again replaces it. Neither stops someone else joining or linking the same subject.",
+			"reason": "A sign-in link from an older client does not show as linked, signs no one in and is replaced when its person links again with their password. One with no client does not show as linked either; its own person's next sign-in through the service proves it, and linking again replaces it. One from an older client does not stop someone else joining or linking the same subject.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
@@ -524,7 +524,19 @@
 		},
 		"every-place-that-asks-whether-a-link-counts-gives-the-same-answer": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "The same stored sign-in link, made under the active client, under another client or before links carried a client, with its person in, taken out, or taken out and put back, gets one answer from every reader: the settings page, People, sign-in, a real sign-in through the service that issues a session, the known-subject check, the admin check and the person's own checks. A current link counts everywhere; one with no client counts only as waiting for the person's next sign-in, which proves it; one under another client counts nowhere; a person taken out keeps their link and signs in with it nowhere.",
+			"reason": "The same stored sign-in link, made under the active client, under another client or before links carried a client, with its person in, taken out, or taken out and put back, gets one answer from every reader: the settings page, People, sign-in, a real sign-in through the service that issues a session, the known-subject check, the admin check and the person's own checks. A current link counts everywhere; one with no client counts as waiting for the person's next sign-in, which proves it, and holds its subject meanwhile; one under another client counts nowhere; a person taken out keeps their link and signs in with it nowhere.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-link-with-no-client-is-its-persons-way-in-and-nobody-else-can-take-its-subject": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A link from before links carried a client signs its person in, so it may be their only way in. Someone invited who comes back from the service with that subject, the join itself, and someone linking it to their own password sign-in are all refused, and the link stays; its own person's next sign-in proves it.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-removed-person-is-put-back-only-while-they-still-have-a-way-in": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A person taken out is not counted when the household moves to a new client, so a person with no password loses the link they signed in with. Putting them back then is refused with a reason, and they stay out; with a link under the client that is on, they are put back and get in.",
 			"slice": "S5",
 			"status": "green_guard"
 		}
