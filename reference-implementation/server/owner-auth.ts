@@ -85,7 +85,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord, personDisplayName } from "./stores/people-store.ts";
+import { createPeopleStore, isActivePerson, isLiveAdmin, type PeopleStore, type PersonRecord, personDisplayName } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
@@ -1663,7 +1663,7 @@ export function createOwnerAuthPlaceholder({
           ? await people.findBySignInName(signInName)
           : null;
     // A removed person cannot sign in, whatever the password.
-    return found && found.removedAt === null && found.pausedAt === null ? found : null;
+    return found && isActivePerson(found) ? found : null;
   }
 
   // Every failed attempt costs one password verification, whatever went wrong:
@@ -1980,7 +1980,7 @@ export function createOwnerAuthPlaceholder({
       if (!current) return;
       if (accountView) {
         const person = await people.findBySubject(current.sub);
-        if (!person || person.removedAt !== null || person.pausedAt !== null) {
+        if (!person || !isActivePerson(person)) {
           denyOwnerAccess(req, res);
           return;
         }

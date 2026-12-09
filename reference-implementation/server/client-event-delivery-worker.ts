@@ -28,7 +28,7 @@ import {
   listDueQueue,
   type QueueRow,
 } from "./stores/client-event-subscription-store.ts";
-import { sqlAll } from "./stores/people-store.ts";
+import { activePersonWhere, sqlAll } from "./stores/people-store.ts";
 
 export type HttpTransport = (req: {
   url: string;
@@ -237,7 +237,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       `SELECT s.status FROM client_event_subscriptions s
        LEFT JOIN people p ON p.subject_id = s.subject_id
        WHERE s.subscription_id = ? AND s.subject_id = ? AND s.callback_url = ?
-         AND p.removed_at IS NULL AND p.paused_at IS NULL
+         AND ${activePersonWhere("p")}
          AND EXISTS (
            SELECT 1 FROM client_event_queue q WHERE q.queue_id = ? AND q.subscription_id = s.subscription_id
              AND q.status = 'pending' AND q.delivery_claim_id = ? AND q.delivery_claim_until > ?
