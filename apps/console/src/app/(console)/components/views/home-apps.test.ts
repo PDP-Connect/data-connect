@@ -31,6 +31,24 @@ const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 
 
 Object.assign(globalThis, { React });
 
+test("Home puts the app's own words and the caution on separate lines under the request", () => {
+  const inputs = buildDemoInputs("decide", HREFS);
+  const [approval] = inputs.approvals;
+  assert.ok(approval);
+  for (const returnHost of [null, "callback.example", "localhost"]) {
+    const data = buildHomeViewModel({
+      ...inputs,
+      approvals: [{ ...approval, client: { display_name: "Field Journal Assistant", registered_at: null, return_host: returnHost, verified_domain: null } }],
+      language: "en-US",
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+    const address = returnHost === null ? "No address given." : returnHost === "localhost" ? "It runs on this computer." : "After you approve, you go back to callback.example.";
+    assert.ok(html.includes(`<span class="rr-g-need-note"><bdi>Says it is Field Journal Assistant. ${address}</bdi></span>`), html);
+    assert.ok(html.includes('<span class="rr-g-need-note">Approve only if you started this yourself a moment ago.</span>'), html);
+    assert.match(html, /Asks to read [^<]*·[^<]*<span class="rr-g-need-note"><bdi>Says it is/);
+  }
+});
+
 for (const identity of [
   { name: "Atlas Mortgage", verified: null, local: false, shown: "Says it is Atlas Mortgage." },
   { name: "Acme Notes", verified: "acme.example", local: false, shown: "Acme Notes · verified at acme.example" },
