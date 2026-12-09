@@ -85,7 +85,7 @@ type Query = <T extends QueryResultRow>(sql: string, params: readonly unknown[])
 type ProviderDependentRow = { person_id: string; name: string; has_verifier: number | boolean; sign_in_name: string | null };
 const dependentProviderSql = `SELECT DISTINCT p.person_id, p.name, p.sign_in_name, (p.verifier_json IS NOT NULL) AS has_verifier
 			FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id
-			WHERE i.issuer = ? AND i.client_id = ? AND p.removed_at IS NULL AND p.subject_id <> ?`;
+			WHERE i.issuer = ? AND (i.client_id = ? OR i.client_id IS NULL) AND p.removed_at IS NULL AND p.subject_id <> ?`;
 
 function providerOnly(linked: ProviderDependentRow[], peopleCount: number) {
 	return linked
@@ -297,12 +297,14 @@ export async function enableOidc(people: PeopleStore, input: {
 		// one names no one under the new one. Each link carries the client it was made under, which survives turning
 		// the provider off, so every route to a new client is covered by one rule: after the check that nobody is left
 		// with only the provider, every link not made under the registration being turned on goes. Each person then
-		// links again with their password; nothing is matched by email.
-		if (active && (active.issuer !== draft.issuer || active.client_id !== draft.client_id)) {
-			if ((yield* peopleDependingOnProviderSteps(active, input.passwordBackedInstallOwner)).length > 0) return "provider_only_people" as const;
+		// links again with their password; nothing is matched by email. A link from before links carried a client is
+		// kept while the active client stays the same: the person's next sign-in through the service proves it.
+		const clientChanges = active !== undefined && (active.issuer !== draft.issuer || active.client_id !== draft.client_id);
+		if (clientChanges && (yield* peopleDependingOnProviderSteps(active, input.passwordBackedInstallOwner)).length > 0) {
+			return "provider_only_people" as const;
 		}
 		yield* providerExec(
-			"DELETE FROM people_oidc_identities WHERE issuer <> ? OR client_id IS NULL OR client_id <> ?",
+			`DELETE FROM people_oidc_identities WHERE issuer <> ? OR client_id <> ?${clientChanges ? " OR client_id IS NULL" : ""}`,
 			[draft.issuer, draft.client_id],
 		);
 		yield* providerExec(

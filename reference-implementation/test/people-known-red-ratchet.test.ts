@@ -168,6 +168,7 @@ const GREEN_GUARD_BASELINE = [
 	"links-made-before-they-carried-a-client-stay-unproven-at-upgrade-whoever-they-belong-to",
 	"an-unproven-link-is-proven-by-the-persons-own-sign-in-under-the-active-client-and-by-nothing-else",
 	"an-old-link-from-another-client-is-never-proven-by-a-sign-in-under-the-new-one",
+	"an-unproven-link-is-a-persons-way-in-until-it-is-proven-and-saving-the-same-client-keeps-it",
 	"settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service",
 	"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone",
 	"every-place-that-asks-whether-a-link-counts-gives-the-same-answer",

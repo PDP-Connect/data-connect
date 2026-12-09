@@ -1286,6 +1286,47 @@ peopleTest("an-old-link-from-another-client-is-never-proven-by-a-sign-in-under-t
 	void fixture;
 })));
 
+peopleTest("an-unproven-link-is-a-persons-way-in-until-it-is-proven-and-saving-the-same-client-keeps-it", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { admin, fixture } = world;
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	// Maya joined through the service before links carried a client, and has no password: her one way in is a link
+	// with no client, which her next sign-in through the service proves.
+	await joinThroughProvider(world, "Maya", "maya");
+	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
+	const config = async () => (await (await world.get("/owner/provider/config", admin)).json()) as {
+		active: { revision: string } | null; providerOnlyPeople: string[];
+	};
+	const before = await config();
+	assert.ok(before.active);
+	assert.deepEqual(before.providerOnlyPeople, ["Maya Rivera"], "the page names her as left with no way in");
+
+	// Turning the service off would leave her with no way in.
+	const off = await world.post("/owner/provider/disable", { revision: before.active.revision, currentPassword: OWNER_PASSWORD }, admin);
+	assert.equal(off.status, 409);
+	assert.deepEqual(await off.json(), { error: { code: "provider_only_people" } });
+
+	// So would moving to a new client.
+	fixture.registerClient("household-fixture-new");
+	const saved = await world.post("/owner/provider/config", { issuer: fixture.issuer, clientId: "household-fixture-new", label: "Household" }, admin);
+	const { revision } = (await saved.json()) as { revision: string };
+	const test = await world.authorize(await world.post("/owner/provider/test", { revision, currentPassword: OWNER_PASSWORD }, admin), "sam");
+	const testedRevision = ((await (await world.get(test.callback, `${admin}; ${test.browser}`)).json()) as { revision: string }).revision;
+	const moved = await world.post("/owner/provider/enable", { revision: testedRevision }, admin);
+	assert.equal(moved.status, 409);
+	assert.deepEqual(await moved.json(), { error: { code: "provider_only_people" } });
+
+	// Saving the same client again, as for a new name on the button, keeps her link, and she still gets in.
+	await turnOnWithClient(world, fixture.clientId);
+	const signedIn = await world.providerSignIn("maya");
+	assert.equal(signedIn.status, 303, "her link survives a save of the same client");
+	assert.ok(cookieOf(signedIn, SESSION_COOKIE));
+	assert.deepEqual((await config()).providerOnlyPeople, ["Maya Rivera"], "proven now, and still her only way in");
+})));
+
 peopleTest("settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { fixture, people } = world;
 	const sql = async (text: string, params: unknown[] = []) => {

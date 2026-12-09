@@ -480,6 +480,12 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"an-unproven-link-is-a-persons-way-in-until-it-is-proven-and-saving-the-same-client-keeps-it": {
+			"file": "test/people-provider-contract.test.ts",
+			"reason": "A person whose only way in is a link from before links carried a client keeps it: turning the service off or moving to a new client is refused while it is their only way in, and saving the same client again does not drop it.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "Settings and People call a link linked only once it is proven. An unproven one is reported as waiting for the person's next sign-in through the service, never as linked.",
