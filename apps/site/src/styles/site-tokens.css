@@ -128,7 +128,7 @@
 
   /* The painting, and the same painting made dark enough to read as ink. */
   --site-paint-fallback: var(--muted);
-  --site-paint-image: url("/paint/phone-light.webp");
+  --site-paint-image: url("../../../../assets/onboarding-paint/phone-light.webp");
   --site-paint-image-2: url("/paint/phone-light-sage.webp");
   --site-paint-image-3: url("/paint/phone-light-dusk.webp");
   --site-paint-image-4: url("/paint/phone-light-clay.webp");
@@ -143,7 +143,7 @@
 }
 
 [data-theme="dark"] {
-  --site-paint-image: url("/paint/phone-dark.webp");
+  --site-paint-image: url("../../../../assets/onboarding-paint/phone-dark.webp");
   --site-paint-image-2: url("/paint/phone-dark-sage.webp");
   --site-paint-image-3: url("/paint/phone-dark-dusk.webp");
   --site-paint-image-4: url("/paint/phone-dark-clay.webp");
@@ -181,14 +181,14 @@
     --section-gap: var(--scale-128);
     --site-code: 0.875rem;
     --site-shot-width: var(--site-full);
-    --site-paint-image: url("/paint/light.webp");
+    --site-paint-image: url("../../../../assets/onboarding-paint/light.webp");
     --site-paint-image-2: url("/paint/light-sage.webp");
     --site-paint-image-3: url("/paint/light-dusk.webp");
     --site-paint-image-4: url("/paint/light-clay.webp");
   }
 
   [data-theme="dark"] {
-    --site-paint-image: url("/paint/dark.webp");
+    --site-paint-image: url("../../../../assets/onboarding-paint/dark.webp");
     --site-paint-image-2: url("/paint/dark-sage.webp");
     --site-paint-image-3: url("/paint/dark-dusk.webp");
     --site-paint-image-4: url("/paint/dark-clay.webp");

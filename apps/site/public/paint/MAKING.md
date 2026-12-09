@@ -1,6 +1,8 @@
 # How the Design C backdrop was made
 
-Date: 2026-12-08. Site only (not for the app, the share card or the app pictures).
+Date: 2026-12-08. Made for the site.
+
+Where the files are: the four sand paintings named below (`light.webp`, `dark.webp`, `phone-light.webp`, `phone-dark.webp`) live at the repository root in `assets/onboarding-paint/`, one copy that the site's styles import and that the app may import for its first-run screen. Everything else here (the sage, dusk and clay palettes, the ink for words) is the site's own and stays in this folder.
 
 Tool: Azizam gateway (`mcp__azizam__run`), workflow `flux2-klein` (FLUX.2 Klein 9B, text to image), 6 steps.
 
@@ -17,7 +19,7 @@ Post-processing (Pillow and NumPy, script kept in `~/.tmp/dc-site/designs/c/proc
 
 Measured colour (OKLCH chroma; the app's accent is 0.172): light max 0.061, mean 0.025; dark max 0.036; phone light max 0.061; phone dark max 0.023. No pixel with chroma above 0.03 has a hue in 235 to 275 (the app's blue is about 254). No pixel with chroma above 0.07 has a hue in 50 to 90 (the app's orange is about 70). Note: the filled button is ink (chroma 0), so "no more saturated than the button" read literally would need a grey painting; this one stays well below the accent.
 
-Files (all under 180 KB): `light.webp`, `dark.webp`, `phone-light.webp`, `phone-dark.webp`.
+Files (all under 180 KB), in `assets/onboarding-paint/`: `light.webp`, `dark.webp`, `phone-light.webp`, `phone-dark.webp`.
 
 ## Revision 2 (2026-12-08, lead review)
 
