@@ -3,7 +3,19 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { StatusBadge } from "./primitives.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "./status-vocabularies.ts";
+
+test("operator badges keep their labels when rendered by the shared badge", () => {
+  assert.match(renderToStaticMarkup(createElement(StatusBadge, { status: "succeeded_with_gaps" })), /data-tone="attention".*>partial</u);
+  assert.match(renderToStaticMarkup(createElement(StatusBadge, { status: "started" })), /data-tone="accent".*>started</u);
+  assert.match(renderToStaticMarkup(createElement(StatusBadge, {
+    status: "expired",
+    vocabulary: GRANT_LIFECYCLE_VOCABULARY,
+  })), /data-tone="attention".*>expired</u);
+});
 
 // PDPP honesty discipline: an unknown grant status must read neutral and
 // labelled "unknown" — never the `active`/success tone. Painting an

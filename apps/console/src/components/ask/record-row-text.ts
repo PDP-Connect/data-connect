@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { exploreRecordRow } from "../../app/(console)/explore/explore-presentation.ts";
 import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
@@ -39,7 +40,7 @@ export function recordRowText(
 			row.source,
 			row.kind,
 			row.time,
-			options.dateKnown === false ? "Date not known" : "",
+			options.dateKnown === false ? TIME_NOT_AVAILABLE : "",
 		]
 			.filter(Boolean)
 			.join(" · "),

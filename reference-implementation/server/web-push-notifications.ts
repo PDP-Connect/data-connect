@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { needsYouOf } from "@pdpp/display/standing-words";
 import { createHash, randomUUID } from "node:crypto";
 import type { Agent as HttpsAgent } from "node:https";
 
@@ -1052,7 +1053,7 @@ export function buildSchedulerPushText(
   const body = interaction
     ? interactionPushBody(typeof interaction.kind === "string" ? interaction.kind : "interaction")
     : "Open DataConnect to continue this sync.";
-  return { connectorDisplayName, title: `${connectorDisplayName} needs you`, body };
+  return { connectorDisplayName, title: needsYouOf(connectorDisplayName), body };
 }
 
 export interface BuildPendingInteractionPushPayloadArgs {
@@ -1153,7 +1154,7 @@ export function buildAssistancePushPayload({
     response_contract: "none",
     run_id: runId,
     timestamp: nowIso(),
-    title: `${connectorDisplayName} needs you`,
+    title: needsYouOf(connectorDisplayName),
     type: "pdpp.assistance_requested",
     url: `/syncs/${encodeURIComponent(runId)}`,
   });
