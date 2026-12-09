@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { executeAsConsentDecision } from "../operations/as-consent-decision/index.ts";
 import { canReadPendingConsent, getPendingConsent, getPersonalPendingConsent, initiateGrant,
-  parsePendingConsentRequestUri } from "../server/auth.ts";
+  listPersonalPendingConsents, parsePendingConsentRequestUri } from "../server/auth.ts";
 import { OWNER_CSRF_COOKIE_NAME, OWNER_CSRF_FIELD_NAME, readCsrfTokenFromCookieHeader } from "../server/owner-csrf.ts";
 import { getConsentRequestOutcome, getPendingApprovalDetail, listPendingApprovals } from "../server/ref-control.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
@@ -144,6 +144,43 @@ test("the waiting policy preserves unnamed requests when the caller mode allows 
     }
     assert.equal(await canReadPendingConsent(named, scope, { allowUnbound: true, surface: "waiting" }), false);
     assert.equal(await canReadPendingConsent(unnamed, scope, { allowUnbound: true, surface: "waiting" }), true);
+  });
+});
+
+test("the waiting list fetches exactly the requests the single lookup shows", async () => {
+  await freshWorld(async (world) => {
+    const owner = world.people.A;
+    const scope = scopeFor(owner.subject);
+    const source = gmailManifest().source;
+    const staged = await initiateGrant({
+      authorization_details: [{
+        access_mode: "continuous",
+        purpose_code: "https://pdpp.dev/purpose/personalization",
+        purpose_description: "A consent fixture without an explicit connection",
+        source: { id: source.id, kind: "connector" },
+        streams: [{ fields: ["id"], name: "messages" }],
+        type: "https://pdpp.dev/data-access",
+      }],
+      client_id: owner.app.clientId,
+    });
+    const unnamed = parsePendingConsentRequestUri(staged.request_uri);
+    assert.ok(unnamed);
+    const named = owner.pendingConsent.deviceCode;
+    const now = new Date().toISOString();
+    for (const allowUnbound of [true, false, "single-person"] as const) {
+      const listed = new Set((await listPersonalPendingConsents(scope, allowUnbound, now)).map((row) => row.device_code));
+      for (const code of [named, unnamed]) {
+        assert.equal(
+          listed.has(code),
+          await canReadPendingConsent(code, scope, { allowUnbound, surface: "waiting" }),
+          `list and lookup agree for ${String(allowUnbound)}`
+        );
+      }
+      assert.equal(listed.has(named), false, "a request naming a connection is never fetched as unclaimed waiting");
+    }
+    const other = scopeFor(world.people.B.subject);
+    const othersView = (await listPersonalPendingConsents(other, true, now)).map((row) => row.device_code);
+    assert.equal(othersView.includes(named), false, "another person's connection-bound request is not fetched");
   });
 });
 
