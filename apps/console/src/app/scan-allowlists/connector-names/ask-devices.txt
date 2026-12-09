@@ -1,1 +1,0 @@
-# Files in ask-devices that still break "connector-names". Delete a line when its file is fixed; never add one.

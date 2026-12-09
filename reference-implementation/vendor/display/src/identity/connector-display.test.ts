@@ -11,11 +11,11 @@ import {
   isFallbackConnectionLabel,
 } from "./connector-display.ts";
 
-test("GitHub uses its product name in source and connector labels", () => {
+test("key-only labels use generic casing, not brand aliases", () => {
   // PAGE-RULES 6: connector names use the shared display rule.
-  assert.equal(formatConnectorKeyForDisplay("github"), "GitHub");
+  assert.equal(formatConnectorKeyForDisplay("github"), "Github");
   // PAGE-RULES 6: source labels use the same shared connector-name rule.
-  assert.equal(formatSourceForDisplay({ id: "github", kind: "connector" }), "GitHub");
+  assert.equal(formatSourceForDisplay({ id: "github", kind: "connector" }), "Github");
 });
 
 test("absent display name is a fallback", () => {
@@ -96,7 +96,7 @@ test("deriveSourceDisplayNameFallback falls back to formatted connectorId when n
     deriveSourceDisplayNameFallback({
       connectorId: "unknown_connector",
     }),
-    "unknown connector source"
+    "Unknown Connector source"
   );
 });
 
@@ -126,13 +126,13 @@ test("deriveSourceDisplayNameFallback converts underscores/hyphens to spaces for
     deriveSourceDisplayNameFallback({
       connectorId: "custom_provider",
     }),
-    "custom provider source"
+    "Custom Provider source"
   );
   assert.equal(
     deriveSourceDisplayNameFallback({
       connectorId: "my-new-connector",
     }),
-    "my new connector source"
+    "My New Connector source"
   );
 });
 
@@ -154,13 +154,13 @@ test("a connection name a person gave is shown as written", () => {
 });
 
 test("a registry address gets the same display name as its bare connector key", () => {
-  assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/github"), "GitHub");
-  assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/chatgpt"), "ChatGPT");
-  assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/spotify"), "spotify");
+  assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/github"), "Github");
+  assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/chatgpt"), "Chatgpt");
+  assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/spotify"), "Spotify");
 });
 
-test("owner names retain package-like suffixes while catalog names do not", () => {
+test("owner and manifest names retain their authored words", () => {
   assert.equal(formatConnectionDisplayName("Work (Live Session)", "Example (Live Session)", "one"), "Work (Live Session)");
-  assert.equal(formatConnectionDisplayName(null, "Example (Live Session)", "one"), "Example");
+  assert.equal(formatConnectionDisplayName(null, "Example (Live Session)", "one"), "Example (Live Session)");
   assert.notEqual(formatConnectionDisplayName("Work", null, "one"), formatConnectionDisplayName("Work (Live Session)", null, "two"));
 });

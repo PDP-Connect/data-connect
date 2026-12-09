@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Pure presentation logic for the dashboard's record version-churn notice.
  *
@@ -292,10 +295,6 @@ export function countChurnDispositions(rows: readonly RefRecordVersionStatsRow[]
   return { compactionCandidates, expectedRetained, needsReview: needsReviewCount, reviewedResidueCount };
 }
 
-function pluralStreams(n: number): string {
-  return n === 1 ? "stream" : "streams";
-}
-
 /**
  * Concise headline summarizing the non-normal churn rows. This is the
  * collapsed summary of the disclosure, so the highest-signal information is
@@ -333,22 +332,22 @@ export function summarizeVersionChurn(rows: readonly RefRecordVersionStatsRow[])
   const dispositions = countChurnDispositions(rows);
   const segments: string[] = [];
   if (dispositions.needsReview > 0) {
-    segments.push(`${dispositions.needsReview} ${pluralStreams(dispositions.needsReview)} need review`);
+    segments.push(`${countWords(dispositions.needsReview, { one: "stream", other: "streams" }, DEFAULT_LANGUAGE)} need review`);
   }
   if (dispositions.compactionCandidates > 0) {
     segments.push(
-      `${dispositions.compactionCandidates} compaction ${dispositions.compactionCandidates === 1 ? "candidate" : "candidates"}`
+      `${countWords(dispositions.compactionCandidates, { one: "compaction candidate", other: "compaction candidates" }, DEFAULT_LANGUAGE)}`
     );
   }
   if (dispositions.reviewedResidueCount > 0) {
     segments.push(
-      `${dispositions.reviewedResidueCount} reviewed ${dispositions.reviewedResidueCount === 1 ? "residue" : "residue streams"}`
+      `${countWords(dispositions.reviewedResidueCount, { one: "reviewed residue", other: "reviewed residue streams" }, DEFAULT_LANGUAGE)}`
     );
   }
   if (dispositions.expectedRetained > 0) {
-    segments.push(`${dispositions.expectedRetained} expected retained history`);
+    segments.push(`${formatCount(dispositions.expectedRetained, DEFAULT_LANGUAGE)} expected retained history`);
   }
-  const breakdown = segments.join(", ");
+  const breakdown = joinList(segments, DEFAULT_LANGUAGE);
 
   // The leading clause is the honest verdict. Only an unclassified row makes
   // the banner say "needs review"; otherwise the churn is already accounted
@@ -361,7 +360,7 @@ export function summarizeVersionChurn(rows: readonly RefRecordVersionStatsRow[])
   return {
     dispositions,
     headline,
-    highestSignal: `Highest signal: ${churnRowLabel(strongest)} retains ${strongest.versions_per_record.toLocaleString()} versions per current record.`,
+    highestSignal: `Highest signal: ${churnRowLabel(strongest)} retains ${formatCount(strongest.versions_per_record, DEFAULT_LANGUAGE)} versions per current record.`,
     needsReview: dispositions.needsReview > 0,
   };
 }
@@ -430,7 +429,7 @@ function countCell(value: number | null | undefined): ChurnRowCell {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return { label: "—", unknown: true };
   }
-  return { label: value.toLocaleString() };
+  return { label: formatCount(value, DEFAULT_LANGUAGE) };
 }
 
 function shellQuote(value: string): string {

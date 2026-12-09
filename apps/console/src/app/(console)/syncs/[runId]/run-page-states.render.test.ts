@@ -97,6 +97,7 @@ mock.module("next/navigation", {
   },
 });
 mock.module("next/link", { defaultExport: Link });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }) } });
 mock.module("@pdpp/brand-react", {
   namedExports: { IcButton, IcInput, buttonVariants: () => "button" },
 });

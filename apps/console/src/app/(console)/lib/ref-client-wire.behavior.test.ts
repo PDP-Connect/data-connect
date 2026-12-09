@@ -34,6 +34,27 @@ function loadOperatorApprovals(): Promise<typeof import("./operator-approvals.ts
   return operatorApprovals;
 }
 
+test("partial grant revocation reports the grouped count and names every remaining authorization", async (t) => {
+  const { revokeGrantPackage } = await loadRefClient();
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    not_revoked_child_count: 2,
+    not_revoked_child_grants: [
+      { error: { code: "first_error", message: "First failure" }, grant_id: "first-grant" },
+      { error: { code: "second_error", message: "Second failure" }, grant_id: "second-grant" },
+    ],
+    object: "grant_package_revoke_result",
+    package_id: "package",
+    revoked_at: null,
+    revoked_child_count: 1234,
+    revoked_child_grants: [],
+    status: "partial_failure",
+  }, { status: 409 }));
+  await assert.rejects(revokeGrantPackage("package"), {
+    message: "Partial revoke: 1,234 source authorizations revoked; 2 not revoked: first-grant (first_error) and second-grant (second_error). Access remains active.",
+    name: "GrantPackageRevokePartialFailureError",
+  });
+});
+
 test("listConnectorSummaries sends a bounded page request and returns its response", async (t) => {
   const client = await loadRefClient();
   const responseBody = { data: [{ id: "connection-a" }], has_more: true, next_cursor: "next-page" };

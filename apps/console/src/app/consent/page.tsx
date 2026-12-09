@@ -22,6 +22,8 @@ import { notFound } from "next/navigation";
 import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
+import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
+import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import { resolveConsentDemoState } from "@/components/consent-screen/consent-screen-demo.ts";
 import type {
   ConsentActionResult,
@@ -140,11 +142,12 @@ export default async function ConsentPage({
     return rejectConsentChallenge(challenge);
   }
 
-  const origin = await getReferencePublicOrigin();
+  const [origin, { manifests }] = await Promise.all([getReferencePublicOrigin(), loadGrantConnectorManifests()]);
+  const presentedModel = withConsentStreamPresentation(model, manifests);
   return (
     <>
       <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
-      <ConsentScreen acceptAction={acceptAction} model={model} rejectAction={rejectAction} dataConnectAddress={origin ?? undefined} />
+      <ConsentScreen acceptAction={acceptAction} model={presentedModel} rejectAction={rejectAction} dataConnectAddress={origin ?? undefined} />
     </>
   );
 }

@@ -42,7 +42,7 @@ test("Home uses the existing reads, limits, and soft-failure boundary", async ()
 
 test("Home renders Needs you, Data sources, then Apps that can read your data", async () => {
   const overview = await readFile(OVERVIEW_FILE, "utf8");
-  const needs = overview.indexOf("Needs you");
+  const needs = overview.indexOf("label={NEEDS_YOU}");
   const sources = overview.indexOf("Data sources");
   const apps = overview.indexOf('label="Apps that can read your data"');
 

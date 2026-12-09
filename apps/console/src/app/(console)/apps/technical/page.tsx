@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { APP_TECHNICAL_DETAILS_INTRO } from "../app-action-words.ts";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { FilterLine } from "../../components/filter-line.tsx";
@@ -82,7 +83,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
       if (err instanceof ReferenceServerUnreachableError) {
         return (
           <RecordroomShellWithPalette>
-            <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+            <TechnicalPage title="Technical details for apps" intro={APP_TECHNICAL_DETAILS_INTRO}>
                         <ServerUnreachable />
             </TechnicalPage>
           </RecordroomShellWithPalette>
@@ -117,7 +118,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
   ];
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+      <TechnicalPage title="Technical details for apps" intro={APP_TECHNICAL_DETAILS_INTRO}>
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
             <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">

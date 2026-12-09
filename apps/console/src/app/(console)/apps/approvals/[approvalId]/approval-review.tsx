@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PendingButton } from "../../../components/pending-button.tsx";
-import { IcTimestamp } from "@pdpp/brand-react";
+import { IcInput, IcTimestamp } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
+import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
+import type { ConnectorManifest } from "../../../lib/rs-client.ts";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
 import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
@@ -268,6 +270,7 @@ export function ApprovalReview({
   clientUnreadable = false,
   connectorDetailsUnavailable = false,
   connectorIcons = {},
+  connectorManifests = [],
   nameSource = appSourceName,
   now,
   canAllow = true,
@@ -285,6 +288,7 @@ export function ApprovalReview({
   clientUnreadable?: boolean;
   connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
+  connectorManifests?: readonly ConnectorManifest[];
   nameSource?: AppSourceNamer;
   now: number;
   /**
@@ -315,7 +319,7 @@ export function ApprovalReview({
         <>
           {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
           <ConsentScreen
-            model={reviewed.model}
+            model={withConsentStreamPresentation(reviewed.model, connectorManifests)}
             review={{
               approveAction,
               denyAction,
@@ -362,7 +366,7 @@ export function ApprovalReview({
             {detail.kind === "owner_device" ? (
               <label>
                 Code shown on your device
-                <input autoComplete="off" name="typed_code" required type="text" />
+                <IcInput autoComplete="off" name="typed_code" required type="text" />
               </label>
             ) : null}
             <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">

@@ -16,6 +16,7 @@ import { runConnectorMaintenanceSweep } from "../server/connector-maintenance-sw
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { type ConsentChallengeRecord, createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -46,12 +47,12 @@ async function statuses(): Promise<Record<string, string>> {
 async function assertSweepExpiresAbandonedSignIns(): Promise<void> {
   const store = createConsentChallengeStore();
   for (const id of ["old_1", "old_2", "old_3"]) {
-    await store.create(challenge(id, NOW - 1000));
+    await store.create(scopeFor("owner_local"), challenge(id, NOW - 1000));
   }
-  await store.create(challenge("still_open", NOW + 60_000));
-  await store.create(challenge("due_exactly_now", NOW));
-  await store.create(challenge("approved_then_lapsed", NOW - 1000));
-  await store.consume("approved_then_lapsed", "owner_local", "accepted", "sha256:d", NOW - 2000);
+  await store.create(scopeFor("owner_local"), challenge("still_open", NOW + 60_000));
+  await store.create(scopeFor("owner_local"), challenge("due_exactly_now", NOW));
+  await store.create(scopeFor("owner_local"), challenge("approved_then_lapsed", NOW - 1000));
+  await store.consume(scopeFor("owner_local"), "approved_then_lapsed", "accepted", "sha256:d", NOW - 2000);
 
   assert.equal(await store.expireDue(NOW, -1), 0, "a negative limit marks nothing instead of everything");
   assert.equal(await store.expireDue(NOW, 2), 2, "a round marks at most its limit");
