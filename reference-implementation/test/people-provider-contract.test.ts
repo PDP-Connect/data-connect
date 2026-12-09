@@ -33,7 +33,7 @@ import { systemScope } from "../server/person-scope.ts";
 import { AdminResetRefusedError, resetAdminPassword } from "../server/people-admin-reset.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
-import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
+import { createOwnerPasswordVerifierStore, FirstPasswordFenceError, readPersonVerifierRevision } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { disableOidc, findOidcLoginSubject, hasActiveOidcLink, isOidcIdentityLinked, isPersonLinkedToActiveOidc, isPersonWaitingOnActiveOidc, linkOidcIdentity, listActiveOidcSubjects, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { changePersonAccess, createPeopleStore, type PeopleStore, type PersonRecord, setPersonAdmin } from "../server/stores/people-store.ts";
@@ -1897,6 +1897,223 @@ peopleTest("a-person-with-no-password-adds-one-once-the-provider-confirms-it-is-
 	assert.equal((await world.providerSignIn("maya")).status, 303, "the provider still signs her in");
 })));
 
+const NEW_PASSWORD = "a new password after she forgot hers";
+
+async function passwordSignsIn(world: World, signInName: string, password: string): Promise<boolean> {
+	const login = await fetch(new URL("/owner/login", world.origin), {
+		method: "POST", body: JSON.stringify({ password, signInName }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" }, redirect: "manual",
+	});
+	return login.status < 400;
+}
+
+/** Maya, who joined through the provider and then added a password: the person who can forget one and still get in. */
+async function mayaWithAPassword(world: World): Promise<string> {
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const first = await world.authorize(await addPassword(world, maya), "maya");
+	assert.equal((await world.get(first.callback, `${maya}; ${first.browser}`)).status, 200);
+	assert.equal(((await (await world.get("/owner/password", maya)).json()) as { source: string }).source, "app");
+	return maya;
+}
+
+peopleTest("a-person-who-forgot-her-password-sets-a-new-one-once-the-provider-confirms-it-is-them", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await mayaWithAPassword(world);
+	const otherDevice = cookieOf(await world.providerSignIn("maya"), SESSION_COOKIE);
+	assert.ok(otherDevice);
+	const person = await readPerson(world, "Maya");
+	const insertToken = (tokenId: string, kind: string) => sqlOn(
+		"INSERT INTO tokens(token_id, subject_id, client_id, token_kind, revoked, created_at) VALUES (?, ?, 'test', ?, ?, ?)",
+		[tokenId, person.subjectId, kind, isPostgresStorageBackend() ? false : 0, new Date().toISOString()],
+	);
+	await insertToken("token_maya_script", "owner");
+	await insertToken("token_maya_app", "client");
+
+	// Her session alone is not proof: the old password is not asked for, a sign-in with the provider made now is.
+	const change = await world.post("/owner/password/change", { currentPassword: "she forgot it", newPassword: NEW_PASSWORD }, maya);
+	assert.equal(change.status, 401, "Change password still needs the old one");
+	const start = await addPassword(world, maya, { newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD, signInName: "" });
+	assert.equal(start.status, 303, await start.clone().text());
+	const asked = new URL(locationOf(start));
+	assert.equal(asked.searchParams.get("prompt"), "login");
+	assert.equal(asked.searchParams.get("max_age"), "0");
+	const attempt = await world.authorize(start, "maya");
+	assert.ok(await signInAs(world.origin, "maya", FIRST_PASSWORD), "nothing is written before the provider answers");
+
+	const replaced = await fetch(new URL(attempt.callback, world.origin), {
+		headers: { Cookie: `${maya}; ${attempt.browser}`, Accept: "text/html" }, redirect: "manual",
+	});
+	assert.equal(replaced.status, 303);
+	assert.equal(replaced.headers.get("Location"), `/owner/login?return_to=${encodeURIComponent("/settings/sign-in?password=replaced")}`);
+	assert.ok(await signInAs(world.origin, "maya", NEW_PASSWORD), "the new password signs her in");
+	assert.equal(await passwordSignsIn(world, "maya", FIRST_PASSWORD), false, "the forgotten one no longer does");
+	assert.equal((await readPerson(world, "Maya")).signInName, "maya", "her sign-in name is kept");
+	// What the reset words say: every device is signed out, this browser too, and script tokens end; approved apps keep going.
+	assert.equal(await sessionIsLive(maya), false, "the browser she did it in is signed out too");
+	assert.equal(await sessionRevoked(otherDevice), true, "her other device is signed out");
+	assert.equal(await ownerTokenRevoked("token_maya_script"), true, "access for her scripts and tools ends");
+	assert.equal(await ownerTokenRevoked("token_maya_app"), false, "an app she approved keeps its access");
+	// The request was spent: a replay, even from a new session of hers, sets nothing.
+	const fresh = await signInAs(world.origin, "maya", NEW_PASSWORD);
+	const again = await world.get(attempt.callback, `${fresh}; ${attempt.browser}`);
+	assert.equal(again.status, 400);
+	assert.ok(await signInAs(world.origin, "maya", NEW_PASSWORD));
+})));
+
+peopleTest("a-new-password-without-the-old-one-needs-a-fresh-sign-in-by-the-same-person-within-five-minutes", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await mayaWithAPassword(world);
+	await joinThroughProvider(world, "Alex", "maya-other");
+	const replace = (session: string) => addPassword(world, session, { newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD });
+	const unchanged = async (why: string) => {
+		assert.ok(await signInAs(world.origin, "maya", FIRST_PASSWORD), `${why}: her password is unchanged`);
+		assert.equal(await passwordSignsIn(world, "maya", NEW_PASSWORD), false, why);
+	};
+
+	// A provider that answers with a sign-in from an hour ago (a stale session at the provider) is not proof.
+	world.fixture.setFault("stale-auth-time");
+	try {
+		const stale = await world.authorize(await replace(maya), "maya");
+		const refused = await world.get(stale.callback, `${maya}; ${stale.browser}`);
+		assert.equal(refused.status, 400);
+		assert.deepEqual(await refused.json(), { error: { code: "provider_verification_failed" } });
+	} finally {
+		world.fixture.setFault("none");
+	}
+	await unchanged("an old provider sign-in");
+	assert.equal(await sessionIsLive(maya), true, "a refusal signs nobody out");
+
+	// Another person's provider account is not hers.
+	const other = await world.authorize(await replace(maya), "maya-other");
+	const wrong = await world.get(other.callback, `${maya}; ${other.browser}`);
+	assert.equal(wrong.status, 403);
+	assert.deepEqual(await wrong.json(), { error: { code: "provider_wrong_account" } });
+	await unchanged("another person's account");
+
+	// A return after five minutes is refused and stays spent; one inside five minutes works.
+	const late = await world.authorize(await replace(maya), "maya");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		mock.timers.tick(301 * 1000);
+		const tooLate = await world.get(late.callback, `${maya}; ${late.browser}`);
+		assert.equal(tooLate.status, 400);
+		assert.deepEqual(await tooLate.json(), { error: { code: "invalid_provider_attempt" } });
+	} finally {
+		mock.timers.reset();
+	}
+	await unchanged("a late return");
+	assert.equal((await world.get(late.callback, `${maya}; ${late.browser}`)).status, 400, "and stays spent");
+	const inTime = await world.authorize(await replace(maya), "maya");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		mock.timers.tick(299 * 1000);
+		assert.equal((await world.get(inTime.callback, `${maya}; ${inTime.browser}`)).status, 200, "a return inside five minutes is accepted");
+	} finally {
+		mock.timers.reset();
+	}
+	assert.ok(await signInAs(world.origin, "maya", NEW_PASSWORD));
+})));
+
+peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-device-sentence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const forgotPage = async () => {
+		const page = await fetch(new URL("/owner/recover", world.origin), { headers: { Accept: "text/html" }, redirect: "manual" });
+		assert.equal(page.status, 200);
+		return await page.text();
+	};
+	// One person, the admin, whose password is the server's environment password, with the service linked to them:
+	// a new password cannot be set through the service, so the page does not offer it (nor a recovery code).
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const owner = await world.people.findBySubject(ownerSubject);
+	assert.ok(owner);
+	assert.equal(await isPersonLinkedToActiveOidc(active.revision, owner), true, "the admin's own service account is linked");
+	const alone = await forgotPage();
+	assert.doesNotMatch(alone, /Sign in with Household|Set a new password|Use your recovery code/u);
+	assert.match(alone, /Forgot it\? Ask whoever installed DataConnect to set a new one\./u);
+
+	// Several people, but nobody whose password DataConnect keeps (the admin's is the environment's, Maya signs in only
+	// through the service): neither the recovery code nor the service way can work for anyone, so neither is offered.
+	const maya = await joinThroughProvider(world, "Maya", "maya");
+	const nobody = await forgotPage();
+	assert.doesNotMatch(nobody, /Sign in with Household|Set a new password|Use your recovery code|action="\/owner\/recover"/u);
+	assert.match(nobody, /If you can’t get back in/u);
+
+	// Maya adds a password DataConnect keeps, with the service linked to her. The page still cannot know who forgot,
+	// so the service way says when it works, without naming anyone.
+	const first = await world.authorize(await addPassword(world, maya), "maya");
+	assert.equal((await world.get(first.callback, `${maya}; ${first.browser}`)).status, 200);
+	const html = await forgotPage();
+	// The device sentence is never the last word while a service is linked: the way through the service follows it.
+	const device = html.indexOf("A device that is still signed in keeps working. It can’t set a new password without the old one.");
+	const code = html.indexOf("Use your recovery code");
+	const service = html.indexOf("Sign in with Household");
+	const lost = html.indexOf("If you can’t get back in");
+	assert.ok(device > -1, "the device sentence is shown");
+	assert.ok(code > device && service > code && lost > service, "device sentence, recovery code, sign-in service, then what is lost");
+	assert.match(html, /<form class="hosted-ui-surface" method="POST" action="\/owner\/provider\/login">/u);
+	assert.match(html, /name="return_to" value="\/settings\/sign-in"/u);
+	assert.match(html, /If you also sign in with Household, sign in with it, then open Settings, then My sign-in\. Choose Set a new password if it is there\./u);
+	assert.doesNotMatch(html, /and choose Set a new password\./u, "no promise the page cannot keep for whoever is reading");
+})));
+
+peopleTest("a-replacement-is-not-written-when-the-proof-runs-out-while-the-write-reads-the-old-password", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await mayaWithAPassword(world);
+	const person = await readPerson(world, "Maya");
+	const active = await readOidcConfig("active");
+	assert.ok(active);
+	const revision = await readPersonVerifierRevision(person.subjectId);
+	assert.ok(revision);
+	await sqlOn("INSERT INTO tokens(token_id, subject_id, client_id, token_kind, revoked, created_at) VALUES (?, ?, 'test', 'owner', ?, ?)", ["token_maya_late", person.subjectId, isPostgresStorageBackend() ? false : 0, new Date().toISOString()]);
+	const proof = {
+		revision: active.revision, identity: { issuer: world.fixture.issuer, subject: "household-maya", email: null, name: null, contact: null },
+		sessionHash: sessionHash(maya),
+	};
+	const replace = async (fence: ReturnType<typeof providerPasswordFence>) => createOwnerPasswordVerifierStore().writeAndRevokeAccess(
+		await createOwnerPasswordVerifier(NEW_PASSWORD), person.subjectId, null, revision, false, undefined, fence,
+	);
+	// The server's clock alone is moved, and only while the write reads the password it replaces: no sign-in traffic.
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		const fence = providerPasswordFence(person, { ...proof, deadline: Date.now() + 60_000 });
+		const lateRead = {
+			...fence,
+			async check(tx: Parameters<typeof fence.check>[0]) {
+				const answer = await fence.check(tx);
+				const query = tx.query;
+				(tx as { query: typeof query }).query = (async (sql: string, params?: readonly unknown[]) => {
+					const rows = await query(sql, params);
+					if (/SELECT verifier_json FROM people/u.test(sql)) mock.timers.tick(61_000);
+					return rows;
+				}) as typeof query;
+				return answer;
+			},
+		};
+		await assert.rejects(replace(lateRead), refusal("expired"));
+	} finally {
+		mock.timers.reset();
+	}
+	assert.equal(await readPersonVerifierRevision(person.subjectId), revision, "her password is unchanged");
+	assert.equal(await sessionIsLive(maya), true, "nobody was signed out");
+	assert.equal(await ownerTokenRevoked("token_maya_late"), false, "no token ended");
+	// Inside the proof, the same write goes through.
+	assert.equal(await replace(providerPasswordFence(person, { ...proof, deadline: Date.now() + 60_000 })), true);
+	assert.notEqual(await readPersonVerifierRevision(person.subjectId), revision);
+})));
+
+peopleTest("a-password-changed-while-the-provider-is-asked-is-not-replaced", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const maya = await mayaWithAPassword(world);
+	const attempt = await world.authorize(await addPassword(world, maya, { newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD }), "maya");
+	// Meanwhile she remembers it and changes it the usual way.
+	const remembered = "the password she remembered and changed";
+	const change = await world.post("/owner/password/change", { currentPassword: FIRST_PASSWORD, newPassword: remembered }, maya);
+	assert.equal(change.status, 204, await change.clone().text());
+	const refused = await fetch(new URL(attempt.callback, world.origin), {
+		headers: { Cookie: `${maya}; ${attempt.browser}`, Accept: "text/html" }, redirect: "manual",
+	});
+	assert.equal(refused.status, 303);
+	assert.equal(refused.headers.get("Location"), "/settings/sign-in?password=owner_password_changed");
+	assert.ok(await signInAs(world.origin, "maya", remembered), "the password she changed is kept");
+	assert.equal(await passwordSignsIn(world, "maya", NEW_PASSWORD), false);
+})));
+
 /**
  * A person who joined through the provider, signed in on two devices, with an owner token, and the write a first
  * password makes once the provider has confirmed her. `write` is what the route's callback calls; each test changes
@@ -2095,10 +2312,11 @@ peopleTest("an-add-password-request-works-once-and-a-replay-changes-nothing", ()
 	}
 	assert.ok(await signInAs(world.origin, "maya", FIRST_PASSWORD), "the first password is the one that was set");
 
-	// Once she has a password, another request is refused before the provider is asked.
+	// Once she has a password, another request replaces it (she forgot it), and the provider is asked again for a sign-in made now.
 	const another = await addPassword(world, maya, { newPassword: "a different password, set later", confirmPassword: "a different password, set later" });
-	assert.equal(another.status, 409);
-	assert.deepEqual(await another.json(), { error: { code: "provider_password_unavailable" } });
+	assert.equal(another.status, 303, await another.clone().text());
+	assert.equal(new URL(locationOf(another)).searchParams.get("max_age"), "0");
+	assert.ok(await signInAs(world.origin, "maya", FIRST_PASSWORD), "nothing changes before the provider answers");
 })));
 
 peopleTest("an-add-password-request-is-short-lived", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -2139,13 +2357,14 @@ peopleTest("adding-a-password-refuses-what-it-cannot-do-before-asking-the-provid
 	await refuse(maya, { signInName: "no spaces allowed" }, 400, "sign_in_name_invalid");
 	await refuse(maya, { signInName: "sam" }, 409, "sign_in_name_taken");
 
-	// The install's first admin keeps the environment password; a person with a password has one.
+	// The install's first admin keeps the environment password; a person whose password DataConnect keeps may replace it,
+	// but only through a provider account linked to her.
 	await refuse(world.admin, {}, 409, "provider_password_unavailable");
 	const created = await world.people.createPerson({
 		isAdmin: false, name: "Jo", signInName: "jo", subjectId: "person_jo_has_password", verifier: await createOwnerPasswordVerifier(FIRST_PASSWORD),
 	});
 	assert.ok(created);
-	await refuse(await signInAs(world.origin, "jo", FIRST_PASSWORD), {}, 409, "provider_password_unavailable");
+	await refuse(await signInAs(world.origin, "jo", FIRST_PASSWORD), {}, 409, "provider_not_linked");
 	const person = await readPerson(world, "Maya");
 	assert.equal(person.hasVerifier, false);
 	assert.equal(person.signInName, null);

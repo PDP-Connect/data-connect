@@ -14,14 +14,14 @@ const SETTING_FILE = `${HERE}owner-credential-setting.tsx`
 const ACTIONS_FILE = `${HERE}owner-credential-actions.ts`
 const PAGE_FILE = `${HERE}password-and-sign-in/page.tsx`
 
-test("the sign-in page places one Password row under Password and sign-in", async () => {
+test("the sign-in page places one Password row under My sign-in", async () => {
   const page = await readFile(PAGE_FILE, "utf8")
   const passwordSetting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
   assert.match(page, /export default async function SignInPage/)
   // Brief settings-pages, decision 1: Owner password is a row under Sign-in.
   // GRAMMAR.md 3: the row group's label is the heading.
   assert.equal(page.match(/<RowGroup[^>]*label="Password"/g)?.length, 1)
-  assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
+  assert.match(page, /title="My sign-in"[\s\S]*?id="owner-password"/)
   assert.doesNotMatch(page, /<OwnerCredentialSetting/)
   assert.match(passwordSetting, /canReveal \|\| !credentialRevealPeopleAllowed \? <OwnerCredentialSetting practice=\{practice\} revealPeopleAllowed=\{credentialRevealPeopleAllowed\} \/> : null/)
   assert.doesNotMatch(page, /Sign in from another device, such as your phone over remote access/)
@@ -156,7 +156,7 @@ test("the desktop password setting has one shared action target", async () => {
   const setting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
   // Brief settings-pages, decision 1: keep the owner-password anchor within Sign-in.
   assert.match(page, /id="owner-password"/)
-  assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
+  assert.match(page, /title="My sign-in"[\s\S]*?id="owner-password"/)
   assert.match(setting, /Change password/)
   assert.doesNotMatch(setting, /No OS prompt on Linux yet\./)
 })

@@ -73,7 +73,8 @@ import {
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
-import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
+import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstancePerson, openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
@@ -83,7 +84,7 @@ import {
   verifyOwnerPassword,
   type OwnerPasswordVerifier,
 } from "./owner-password-verifier.ts";
-import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
+import { readPersonVerifierRevision, type OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import {
   createPeopleStore,
@@ -383,8 +384,10 @@ function renderLoginPage({
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${providerFailure ? "" : errorBlock}
     ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
-      ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
-      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
+      ? FORGOT_PASSWORD_WORDS.desktop
+      : credentialSource === "app"
+        ? `${FORGOT_PASSWORD_WORDS.forgotIt} <a href="/owner/recover">${FORGOT_PASSWORD_WORDS.seeWaysBackIn}</a>`
+        : FORGOT_PASSWORD_WORDS.environment}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
@@ -2177,6 +2180,7 @@ export function createOwnerAuthPlaceholder({
           return person && isAdmin ? { sub: person.subjectId } : null;
         },
       } : {}),
+      providerSignInLabel: context.providerSignInLabel,
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,
@@ -2219,13 +2223,19 @@ export function createOwnerAuthPlaceholder({
           );
         },
         passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
-        canAddFirstPassword: (person) => credentialSourceFor(person) === "provider",
-        async setFirstPassword(person, verifier, keepSessionIdHash, signInName, proof) {
+        passwordThroughProvider: (person) => {
+          const source = credentialSourceFor(person);
+          return source === "provider" ? "first" : passwordKeptByDataConnect(source) ? "replace" : null;
+        },
+        passwordRevision: readPersonVerifierRevision,
+        async setPasswordThroughProvider(person, verifier, sessionIdHash, signInName, proof, replacing) {
           if (!passwordVerifierStore || !passwordVerifierStore.isDurable()) return false;
-          return await passwordVerifierStore.writeAndRevokeAccess(
-            verifier, person.subjectId, keepSessionIdHash, undefined, true, signInName,
-            providerPasswordFence(person, { ...proof, sessionHash: keepSessionIdHash }),
+          const written = await passwordVerifierStore.writeAndRevokeAccess(
+            verifier, person.subjectId, replacing === null ? sessionIdHash : null, replacing ?? undefined, replacing === null, signInName,
+            providerPasswordFence(person, { ...proof, sessionHash: sessionIdHash }),
           );
+          if (written && subjectId === resolvedSubjectId) activePasswordVerifier = verifier;
+          return written;
         },
       });
     }

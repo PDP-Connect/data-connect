@@ -82,6 +82,45 @@ test("the hosted sign-in page for several people explains recovery inline", asyn
   assert.doesNotMatch(html, /Ask whoever installed DataConnect/u);
 });
 
+test("the Forgot password? page lists the recovery code, then what is lost, and no way it cannot do", async () => {
+  const page = browser();
+  const response = await page.send("/owner/recover");
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<h1[^>]*>Forgot password\?<\/h1>/u);
+  assert.match(html, /A device that is still signed in keeps working\. It can’t set a new password without the old one\./u);
+  // The old advice sent a person to Change password, which needs the password they forgot.
+  assert.doesNotMatch(html, /choose Change password|If you still have a device signed in/u);
+  const device = html.indexOf("A device that is still signed in keeps working.");
+  const code = html.indexOf("Use your recovery code");
+  const lost = html.indexOf("If you can’t get back in");
+  assert.ok(device > -1 && code > device && lost > code, "the ways come in that order");
+  assert.match(html, /<label for="r-code">Recovery code<\/label>/u);
+  assert.match(html, /Enter the code you saved when you joined\./u);
+  assert.match(html, /This signs you out on every device and ends access for your scripts and tools\. Apps you approved keep their access; you can end that under Apps\./u);
+  assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
+  assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
+  // No sign-in service is set up here, and admin help is not built: neither is offered.
+  assert.doesNotMatch(html, /Sign in with|manages this DataConnect|ask them for a link|Let an admin/u);
+  assert.doesNotMatch(html, /download/iu, "no download is offered: there is none to offer");
+});
+
+test("a wrong recovery code shows the same page with the words and the error", async () => {
+  const page = browser();
+  const html = await (await page.send("/owner/recover")).text();
+  const csrf = html.match(/name="_csrf" value="([^"]+)"/u)?.[1];
+  assert.ok(csrf, "the recover form carries a CSRF field");
+  const failed = await page.send("/owner/recover", {
+    form: { _csrf: csrf, newPassword: "a long enough new password", recoveryCode: "not-a-code", signInName: SIGN_IN_NAMES.B },
+    method: "POST",
+  });
+  assert.equal(failed.status, 401);
+  const after = await failed.text();
+  assert.match(after, /That recovery code did not work\./u);
+  assert.match(after, /<h1[^>]*>Forgot password\?<\/h1>/u);
+  assert.match(after, /If you can’t get back in/u);
+});
+
 test("the rendered sign-in form signs a person in, and a form with the wrong field name gets the 403", async () => {
   const page = browser();
   const { csrf, html } = await loginForm(page);

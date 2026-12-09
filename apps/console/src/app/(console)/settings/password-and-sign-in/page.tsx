@@ -16,7 +16,7 @@ import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { settingsTrail } from "../settings-trail.ts"
 import { TurnOnServerSignIn } from "../turn-on-server-sign-in.tsx"
 
-export const metadata: Metadata = { title: "Password and sign-in" }
+export const metadata: Metadata = { title: "My sign-in" }
 
 export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string; link?: string | string[]; password?: string | string[] }> }) {
   const query = await searchParams
@@ -30,7 +30,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   const passwordOutcome = typeof query?.password === "string" ? query.password : undefined
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
-      <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
+      <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
         {ownerPasswordState?.source ? (
           <RowGroup id="owner-password" label="Password">
             {ownerPasswordState.source === "provider" ? (
@@ -45,6 +45,10 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
                   practice={!!practice}
                   source={ownerPasswordState.source}
                 />
+                {/* Forgot it: the server replaces a password it keeps after a fresh sign-in with the linked service. */}
+                {ownerPasswordState.source === "app" && !practice ? (
+                  <ProviderPasswordSetting mode="replace" outcome={passwordOutcome} signInName={ownerPasswordState.signInName} />
+                ) : null}
               </>
             )}
           </RowGroup>
@@ -52,7 +56,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         {/* Linking asks for this person’s password and their session: with sign-in off there is neither. */}
         {practice || !ownerSessions.enabled ? null : <ProviderLinkSetting outcome={typeof query?.link === "string" ? query.link : undefined} />}
         {ownerSessions.enabled ? (
-          <RowGroup label="Where you’re signed in">
+          <RowGroup label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
           </RowGroup>
         ) : ownerSessions.isAdmin ? (

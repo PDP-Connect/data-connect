@@ -79,10 +79,15 @@ type Purpose =
 	/** `proofExpires`: when the typed password stops being proof, 600 s after it was checked, however long the rest takes. */
 	| { kind: "link"; session: OwnerSessionRecord; proofExpires: number }
 	/**
-	 * A first password for someone who signs in only through the provider, held (as a verifier, never the text) until the
-	 * provider confirms the same person with a fresh sign-in. `signInName` is the name to give them, when they have none.
+	 * A password set without the old one, held (as a verifier, never the text) until the provider confirms the same
+	 * person with a fresh sign-in: a first password for someone who signs in only through the provider, or a new one
+	 * for someone who forgot theirs. `signInName` is the name to give them, when they have none. `replacing` is the
+	 * revision of the password being replaced, null for a first password; a password changed meanwhile is kept.
 	 */
-	| { kind: "password"; session: OwnerSessionRecord; verifier: OwnerPasswordVerifier; signInName: string | null; proofExpires: number }
+	| {
+		kind: "password"; session: OwnerSessionRecord; verifier: OwnerPasswordVerifier; signInName: string | null;
+		replacing: string | null; proofExpires: number;
+	}
 	| { kind: "login"; returnTo: string };
 
 interface BoundAttempt {
@@ -132,6 +137,7 @@ type PasswordFailure =
 	| "provider_not_linked"
 	| "provider_password_unavailable"
 	| "provider_wrong_account"
+	| "owner_password_changed"
 	| "owner_password_too_short"
 	| "owner_password_too_common"
 	| "owner_password_mismatch"
@@ -338,21 +344,31 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	returnTo(input: string): string;
 	renderLoginFailure(req: R, res: S, failure: { error: LoginFailure; returnTo: string; status: number }): Promise<void>;
 	passwordBackedInstallOwner(): string | null;
-	/** True for someone who has no password of their own and may be given a first one here (not the install owner). */
-	canAddFirstPassword(person: PersonRecord): boolean;
 	/**
-	 * The one writer of a first password, the same as the admin's server-side reset: sets it, with the sign-in name
-	 * when one is given, in one step; signs out the person's other sessions and tokens but not `keepSessionIdHash`.
-	 * False when they already have a password. Throws `SignInNameTakenError` and writes nothing when the name is taken.
-	 * The proof's deadline, the provider's revision and the session are checked inside the write itself.
+	 * Whether a fresh sign-in with the provider may set this person's password without the old one: "first" for someone
+	 * with no password of their own, "replace" for someone whose password DataConnect keeps (they forgot it), null for
+	 * a password kept elsewhere (the server's environment, or the desktop app). The one rule, asked when the request
+	 * starts and again when the provider answers.
 	 */
-	setFirstPassword(
+	passwordThroughProvider(person: PersonRecord): "first" | "replace" | null;
+	/** The revision of the person's password now; null when they have none. */
+	passwordRevision(subjectId: string): Promise<string | null>;
+	/**
+	 * The one writer of a password set through the provider: sets it, with the sign-in name when one is given, in one
+	 * step, and ends the person's tokens for scripts and tools. A first password (`replacing` null) keeps the session
+	 * `sessionIdHash` signed in and signs out the others; false when they already have a password. A replacement signs
+	 * out every session, that one too, as the reset words say; false when their password is no longer that revision.
+	 * Throws `SignInNameTakenError` and writes nothing when the name is taken. The proof's deadline, the provider's
+	 * revision and the session are checked inside the write itself.
+	 */
+	setPasswordThroughProvider(
 		person: PersonRecord,
 		verifier: OwnerPasswordVerifier,
-		keepSessionIdHash: string,
+		sessionIdHash: string,
 		signInName: string | undefined,
 		/** What the write rests on, re-checked inside it: a failure throws `FirstPasswordFenceError` and writes nothing. */
 		proof: { revision: string; identity: OidcIdentity; deadline: number },
+		replacing: string | null,
 	): Promise<boolean>;
 	verifyCurrentPassword(req: R, person: PersonRecord, password: string): Promise<OwnerPasswordCheckResult>;
 	resumeApproval(challengeId: string, person: PersonRecord): Promise<string | null>;
@@ -697,10 +713,11 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		await begin(req, res, { kind: "link", session, proofExpires: Date.now() + ATTEMPT_SECONDS * 1000 }, active);
 	});
 
-	// Add a first password to the signed-in person's own sign-in, when the provider is the only way they have in. No
-	// current password exists to ask for, so the provider confirms it is them with a sign-in made now (prompt=login,
-	// max_age=0, auth_time checked, same subject). The new password waits here, as a verifier, for that answer; the
-	// request is spent on first use and ends PASSWORD_PROOF_SECONDS after it was made.
+	// Set the signed-in person's password without the old one: a first password when the provider is the only way they
+	// have in, or a new one when they forgot theirs. A session alone is not proof (it may be an old device, or stolen), so
+	// the provider confirms it is them with a sign-in made now (prompt=login, max_age=0, auth_time checked, same subject).
+	// The new password waits here, as a verifier, for that answer; the request is spent on first use and ends
+	// PASSWORD_PROOF_SECONDS after it was made.
 	app.post(`${BASE}/password`, async (req, res) => {
 		if (!onOrigin(req, res) || !deps.csrfAuthorized(req, res)) return;
 		const session = await deps.readSession(req);
@@ -711,7 +728,10 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		const active = await readOidcConfig("active");
 		if (!active) return replyPasswordFailure(req, res, 404, "provider_disabled");
-		if (!deps.canAddFirstPassword(person)) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
+		const mode = deps.passwordThroughProvider(person);
+		if (mode === null) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
+		const replacing = mode === "replace" ? await deps.passwordRevision(person.subjectId) : null;
+		if (mode === "replace" && replacing === null) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
 		if (!(await isPersonLinkedToActiveOidc(active.revision, person))) {
 			return replyPasswordFailure(req, res, 409, "provider_not_linked");
 		}
@@ -721,14 +741,14 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (field(req.body, "confirmPassword") !== newPassword) return replyPasswordFailure(req, res, 400, "owner_password_mismatch");
 		// Someone who joined through the provider has no sign-in name, and the password page cannot find a person without one.
 		let signInName: string | null = null;
-		if (person.signInName === null) {
+		if (mode === "first" && person.signInName === null) {
 			signInName = field(req.body, "signInName").trim().toLowerCase();
 			if (!SIGN_IN_NAME_PATTERN.test(signInName)) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
 			if (await deps.people.findBySignInName(signInName)) return replyPasswordFailure(req, res, 409, "sign_in_name_taken");
 		}
 		const verifier = await createOwnerPasswordVerifier(newPassword);
 		await begin(req, res, {
-			kind: "password", session, verifier, signInName, proofExpires: Date.now() + PASSWORD_PROOF_SECONDS * 1000,
+			kind: "password", session, verifier, signInName, replacing, proofExpires: Date.now() + PASSWORD_PROOF_SECONDS * 1000,
 		}, active);
 	});
 
@@ -876,15 +896,19 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			if (!person || person.removedAt !== null || person.pausedAt !== null) {
 				return replyPasswordFailure(req, res, 401, "provider_session_required");
 			}
-			if (!deps.canAddFirstPassword(person)) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
+			// Asked again: a person who was given a password meanwhile, or whose password moved elsewhere, is not changed.
+			const mode = deps.passwordThroughProvider(person);
+			if (mode !== (purpose.replacing === null ? "first" : "replace")) {
+				return replyPasswordFailure(req, res, 409, purpose.replacing === null ? "provider_password_unavailable" : "owner_password_changed");
+			}
 			// A name given at the start is used only if they still have none: they cannot end with a password nobody can find.
-			const signInName = person.signInName === null ? purpose.signInName : null;
-			if (person.signInName === null && signInName === null) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
+			const signInName = mode === "first" && person.signInName === null ? purpose.signInName : null;
+			if (mode === "first" && person.signInName === null && signInName === null) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
 			let written: boolean;
 			try {
-				written = await deps.setFirstPassword(person, purpose.verifier, purpose.session.idHash, signInName ?? undefined, {
+				written = await deps.setPasswordThroughProvider(person, purpose.verifier, purpose.session.idHash, signInName ?? undefined, {
 					revision, identity, deadline: attempt.expires,
-				});
+				}, purpose.replacing);
 			} catch (cause) {
 				if (cause instanceof SignInNameTakenError) return replyPasswordFailure(req, res, 409, "sign_in_name_taken");
 				if (cause instanceof FirstPasswordFenceError) {
@@ -896,8 +920,18 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				}
 				throw cause;
 			}
-			if (!written) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
+			if (!written) {
+				return replyPasswordFailure(req, res, 409, mode === "replace" ? "owner_password_changed" : "provider_password_unavailable");
+			}
 			browserCookie(res, "", 0);
+			if (mode === "replace") {
+				// Signed out here too: they sign in again with the new password and land back on My sign-in.
+				await deps.endSession(req, res);
+				if (returnsHtml(req)) {
+					res.status(303).setHeader("Location", `/owner/login?return_to=${encodeURIComponent(`${MY_SIGN_IN}?password=replaced`)}`).end();
+				} else res.json({ replaced: true });
+				return;
+			}
 			if (returnsHtml(req)) res.status(303).setHeader("Location", `${MY_SIGN_IN}?password=added`).end();
 			else res.json({ added: true });
 			return;

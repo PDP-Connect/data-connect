@@ -35,17 +35,23 @@ export class SignInNameTakenError extends Error {
 }
 
 /**
- * What a first password rests on, checked in the transaction that writes it, with these tables locked so what it
- * saw cannot change before the write. `check` returns why the write must not happen, or null to go ahead.
+ * What a password set through the sign-in service rests on (a first password, or a new one for someone who forgot
+ * theirs), checked in the transaction that writes it, with these tables locked so what it saw cannot change before
+ * the write. `check` returns why the write must not happen, or null to go ahead.
  */
 export interface FirstPasswordFence {
   /** The signed-in person the first password is for: the write is made for this person and no one else. */
   readonly person: PersonRecord;
   readonly lockTables: readonly string[];
   check: (tx: FenceTransaction) => Promise<string | null>;
+  /**
+   * Asked with no wait, after every read and just before the first write: why the write must not happen now, or
+   * null. `check`'s answer can run out while the write's own reads wait (a deadline passes, a session ends).
+   */
+  stillCurrent: () => string | null;
 }
 
-/** The fence refused the first password. Nothing was written: not the name, the verifier, the sessions or the tokens. */
+/** The fence refused the password. Nothing was written: not the name, the verifier, the sessions or the tokens. */
 export class FirstPasswordFenceError extends Error {
   readonly reason: string;
   constructor(reason: string) {
@@ -73,7 +79,10 @@ export interface OwnerPasswordVerifierStore {
      * else holds throws `SignInNameTakenError` and writes nothing, not even the password.
      */
     signInName?: string,
-    /** With a first password: re-checked inside the write; a refusal throws `FirstPasswordFenceError` and writes nothing. */
+    /**
+     * Re-checked inside the write; a refusal throws `FirstPasswordFenceError` and writes nothing. Given with a first
+     * password, or with `expectedRevision` to replace the password the person had when the proof began.
+     */
     fence?: FirstPasswordFence
   ) => Promise<boolean>;
   /**
@@ -138,25 +147,40 @@ function withDurableSqliteWrite<T>(write: (database: ReturnType<typeof getDb>) =
  * same as the unfenced writer's: it holds only while the person has no password (and no sign-in name, when one is
  * given), and a name someone else holds throws `SignInNameTakenError`.
  */
-async function writeFirstPasswordUnderFence(input: {
+async function writePasswordUnderFence(input: {
   serialized: string;
   keepSessionIdHash: string | null;
   signInName: string | undefined;
   fence: FirstPasswordFence;
   now: number;
+  /** Replace the password with this revision; undefined gives a first password to someone with none. */
+  expectedRevision: string | undefined;
 }): Promise<boolean> {
-  const { serialized, keepSessionIdHash, signInName, fence, now } = input;
+  const { serialized, keepSessionIdHash, signInName, fence, now, expectedRevision } = input;
   const { subjectId } = fence.person;
   const run = () =>
     createPeopleStore().withPeopleWriteFence(fence.lockTables, async (tx) => {
       if (isPostgresStorageBackend()) await tx.exec("SET LOCAL synchronous_commit = on");
       const refused = await fence.check(tx);
       if (refused !== null) throw new FirstPasswordFenceError(refused);
+      if (expectedRevision !== undefined) {
+        // A password changed since the proof began (by its owner, a recovery code or an admin) is not replaced.
+        const [current] = await tx.query<VerifierRow>(
+          "SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL",
+          [subjectId]
+        );
+        if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
+      }
+      const ranOut = fence.stillCurrent();
+      if (ranOut !== null) throw new FirstPasswordFenceError(ranOut);
       let changed: number;
       try {
         changed =
           signInName === undefined
-            ? await tx.exec("UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json IS NULL", [serialized, subjectId])
+            ? await tx.exec(
+                `UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json ${expectedRevision === undefined ? "IS NULL" : "IS NOT NULL"}`,
+                [serialized, subjectId]
+              )
             : await tx.exec(
                 "UPDATE people SET verifier_json = ?, sign_in_name = ? WHERE subject_id = ? AND verifier_json IS NULL AND sign_in_name IS NULL",
                 [serialized, signInName.toLowerCase(), subjectId]
@@ -309,13 +333,15 @@ export function createOwnerPasswordVerifierStore(
     },
     async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision, firstPassword = false, signInName, fence): Promise<boolean> {
       if (signInName !== undefined && !firstPassword) throw new Error("A sign-in name is only given with a first password.");
-      if (fence !== undefined && !firstPassword) throw new Error("A fence is only given with a first password.");
+      if (fence !== undefined && firstPassword === (expectedRevision !== undefined)) {
+        throw new Error("A fence is given with a first password, or with the revision of the password it replaces.");
+      }
       const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
       if (fence) {
         if (fence.person.subjectId !== subjectId) throw new Error("The fence checks a different person than the one written.");
-        return await writeFirstPasswordUnderFence({ serialized, keepSessionIdHash, signInName, fence, now });
+        return await writePasswordUnderFence({ serialized, keepSessionIdHash, signInName, fence, now, expectedRevision });
       }
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {

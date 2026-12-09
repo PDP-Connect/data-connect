@@ -5,11 +5,11 @@ import { navTrail } from "../../components/navigation-trail.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { NamedPageLoadingSkeleton } from "../../components/named-page-loading.tsx";
 
-/** Route-level loading state for Password and sign-in: its trail, its title and the rows it shows. */
+/** Route-level loading state for My sign-in: its trail, its title and the rows it shows. */
 export default function PasswordLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton breadcrumbs={navTrail("/settings", { label: "Password and sign-in" })} framed label="password and sign-in" shape="form" title="Password and sign-in" />
+      <NamedPageLoadingSkeleton breadcrumbs={navTrail("/settings", { label: "My sign-in" })} framed label="my sign-in" shape="form" title="My sign-in" />
     </RecordroomShellWithPalette>
   );
 }

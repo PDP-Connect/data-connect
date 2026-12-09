@@ -574,6 +574,8 @@ export async function linkOidcIdentity(people: PeopleStore, input: ProviderProof
  */
 export function providerPasswordFence(person: PersonRecord, input: Omit<ProviderProof, "subjectId">): FirstPasswordFence {
 	const proof: ProviderProof = { ...input, subjectId: person.subjectId };
+	// When the session the proof rests on ends, as `check` read it under the fence; until then the write may not happen.
+	let sessionEndsAt: number | null = null;
 	return {
 		person,
 		lockTables: ["people_oidc_config", "people", "people_oidc_identities"],
@@ -585,7 +587,10 @@ export function providerPasswordFence(person: PersonRecord, input: Omit<Provider
 				[proof.identity.issuer, proof.identity.subject, live.personId, proof.revision],
 			);
 			if (!linked) return "not_linked";
+			sessionEndsAt = live.sessionEndsAt;
 			return proofRunsOut(proof.deadline, live.sessionEndsAt) ? "expired" : null;
 		},
+		// The deadline and the session's end are on the server's clock: a read after `check` cannot stretch them.
+		stillCurrent: () => (sessionEndsAt === null || proofRunsOut(input.deadline, sessionEndsAt) ? "expired" : null),
 	};
 }

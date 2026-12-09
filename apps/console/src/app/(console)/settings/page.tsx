@@ -59,7 +59,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
           {canManageServer ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
-          <Row href="/settings/password-and-sign-in" name="Password and sign-in" second={signInWords} />
+          <Row href="/settings/password-and-sign-in" name="My sign-in" second={signInWords} />
           {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>
