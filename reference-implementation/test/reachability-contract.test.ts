@@ -491,7 +491,8 @@ test("the console's forwarded host names an address only; it makes no request co
   const judge = (contract: ReachabilityContract, headers: Record<string, string>) => {
     // Every request reaches this listener from loopback: it binds 127.0.0.1 only.
     const req = request({ host: "127.0.0.1:7663", ...headers }, "127.0.0.1")
-    evaluateReachabilityRequest(req, contract, { hosted: false, publishedOrigins: () => published })
+    // An address is published, so the server is reachable from outside (`mayCarryOutsideRequests`).
+    evaluateReachabilityRequest(req, contract, { hosted: false, publishedOrigins: () => published, reachableFromOutside: () => true })
     return { local: isLocalOrPrivateRequestOrigin(req), route: getReachabilityRequestContext(req)?.publishedOrigin ?? null }
   }
   for (const forwarded of ["127.0.0.1", "127.0.0.1:7664", "localhost", "localhost:7664", "[::1]:7664"]) {

@@ -588,14 +588,17 @@ test("Connect shows no address and no Available until discovery through the rout
       verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
     }),
   });
+  // The desktop app always has an owner password, and Connect reads its address with the owner's session.
+  const password = "connect address owner password 6604";
   await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
+    const session = await ownerSession(asUrl, password);
     const shown = async () => {
       const results = await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase, LOCALHOST_RUN.headers);
       const addresses = results.every(result => result.status === 421) ? null : publishedAddresses(results);
       const discovery = !addresses ? "refused"
         : addresses.every(url => new URL(url).origin === origin) ? "the route"
         : addresses.every(url => addressReach(url).kind === "this-computer") ? "this computer" : `mixed: ${addresses.join(" ")}`;
-      const response = await fetch(`${asUrl}/_ref/server-address`, { headers: { Accept: "application/json" } });
+      const response = await fetch(`${asUrl}/_ref/server-address`, { headers: { Accept: "application/json", Cookie: session } });
       assert.equal(response.status, 200);
       const connect = classifyServerAddress(await response.json() as { mcp_resource: string | null }).kind;
       const available = start.service.state().routes.some(route =>
@@ -607,7 +610,7 @@ test("Connect shows no address and no Available until discovery through the rout
     start.answer();
     assert.equal((await start.recorded()).failureCode, null);
     assert.deepEqual(await shown(), { available: true, connect: "public", discovery: "the route" }, "once the proof is accepted");
-  });
+  }, { ownerAuthPassword: password });
 });
 
 // ChatGPT's whole sign-in on a fresh desktop install through its Temporary address, as a browser
