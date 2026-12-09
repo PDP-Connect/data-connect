@@ -1176,7 +1176,9 @@
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /owner/logout",
-			"AS POST /owner/provider/config"
+			"AS POST /owner/provider/config",
+			"AS POST /owner/provider/disable",
+			"AS POST /owner/provider/enable"
 		],
 		"console page /settings/password-and-sign-in": [
 			"AS GET /owner/login",

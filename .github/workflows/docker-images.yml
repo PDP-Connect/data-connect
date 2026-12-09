@@ -110,8 +110,8 @@ on:
         type: string
 
 concurrency:
-  group: docker-images-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('docker-images-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('docker-images-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 jobs:
   validate:
