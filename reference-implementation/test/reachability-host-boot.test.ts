@@ -51,22 +51,18 @@ test("the server row declares what a headless host can honestly do", async () =>
   try {
     const host = await startHostReachability({ ...base(dataDir), profile: "server" })
     assert.ok(host)
-    const caps = host.service?.capabilities()
+    const caps = host.hostCapabilities
     assert.deepEqual(caps?.["installer.execute"], { known: true, value: false })
     assert.deepEqual(caps?.["privilege.elevate"], { known: true, value: false })
     assert.deepEqual(caps?.["runtime.session"], { known: true, value: false })
     assert.deepEqual(caps?.["runtime.attached"], { known: true, value: true })
     assert.deepEqual(caps?.["runtime.durable"], { known: true, value: true })
     assert.deepEqual(caps?.["secrets.backend"], { known: true, value: true })
-    assert.deepEqual(host.usage("attached"), { kind: "attached" })
-    assert.equal(host.usage("durable").kind, "durable")
-    assert.throws(() => host.usage("session"), { code: "invalid_input" })
     // The desktop-only bridges are absent: no settings bridge, no state-path report. The password hook reports
     // that this server, started with none, has no password.
     assert.equal(await host.passwordSet?.(), false)
     assert.equal(host.statePaths, undefined)
     assert.equal(typeof host.serviceVerifier, "function")
-    assert.equal(host.service?.state().lifecycle.confinement.known, true)
   } finally {
     rmSync(dataDir, { force: true, recursive: true })
   }
@@ -77,7 +73,7 @@ test("a missing key still starts the server row with the sealed backend", async 
   try {
     const host = await startHostReachability({ ...base(dataDir, {}), profile: "server" })
     assert.ok(host)
-    assert.deepEqual(host.service?.capabilities()["secrets.backend"], { known: true, value: true })
+    assert.deepEqual(host.hostCapabilities?.["secrets.backend"], { known: true, value: true })
   } finally {
     rmSync(dataDir, { force: true, recursive: true })
   }
@@ -112,9 +108,6 @@ test("the server answers the service challenge on its RS port only for an approv
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
-    // This test covers the listener and challenge route, not library recovery.
-    // Keep the detached scan from holding the test open for its production 60s deadline.
-    reachabilityRecoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
     reachabilityProfile: "server",
     rsPort,
   })

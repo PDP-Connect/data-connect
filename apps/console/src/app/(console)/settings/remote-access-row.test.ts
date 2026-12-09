@@ -2,41 +2,32 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { needsYou, onAt, snapshot } from "./remote-access-snapshots.fixture.ts"
 import { remoteAccessWords } from "./remote-access-summary.ts"
 
-const route = (over: Record<string, unknown> = {}) => ({
-  handle: { id: "r1", kind: "session" },
-  state: "active",
-  routeState: "verified",
-  cleanup: { state: "none" },
-  verification: { status: "verified", vantage: "public", observedAt: null },
-  stopRequested: false,
-  ...over,
-})
-const state = (routes: unknown[], phase: string | null = "verified") => ({
-  routes,
-  reasons: {},
-  lifecycle: phase ? { handle: { id: "r1" }, phase, reason: null, cleanup: "none", stopRequested: false } : undefined,
-}) as Parameters<typeof remoteAccessWords>[0]
+const state = (route: ReturnType<typeof snapshot> | null) => ({ route, stayOn: null }) as Parameters<typeof remoteAccessWords>[0]
 
 test("no route reads Off", () => {
-  assert.equal(remoteAccessWords(state([], null)), "Off")
+  assert.equal(remoteAccessWords(state(null)), "Off")
+  assert.equal(remoteAccessWords(state(snapshot())), "Off")
 })
-test("a verified route reads On with where it works", () => {
-  assert.equal(remoteAccessWords(state([route()])), "On · Works from the internet")
+test("an address that is on reads On with where it works", () => {
+  assert.equal(remoteAccessWords(state(onAt("https://a.example.test"))), "On · Works from the internet")
   assert.equal(
-    remoteAccessWords(state([route({ verification: { status: "verified", vantage: "tailnet", observedAt: null } })])),
+    remoteAccessWords(state(onAt("https://a.example.test", { reach: "tailnet", check: { vantage: "tailnet", streaming: false } }))),
     "On · Works on your devices"
   )
 })
 test("a route being started reads Turning on", () => {
-  assert.equal(remoteAccessWords(state([route({ routeState: "applying", verification: { status: "unverified", vantage: "public", observedAt: null } })], "applying")), "Turning on")
+  assert.equal(remoteAccessWords(state(snapshot({ intent: "on", status: "starting" }))), "Turning on")
 })
-test("a lost route reads Needs you", () => {
-  assert.equal(remoteAccessWords(state([route({ state: "lost" })])), "Needs you")
+test("a route that waits for the owner reads Needs you, and one that is down reads Down", () => {
+  assert.equal(remoteAccessWords(state(needsYou({ kind: "approve" }))), "Needs you")
+  assert.equal(remoteAccessWords(state(snapshot({ intent: "on", status: "down" }))), "Down")
 })
-test("a route the owner turned off reads Off", () => {
-  assert.equal(remoteAccessWords(state([route({ state: "released", cleanup: { state: "confirmed" }, stopRequested: true })], null)), "Off")
+test("a route being turned off reads Turning off; an unconfirmed close reads Needs you", () => {
+  assert.equal(remoteAccessWords(state(snapshot({ status: "stopping" }))), "Turning off")
+  assert.equal(remoteAccessWords(state(snapshot({ status: "cleanup-unconfirmed", cleanup: { state: "unconfirmed", next: null } }))), "Needs you")
 })
 
 test("when the card cannot read remote access, the row gives the card's own first sentence", async () => {
@@ -45,15 +36,15 @@ test("when the card cannot read remote access, the row gives the card's own firs
   assert.equal(remoteAccessRowWords({ ok: false, ...publicError("service_unreachable") }), "DataConnect's background service isn't running")
   assert.equal(remoteAccessRowWords({ ok: false, ...publicError(undefined) }), "Could not check")
   assert.equal(remoteAccessRowWords({ ok: false, ...publicError("not_a_known_code") }), "Could not check")
-  assert.equal(remoteAccessRowWords({ ok: true, data: state([], null) }), "Off")
+  assert.equal(remoteAccessRowWords({ ok: true, data: state(null) }), "Off")
 })
 
 // Round 8 (F8): a failure the card names, such as a missing background service, is marked on the row, not plain grey text.
-test("a named failure or a lost route marks the Settings row as needing attention; Off and On do not", async () => {
+test("a named failure or a route that is down marks the Settings row as needing attention; Off and On do not", async () => {
   const { remoteAccessRowNeedsAttention } = await import("./remote-access-summary.ts")
-  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state([route({ state: "lost" })]) }), true)
-  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state([], null) }), false)
-  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state([route()]) }), false)
+  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state(snapshot({ intent: "on", status: "down" })) }), true)
+  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state(null) }), false)
+  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state(onAt("https://a.example.test")) }), false)
   assert.equal(remoteAccessRowNeedsAttention({ ok: false, code: "no_such_code", message: "x" }), false)
 })
 

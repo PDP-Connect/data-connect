@@ -30,7 +30,6 @@ async function identifiers() {
 	for (const name of [
 		"unknown-provider.json",
 		"non-http-provider.json",
-		"install-provider.json",
 	]) {
 		const fixture = JSON.parse(
 			await readFile(

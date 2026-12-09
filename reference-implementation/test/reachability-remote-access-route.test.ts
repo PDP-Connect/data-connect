@@ -1,0 +1,430 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The one remote access route of an install, over a stand-in for the relay library whose status each test
+// sets: the gates in front of it, what a restart brings back, which addresses other programs are given, and
+// the one stay-on status every page reads.
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import test from "node:test";
+import type { RouteSnapshot } from "@tnunamak/gozar";
+import { ReachabilityError } from "../server/reachability/approvals.ts";
+import type { HostSettings } from "../server/reachability/host-settings.ts";
+import { RemoteAccessRoute, type RouteGate } from "../server/reachability/remote-access-route.ts";
+import { stayOnStatus } from "../server/reachability/stay-on.ts";
+import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
+import { onAt, scriptedRouteLibrary, snapshotOf, wayOf } from "./helpers/scripted-route-library.ts";
+
+const WAY = "fixture-way:session";
+
+function wayFile(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "remote-access-route-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  return join(root, "reachability", "remote-access-way.json");
+}
+
+function routeOver(t: TestContext, script: Parameters<typeof scriptedRouteLibrary>[0] = {}, gate: Partial<RouteGate> = {}) {
+  const scripted = scriptedRouteLibrary(script);
+  const file = wayFile(t);
+  const options = {
+    gate: { currentTarget: async () => "127.0.0.1:8765", prepare: async () => undefined, ...gate },
+    owner: "fixture-owner",
+    wayFile: file,
+  };
+  return { ...scripted, file, options, route: new RemoteAccessRoute(scripted.library, options) };
+}
+
+const refused = () => {
+  throw new ReachabilityError("owner_password_required");
+};
+
+test("a gate that refuses starts nothing, and an answer passes the gates again", async (t) => {
+  const world = routeOver(t, {}, { prepare: async () => refused() });
+  await world.route.boot();
+  await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "owner_password_required" });
+  assert.equal(world.calls.filter(([name]) => name === "start").length, 0);
+  assert.equal(existsSync(world.file), false, "a refused start saves no choice");
+
+  let open = true;
+  const gated = routeOver(t, {}, { prepare: async () => (open ? undefined : refused()) });
+  await gated.route.boot();
+  await gated.route.start({ need: "internet", way: WAY });
+  open = false;
+  await assert.rejects(gated.route.answer({ approve: true, generation: 1, stepId: "s", stepRevision: "r" }), { code: "owner_password_required" });
+  assert.deepEqual(gated.last()!.answers, []);
+});
+
+test("Turn on asks the library for the chosen way, with sign-in required, on the listener's port", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  await assert.rejects(world.route.start({ need: "the-moon", way: WAY }), { code: "invalid_input" });
+  await assert.rejects(world.route.start({ need: "internet", way: "" }), { code: "invalid_input" });
+  await world.route.start({ need: "internet", way: WAY });
+  assert.deepEqual(world.last()!.request, {
+    app: "dataconnect",
+    needs: { reach: "internet" },
+    owner: "fixture-owner",
+    port: 8765,
+    protection: "sign-in-required",
+    way: WAY,
+  });
+  // The same way again is the same route; another way turns the first off before it starts.
+  await world.route.start({ need: "internet", way: WAY });
+  assert.equal(world.routes.length, 1);
+  await world.route.start({ need: "lan", way: "other:session" });
+  assert.equal(world.routes.length, 2);
+  assert.equal(world.routes[0]!.stopped, true);
+});
+
+test("a restart brings back only what the owner left on, through the way they chose", async (t) => {
+  const off = routeOver(t);
+  assert.equal(off.route.stayOn().state, "off");
+  await off.route.boot();
+  assert.equal(off.calls.filter(([name]) => name === "start").length, 0, "nothing left on: nothing starts");
+
+  const leftOn = routeOver(t, { settle: async () => snapshotOf({ intent: "on", exposure: "unknown" }) });
+  await leftOn.route.boot();
+  await leftOn.route.start({ need: "internet", way: WAY });
+  leftOn.last()!.set(onAt("https://first.example"));
+  await leftOn.route.release(3000);
+  const again = new RemoteAccessRoute(leftOn.library, leftOn.options);
+  assert.equal(again.stayOn().state, "returning", "before the library answers, the owner reads Turning on again");
+  await again.boot();
+  assert.equal(leftOn.last()!.request.way, WAY);
+  assert.deepEqual(leftOn.last()!.request.needs, { reach: "internet" });
+  assert.equal(again.stayOn().state, "returning");
+  leftOn.last()!.set(onAt("https://second.example"));
+  assert.deepEqual(again.stayOn(), {
+    address: "https://second.example",
+    changedFrom: "https://first.example",
+    routeId: null,
+    state: "on",
+  }, "a new address is never silent: the one apps had is named beside it");
+});
+
+test("left on, but it cannot come back through the gates: it is taken down instead", async (t) => {
+  for (const [label, setup] of [
+    ["no saved way", () => undefined],
+    ["a gate that now refuses", (file: string) => writeFileSync(file, JSON.stringify({ address: null, need: "internet", way: WAY }))],
+  ] as const) {
+    const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) }, { prepare: async () => refused() });
+    mkdirSync(join(world.file, ".."), { recursive: true });
+    setup(world.file);
+    await world.route.boot();
+    assert.equal(world.routes.length, 0, `${label}: nothing is started to take it down`);
+    assert.deepEqual(world.calls.at(-1), ["settle", { app: "dataconnect", intent: "off", owner: "fixture-owner" }], `${label}: the library turns it off`);
+    assert.equal(world.route.stayOn().state, "off", label);
+    assert.equal(existsSync(world.file), false, `${label}: the choice is forgotten`);
+  }
+});
+
+test("other programs are given the address only while it is proven, and locality fails closed", async (t) => {
+  const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown" }) });
+  assert.equal(world.route.mayCarryOutsideRequests(), true, "before the first settle nothing counts as this computer alone");
+  await world.route.boot();
+  assert.equal(world.route.mayCarryOutsideRequests(), true, "the library cannot rule a route out");
+  await world.route.start({ need: "internet", way: WAY });
+  assert.deepEqual(world.route.publishedOrigins(), []);
+  world.last()!.set(onAt("https://on.example/path"));
+  assert.deepEqual(world.route.publishedOrigins(), ["https://on.example"]);
+  assert.deepEqual(
+    world.route.publishedOrigins(Date.now() + 3_600_001),
+    [],
+    "no check for longer than the last one said it would hold: the address is given to no app"
+  );
+  world.last()!.set({ down: { cause: "provider", retrying: true, since: new Date().toISOString(), words: "" }, status: "down" });
+  assert.deepEqual(world.route.publishedOrigins(), [], "an address that failed its check is given to no app");
+  assert.equal(world.route.mayCarryOutsideRequests(), true);
+  await world.route.stop();
+  assert.equal(world.route.mayCarryOutsideRequests(), false, "a confirmed stop leaves nothing that answers");
+  assert.equal(existsSync(world.file), false);
+
+  const quiet = routeOver(t);
+  await quiet.route.boot();
+  assert.equal(quiet.route.mayCarryOutsideRequests(), false);
+});
+
+test("the challenge answers only for this route's own address, only while it is on", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  const request = {
+    attemptId: "a-1",
+    handle: { generation: 1, id: "h", kind: "session" as const },
+    home: "/h",
+    operationId: "op-1",
+    origin: "https://on.example",
+    owner: "fixture-owner",
+    providerId: "fixture-way",
+    target: "127.0.0.1:8765",
+  };
+  await assert.rejects(world.route.acknowledgeOrigin(request), { code: "origin_acknowledgment_scope_mismatch" }, "no route: refused");
+  await world.route.start({ need: "internet", way: WAY });
+  world.last()!.set({ operationId: "op-1" });
+  await assert.rejects(world.route.acknowledgeOrigin({ ...request, owner: "someone-else" }), { code: "origin_acknowledgment_scope_mismatch" });
+  await assert.rejects(world.route.acknowledgeOrigin({ ...request, operationId: "op-2" }), { code: "origin_acknowledgment_scope_mismatch" });
+  assert.equal(world.route.approvesChallengeAuthority("on.example"), false);
+  assert.deepEqual(await world.route.acknowledgeOrigin(request), {
+    acknowledged: true,
+    attemptId: "a-1",
+    handle: { generation: 1, id: "h" },
+    origin: "https://on.example",
+  });
+  assert.equal(world.route.approvesChallengeAuthority("on.example"), true);
+  await world.route.stop();
+  assert.equal(world.route.approvesChallengeAuthority("on.example"), false);
+});
+
+test("the one stay-on status, from the library's status object", () => {
+  const memory = { changedFrom: null, lastOn: "https://old.example", seenAt: "2026-12-09T00:00:00.000Z" };
+  const cases: [string, RouteSnapshot | null, unknown][] = [
+    ["nothing yet", null, { routeId: null, state: "off" }],
+    ["turned off", snapshotOf(), { routeId: null, state: "off" }],
+    ["stopping", snapshotOf({ intent: "on", status: "stopping" }), { routeId: null, state: "off" }],
+    ["starting", snapshotOf({ intent: "on", status: "starting" }), { routeId: null, since: null, state: "returning" }],
+    ["unconfirmed removal", snapshotOf({ status: "cleanup-unconfirmed" }), { routeId: null, state: "cleanup-unconfirmed" }],
+    [
+      "a first approval",
+      snapshotOf({ intent: "on", status: "needs-you", step: { kind: "approve", reason: "first-time" } as never }),
+      { reason: "setup", routeId: null, state: "needs-you" },
+    ],
+    [
+      "an approval asked again",
+      snapshotOf({ intent: "on", status: "needs-you", step: { kind: "approve", reason: "changed" } as never }),
+      { reason: "approval-changed", routeId: null, state: "needs-you" },
+    ],
+    [
+      "the address stopped",
+      snapshotOf({ down: { cause: "provider", retrying: true, since: "2026-12-09T01:00:00.000Z", words: "" }, intent: "on", status: "down" }),
+      { cause: "address_stopped", oldAddress: "https://old.example", routeId: null, since: "2026-12-09T01:00:00.000Z", state: "off-since" },
+    ],
+    [
+      "a network blip the library is retrying",
+      snapshotOf({ down: { cause: "network", retrying: true, since: null, words: "" }, intent: "on", status: "down" }),
+      { routeId: null, since: null, state: "returning" },
+    ],
+    [
+      "the library ended the start",
+      snapshotOf({ error: { code: "invalid_input", message: "" } as never, intent: "on", status: "off" }),
+      { cause: "invalid_input", oldAddress: "https://old.example", routeId: null, since: "2026-12-09T00:00:00.000Z", state: "off-since" },
+    ],
+  ];
+  for (const [label, snapshot, expected] of cases) assert.deepEqual(stayOnStatus(snapshot, memory), expected, label);
+  const stale = onAt("https://on.example", {});
+  assert.deepEqual(
+    stayOnStatus(stale, memory, Date.parse(stale.address!.validUntil!) + 1),
+    { cause: "not_confirmed", oldAddress: "https://on.example", routeId: null, since: stale.address!.validUntil, state: "off-since" },
+    "past the time its last check holds, with no newer check, it is not on"
+  );
+});
+
+test("the owner routes: state, ways, start, answer and stop, each answered with data or a public code", async (t) => {
+  const world = routeOver(t, { ways: (reach) => (reach === "internet" ? [wayOf(WAY)] : []) });
+  await world.route.boot();
+  const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
+  const app = {
+    get: (path: string, ...args: unknown[]) => handlers.set(`GET ${path}`, args.at(-1) as never),
+    post: (path: string, ...args: unknown[]) => handlers.set(`POST ${path}`, args.at(-1) as never),
+  };
+  const allow = () => undefined;
+  let settings: HostSettings = {
+    confinement: { known: true, value: true },
+    mode: "off",
+    password: { known: true, value: true },
+    port: { known: true, value: null },
+    revision: "r1",
+    target: { known: true, value: "127.0.0.1:8765" },
+  };
+  const applied: unknown[] = [];
+  const mount = (hostSettingsDisconnect: boolean) => mountOwnerReachability(app as never, {
+    hostSettings: {
+      apply: async (input) => {
+        applied.push(input);
+        settings = { ...settings, revision: "r2" };
+        return settings;
+      },
+      read: async () => settings,
+    },
+    hostSettingsDisconnect,
+    requireAdmin: allow,
+    requireAdminBearer: allow,
+    requireOwner: allow,
+    requireToken: allow,
+    service: world.route,
+  });
+  const call = async (key: string, body?: unknown) => {
+    let status = 200;
+    let sent: unknown;
+    const res = { json: (value: unknown) => void (sent = value), setHeader() {}, status: (code: number) => ((status = code), res) };
+    await handlers.get(key)!({ body, params: {}, query: {} }, res);
+    return { body: sent as Record<string, never>, status };
+  };
+  mount(true);
+  assert.deepEqual((await call("GET /v1/owner/reachability/state")).body, {
+    data: { passwordSet: null, route: snapshotOf(), stayOn: { routeId: null, state: "off" } },
+  });
+  const ways = (await call("GET /v1/owner/reachability/ways")).body.data as unknown as { ways: { id: string; need: string }[] };
+  assert.deepEqual(ways.ways.map((way) => [way.id, way.need]), [[WAY, "internet"]]);
+  assert.deepEqual((await call("POST /v1/owner/reachability/start", { need: "nowhere", way: WAY })), {
+    body: { error: { code: "invalid_input", message: "The reachability operation could not complete. Review its current state before retrying." } },
+    status: 409,
+  });
+  assert.equal((await call("POST /v1/owner/reachability/start", { need: "internet", way: WAY })).status, 200);
+  world.last()!.set(onAt("https://on.example"));
+  const state = (await call("GET /v1/owner/reachability/state")).body.data as unknown as { stayOn: { state: string } };
+  assert.equal(state.stayOn.state, "on");
+
+  // The desktop's settings restart what serves the console: the owner must say they accept it.
+  const change = { expectedRevision: "r1", mode: "lan", port: 7662 };
+  assert.equal((await call("POST /v1/owner/reachability/host-settings", change)).status, 409);
+  assert.equal(applied.length, 0);
+  assert.equal((await call("POST /v1/owner/reachability/host-settings", { ...change, acknowledgeDisconnect: true })).status, 200);
+  assert.equal(applied.length, 1);
+  assert.equal(world.last()!.stopped, true, "the route served the listener being replaced: it is turned off");
+
+  // A server without that restart takes the change as asked.
+  mount(false);
+  assert.equal((await call("POST /v1/owner/reachability/host-settings", { ...change, expectedRevision: "r2" })).status, 200);
+
+  assert.equal((await call("POST /v1/owner/reachability/stop")).status, 200);
+  assert.equal(world.route.stayOn().state, "off");
+});
+
+test("owner actions wait for the first settle, run one at a time, and stop once the app shuts down", async (t) => {
+  let finish: (snapshot: RouteSnapshot) => void = () => undefined;
+  const world = routeOver(t, { settle: () => new Promise<RouteSnapshot>((resolve) => (finish = resolve)) });
+  const booting = world.route.boot();
+  await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "busy" }, "a start during the first settle is refused");
+  await assert.rejects(world.route.stop(), { code: "busy" });
+  assert.equal(world.route.mayCarryOutsideRequests(), true, "a settle that has not answered rules nothing out");
+  finish(snapshotOf());
+  await booting;
+
+  // Two Turn ons for different ways at once: the later one is the route that stays.
+  const [first, second] = await Promise.all([
+    world.route.start({ need: "internet", way: WAY }),
+    world.route.start({ need: "lan", way: "other:session" }),
+  ]);
+  assert.equal(first.intent, "on");
+  assert.equal(second.intent, "on");
+  assert.equal(world.routes.length, 2);
+  assert.equal(world.routes[0]!.stopped, true);
+  assert.equal(world.last()!.request.way, "other:session");
+
+  // Shutting down: the library's release is bounded, and nothing new starts after it.
+  world.last()!.route.release = () => new Promise(() => undefined);
+  const started = Date.now();
+  await world.route.release(50);
+  assert.ok(Date.now() - started < 5_000, "a release the library never answers ends by its deadline");
+  await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "host_runtime_unavailable" });
+  await assert.rejects(world.route.answer({ approve: true, generation: 1, stepId: "s", stepRevision: "r" }), { code: "host_runtime_unavailable" });
+});
+
+test("a settle that fails rules nothing out, and the next owner action settles again first", async (t) => {
+  let fail = true;
+  const world = routeOver(t, {
+    settle: async () => {
+      if (fail) throw Object.assign(new Error("journal unreadable"), { code: "cleanup_debt" });
+      return snapshotOf();
+    },
+  });
+  await assert.rejects(world.route.boot(), { code: "cleanup_debt" });
+  assert.equal(world.route.mayCarryOutsideRequests(), true, "what an earlier run left is not known");
+  await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "cleanup_debt" });
+  assert.equal(world.calls.filter(([name]) => name === "start").length, 0, "nothing starts on an unknown earlier run");
+  fail = false;
+  await world.route.start({ need: "internet", way: WAY });
+  assert.equal(world.calls.filter(([name]) => name === "settle").length, 3);
+  assert.equal(world.calls.filter(([name]) => name === "start").length, 1);
+});
+
+test("a saved choice that cannot be read starts nothing, and is never read as some other way", async (t) => {
+  const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) });
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, "{ not json");
+  const reread = new RemoteAccessRoute(world.library, world.options);
+  await reread.boot();
+  assert.equal(world.routes.length, 0, "no way is guessed, and nothing starts");
+  assert.equal((world.calls.at(-1)![1] as { intent?: string }).intent, "off", "the route left on is turned off");
+  assert.equal(reread.stayOn().state, "off");
+});
+
+test("the address of the owner's own way answers the challenge from the moment they give it", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: "own-address:durable" });
+  const step = { facts: [], format: "https-origin", generation: 1, id: "origin", kind: "value", reason: null, revision: "r1", words: { body: null, field: "HTTPS address", help: null, title: "Your address" } };
+  world.last()!.set({ status: "needs-you", step: step as never });
+  assert.equal(world.route.approvesChallengeAuthority("app.owner.example"), false);
+  await world.route.answer({ generation: 1, stepId: "origin", stepRevision: "r1", value: "https://app.owner.example" });
+  assert.equal(world.route.approvesChallengeAuthority("app.owner.example"), true, "the library proves the owner's address through the challenge");
+  world.last()!.set(onAt("https://app.owner.example"));
+  assert.deepEqual(world.route.publishedOrigins(), ["https://app.owner.example"]);
+  await world.route.release(0);
+  // After a restart, the saved address is the owner's again before its first check.
+  const again = new RemoteAccessRoute(
+    scriptedRouteLibrary({ settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) }).library,
+    world.options
+  );
+  assert.equal(again.approvesChallengeAuthority("app.owner.example"), false);
+  await again.boot();
+  assert.equal(again.approvesChallengeAuthority("app.owner.example"), true);
+  // A typed address that is not an https origin answers nothing.
+  const other = routeOver(t);
+  await other.route.boot();
+  await other.route.start({ need: "internet", way: "own-address:durable" });
+  other.last()!.set({ status: "needs-you", step: step as never });
+  await other.route.answer({ generation: 1, stepId: "origin", stepRevision: "r1", value: "http://plain.example" });
+  assert.equal(other.route.approvesChallengeAuthority("plain.example"), false);
+});
+
+test("what other programs are given is an https origin only, and the ways and steps pass through unchanged", async (t) => {
+  const listed = wayOf(WAY, { facts: [{ id: "cost", label: "Cost", value: "paid" }], words: { description: "A way with a cost.", name: "Paid way", needs: "An account" } });
+  const world = routeOver(t, { ways: (reach) => (reach === "internet" ? [listed] : []) });
+  await world.route.boot();
+  assert.deepEqual((await world.route.ways()).ways, [{ ...listed, need: "internet" }], "every fact the library lists reaches the page as it is");
+  await world.route.start({ need: "internet", way: "a-way-this-app-never-heard-of:session" });
+  assert.equal(world.last()!.request.way, "a-way-this-app-never-heard-of:session", "a way id is the library's, passed on untouched");
+  world.last()!.set(onAt("http://plain.example"));
+  assert.deepEqual(world.route.publishedOrigins(), [], "a plain-http address is never given out");
+  world.last()!.set(onAt("https://user:secret@on.example"));
+  assert.deepEqual(world.route.publishedOrigins(), ["https://on.example"], "an origin carries no credentials");
+  const paid = { facts: [{ affectsConsent: true, asOf: null, group: "cost", id: "cost", known: true, label: "Cost", source: "provider", value: "USD 5 a month" }], generation: 1, id: "allow", kind: "approve", reason: "first-time", revision: "r1", words: { body: null, help: null, title: "Allow" } };
+  world.last()!.set({ status: "needs-you", step: paid as never });
+  assert.deepEqual(world.route.snapshot()?.step?.facts, paid.facts, "a cost reaches the owner's review before they approve");
+});
+
+test("a failure the owner sees as unavailable is logged by class and code, never by its words or values", async (t) => {
+  const canary = "canary-7f3a-secret-value";
+  const world = routeOver(t, {
+    onAnswer: () => {
+      throw Object.assign(new TypeError(`could not use ${canary}`), { code: "some_internal_code" });
+    },
+  });
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
+  const app = { get: () => undefined, post: (path: string, ...args: unknown[]) => handlers.set(path, args.at(-1) as never) };
+  const logged: unknown[] = [];
+  const allow = () => undefined;
+  mountOwnerReachability(app as never, {
+    logMaskedFailure: (failure) => logged.push(failure),
+    requireAdmin: allow, requireAdminBearer: allow, requireOwner: allow, requireToken: allow,
+    service: world.route,
+  });
+  let sent: unknown;
+  const res = { json: (value: unknown) => void (sent = value), setHeader() {}, status: () => res };
+  await handlers.get("/v1/owner/reachability/answer")!({ body: { generation: 1, secret: canary, stepId: "s", stepRevision: "r" }, params: {} }, res);
+  assert.equal(JSON.stringify(sent).includes(canary), false, "the answer never echoes a value or a message");
+  assert.equal((sent as { error: { code: string } }).error.code, "reachability_unavailable");
+  assert.deepEqual(logged, [{ code: "some_internal_code", errorClass: "TypeError" }]);
+  assert.equal(JSON.stringify(logged).includes(canary), false);
+
+  // A library that throws something that is not an error still gets a public code.
+  world.last()!.route.answer = () => Promise.reject(undefined);
+  await handlers.get("/v1/owner/reachability/answer")!({ body: { approve: true, generation: 1, stepId: "s", stepRevision: "r" }, params: {} }, res);
+  assert.equal((sent as { error: { code: string } }).error.code, "reachability_unavailable");
+  assert.deepEqual(logged.at(-1), { code: null, errorClass: "undefined" });
+});

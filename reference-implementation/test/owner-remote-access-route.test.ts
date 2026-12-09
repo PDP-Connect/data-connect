@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mountOwnerReachability } from '../server/routes/owner-reachability.ts';
 import { mountOwnerRemoteAccess } from '../server/routes/owner-remote-access.ts';
-import type { ReachabilityService } from '../server/reachability/service.ts';
+import type { RemoteAccessRoute } from '../server/reachability/remote-access-route.ts';
 
 test('legacy facade refuses mutation and never reads or returns the credential store', () => {
   const routes = new Map<string, unknown[]>();
@@ -35,7 +35,7 @@ test('legacy facade represents confirmed Off only, never an unknown provider', (
     get: (path: string, ...handlers: unknown[]) => { if (path.endsWith('/config')) handler = handlers.at(-1) as typeof handler; },
     post: () => {},
   };
-  const service = { state: () => ({ starting: false, lifecycle: { confinement: { known: true, value: true } }, routes: active ? [{ cleanup: { state: 'none' } }] : [] }) } as unknown as ReachabilityService;
+  const service = { mayCarryOutsideRequests: () => active } as unknown as RemoteAccessRoute;
   mountOwnerRemoteAccess(app, { service, requireToken: () => {}, requireOwner: () => {}, requireAdminBearer: () => {}, requireCsrf: () => {} });
   const captured = { status: 200, value: undefined as unknown };
   const response = { status: (status: number) => { captured.status = status; return response; }, json: (value: unknown) => { captured.value = value; } };

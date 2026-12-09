@@ -268,16 +268,7 @@ for (const shape of [LOCALHOST_RUN, LOCALHOST_RUN_EXPLICIT_PORT, TAILSCALE_FUNNE
 test("a Temporary address whose proof is accepted is what discovery, the MCP challenge and Connect's address to paste name", async (t) => {
   const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
   const origin = LOCALHOST_RUN.origin;
-  const start = await stubbedStart(t, {
-    route: (base) => ({
-      ...base,
-      handle: { ...base.handle, id: "temporary-address", kind: "session" },
-      hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-      origin,
-      published: origin,
-      verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
-    }),
-  });
+  const start = await stubbedStart(t, { origin });
   // The desktop app always has an owner password, and Connect reads this address with the owner's
   // session. While a route may carry requests from outside, the server takes no request as the owner's
   // without one, not even from this computer.
@@ -289,11 +280,9 @@ test("a Temporary address whose proof is accepted is what discovery, the MCP cha
       assert.equal(response.status, 200);
       return ((await response.json()) as { mcp_resource: string | null }).mcp_resource;
     };
-    await start.exposeCalled;
     assert.deepEqual(start.service.publishedOrigins(), [], "no proof yet");
     assert.equal(await toPaste(), "http://127.0.0.1:7664/mcp", "until then, Connect is given this computer's address");
     start.answer();
-    assert.equal((await start.recorded()).failureCode, null);
     assert.deepEqual(start.service.publishedOrigins(), [origin], "the service accepted the start's proof");
     assert.equal(await toPaste(), `${origin}/mcp`, "Connect offers the public address to paste");
     for (const url of publishedAddresses(await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase, LOCALHOST_RUN.headers))) {
@@ -316,19 +305,8 @@ for (const password of [null, "held route owner password 7731"] as const) {
     const { canonicalConnectorKeyFromManifest } = await import("../server/connector-key.ts");
     const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
     const origin = LOCALHOST_RUN.origin;
-    const start = await stubbedStart(t, {
-      route: (base) => ({
-        ...base,
-        handle: { ...base.handle, id: "temporary-address", kind: "session" },
-        hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-        origin,
-        published: origin,
-        verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
-      }),
-    });
-    await start.exposeCalled;
+    const start = await stubbedStart(t, { origin });
     start.answer();
-    assert.equal((await start.recorded()).failureCode, null);
     assert.deepEqual(start.service.publishedOrigins(), [origin], "the service accepted the start's proof");
     const spotify = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8")) as Record<string, unknown>;
     const manifest = JSON.stringify({ ...spotify, connector_id: canonicalConnectorKeyFromManifest(spotify) });
@@ -573,21 +551,10 @@ test("Connect shows no address and no Available until discovery through the rout
   const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
   const serverAddressPath = "../../apps/console/src/app/(console)/connect/server-address.ts";
   const remoteAccessPath = "../../apps/console/src/app/(console)/connect/remote-access.ts";
-  const routeDisplayPath = "../../apps/console/src/app/(console)/settings/route-display.ts";
   const { classifyServerAddress } = await import(serverAddressPath);
   const { addressReach } = await import(remoteAccessPath);
-  const { givenToAppsFromInternet } = await import(routeDisplayPath);
   const origin = LOCALHOST_RUN.origin;
-  const start = await stubbedStart(t, {
-    route: (base) => ({
-      ...base,
-      handle: { ...base.handle, id: "temporary-address", kind: "session" },
-      hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-      origin,
-      published: origin,
-      verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
-    }),
-  });
+  const start = await stubbedStart(t, { origin });
   // The desktop app always has an owner password, and Connect reads its address with the owner's session.
   const password = "connect address owner password 6604";
   await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
@@ -601,14 +568,12 @@ test("Connect shows no address and no Available until discovery through the rout
       const response = await fetch(`${asUrl}/_ref/server-address`, { headers: { Accept: "application/json", Cookie: session } });
       assert.equal(response.status, 200);
       const connect = classifyServerAddress(await response.json() as { mcp_resource: string | null }).kind;
-      const available = start.service.state().routes.some(route =>
-        givenToAppsFromInternet({ verification: route.verification, presentation: start.service.presentation(route) }));
+      const snapshot = start.service.snapshot();
+      const available = snapshot?.status === "on" && snapshot.address?.reach === "internet";
       return { available, connect, discovery };
     };
-    await start.exposeCalled;
     assert.deepEqual(await shown(), { available: false, connect: "this-computer", discovery: "refused" }, "before the proof");
     start.answer();
-    assert.equal((await start.recorded()).failureCode, null);
     assert.deepEqual(await shown(), { available: true, connect: "public", discovery: "the route" }, "once the proof is accepted");
   }, { ownerAuthPassword: password });
 });
@@ -628,19 +593,8 @@ test("on a fresh install, ChatGPT's sign-in link through a Temporary address lan
   const { GET: ownerGet, POST: ownerPost } = await import(ownerRoute);
   const origin = LOCALHOST_RUN.origin;
   const password = "fresh-install-owner-password";
-  const start = await stubbedStart(t, {
-    route: (base) => ({
-      ...base,
-      handle: { ...base.handle, id: "temporary-address", kind: "session" },
-      hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-      origin,
-      published: origin,
-      verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
-    }),
-  });
-  await start.exposeCalled;
+  const start = await stubbedStart(t, { origin });
   start.answer();
-  assert.equal((await start.recorded()).failureCode, null);
   await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async () => {
     // What the browser asks for, through the relay: the published host, as the console sees it.
     const viaRoute = (url: string) => {
