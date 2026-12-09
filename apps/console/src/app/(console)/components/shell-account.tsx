@@ -373,7 +373,8 @@ function AccountDetails({ account, header = false }: { account: OwnerAccount; he
   if (account.csrfToken === null) {
     return <div className={`${styles.account} ${styles.name}${header ? ` ${styles.headerName}` : ""}`}>{name}</div>;
   }
-  return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
+  // The scene checks allow this fold, and only this one, outside Technical details (e2e/scenes/checks.ts).
+  return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account} data-account-menu="">
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
       <span className={styles.name}>{name}</span>
     </summary>

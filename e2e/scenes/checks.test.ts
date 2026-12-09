@@ -636,10 +636,31 @@ test("raw evidence is allowed in the technical view and flagged in the decision 
   }
 })
 
-test("the account menu's fold is not a finding; any other fold outside Technical details still is", async () => {
-  const account = `<details><summary>Maya Rivera</summary><form action="/owner/logout" method="post"><button>Sign out</button></form></details>`
-  assert.equal((await rules(account)).has("fold-outside-technical"), false)
-  assert.equal((await rules(`<details><summary>Maya Rivera</summary><p>Signed in</p></details>`)).has("fold-outside-technical"), true)
+/** The summaries of the folds the checks report outside Technical details. */
+async function foldsFound(body: string): Promise<string[]> {
+  const page = await browser.newPage({ viewport: { height: 844, width: 390 } })
+  try {
+    await page.setContent(`<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const facts = await page.evaluate(pageChecks, true)
+    return facts.findings.filter(f => f.rule === "fold-outside-technical").map(f => /: "(.*)"$/.exec(f.detail)?.[1] ?? f.detail)
+  } finally {
+    await page.close()
+  }
+}
+
+test("only the shell's account menu is an allowed fold; a fold around it, or one with a Sign out form, is not", async () => {
+  // The exemption is tied to the component: the shell's account menu marks itself.
+  const shell = readFileSync(new URL("../../apps/console/src/app/(console)/components/shell-account.tsx", import.meta.url), "utf8")
+  assert.match(shell, /<details [^>]*data-account-menu=""/)
+  const signOut = `<form action="/owner/logout" method="post"><button>Sign out</button></form>`
+  const menu = `<details data-account-menu=""><summary>Maya Rivera</summary><div>${signOut}</div></details>`
+  assert.deepEqual(await foldsFound(menu), [])
+  // Not the menu: unrelated content, with or without a Sign out form in it.
+  assert.deepEqual(await foldsFound(`<details open><summary>More about storage</summary><p>Photos use 4 GB.</p>${signOut}</details>`), ["More about storage"])
+  assert.deepEqual(await foldsFound(`<details open><summary>More about storage</summary><p>Photos use 4 GB.</p></details>`), ["More about storage"])
+  // A fold around the menu does not inherit its exemption; the menu inside it keeps its own.
+  assert.deepEqual(await foldsFound(`<details open><summary>Your account</summary><p>Photos use 4 GB.</p>${menu}</details>`), ["Your account"])
 })
 
 test("an invitation's unlinked product mark is not a finding; the same mark elsewhere still is", async () => {

@@ -431,8 +431,9 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
       [...details.children].some(child => child !== summaryElement && visible(child))) continue
     const summary = text(summaryElement ?? details)
     if (details.closest(".rr-g-page__foot") || /^technical details/i.test(summary)) continue
-    // The account menu (the signed-in person's name, opening onto Sign out) is a fold by the design lead's ruling.
-    if (details.querySelector('form[action="/owner/logout"]')) continue
+    // The shell's account menu (the signed-in person's name, opening onto Sign out) is a fold by the design lead's
+    // ruling. Only that component is exempt: it marks itself (shell-account.tsx), and a fold around it is not.
+    if (details.matches("[data-account-menu]")) continue
     add("fold-outside-technical", "medium", "G4", details, `a fold outside "Technical details": "${summary.slice(0, 60)}"`)
   }
 

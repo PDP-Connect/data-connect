@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readdirSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
@@ -178,11 +178,6 @@ async function waitForSceneText(page: Page, expected: string) {
 }
 
 /**
- * Photograph a page twice: the first screen, then the whole page. The app shell scrolls
- * inside its main area, so a tall page needs the viewport grown by the inner scroller's
- * hidden height; the viewport is put back after.
- */
-/**
  * What a scene world hands a person that works like a key: an invitation's token (in a link, after `token=`)
  * and a recovery code (five groups of four). The worlds are made up, but a picture or a file that carries one
  * teaches readers to share such keys, so every artifact shows a mask of the same shape instead.
@@ -196,38 +191,93 @@ export function maskCapabilities(text: string): string {
   return text.replace(INVITE_TOKEN, (_, key: string) => `${key}${MASKED_TOKEN}`).replace(RECOVERY_CODE, MASKED_CODE)
 }
 
-/** Mask the same keys in the page itself (text, form values, attributes), so the picture and every reading of it carry the mask. */
-export async function maskCapabilitiesInPage(page: Page): Promise<void> {
-  // The function below is compiled with name helpers the page must have (as every scene page does from its init script).
-  await page.evaluate(NAME_SHIM)
-  await page.evaluate(
-    ([token, code, maskedToken, maskedCode]) => {
-      const tokenPattern = new RegExp(token, "gi")
-      const codePattern = new RegExp(code, "g")
-      const mask = (value: string) => value.replace(tokenPattern, (_, key: string) => `${key}${maskedToken}`).replace(codePattern, maskedCode)
-      const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT)
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const masked = mask(node.nodeValue ?? "")
-        if (masked !== node.nodeValue) node.nodeValue = masked
-      }
-      for (const element of document.querySelectorAll("*")) {
-        for (const attribute of [...element.attributes]) {
-          const masked = mask(attribute.value)
-          if (masked !== attribute.value) element.setAttribute(attribute.name, masked)
-        }
-        if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-          const masked = mask(element.value)
-          if (masked !== element.value) element.value = masked
-        }
-      }
-    },
-    [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE] as const
-  ).catch((error: Error) => {
-    // A page that navigated meanwhile is read again by its caller; any other failure must not let a key through.
-    if (!/Execution context was destroyed|navigation/i.test(error.message)) throw error
-  })
+/** The page could not be shown to carry no key, so nothing is photographed or read from it. */
+export class UnmaskedPageError extends Error {
+  override readonly name = "UnmaskedPageError"
 }
 
+/**
+ * Runs in the page: masks every key in its text, attributes and form values, then reads them all again.
+ * Answers how many keys it masked and how many are still there (a value the page refused to change).
+ */
+function maskKeysInDocument([token, code, maskedToken, maskedCode]: readonly [string, string, string, string]): { masked: number; left: number } {
+  const tokenPattern = new RegExp(token, "gi")
+  const codePattern = new RegExp(code, "g")
+  const mask = (value: string) => value.replace(tokenPattern, (_, key: string) => `${key}${maskedToken}`).replace(codePattern, maskedCode)
+  const carriesKey = (value: string) => mask(value) !== value
+  const sweep = (change: boolean) => {
+    let found = 0
+    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!carriesKey(node.nodeValue ?? "")) continue
+      found++
+      if (change) node.nodeValue = mask(node.nodeValue ?? "")
+    }
+    for (const element of document.querySelectorAll("*")) {
+      for (const attribute of [...element.attributes]) {
+        if (!carriesKey(attribute.value)) continue
+        found++
+        if (change) element.setAttribute(attribute.name, mask(attribute.value))
+      }
+      if ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && carriesKey(element.value)) {
+        found++
+        if (change) element.value = mask(element.value)
+      }
+    }
+    return found
+  }
+  return { masked: sweep(true), left: sweep(false) }
+}
+
+const navigated = (error: unknown) => /Execution context was destroyed|navigation/i.test((error as Error).message)
+
+/**
+ * Mask the keys in the page itself (text, form values, attributes), so the picture and every reading of it carry
+ * the mask. Fails closed: a page that navigated meanwhile is masked again once it has loaded; if that fails too,
+ * or a key is still there, it throws UnmaskedPageError and the caller takes nothing from the page.
+ * Answers how many keys it masked.
+ */
+export async function maskCapabilitiesInPage(page: Page): Promise<number> {
+  const args = [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE] as const
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // The function is compiled with name helpers the page must have (as every scene page does from its init script).
+      await page.evaluate(NAME_SHIM)
+      const { masked, left } = await page.evaluate(maskKeysInDocument, args)
+      if (left) throw new UnmaskedPageError(`${left} key(s) stayed in the page after masking`)
+      return masked
+    } catch (error) {
+      if (error instanceof UnmaskedPageError) throw error
+      if (attempt === 1 && navigated(error)) {
+        await page.waitForLoadState("load", { timeout: 15_000 }).catch(() => null)
+        continue
+      }
+      throw new UnmaskedPageError(`the page's keys could not be masked: ${(error as Error).message}`)
+    }
+  }
+}
+
+/**
+ * One picture of a masked page. The settled page is masked right before the picture; a key that came back by the
+ * time the picture was taken (a rerender, a navigation) withholds the picture: its file is deleted and the shot fails.
+ */
+async function maskedScreenshot(page: Page, options: { fullPage: boolean; path: string }): Promise<void> {
+  await maskCapabilitiesInPage(page)
+  await page.screenshot(options)
+  try {
+    const returned = await maskCapabilitiesInPage(page)
+    if (returned) throw new UnmaskedPageError(`${returned} key(s) came back while the picture was taken`)
+  } catch (error) {
+    await rm(options.path, { force: true })
+    throw error
+  }
+}
+
+/**
+ * Photograph a page twice: the first screen, then the whole page. The app shell scrolls
+ * inside its main area, so a tall page needs the viewport grown by the inner scroller's
+ * hidden height; the viewport is put back after. Both pictures are masked (maskedScreenshot).
+ */
 export async function captureShots(
   page: Page,
   viewport: { width: number; height: number },
@@ -235,8 +285,7 @@ export async function captureShots(
 ): Promise<{ fold: number; pageHeight: number; fullPicture: boolean }> {
   // A heading drawn before its bold font arrived is a different picture of the same page: wait for the fonts.
   await page.evaluate("document.fonts.ready.then(() => true)").catch(() => null)
-  await maskCapabilitiesInPage(page)
-  await page.screenshot({ fullPage: false, path: files.first })
+  await maskedScreenshot(page, { fullPage: false, path: files.first })
   const hidden = await page.evaluate(() => {
     let extra = Math.max(0, document.documentElement.scrollHeight - innerHeight)
     for (const el of document.querySelectorAll("*")) {
@@ -248,13 +297,12 @@ export async function captureShots(
   })
   const grown = Math.min(hidden, 16_000)
   if (grown <= 0) {
-    await page.screenshot({ fullPage: false, path: files.full })
+    await maskedScreenshot(page, { fullPage: false, path: files.full })
     return { fold: viewport.height, fullPicture: false, pageHeight: viewport.height }
   }
   await page.setViewportSize({ height: viewport.height + grown, width: viewport.width })
   await delay(200)
-  await maskCapabilitiesInPage(page)
-  await page.screenshot({ fullPage: true, path: files.full })
+  await maskedScreenshot(page, { fullPage: true, path: files.full })
   await page.setViewportSize(viewport)
   return { fold: viewport.height, fullPicture: true, pageHeight: viewport.height + grown }
 }
@@ -655,7 +703,6 @@ async function capture(
               })
             }
           }
-          await maskCapabilitiesInPage(page)
           const facts = await checksOf(page, sizeName === "phone")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
           if (loading) for (const proxy of backendProxies) {
