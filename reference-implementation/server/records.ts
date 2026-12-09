@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { appendSqliteBrowsePredicate, browseTextRequested } from "./browse-content.ts";
+import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
@@ -9,6 +9,9 @@ import { type FilterField, parseFilterRecordJson } from "./client-request-filter
 import { crashPoint } from "./crash-point.ts";
 import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
+import { placementSqlFor } from "./explore-timeline-substrate.ts";
+import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
+import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
 import type { ComputedSemanticEntries } from "./search-semantic.ts";
@@ -156,7 +159,7 @@ import {
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
-import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
+import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
@@ -225,6 +228,7 @@ interface RecordEnvelope {
 interface AttemptStreamFacts {
   consentTimeField?: string | null;
   cursorField?: string | null;
+  eventTimeField?: string | null;
   lexicalFields?: string[];
   primaryKey?: string[];
   semanticFields?: string[];
@@ -362,11 +366,13 @@ interface StoredRecordRow {
 }
 interface VisibleRecordRow {
   emitted_at: string;
+  placement?: RecordPlacement | null;
   rawData: RecordData;
   record_key: string;
   sortPosition: Required<LogicalPosition>;
 }
 interface FetchVisibleRecordsArgs {
+  browsePlacement?: boolean;
   browseText?: boolean;
   compiledFilters?: readonly CompiledFilter[];
   connectorId: string;
@@ -396,6 +402,7 @@ export interface ResponseRecord {
   instance_id?: string;
   meta?: RecordResponseMeta;
   object: "record";
+  placement?: RecordPlacement | null;
   // Logical byte length of this record's current `record_json` (SQLite:
   // LENGTH(CAST(record_json AS BLOB)); Postgres: octet_length(record_json)).
   // Only populated on the single-record-detail read path
@@ -677,6 +684,7 @@ interface PaginationCursor {
   cursor_value?: unknown;
   epoch?: unknown;
   order?: unknown;
+  placementMode?: unknown;
   primary_key?: unknown;
   session?: unknown;
   session_max_version?: number;
@@ -2094,12 +2102,13 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
   }
   const streams: Record<
     string,
-    { consentTimeField?: string | null; cursorField?: string | null; primaryKey?: string[] }
+    { consentTimeField?: string | null; cursorField?: string | null; eventTimeField?: string | null; primaryKey?: string[] }
   > = {};
   for (const [stream, facts] of Object.entries(context.streams)) {
     streams[stream] = {
       ...(facts.consentTimeField === undefined ? {} : { consentTimeField: facts.consentTimeField }),
       ...(facts.cursorField === undefined ? {} : { cursorField: facts.cursorField }),
+      ...(facts.eventTimeField === undefined ? {} : { eventTimeField: facts.eventTimeField }),
       ...(facts.primaryKey === undefined ? {} : { primaryKey: facts.primaryKey }),
     };
   }
@@ -4156,9 +4165,7 @@ function buildPaginatedSqlParts(
   const ordering = sqliteRecordOrder(manifestStream, order);
   const selectParts = ["record_key", "record_json", "emitted_at"];
 
-  const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
-  const whereBinds: BindValue[] = [connectorInstanceId, stream];
-  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
+  const { whereBinds, whereParts } = sqliteRecordPageScope(connectorInstanceId, stream, effective);
 
   let seekSql = "";
   const seekBinds: BindValue[] = [];
@@ -4171,19 +4178,69 @@ function buildPaginatedSqlParts(
   return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, whereBinds, whereParts };
 }
 
-function fetchVisibleRecordRowsPaginated({
-  connectorId,
-  connectorInstanceId,
-  browseText,
-  stream,
-  effective,
-  manifestStream,
-  manifestStreams,
-  compiledFilters = [],
-  cursorPosition,
-  limit,
-  order,
+function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope) {
+  const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
+  const whereBinds: BindValue[] = [connectorInstanceId, stream];
+  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
+  return { whereBinds, whereParts };
+}
+
+function fetchSqlitePlacementPage({
+  connectorInstanceId, stream, effective, manifestStream, manifestStreams,
+  browseText, compiledFilters = [], cursorPosition, limit, order,
 }: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+  const expression = placementSqlFor("placed");
+  const { whereParts, whereBinds } = sqliteRecordPageScope(connectorInstanceId, stream, effective);
+  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
+  const where = whereParts.join(" AND ");
+  const cmp = order === "ASC" ? ">" : "<";
+  const key = cursorPosition?.primary_key[0];
+  const at = cursorPosition?.cursor_value;
+  const rows: VisibleRecordRow[] = [];
+  let scanned = 0;
+
+  // The two groups let each keyset use its own index. Undated always comes last.
+  for (const dated of [true, false]) {
+    if (dated && cursorPosition && at === null) continue;
+    const seek = dated && typeof at === "string" && typeof key === "string"
+      ? { clause: `AND (${expression}, record_key) ${cmp} (?, ?)`, binds: [at, key] }
+      : !dated && at === null && typeof key === "string"
+        ? { clause: `AND record_key ${cmp} ?`, binds: [key] }
+        : { clause: "", binds: [] };
+    const sql = `
+      SELECT record_key, record_json, emitted_at, ${expression} AS placement_at, semantic_time <> '' AS has_event_time
+      FROM records
+      WHERE ${where} AND ${expression} IS ${dated ? "NOT " : ""}NULL ${seek.clause}
+      ORDER BY ${dated ? `${expression} ${order}, ` : ""}record_key ${order}
+      LIMIT ?
+    `;
+    const sqlLimit = compiledFilters.length ? -1 : limit + 1 - rows.length;
+    // REVIEWED-DYNAMIC: the placement expression and order are fixed server SQL, seek values are bound.
+    for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow & { placement_at: string | null; has_event_time: number }>(
+      sql, [...whereBinds, ...seek.binds, sqlLimit]
+    )) {
+      scanned += 1;
+      const rawData = parseStoredRecordData(row.record_json);
+      if (!passesRequestFilters(rawData, compiledFilters)) continue;
+      rows.push({
+        emitted_at: row.emitted_at,
+        placement: recordPlacement(row.placement_at, Boolean(row.has_event_time)),
+        rawData,
+        record_key: row.record_key,
+        sortPosition: { cursor_value: row.placement_at, primary_key: [row.record_key] },
+      });
+      if (rows.length > limit) return { hasMore: true, rows: rows.slice(0, limit), scanned };
+    }
+  }
+  return { hasMore: false, rows, scanned };
+}
+
+function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+  if (args.browsePlacement) return fetchSqlitePlacementPage(args);
+  const {
+    connectorId, connectorInstanceId, browseText, stream, effective, manifestStream,
+    manifestStreams, compiledFilters = [], cursorPosition, limit, order,
+  } = args;
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
   // this for freshly-registered connectors (see auth.js), but stale DB rows
@@ -4276,6 +4333,7 @@ function buildResponseRecord(
     emitted_at: row.emitted_at,
     id: row.record_key,
     object: "record",
+    ...(row.placement !== undefined && { placement: row.placement }),
     stream,
   };
   decorateRecordWithConnectionIdentity(record, identity);
@@ -4669,11 +4727,12 @@ function parsePageCursor(str: string): PaginationCursor | null {
   return decoded;
 }
 
-function encodeRecordsPageCursor(position: LogicalPosition | null | undefined, order: PageOrder): string {
+function encodeRecordsPageCursor(position: LogicalPosition | null | undefined, order: PageOrder, placementMode?: PlacementMode): string {
   return encodeCursor({
     cursor_value: position?.cursor_value ?? null,
     kind: "page",
     order,
+    ...(placementMode && { placementMode }),
     primary_key: position?.primary_key || [],
     session: "records",
   });
@@ -5167,8 +5226,14 @@ async function buildPagedRecordsPage({
   positions: LogicalPosition[];
   response: ListResponse;
 }> {
+  const browsePlacement = browsePlacementRequested(requestParams);
+  if (paginationCursor) {
+    if (browsePlacement) requireCursorPlacement(paginationCursor, "placed");
+    else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
+  }
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
+    browsePlacement,
     browseText: browseTextRequested(requestParams),
     compiledFilters,
     connectorId,
@@ -5210,7 +5275,7 @@ async function buildPagedRecordsPage({
     if (!lastRow) {
       throw new Error("[records] non-empty record page has no terminal row");
     }
-    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order);
+    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined);
   }
 
   const countOutcome = computeGradedRecordCount({
@@ -7905,7 +7970,7 @@ function malformedFanInToken(): Error & { code: string } {
 }
 
 function parseFanInState(internalCursor: string): Record<string, unknown> {
-  let state: unknown = null;
+  let state: unknown;
   try {
     state = JSON.parse(internalCursor);
   } catch {
@@ -9139,16 +9204,8 @@ function getRealWorldTimeBounds() {
   return { earliest, latest };
 }
 
-// Compute the SEMANTIC time (when the thing happened) to stamp on a record at
-// ingest. Resolves the stream's manifest consent_time_field (preferred) then
-// cursor_field, reads that field from the record `data`, and coerces it
-// epoch-aware. Yields SEMANTIC_TIME_UNKNOWN (empty string) when no semantic
-// field is declared or the value is missing/unparseable: an unknown date is
-// stored as ABSENT rather than backfilled with ingest time, which would record
-// "I do not know when this happened" as "it happened now" and be
-// indistinguishable downstream from a real timestamp. Readers COALESCE to
-// emitted_at, so the merged-timeline sort still degrades gracefully. Loads the
-// manifest via the same query getManifestConsentTimeField uses.
+// Device attempts use their pinned declaration. Other ingest uses the
+// registered stream. An absent event leaves first-copy placement to the reader.
 function computeIngestSemanticTime(
   connectorId: string,
   streamName: string,
@@ -9159,10 +9216,7 @@ function computeIngestSemanticTime(
     return SEMANTIC_TIME_UNKNOWN;
   }
   if (attemptStreamFacts) {
-    return (
-      firstSemanticTimeValue(data, [attemptStreamFacts.consentTimeField, attemptStreamFacts.cursorField]) ??
-      SEMANTIC_TIME_UNKNOWN
-    );
+    return semanticTimeForStorage(data, attemptStreamFacts);
   }
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
@@ -9177,16 +9231,11 @@ function computeIngestSemanticTime(
   const stream = Array.isArray(manifest?.streams)
     ? manifest.streams.find((candidate) => candidate?.name === streamName)
     : null;
-  if (!stream) {
-    return SEMANTIC_TIME_UNKNOWN;
-  }
-  // consent_time_field is the declared semantic/authored time; cursor_field is
-  // the incremental sort field (often the same authored time). Prefer the former.
-  const fields = [stream.consent_time_field, stream.cursor_field].filter(
-    (field, index, candidates): field is string =>
-      typeof field === "string" && field !== "" && candidates.indexOf(field) === index
-  );
-  return firstSemanticTimeValue(data, fields) ?? SEMANTIC_TIME_UNKNOWN;
+  return semanticTimeForStorage(data, {
+    consentTimeField: stream?.consent_time_field,
+    cursorField: stream?.cursor_field,
+    eventTimeField: declaredRecordEventTimeField(stream),
+  });
 }
 
 /**
@@ -9251,8 +9300,7 @@ function isRepairableSemanticTime(stored: string | null, emittedAt: string | nul
  * by the same code rather than by an estimator that can drift from the writer.
  */
 function planSemanticTimeRepairs(
-  connectorId: string,
-  facts: AttemptStreamFacts & { stream: string },
+  facts: SemanticTimeStreamFacts,
   rows: readonly unknown[],
   mode: SemanticTimeBackfillMode
 ): { repairable: number; toAbsence: number; toSemanticDate: number; updates: SemanticTimeRepairUpdate[] } {
@@ -9268,7 +9316,7 @@ function planSemanticTimeRepairs(
     }
     repairable += 1;
     const data = JSON.parse((row as { record_json: string }).record_json);
-    const semanticTime = computeIngestSemanticTime(connectorId, facts.stream, data, facts);
+    const semanticTime = semanticTimeForStorage(data, facts);
     if (semanticTime === (currentSemanticTime ?? SEMANTIC_TIME_UNKNOWN)) {
       continue;
     }
@@ -9287,6 +9335,7 @@ function planSemanticTimeRepairs(
 export interface SemanticTimeStreamFacts {
   readonly consentTimeField: string | null;
   readonly cursorField: string | null;
+  readonly eventTimeField?: string | null | undefined;
   readonly stream: string;
 }
 
@@ -9299,6 +9348,7 @@ export function semanticTimeStreamFacts(stream: unknown): SemanticTimeStreamFact
   return {
     consentTimeField: typeof declared.consent_time_field === "string" ? declared.consent_time_field : null,
     cursorField: typeof declared.cursor_field === "string" ? declared.cursor_field : null,
+    eventTimeField: declaredRecordEventTimeField(declared as Parameters<typeof declaredRecordEventTimeField>[0]),
     stream: declared.name,
   };
 }
@@ -9380,7 +9430,7 @@ export function sqliteRepairSemanticTimesPage(
       input.afterRecordKey,
       input.pageRows
     );
-    const plan = planSemanticTimeRepairs(connectorId, facts, rows, "drift");
+    const plan = planSemanticTimeRepairs(facts, rows, "drift");
     writeSemanticTimes(connectorInstanceId, facts.stream, plan.updates);
     const lastRecordKey = (rows.at(-1) as { record_key: string } | undefined)?.record_key ?? null;
     if (lastRecordKey !== null) {
@@ -9461,7 +9511,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
         // Planned first, applied second, so a dry run walks exactly the code
         // that a real run would and reports what it would have written —
         // rather than a separate estimator that can drift from the writer.
-        const plan = planSemanticTimeRepairs(connectorId, facts, rows, mode);
+        const plan = planSemanticTimeRepairs(facts, rows, mode);
         streamOutcomes.push({
           connectorInstanceId,
           examined: rows.length,

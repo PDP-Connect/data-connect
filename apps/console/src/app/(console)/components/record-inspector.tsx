@@ -268,10 +268,12 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
               <span className="rr-x-compiled__label">Record ID</span>
               <CopyMono text={record.recordId} />
             </div>
-            <div className="rr-x-compiled">
-              <span className="rr-x-compiled__label">Read request</span>
-              <CopyMono text={`GET ${record.readUrl}`} />
-            </div>
+            {record.readUrl ? (
+              <div className="rr-x-compiled">
+                <span className="rr-x-compiled__label">Read request</span>
+                <CopyMono text={`GET ${record.readUrl}`} />
+              </div>
+            ) : null}
             <IdentifierDetails body={shownBody} fields={identifierFields} record={record} />
             <dl className="rr-x-inspector-details__fields">
               {record.fields.filter((field) => !isIdentifierField(field.name) && !hiddenBodyFieldNames.has(field.name)).map((field) => (

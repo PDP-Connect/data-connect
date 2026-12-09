@@ -270,8 +270,8 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.16.0(jiti@2.7.0))
       '@opendatalabs/data-connectors-tools':
-        specifier: github:PDP-Connect/data-connectors#708a6cc17d6821fad222a652084f2bc270c40052
-        version: https://codeload.github.com/PDP-Connect/data-connectors/tar.gz/708a6cc17d6821fad222a652084f2bc270c40052
+        specifier: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
       '@pdpp/connector-protocol':
         specifier: '*'
         version: link:packages/connector-protocol
@@ -294,8 +294,8 @@ importers:
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tnunamak/gozar':
-        specifier: 0.5.11
-        version: 0.5.11(@ngrok/ngrok@1.7.0)
+        specifier: 0.5.12
+        version: 0.5.12(@ngrok/ngrok@1.7.0)
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -423,8 +423,8 @@ importers:
         specifier: ^2.6.0
         version: 2.6.0
       '@tnunamak/gozar':
-        specifier: 0.5.11
-        version: 0.5.11(@ngrok/ngrok@1.7.0)
+        specifier: 0.5.12
+        version: 0.5.12(@ngrok/ngrok@1.7.0)
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -586,8 +586,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@opendatalabs/data-connectors-tools':
-        specifier: github:PDP-Connect/data-connectors#708a6cc17d6821fad222a652084f2bc270c40052
-        version: https://codeload.github.com/PDP-Connect/data-connectors/tar.gz/708a6cc17d6821fad222a652084f2bc270c40052
+        specifier: file:../../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
       '@pdpp/collector-runtime':
         specifier: 0.0.1
         version: link:../collector-runtime
@@ -628,8 +628,8 @@ importers:
         specifier: 1.7.0
         version: 1.7.0
       '@opendatalabs/data-connectors-tools':
-        specifier: github:PDP-Connect/data-connectors#708a6cc17d6821fad222a652084f2bc270c40052
-        version: https://codeload.github.com/PDP-Connect/data-connectors/tar.gz/708a6cc17d6821fad222a652084f2bc270c40052
+        specifier: file:../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
       '@pdpp/collector-runtime':
         specifier: '*'
         version: link:../packages/collector-runtime
@@ -649,8 +649,8 @@ importers:
         specifier: ^0.0.26
         version: 0.0.26
       '@tnunamak/gozar':
-        specifier: 0.5.11
-        version: 0.5.11(@ngrok/ngrok@1.7.0)
+        specifier: 0.5.12
+        version: 0.5.12(@ngrok/ngrok@1.7.0)
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -2357,8 +2357,8 @@ packages:
     version: 0.1.0
     hasBin: true
 
-  '@opendatalabs/data-connectors-tools@https://codeload.github.com/PDP-Connect/data-connectors/tar.gz/708a6cc17d6821fad222a652084f2bc270c40052':
-    resolution: {gitHosted: true, integrity: sha512-vCAyKEPdXGLiJpnL4EPBVVU4i3Q8FFtDu5g+XO12tHr2ZnnTTBD6exhIUscSoRpLzhs+4HI0g8Nr0AGeNa6gjg==, tarball: https://codeload.github.com/PDP-Connect/data-connectors/tar.gz/708a6cc17d6821fad222a652084f2bc270c40052}
+  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz':
+    resolution: {integrity: sha512-0J0LBwzLI3FcT/7bP1zwgzRnz5c41aVTEQEE9dhf5/EjP+DMx+gPb3GGDT9faO4MvjWQe0xc8rLSWEzeOi2gCQ==, tarball: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz}
     version: 0.1.0
     hasBin: true
 
@@ -3525,8 +3525,8 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
-  '@tnunamak/gozar@0.5.11':
-    resolution: {integrity: sha512-JMwiLx58LsC5r619xFIHe9/tOoBPS01r6wR1AIRcpuvGbUMf0ZomgjSt+eEKsavTQm6CufSWq29ZU4NEtWTs2Q==}
+  '@tnunamak/gozar@0.5.12':
+    resolution: {integrity: sha512-ahDccPS2CB/eYL8z7gMIkIDgLgurcaeI2bSCmSHhtnqDgq7lS4hMnQjJG4YaIi9aWvnG5cPyaqXo4Lmch3io0A==}
     engines: {node: '>=22.13'}
     hasBin: true
     peerDependencies:
@@ -8414,7 +8414,7 @@ snapshots:
       - kerberos
       - supports-color
 
-  '@opendatalabs/data-connectors-tools@https://codeload.github.com/PDP-Connect/data-connectors/tar.gz/708a6cc17d6821fad222a652084f2bc270c40052':
+  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz':
     dependencies:
       '@sigstore/bundle': 5.0.1
       ajv: 8.20.0
@@ -9631,7 +9631,7 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.1
 
-  '@tnunamak/gozar@0.5.11(@ngrok/ngrok@1.7.0)':
+  '@tnunamak/gozar@0.5.12(@ngrok/ngrok@1.7.0)':
     optionalDependencies:
       '@ngrok/ngrok': 1.7.0
 

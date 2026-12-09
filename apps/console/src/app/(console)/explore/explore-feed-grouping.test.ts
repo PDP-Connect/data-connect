@@ -15,6 +15,7 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import {
   BURST_THRESHOLD,
   type DayRenderUnit,
+  dayItems,
   dayLabel,
   groupFeedDaysNoBursts,
   groupFeedWithBursts,
@@ -57,6 +58,27 @@ const NOW_MS = Date.parse("2026-06-19T15:00:00Z");
 const TODAY = "2026-06-19";
 /** ISO date that equals "yesterday" given NOW_MS */
 const YESTERDAY = "2026-06-18";
+
+test("untitled singles in the main day feed use the declared kind and the reader's language", () => {
+  const makeEntry = (recordId: string) => ({
+    ...entry({ recordId, stream: "message_bodies" }),
+    connectionDisplayName: "Email source",
+  });
+  const units = [{ kind: "single", entry: makeEntry("one"), latestAt: null }, { kind: "single", entry: makeEntry("two"), latestAt: null }] satisfies DayRenderUnit[];
+  const kindOf = (stream: string, id?: string | null) => stream === "message_bodies" && id === "cin_1" ? "The text of your emails" : "Unexpected";
+  const options = { kindOf, language: "en-GB" };
+  assert.deepEqual(dayItems(units, true, options), [
+    { kind: "row", item: { label: "2 the text of your emails from Email source", run: units.map((unit) => unit.entry) } },
+  ]);
+  assert.deepEqual(dayItems(units, false, options), units.map((unit) => ({ kind: "row", item: { entry: unit.entry } })));
+  const many = Array.from({ length: 1_001 }, (_, index): DayRenderUnit => ({ kind: "single", entry: makeEntry(String(index)), latestAt: null }));
+  assert.equal(
+    dayItems(many, true, { ...options, language: "de-DE" }).flatMap((day) =>
+      day.kind === "row" && "label" in day.item ? [day.item.label] : []
+    )[0],
+    "1.001 the text of your emails from Email source",
+  );
+});
 
 // ─── dayLabel ─────────────────────────────────────────────────────────────────
 

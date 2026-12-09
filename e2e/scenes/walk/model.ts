@@ -51,6 +51,12 @@ export interface Reply {
   readonly ms: number
 }
 
+interface CompletionBody {
+  readonly choices?: readonly { readonly message?: Partial<Reply["message"]> }[]
+  readonly model?: string
+  readonly usage?: { readonly completion_tokens?: number; readonly prompt_tokens?: number }
+}
+
 /** How long one model request may take (a shared local model can queue for minutes). */
 const TIMEOUT_MS = Number(process.env.SCENES_MODEL_TIMEOUT_MS ?? 400_000)
 
@@ -83,7 +89,7 @@ async function chatOnce(config: ModelConfig, messages: readonly Message[], tools
   }
   const text = await response.text()
   if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${redact(config, text)}`)
-  let body: any
+  let body: CompletionBody
   try {
     body = JSON.parse(text)
   } catch {
@@ -119,7 +125,7 @@ async function completeOnce(config: ModelConfig, messages: readonly Message[], t
   }
   const text = await response.text()
   if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${redact(config, text)}`)
-  let body: any
+  let body: CompletionBody
   try {
     body = JSON.parse(text)
   } catch {

@@ -20,7 +20,15 @@ const execFile = promisify(execFileCallback);
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(packageRoot, "..", "..");
 const metadataPath = join(packageRoot, "artifact.json");
-const FIXED_INPUTS = ["README.md", "package.json", "scripts/build.ts", "tsconfig.build.json"];
+const FIXED_INPUTS = [
+  "README.md",
+  "package.json",
+  "scripts/build.ts",
+  "src/observation-schema.generated.d.mts",
+  "src/observation-schema.generated.mjs",
+  "src/observation-schema.generated.json",
+  "tsconfig.build.json",
+];
 const METADATA_VERSION = 1;
 const protocolPackageRoot = resolve(packageRoot, "..", "connector-protocol");
 const runtimePackageRelPath = relative(repoRoot, packageRoot);

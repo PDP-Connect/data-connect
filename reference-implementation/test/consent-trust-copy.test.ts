@@ -22,7 +22,8 @@ test("server approval headings and identity shorten a 500-character app name", (
     const client = { ...base, client_display: { name } };
     const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
     const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
-    assert.ok(html.includes(`<h1><bdi>${shortened}</bdi> wants to read`));
+    // Only the app whose address DataConnect verified is named in the headline; the other says "An app".
+    assert.ok(html.includes(base === domainClient ? `<h1><bdi>${shortened}</bdi> wants to read` : "<h1>An app wants to read"));
     assert.ok(html.includes(`<p><bdi>`));
     assert.match(html, new RegExp(shortened + "(?: · verified at example.com|\\.)</bdi></p>"));
     assert.ok(!html.includes("W".repeat(60)));
@@ -104,7 +105,7 @@ test("the hosted approval names the selected return host, including loopback, an
   assert.match(publicHtml, /After you approve, you go back to chosen\.example\./);
   assert.doesNotMatch(publicHtml, /unused\.example/);
   const local = await render(redirects[2]!, operatorClient);
-  assert.match(local, /It runs on this computer\./);
+  assert.match(local, /After you approve, you come back to this computer\./);
   assert.match(local, /Approve only if you started this yourself a moment ago\./);
   const localDocument = { ...domainClient, set_up_on_server: true };
   const configured = await render(redirects[1]!, localDocument);

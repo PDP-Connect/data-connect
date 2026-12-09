@@ -4,7 +4,7 @@
 import { parseArgs, requirePositional } from "../lib/args.ts";
 import { appendQuery, resolveClientToken, resolveRsUrl } from "../lib/common.ts";
 import { PdppUsageError } from "../lib/errors.ts";
-import { attachReferenceQueryMetadata, bearer, bodyDataArray, fetchJson } from "../lib/fetch.ts";
+import { attachReferenceQueryMetadata, bearer, bodyDataArray, fetchJson, readRecordsPage } from "../lib/fetch.ts";
 import { resolveFormat, writeData } from "../lib/output.ts";
 
 export async function runQuery(argv: string[]): Promise<void> {
@@ -33,6 +33,7 @@ export async function runQuery(argv: string[]): Promise<void> {
       view: flags.view,
     });
     const { body, headers } = await fetchJson(url, { headers: bearer(token) });
+    readRecordsPage(body, flags.cursor);
     writeData(attachReferenceQueryMetadata(body, headers), resolveFormat(flags, "json", "json"));
     return;
   }

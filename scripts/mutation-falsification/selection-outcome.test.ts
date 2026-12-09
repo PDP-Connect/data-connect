@@ -493,7 +493,8 @@ describe("describeNotAttempted", () => {
   })
 
   it("states that the reason was not recorded instead of printing undefined", () => {
-    const { reason: _reason, ...withoutReason } = complete
+    const withoutReason: Omit<NotAttempted, "reason"> & { reason?: NotAttempted["reason"] } = { ...complete }
+    delete withoutReason.reason
     const text = describeNotAttempted(withoutReason as unknown as NotAttempted)
     expect(text).not.toContain("undefined")
     expect(text).toContain("the attempt recorded no reason")

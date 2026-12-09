@@ -2410,6 +2410,14 @@ async function runStrandedDiagnosticsOracle(driver: Driver): Promise<void> {
   assert.deepEqual(afterReplay, beforeReplay, "accepted replay cannot change diagnostics or persisted state");
 }
 
+/** M2 re-declares which field is the event date; a record's stored date follows the declared role. */
+function moveEventTimeRole(properties: Record<string, unknown>, from: string, to: string): void {
+  const rest = { ...(properties[from] as Record<string, unknown>) };
+  Reflect.deleteProperty(rest, "x_pdpp_role");
+  properties[from] = rest;
+  properties[to] = { ...(properties[to] as Record<string, unknown>), x_pdpp_role: "event-time" };
+}
+
 async function generationManifests(
   driver: Driver
 ): Promise<{ m1: ConnectorManifestMutable; m2: ConnectorManifestMutable }> {
@@ -2430,6 +2438,7 @@ async function generationManifests(
   stream.primary_key = ["session_id"];
   stream.cursor_field = "updated_at";
   stream.consent_time_field = "updated_at";
+  moveEventTimeRole(stream.schema.properties, "timestamp", "updated_at");
   stream.query.search.lexical_fields = ["role"];
   stream.query.search.semantic_fields = ["role"];
   return { m1, m2: withReauthoredFixtureDeclaration(m2) };
