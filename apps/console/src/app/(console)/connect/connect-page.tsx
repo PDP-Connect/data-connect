@@ -185,12 +185,13 @@ export function ConnectView({
     : undefined;
   // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
   const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
-  // A name the app gave, or none: a stand-in made from its address is not what it said about itself.
-  const readAppName = readApp?.nameGiven === false ? null : readApp?.name ?? null;
+  // A name DataConnect checked, or none: an app nobody verified only says its name, and a stand-in made from its
+  // address is not even that. The page never states either as a fact.
+  const readAppName = readApp?.verified && readApp.nameGiven !== false ? readApp.name : null;
   const inlineName = inlineAssistantName(assistant);
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
-    // Once an app has answered, the page names it one way: by what it said about itself, else as "this app".
+    // Once an app has answered, the page names it one way: by its checked name, else as "this app".
     { title: `Add DataConnect in ${readAppName ?? "this app"}`, state: "done" },
     { title: `Choose what ${readAppName ?? "this app"} may read`, state: "done", content: <><p>{readAppName ?? "This app"} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link className={buttonClass({ tone: "outlined" })} href="/apps">See it in Apps</Link></> },
   ]} /> : null;
