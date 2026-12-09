@@ -807,6 +807,42 @@ test("for an assistant on the internet the page selects a ready way that keeps i
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
 
+// One rendered test for each thing the library can say about whether a way's address stays the same.
+const cloudflareRow = async (declaration: Record<string, unknown>) => {
+  const catalog = { ...noTailscale, providers: [way("cloudflare-named", declaration)] };
+  let seen: { checked: string | null; text: string } = { checked: null, text: "" };
+  await withScreen(host(() => projectCatalogFixture(catalog)), async ({ container, settle }) => {
+    await settle();
+    seen = { checked: checkedWay(container), text: container.textContent ?? "" };
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+  return seen;
+};
+const CHANGES_NOTE = /You then have to add the new address to ChatGPT\./;
+const UNKNOWN_NOTE = /DataConnect can't tell if this address will stay the same\. If it changes, give the assistant the new address\./;
+
+test("for an assistant on the internet, a way that says its address stays the same is selected with no note about the address", async () => {
+  const seen = await cloudflareRow({ addressStability: { known: true, value: "stable" } });
+  assert.match(seen.checked ?? "", /Cloudflare/);
+  assert.doesNotMatch(seen.text, CHANGES_NOTE);
+  assert.doesNotMatch(seen.text, UNKNOWN_NOTE);
+});
+
+test("for an assistant on the internet, a way that says its address changes is not selected and says the new address must be added", async () => {
+  const seen = await cloudflareRow({ addressStability: { known: true, value: "ephemeral" } });
+  assert.equal(seen.checked, null);
+  assert.match(seen.text, CHANGES_NOTE);
+  assert.doesNotMatch(seen.text, UNKNOWN_NOTE);
+});
+
+test("for an assistant on the internet, a way whose address the library cannot judge is offered and selected, says so, and is not called temporary", async () => {
+  const seen = await cloudflareRow({ addressStability: { known: false, reason: "not-observed" } });
+  assert.match(seen.checked ?? "", /Cloudflare/);
+  assert.match(seen.text, UNKNOWN_NOTE);
+  assert.doesNotMatch(seen.text, CHANGES_NOTE);
+  assert.doesNotMatch(seen.text, /temporary|can stop working within minutes/i);
+  assert.doesNotMatch(seen.text, /needs an address that stays the same/);
+});
+
 test("for an assistant on the internet with no ready way that keeps its address, the page says so and selects nothing", async () => {
   const catalog = { ...noTailscale, providers: noTailscale.providers.filter((item) => item.providerId === "localhost-run" || item.providerId === "tailscale-funnel") };
   await withScreen(host(() => catalog), async ({ calls, container, settle }) => {

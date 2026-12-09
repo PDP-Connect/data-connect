@@ -64,6 +64,12 @@ export const readerName = (words: WayWords | null): string => words?.reader ?? s
 export const newAddressNote = (assistant: string): string => `You then have to add the new address to ${assistant}.`;
 
 /**
+ * Said below the line of a way whose library data does not say whether its address stays the same, when the
+ * list is for an assistant on the internet. It names no cause and does not call the address temporary.
+ */
+export const UNKNOWN_ADDRESS_NOTE = "DataConnect can't tell if this address will stay the same. If it changes, give the assistant the new address.";
+
+/**
  * Said above the list when the address is for an assistant on the internet and no way that keeps the same
  * address is ready on this computer. `assistant` is the assistant's name from the page's own data. `way` is
  * a way in this computer's list that keeps its address and is not ready yet, by name, and whether its data

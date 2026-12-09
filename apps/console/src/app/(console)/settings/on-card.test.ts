@@ -1221,7 +1221,7 @@ test("a kept route that waits for approval again says so, offers Review changes,
     expiresAt: "2999-01-01T00:00:00.000Z",
   };
   const handler = host({ "/state": () => waiting, "/routes/route-1/review": () => ok(snapshot) });
-  const line = "DataConnect was updated, so it asks you to approve this connection again. Nothing about it has changed unless it says so below.";
+  const line = "DataConnect asks you to approve this connection again. Nothing about it has changed unless it says so below.";
   await withScreen(handler, async ({ press, text, container }) => {
     assert.match(text(), /Needs your action/);
     assert.match(text(), /Review this connection and approve it again to keep using it\./);

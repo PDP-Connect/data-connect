@@ -7,7 +7,7 @@
 // are not all known, or that the library does not offer, is not listed.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { type AddressStability, addressPortNote, isOffered, newAddressNote, serviceName, wayAddressStability, wayWords } from "./way-words.ts";
+import { type AddressStability, addressPortNote, isOffered, newAddressNote, serviceName, UNKNOWN_ADDRESS_NOTE, wayAddressStability, wayWords } from "./way-words.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -170,8 +170,8 @@ function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Pr
 /**
  * The way selected when the page opens: the first listed way this computer can finish now. That is
  * the temporary address whenever it can run, whatever else is set up. Readiness never reorders the list.
- * For an assistant on the internet it is never the temporary address: only a way that keeps the same
- * address, and none when no such way is ready.
+ * For an assistant on the internet it is never a way whose address the library says changes; a way whose
+ * stability is not stated may be selected, and none when no way is ready.
  */
 export function recommendedWay(
   inventory: Inventory,
@@ -180,7 +180,15 @@ export function recommendedWay(
   scope: WayScope = {}
 ): Provider | undefined {
   const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
-  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) === "stable") && ready(item));
+  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) !== "ephemeral") && ready(item));
+}
+
+/** What follows a way's line for an assistant on the internet: nothing when the address stays the same. */
+function addressNote(scope: WayScope, stability: AddressStability, assistant: string): string {
+  if (scope.assistantReach !== "internet") return "";
+  if (stability === "ephemeral") return ` ${newAddressNote(assistant)}`;
+  if (stability === "unknown") return ` ${UNKNOWN_ADDRESS_NOTE}`;
+  return "";
 }
 
 export function wayRow(
@@ -199,7 +207,7 @@ export function wayRow(
     reach: provider.reach,
     stability,
     title: words?.title ?? "",
-    line: !words ? "" : scope.assistantReach === "internet" && stability === "ephemeral" ? `${words.line} ${newAddressNote(assistant)}` : words.line,
+    line: !words ? "" : `${words.line}${addressNote(scope, stability, assistant)}`,
     usable: missing === null,
     missing,
     portNote: portNoteOf(provider),

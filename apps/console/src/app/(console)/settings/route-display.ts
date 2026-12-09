@@ -203,7 +203,7 @@ export const CHECKING_LINE = "Checking that the address works…";
 /** The only sentences a person reads when an address stopped, whatever the relay library said. */
 /** Above the approval a kept route asks for again, for instance after an update: why it asks, and that nothing else moved. */
 export const REAPPROVE_LINE =
-  "DataConnect was updated, so it asks you to approve this connection again. Nothing about it has changed unless it says so below.";
+  "DataConnect asks you to approve this connection again. Nothing about it has changed unless it says so below.";
 /** Under "Needs your action" on a route that waits for that approval. */
 export const REAPPROVE_SENTENCE = "Review this connection and approve it again to keep using it.";
 export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.";

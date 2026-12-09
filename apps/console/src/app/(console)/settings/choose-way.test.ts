@@ -705,15 +705,15 @@ const trialId = "localhost-run";
 const ownId = "own-address";
 const otherId = "cloudflare-named";
 
-// A way whose address stability the library does not state is neither last, offered to an assistant
-// on the internet, nor called temporary: the app names no way to guess for it.
+// A way whose address stability the library does not state keeps the library's place, is offered to an
+// assistant on the internet (unknown is not broken), and is never called temporary: the app guesses nothing.
 for (const [row, declaration, providerId, ranksLast, offeredId, suggestedName] of [
   [1, stable, trialId, false, trialId, "the temporary address"],
   [2, stable, ownId, false, ownId, "your own address"],
   [3, { addressStability: known("ephemeral") }, trialId, true, undefined, null],
   [4, { addressStability: known("ephemeral") }, ownId, true, undefined, null],
-  [5, { addressStability: notKnown("not-observed") }, trialId, false, undefined, null],
-  [6, { addressStability: notKnown("not-observed") }, ownId, false, undefined, null],
+  [5, { addressStability: notKnown("not-observed") }, trialId, false, trialId, null],
+  [6, { addressStability: notKnown("not-observed") }, ownId, false, ownId, null],
   // Nothing stated in the row: the library fixture's own declaration for the way applies.
   [7, {}, trialId, true, undefined, null],
   [8, {}, ownId, false, ownId, "your own address"],
