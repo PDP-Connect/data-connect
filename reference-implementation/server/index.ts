@@ -365,6 +365,7 @@ import {
   schedulePostgresSemanticHnswMaintenance,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
+import { declareProductionServerProcess } from "./postgres-test-database-guard.ts";
 import { createGenericProviderAuthDispatch, GenericProviderAuthDispatchError } from "./provider-auth/generic-dispatch.ts";
 import {
   getLastPostgresDerivedIndexMaintenanceReceipt,
@@ -7429,6 +7430,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       (consentStore as unknown as Record<string, (...args: unknown[]) => unknown>).initiateGrant?.(body, {
         ...(opts2 && typeof opts2 === "object" ? opts2 : {}),
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
         ...(opts.acceptedProviderNativeRevision &&
         requestSelectsSource(body, opts.acceptedProviderNativeRevision.sourceId)
           ? {
@@ -12075,6 +12077,12 @@ const SHUTDOWN_DRAIN_TIMEOUT_MESSAGE =
 // cross-contaminate tests. These handlers fire only when server/index.ts is
 // run directly as `node server/index.ts`.
 if (isMainModule(import.meta.url, process.argv[1])) {
+  // The one place the production server says what it is. initPostgresStorage
+  // refuses any process that declared nothing and whose database carries no
+  // test marker, so dropping this line stops the server at boot with that
+  // refusal, not later mid-request. test/postgres-process-role-guard.test.ts
+  // runs this entry point to keep the line in place.
+  declareProductionServerProcess();
   const cliLogger = buildLogger();
   // Made before any listener below is registered and handed to startServer, so the close path always has it.
   const pairwiseShutdown = createPairwiseShutdownHandle();

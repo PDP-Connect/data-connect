@@ -576,6 +576,7 @@
 .identityWarning { font-size: var(--text-body); color: var(--foreground); }
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
 .decision > p { font-size: var(--text-body); margin: 0; }
+.confirmTick { align-items: center; display: flex; font-size: var(--text-body); gap: var(--scale-8); min-height: var(--scale-44); }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
 .decision form { display: contents; }
 .reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: var(--scale-3); color: var(--primary); }
@@ -700,6 +701,7 @@
 .streamList { border-left: var(--scale-1) solid var(--border); margin-left: 38px; padding-left: var(--scale-16); }
 .streamList[hidden] { display: none; }
 .listHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: var(--scale-8); }
+.sourceCount { color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); }
 .limitSummary { display: block; line-height: var(--leading-second); color: var(--muted-foreground); font-size: var(--approval-meta-size); }
 
 .page :global(button) { min-width: var(--scale-44); }
@@ -724,7 +726,14 @@
    text to the next, as in the editable request. A row that folds keeps its 44px button. */
 .sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)),
 .sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)) .sourceLabel { min-height: 0; }
-.sourceRow[data-review-row] > .streamList { margin-top: var(--scale-16); padding-bottom: var(--scale-4); gap: 0; }
-.sourceRow[data-review-row] .streamRow { min-height: 0; }
+.sourceRow[data-review-row] > .streamList {
+  margin-top: var(--scale-16);
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+  border-inline-start: 0;
+  padding-bottom: var(--scale-4);
+  gap: 0;
+}
+.sourceRow[data-review-row] .streamRow { min-height: 0; padding-inline-start: 0; }
 /* The fieldset's own gap already separates its sections; the grammar's margin between two adjacent groups would double it. */
 .page .controls > :global(.rr-g-group) + :global(.rr-g-group) { margin-top: 0; }

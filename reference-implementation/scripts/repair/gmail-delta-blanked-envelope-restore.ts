@@ -77,6 +77,7 @@ import { createHash } from "node:crypto";
 import process from "node:process";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -410,6 +411,8 @@ async function runCli(): Promise<void> {
     .toISOString()
     .replace(/[^0-9]/g, "")
     .slice(0, 14);
+
+  await admitOwnerOperationDatabase("gmail-delta-blanked-envelope-restore", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   let exitCode = 0;

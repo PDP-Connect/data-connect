@@ -104,6 +104,7 @@ import {
   POSTGRES_DETAIL_GAP_REPAIR_REQUIRED_TABLES,
   postgresQuery,
 } from "../../server/postgres-storage.ts";
+import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 
 const TARGET_REASON = "too_large";
 
@@ -316,6 +317,7 @@ async function main(): Promise<void> {
 
   // This is an online repair against an already-migrated database. Do not run
   // runtime bootstrap DDL here: it can deadlock with a live records writer.
+  declareOwnerOperation("requeue-fabricated-too-large-detail-gaps");
   await initExistingPostgresRepairStorage(
     { backend: "postgres", databaseUrl },
     { requiredTables: POSTGRES_DETAIL_GAP_REPAIR_REQUIRED_TABLES }

@@ -1132,14 +1132,14 @@ test("toSourcesView keeps the account label assigned before a page was filtered"
   assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Work · Account 2");
 });
 
-test("an archived row is its service, then its account: never a date or a number, and it numbers no live account", () => {
+test("an archived row is its service, then its account: never a date or a number, and it is no second account for the live one", () => {
   const steam = { connector_id: "steam", connector_display_name: "Steam" };
   const views = toSourcesView([
     summary({ ...steam, connection_id: "cin_live", display_name: "Steam", connection_added_at: "2026-01-01T00:00:00Z" }),
     summary({ ...steam, connection_id: "cin_removed", display_name: "steam", connection_added_at: "2026-12-09T00:00:00Z", source_visibility: "archived" }),
     summary({ connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github", connection_account_identity: "scene-account", source_visibility: "archived" }),
   ], { manifests: [{ connector_id: "steam", display_name: "Steam" }, { connector_id: "github", display_name: "GitHub" }] as never });
-  assert.deepEqual(views.map(view => view.displayName), ["Steam · added Jan 1", "Steam", "GitHub · scene-account"]);
+  assert.deepEqual(views.map(view => view.displayName), ["Steam", "Steam", "GitHub · scene-account"]);
 });
 
 test("an archived row is listed by its name, with its line under it: what it saved and over which days", () => {

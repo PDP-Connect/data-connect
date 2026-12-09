@@ -136,6 +136,35 @@ test("account labels prefer sign-in, then saved name, then added date", async ()
   assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added Mar 3", "", ""]);
 });
 
+test("a service with one connection has no added date; two of them keep the date to tell them apart", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const one = connectionAccountLabels([{ id: "only", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null }]);
+  assert.equal(one.get("only"), "", "a single connection says nothing about when it was added");
+  const two = connectionAccountLabels([
+    { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
+  ]);
+  assert.deepEqual([...two.values()], ["added Dec 9", "added Dec 8"]);
+  const other = connectionAccountLabels([
+    { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "g", service: "github", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+  ]);
+  assert.deepEqual([...other.values()], ["", ""], "each service is counted on its own");
+  // A recovered archive is saved records, not another account, so one live connection beside it still has no date.
+  const withArchive = connectionAccountLabels([
+    { id: "live", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "kept", service: "spotify", addedAt: "2026-12-01T10:00:00Z", displayName: null, archived: true },
+  ]);
+  assert.equal(withArchive.get("live"), "", "an archive beside one live connection does not make it need a date");
+  assert.equal(withArchive.get("kept"), "", "the archive is named by what it stated, not by a date");
+  const twoWithArchive = connectionAccountLabels([
+    { id: "a", service: "spotify", addedAt: "2026-12-09T10:00:00Z", displayName: null },
+    { id: "b", service: "spotify", addedAt: "2026-12-08T10:00:00Z", displayName: null },
+    { id: "kept", service: "spotify", addedAt: "2026-12-01T10:00:00Z", displayName: null, archived: true },
+  ]);
+  assert.deepEqual([twoWithArchive.get("a"), twoWithArchive.get("b")], ["added Dec 9", "added Dec 8"]);
+});
+
 test("same-name accounts get stable numbers from the complete account inventory", async () => {
   const { connectionAccountLabels } = await import("@pdpp/display");
   const first = { id: "cin_first1234", service: "steam", displayName: "Personal" };

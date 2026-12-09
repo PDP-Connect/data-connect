@@ -22,6 +22,7 @@ import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { signInsActive } from "./signed-in-model.ts"
+import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
@@ -49,7 +50,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const canManageServer = !isInvitedPerson(ownerSessions)
   const ownerPasswordSource = ownerPasswordState?.source
 
-  const signedIn = ownerSessions.enabled ? signInsActive(ownerSessions.sessions.length) : null
+  const signedIn = ownerSessions.enabled ? signInsActive(ownerSessions.sessions.length, await readPersonLanguage()) : null
   const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
   const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null

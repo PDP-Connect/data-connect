@@ -501,7 +501,7 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
     const actionPair = html.slice(actionStart, policyStart);
     assert.equal((actionPair.match(/<button\b/g) || []).length, 2, "only Allow and Don't allow are visible actions");
     assert.match(actionPair, /data-variant="primary"[^>]*>Allow<\/button>/);
-    assert.match(actionPair, /data-variant="ghost"[^>]*>Don&#39;t allow<\/button>|data-variant="ghost"[^>]*>Don't allow<\/button>/);
+    assert.match(actionPair, /data-variant="ghost"[^>]*>Don’t allow<\/button>/);
     assert.match(html, /data-hosted-consent-summary/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),

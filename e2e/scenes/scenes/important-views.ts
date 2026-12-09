@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineScene, done, record } from "../scene-types.ts"
+import { verifiedSceneClient } from "../verified-client.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
 import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
@@ -100,6 +101,17 @@ export const importantViewScenes = [
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
     pages: [{ path: "/apps/approvals/{approval:r}", expect: "An app wants to read Steam" }],
+  }),
+  defineScene({
+    id: "approval-review-verified-domain",
+    title: "Review the exact Steam data an app with a verified domain requested",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "reviewed", client: verifiedSceneClient.client_name, source: "steam", streams: ["owned_games"], review: true, verifiedDomain: true } },
+    ],
+    pages: [
+      { path: "/consent?request_uri={request:reviewed}", name: "server-review", expect: "verified at field-journal.example", absent: ["unverified", "set up on this server"] },
+    ],
   }),
   defineScene({
     id: "approval-server-single-request",

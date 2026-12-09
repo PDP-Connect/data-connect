@@ -38,6 +38,8 @@ export {
   approvalZoneChanged,
   approvalNeedsConfirmation,
   approvalCopies,
+  approvalHeldDataDisclosure,
+  approvalHeldDataLabel,
   approvalDuration,
   approvalDurationChoiceLabels,
   approvalDurationWords,

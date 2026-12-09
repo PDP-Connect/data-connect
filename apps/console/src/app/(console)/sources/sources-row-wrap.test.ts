@@ -36,6 +36,14 @@ test("the filter field sets no height of its own, so the shared 44 px touch rule
   assert.doesNotMatch(rule, /(?:min-)?height/);
 });
 
+test("a wrapped Needs you row starts its mark and centers the phone menu beside it", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const rule = css.split("/* The row's source-only status and menu. */")[1] ?? "";
+  const phone = mediaBlock(rule, "(max-width: 600px)");
+  assert.match(phone, /\.rr-g-need-row\[data-menu\] \.rr-g-row__mark\s*\{[^}]*align-self:\s*start/);
+  assert.match(phone, /\.rr-g-need-row > \.rr-s-menu-trigger\s*\{[^}]*top:\s*calc\(var\(--row-pad\) \+ var\(--row-mark\) \/ 2\)[^}]*translate:\s*0 -50%/);
+});
+
 test("phone source rows keep words whole and record titles use two lines", async () => {
   const css = await readFile(fileURLToPath(new URL("./sources-view.css", import.meta.url)), "utf8");
   for (const selector of ["name", "kind"]) {

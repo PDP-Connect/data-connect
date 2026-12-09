@@ -56,6 +56,10 @@
   max-width: calc(100vw - 14.5rem);
 }
 
+.headerAccount, .headerName {
+  font-size: inherit;
+}
+
 .headerName {
   padding: 0 .25rem;
 }
