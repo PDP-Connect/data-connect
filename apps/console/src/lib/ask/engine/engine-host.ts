@@ -94,7 +94,7 @@ export function createWebgllmHost(): EngineHost {
 				worker.postMessage({ resume, type: "ask-guard-resume" });
 				await new WebGLLM({ worker }).downloadModel(ref, options);
 			} catch (error) {
-				if (refusal && !signal.aborted) throw new Error(refusal);
+				if (refusal && !signal.aborted) throw new Error(refusal, { cause: error });
 				throw error;
 			} finally {
 				worker.terminate();
