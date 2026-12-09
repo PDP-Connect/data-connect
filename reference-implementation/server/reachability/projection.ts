@@ -29,8 +29,31 @@ type AddressAndAccountFacts = {
   };
 };
 type OptionalWayFacts = "addressStability" | "displayName" | "needsAccount";
+/**
+ * The words the relay library writes for a person, per way and per setup step, as its next release
+ * declares them. They are optional here until the app depends on that release: a row without them
+ * is sent without them, and the page then lists nothing for that way rather than guessing.
+ */
+type PersonWordFacts = {
+  inventory: {
+    person?: {
+      title: Observation<string>;
+      line: Observation<string>;
+      sentenceName: Observation<string>;
+      reader: Observation<string>;
+    };
+    offered?: Observation<boolean>;
+  };
+  step: { person?: { title: string; obtainHelp: string | null; fieldLabel: string | null } };
+};
 type InventoryProvider = Omit<ProviderInventory, OptionalWayFacts> &
-  Partial<Pick<ProviderInventory, OptionalWayFacts>> & AddressAndAccountFacts["inventory"];
+  Partial<Pick<ProviderInventory, OptionalWayFacts>> & AddressAndAccountFacts["inventory"] & PersonWordFacts["inventory"];
+
+/** A setup step's or input's own words for a person, copied field by field; absent when the library sent none. */
+function stepPerson<T extends object>(item: T) {
+  const person = (item as T & PersonWordFacts["step"]).person;
+  return person ? { person: { title: person.title, obtainHelp: person.obtainHelp, fieldLabel: person.fieldLabel } } : {};
+}
 
 function consentValue(value: ConsentDisclosures): unknown {
   if (!value || typeof value !== "object") {
@@ -152,6 +175,7 @@ export function projectAction(action: SetupAction) {
     kind: action.kind,
     label: action.label,
     ...projectObtainSource(action.obtainUrl),
+    ...stepPerson(action),
     required: action.required,
     secretLabel: action.secretLabel,
     step: action.step ? {
@@ -209,6 +233,7 @@ export function projectConfiguration(config: ProviderConfiguration) {
       kind: field.kind,
       label: field.label,
       ...projectObtainSource(field.obtainUrl),
+      ...stepPerson(field),
       required: field.required,
       secret: field.secret,
       validation: field.validation,
@@ -287,6 +312,13 @@ export function projectInventory(list: Omit<ProviderList, "providers"> & { provi
       ...(provider.accountFree === undefined ? {} : { accountFree: observation(provider.accountFree) }),
       ...(provider.portInAddress === undefined ? {} : { portInAddress: observation(provider.portInAddress) }),
       ...(provider.portNote === undefined ? {} : { portNote: provider.portNote }),
+      ...(provider.person === undefined ? {} : { person: {
+        title: observation(provider.person.title),
+        line: observation(provider.person.line),
+        sentenceName: observation(provider.person.sentenceName),
+        reader: observation(provider.person.reader),
+      } }),
+      ...(provider.offered === undefined ? {} : { offered: observation(provider.offered) }),
       availability: Object.fromEntries(
         Object.entries(provider.availability as Record<string, { state: string; reason: string }>).map(
           ([usage, availability]) => [usage, { reason: availability.reason, state: availability.state }]

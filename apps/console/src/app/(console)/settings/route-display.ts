@@ -7,7 +7,7 @@ import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
-import { type AddressStability, addressPortNote, wayAddressStability } from "./way-text.ts";
+import { type AddressStability, addressPortNote, capitalized, wayAddressStability } from "./way-words.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {
@@ -236,6 +236,14 @@ export function routePortNote(route: RouteDisplayInput): string | null | undefin
 export const CHECKING_LINE = "Checking that the address works…";
 
 /** The only sentences a person reads when an address stopped, whatever the relay library said. */
+/** Above the approval a kept route asks for again, for instance after an update: why it asks, and that nothing else moved. */
+export const REAPPROVE_LINE =
+  "DataConnect asks you to approve this connection again. Nothing about it has changed unless it says so below.";
+/** The tick box and the button of that approval. They claim no change: the details may be the same. */
+export const REAPPROVE_CHECKBOX = "I approve this connection again.";
+export const REAPPROVE_BUTTON = "Approve again";
+/** Under "Needs you" on a route that waits for that approval. */
+export const REAPPROVE_SENTENCE = "Review this connection and approve it again to keep using it.";
 export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.";
 export const TEMPORARY_STOPPED_SENTENCE =
   "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.";
@@ -256,10 +264,12 @@ export function stoppedSentence(route: RouteDisplayInput): string {
  */
 export function needsActionSentence(
   route: RouteDisplayInput,
-  context: { headline: string; attention: Attention | null; proofRefreshUnsupported: boolean }
+  context: { headline: string; attention: Attention | null; proofRefreshUnsupported: boolean; lifecyclePhase?: string | null }
 ): string | null {
   if (context.headline !== NEEDS_YOU || context.attention || context.proofRefreshUnsupported) return null;
   if (route.cleanup.state === "unconfirmed") return null;
+  // The host waits for the owner to approve again: nothing stopped, so the stopped-address sentence would be false.
+  if (context.lifecyclePhase === "review") return REAPPROVE_SENTENCE;
   return stoppedSentence(route);
 }
 
@@ -340,7 +350,8 @@ export function routeAttention(
 
 /** What happened and what to do, for a route that needs the owner. */
 export function attentionSentence(attention: Attention, route: RouteDisplayInput, service: string, options: TimeOptions): string {
-  const name = service;
+  // The way's name starts the sentence, so it takes its capital here.
+  const name = capitalized(service);
   if ((attention === "lost" || attention === "recheck-failed") && isTemporaryStopped(route)) return TEMPORARY_STOPPED_SENTENCE;
   if (attention === "lost") {
     return `Your address stopped working. ${name} closed the connection. Turn it on again to get a new address, then update it wherever you pasted the old one.`;

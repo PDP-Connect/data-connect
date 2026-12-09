@@ -367,6 +367,74 @@ test("a domain setup shows one help line and keeps the full approval in a closed
   }
 });
 
+test("a step the library words for a person shows those words, and keeps its own text in the closed fold", () => {
+  const libraryHelp = "Use an agent authtoken, not an API key. Saving it checks local syntax only; presence does not establish provider acceptance.";
+  const person = {
+    title: "Paste your ngrok authtoken",
+    obtainHelp: "Sign in at https://dashboard.ngrok.com/get-started/your-authtoken and copy the token under \"Your Authtoken\".",
+    fieldLabel: "Your ngrok authtoken",
+  };
+  const step = {
+    id: "auth", kind: "provide-secret" as const, digest: "auth-digest", label: "Provide your ngrok agent authtoken",
+    help: libraryHelp, secretLabel: "ngrok agent authtoken", required: true,
+    disclosure: { revision: "auth-v1", text: "The relay can see the traffic.", links: [] },
+  };
+  // The library puts the same words on the step and on its input; the server passes both on.
+  const action = { ...actionWithConsent(step, []), person: { ...person, fieldLabel: null } };
+  const requirement = { id: "token", actionId: step.id, kind: "text", label: "Token", help: libraryHelp, required: true, secret: true, obtainUrl: null, validation: "syntax-only", person };
+  const draft = inputDraft([action], [requirement] as unknown as RawDraft["configuration"]["inputRequirements"]);
+  assert.deepEqual(draft.configuration.actions[0]!.person, { ...person, fieldLabel: null }, "the real projection keeps the step's words");
+  const dom = renderAllowCard(draft);
+  try {
+    const card = dom.window.document.querySelector("section")!;
+    const visible = card.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    assert.deepEqual(
+      [...visible.children].slice(0, 3).map((node) => node.textContent),
+      [person.title, person.obtainHelp, person.fieldLabel],
+    );
+    assert.equal(visible.querySelector("input")?.labels?.[0]?.textContent, person.fieldLabel);
+    for (const engineer of [libraryHelp, step.label, step.secretLabel]) {
+      assert.ok(!(visible.textContent ?? "").includes(engineer), `not on the page: ${engineer}`);
+      assert.ok((card.querySelector("details")?.textContent ?? "").includes(engineer), `in the closed fold: ${engineer}`);
+    }
+    assert.equal(card.querySelector("details")?.open, false);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("the library's where-to-get-it line is the link to the step's https address, and a non-https address gives only the line", () => {
+  const person = { title: "Paste your ngrok authtoken", obtainHelp: "Sign in at ngrok and copy the token under \"Your Authtoken\".", fieldLabel: "Your ngrok authtoken" };
+  const step = {
+    id: "auth", kind: "provide-secret" as const, digest: "auth-digest", label: "Provide your ngrok agent authtoken",
+    secretLabel: "ngrok agent authtoken", required: true,
+    disclosure: { revision: "auth-v1", text: "The relay can see the traffic.", links: [] },
+  };
+  const render = (obtainUrl: string) => {
+    const requirement = { id: "token", actionId: step.id, kind: "text", label: "Token", required: true, secret: true, obtainUrl, validation: "syntax-only", person };
+    const action = { ...actionWithConsent(step, []), person };
+    const draft = inputDraft([action], [requirement] as unknown as RawDraft["configuration"]["inputRequirements"]);
+    return renderAllowCard(draft);
+  };
+  const https = render("https://dashboard.ngrok.com/get-started/your-authtoken");
+  try {
+    const link = https.window.document.querySelector("section a");
+    assert.equal(link?.textContent, person.obtainHelp);
+    assert.equal(link?.getAttribute("href"), "https://dashboard.ngrok.com/get-started/your-authtoken");
+  } finally {
+    https.window.close();
+  }
+  const plainAddress = render("http://dashboard.ngrok.com/token");
+  try {
+    assert.equal(plainAddress.window.document.querySelector("section a"), null, "no link for a non-https address");
+    assert.match(plainAddress.window.document.querySelector("section")?.textContent ?? "", /copy the token under "Your Authtoken"\./);
+    assert.doesNotMatch(plainAddress.window.document.querySelector("section")?.textContent ?? "", /http:\/\/dashboard/, "an unsafe address is not shown");
+  } finally {
+    plainAddress.window.close();
+  }
+});
+
 test("a way with several inputs shows only the current field and keeps its approval available", () => {
   const token = actionWithConsent({
     id: "account-token", kind: "provide-secret", digest: "token-digest", label: "Provide your account token",

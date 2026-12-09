@@ -3,11 +3,11 @@
 // The ways Remote access offers, and which one it selects. A projection of the
 // host's catalog: it reads each way's declared reach, availability and
 // prerequisites and nothing about the operating system. Every name and line a
-// person reads comes from the table below, keyed by the way's id; nothing the
-// dependency wrote about a way reaches the page.
+// person reads is the way's own `person` words from the catalog; a way whose words
+// are not all known, or that the library does not offer, is not listed.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { type AddressStability, addressPortNote, serviceName, wayAddressStability, WAY_TEXT } from "./way-text.ts";
+import { type AddressStability, addressPortNote, isOffered, newAddressNote, serviceName, UNKNOWN_ADDRESS_NOTE, wayAddressStability, wayWords } from "./way-words.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -16,7 +16,7 @@ export type Missing = { text: string; link?: { label: string; href: string }; ca
 export type WayRow = {
   providerId: string;
   reach: string;
-  stability: AddressStability;
+  stability: AddressStability | "unknown";
   title: string;
   line: string;
   /** True when this computer can run the way now (the radio is enabled). */
@@ -35,16 +35,8 @@ const INTERNET_REACHES: ReadonlySet<string> = new Set(["internet", "unknown"]);
 const tailscaleDownload = "https://tailscale.com/download";
 const funnelHelp = "https://tailscale.com/kb/1223/funnel";
 
-/** The way ids this console has words for, in list order. */
-export const WAY_IDS: readonly string[] = Object.keys(WAY_TEXT);
-/** Offered up front, in this order: the first three entries of the table. */
-const FEATURED_IDS: readonly string[] = WAY_IDS.slice(0, 3);
-
-/** Rows meant for development: every usage is detect-only. They never reach the owner. */
-const isDevelopmentOnly = (provider: Provider) => {
-  const states = Object.values(provider.availability).map((item) => item.state);
-  return states.length > 0 && states.every((state) => state === "detect-only");
-};
+/** How many ways are offered up front: the first three listed, in the library's order. */
+const FEATURED_COUNT = 3;
 
 const prerequisiteState = (provider: Provider, id: string) => provider.prerequisites.find((item) => item.id === id)?.state;
 
@@ -155,7 +147,7 @@ export function wayUnusable(provider: Provider, capabilities: Capabilities, bloc
 }
 
 /**
- * Every way this console has words for, for the assistant being connected, in list order, not by readiness.
+ * Every way the library offers and gives words for, for the assistant being connected, in the library's order, not by readiness.
  * For an assistant on the internet a way whose address can stop within minutes goes last: the assistant
  * keeps the address it was given. For that assistant a ready way whose address has no port also comes
  * before a ready one whose address has a port.
@@ -163,9 +155,8 @@ export function wayUnusable(provider: Provider, capabilities: Capabilities, bloc
 function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Provider) => boolean): Provider[] {
   const forAssistant = scope.assistantReach === "internet";
   const listed = inventory.providers
-    .filter((item) => !isDevelopmentOnly(item) && Object.hasOwn(WAY_TEXT, item.providerId))
-    .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach))
-    .sort((a, b) => WAY_IDS.indexOf(a.providerId) - WAY_IDS.indexOf(b.providerId));
+    .filter((item) => isOffered(item) && wayWords(item) !== null)
+    .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach));
   if (!forAssistant) return listed;
   const lastingFirst = orderRankedWays(listed, (item) => wayAddressStability(item) === "ephemeral");
   return orderRankedWays(lastingFirst, (item) => {
@@ -179,8 +170,8 @@ function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Pr
 /**
  * The way selected when the page opens: the first listed way this computer can finish now. That is
  * the temporary address whenever it can run, whatever else is set up. Readiness never reorders the list.
- * For an assistant on the internet it is never the temporary address: only a way that keeps the same
- * address, and none when no such way is ready.
+ * For an assistant on the internet it is never a way whose address the library says changes; a way whose
+ * stability is not stated may be selected, and none when no way is ready.
  */
 export function recommendedWay(
   inventory: Inventory,
@@ -189,7 +180,15 @@ export function recommendedWay(
   scope: WayScope = {}
 ): Provider | undefined {
   const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
-  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) === "stable") && ready(item));
+  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) !== "ephemeral") && ready(item));
+}
+
+/** What follows a way's line for an assistant on the internet: nothing when the address stays the same. */
+function addressNote(scope: WayScope, stability: AddressStability | "unknown", assistant: string): string {
+  if (scope.assistantReach !== "internet") return "";
+  if (stability === "ephemeral") return ` ${newAddressNote(assistant)}`;
+  if (stability === "unknown") return ` ${UNKNOWN_ADDRESS_NOTE}`;
+  return "";
 }
 
 export function wayRow(
@@ -200,14 +199,15 @@ export function wayRow(
   assistant = "your assistant",
   scope: WayScope = {}
 ): WayRow {
-  const text = WAY_TEXT[provider.providerId];
+  const words = wayWords(provider);
   const missing = missingFor(provider, capabilities, blocks, home);
+  const stability = wayAddressStability(provider);
   return {
     providerId: provider.providerId,
     reach: provider.reach,
-    stability: wayAddressStability(provider),
-    title: text?.title ?? "",
-    line: ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant),
+    stability,
+    title: words?.title ?? "",
+    line: !words ? "" : `${words.line}${addressNote(scope, stability, assistant)}`,
     usable: missing === null,
     missing,
     portNote: portNoteOf(provider),
@@ -216,7 +216,7 @@ export function wayRow(
 
 /**
  * The ways to show: three up front, then the rest under "More ways" ("Other ways" for an assistant). Both
- * keep the list's order. A way that cannot run on this computer is not listed, and for an internet
+ * keep the library's order. A way that cannot run on this computer is not listed, and for an internet
  * assistant neither is a way that reaches only a private network. For an internet assistant the
  * temporary address is never up front: it is the last of the other ways.
  */
@@ -231,13 +231,10 @@ export function wayList(
     .filter((row) => !row.missing?.cannotRun);
   if (options.assistantReach === "internet") {
     const firstTemporary = rows.findIndex((row) => row.stability === "ephemeral");
-    const featuredCount = firstTemporary === -1 ? FEATURED_IDS.length : Math.min(firstTemporary, FEATURED_IDS.length);
+    const featuredCount = firstTemporary === -1 ? FEATURED_COUNT : Math.min(firstTemporary, FEATURED_COUNT);
     return { featured: rows.slice(0, featuredCount), more: rows.slice(featuredCount) };
   }
-  return {
-    featured: rows.filter((row) => FEATURED_IDS.includes(row.providerId)),
-    more: rows.filter((row) => !FEATURED_IDS.includes(row.providerId)),
-  };
+  return { featured: rows.slice(0, FEATURED_COUNT), more: rows.slice(FEATURED_COUNT) };
 }
 
 /**
@@ -252,5 +249,5 @@ export function lastingWayToSetUp(
   const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
   const row = [...featured, ...more].find((item) => item.stability === "stable" && !item.usable);
   const provider = row ? inventory.providers.find((item) => item.providerId === row.providerId) : undefined;
-  return row && provider ? { name: serviceName(row.providerId), freeAccount: freeAccountOf(provider) } : null;
+  return row && provider ? { name: serviceName(wayWords(provider)), freeAccount: freeAccountOf(provider) } : null;
 }

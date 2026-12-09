@@ -129,3 +129,53 @@ test("the inventory projection preserves declared way facts and omits absent fac
     assert.equal(Object.hasOwn(absent!, key), false, key);
   }
 });
+
+test("the inventory projection sends each way's words for a person and each step's, field by field", () => {
+  const unobserved = { known: false, reason: "not-observed" } as const;
+  const available = { state: "available", reason: "ready" } as const;
+  const person = {
+    title: { known: true, value: "Example way" },
+    line: { known: true, value: "Free. Needs an example account." },
+    sentenceName: { known: false, reason: "not-declared" },
+    reader: { known: true, value: "The example service" },
+  } as const;
+  const stepWords = { title: "Paste your example token", obtainHelp: "Copy it from the example dashboard.", fieldLabel: "Your example token" };
+  const input = {
+    id: "token", actionId: "auth", kind: "text", label: "Library label", help: "Library help", required: true, secret: true,
+    obtainUrl: "https://dashboard.example.test/token", validation: "syntax-only", person: stepWords,
+  };
+  const action = {
+    id: "auth", kind: "provide-secret", label: "Library action label", digest: "digest-1", inputId: "token", required: true,
+    obtainUrl: "https://dashboard.example.test/token",
+    disclosure: { revision: "disc-1", text: "Library text", links: [] },
+    person: { ...stepWords, fieldLabel: null },
+  };
+  const provider = {
+    providerId: "declared",
+    label: "Label",
+    reach: "internet",
+    transport: "https",
+    availability: { session: available, attached: available, durable: available },
+    configuration: { revision: "revision-1", scopeId: "scope-1", actions: [action], inputRequirements: [input], credentials: {}, values: {} },
+    copy: { human: { name: unobserved, address: unobserved, summary: unobserved, setup: unobserved } },
+    idleTimeoutMs: unobserved,
+    facts: [],
+    prerequisites: [],
+    person,
+    offered: { known: true, value: true },
+  };
+  const absent = { ...provider, providerId: "absent", person: undefined, offered: undefined, configuration: { ...provider.configuration, actions: [{ ...action, person: undefined }], inputRequirements: [{ ...input, person: undefined }] } };
+  const [sent, none] = projectInventory({
+    schemaVersion: 1, catalogRevision: "catalog-1", observedAt: "2026-12-08T00:00:00.000Z",
+    providers: [provider, absent] as unknown as Parameters<typeof projectInventory>[0]["providers"],
+  }).providers;
+  assert.deepEqual(sent!.person, person);
+  assert.deepEqual(sent!.offered, { known: true, value: true });
+  assert.deepEqual(sent!.configuration.known && sent!.configuration.actions[0]!.person, { ...stepWords, fieldLabel: null });
+  assert.deepEqual(sent!.configuration.known && sent!.configuration.inputRequirements[0]!.person, stepWords);
+  // A library that sends no words sends none on: the page must not be handed a guess.
+  assert.equal(Object.hasOwn(none!, "person"), false);
+  assert.equal(Object.hasOwn(none!, "offered"), false);
+  assert.equal(none!.configuration.known && Object.hasOwn(none!.configuration.actions[0]!, "person"), false);
+  assert.equal(none!.configuration.known && Object.hasOwn(none!.configuration.inputRequirements[0]!, "person"), false);
+});

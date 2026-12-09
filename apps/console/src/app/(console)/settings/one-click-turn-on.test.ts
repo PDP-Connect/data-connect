@@ -13,7 +13,7 @@ import { type Action, type FactLine, MAX_PREPARATION_RESTARTS, PreparationStoppe
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 import { ownAddressCompleteSetup, ownAddressDraft } from "./own-address-shapes.fixture.ts";
-import { trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { trialConsentAction, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -60,6 +60,7 @@ const review = (id: string, digest: string, facts?: ReturnType<typeof fact>[], e
 });
 const provider = {
   providerId: "localhost-run",
+  ...libraryWayFacts("localhost-run"),
   label: "Tunnel service",
   reach: "internet",
   transport: "https",
@@ -702,7 +703,7 @@ test("Turning on shows the three steps in place of the operation card", async ()
   await withScreen(host({ "/state": turningOn() }), async ({ text }) => {
     assert.match(text(), /Turning on/);
     assert.match(text(), /Checked this computer/);
-    assert.match(text(), /Connecting to Temporary address/);
+    assert.match(text(), /Connecting to the temporary address/);
     assert.match(text(), /Checking it works from the internet/);
     assert.doesNotMatch(text(), /Working on it|Check again|Turn on remote access/);
   });
@@ -1047,7 +1048,7 @@ test("a review that expires between the console's check and the approve is refus
 test("a hung old draft does not block preparation of a newly selected way", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const never = deferred<Result>();
-  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") };
   const nextDraft = { ...draftWith(), draftId: "d-next" };
   const nextReview = review("rev-next", "digest-next");
   nextReview.candidate.providerId = other.providerId;
@@ -1145,7 +1146,7 @@ test("an older missing-password observation cannot overwrite a newer true poll",
 
 test("a route preparation read stops applying after the selected way changes", async () => {
   const oldState = deferred<Result>();
-  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", ...libraryWayFacts("cloudflare-named") };
   const signIn = action({ step: { actor: "owner", purpose: "authorize" } });
   const handler = host({
     "/catalog": ok({ ...catalog, providers: [provider, alternate] }),

@@ -20,7 +20,7 @@ import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } fr
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
 import { ProviderSetup } from "./provider-setup.tsx";
 import { type ServiceEntry, setupCards } from "./setup-services.ts";
-import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way-text.ts";
+import { serviceHeading, serviceName, stableAddressNeeded, wayWords, wayWordsById } from "./way-words.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
@@ -382,7 +382,7 @@ export function RemoteAccessSetting({
       mounted.current = false;
     };
   }, []);
-  const reservations = setupCards(state.services);
+  const reservations = setupCards(state.services, (providerId) => serviceHeading(wayWordsById(inventory, providerId)));
   // Bumped when an action starts and when it ends. A poll started in an earlier
   // epoch is dropped. `loadSeq` and `appliedSeq` order the polls themselves.
   const actionEpoch = useRef(0);
@@ -623,9 +623,8 @@ export function RemoteAccessSetting({
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
   const blockedRow = way && wayBlocked ? wayRow(way, capabilities, blocks, home, assistantName, scope) : null;
-  const wayLabel = way ? serviceName(way.providerId) : undefined;
-  // The selected way's card title, as the Turn on card's caption reads it.
-  const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home, assistantName).title) : null;
+  const wayNow = way ? wayWords(way) : null;
+  const wayLabel = way ? serviceName(wayNow) : undefined;
   // Read by a sign-in step already under way: it must not show or open for a way the owner has left.
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
@@ -1552,10 +1551,10 @@ export function RemoteAccessSetting({
                   onTurnOn={(review) => turnOn(review)}
                   review={done.review}
                   steps={done.steps}
-                  wayTitle={wayTitle}
+                  words={wayNow}
                 />
               ) : null}
-              {wayId && wayUsage === null ? <BlockedWay link={blockedRow?.missing?.link} reason={blockedRow?.missing?.text} title={blockedRow?.title ?? ourWayTitle(wayId) ?? "The way you chose"} /> : null}
+              {wayId && wayUsage === null ? <BlockedWay link={blockedRow?.missing?.link} reason={blockedRow?.missing?.text} title={blockedRow?.title || "The way you chose"} /> : null}
             </div>
             </>}
           </div>
@@ -1713,10 +1712,10 @@ export function RemoteAccessSetting({
           const details = <Diagnostics label={`Details · everything ${serviceLabel} tells us about this connection`}>{detailsBody}</Diagnostics>;
           if (headline === "On" && route.cleanup.state !== "confirmed") {
             const onRow = routeProvider ? wayRow(routeProvider, capabilities, blocks) : null;
-            const onWay = routeProvider && onRow
+            const onWay = routeProvider && onRow?.title
               ? {
                   title: plain(onRow.title),
-                  provider: serviceName(routeProvider.providerId),
+                  provider: serviceName(wayWords(routeProvider)),
                   reach: routeProvider.reach,
                   portNote: onRow.portNote,
                 }
@@ -1732,7 +1731,7 @@ export function RemoteAccessSetting({
                 synthetic={state.evidenceSource === "synthetic"}
                 way={onWay}
               >
-                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(routeProvider.providerId) : serviceLabel} reports`}>
+                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? serviceName(wayWords(routeProvider)) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
               </OnCard>
@@ -1743,9 +1742,10 @@ export function RemoteAccessSetting({
           const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic", ...dates });
           const needsOwner = headline === NEEDS_YOU;
           const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
-          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
+          const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh, lifecyclePhase: phase });
           // The sentence already says to turn it on again: a check of the same address cannot help.
-          const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed";
+          // A route waiting for approval has neither button: Review changes is its one step.
+          const turnOnAgainShown = needsOwner && route.cleanup.state !== "unconfirmed" && phase !== "review";
           return (
           <div className="grid gap-2 border-y border-border/70 py-3" key={route.handle.id}>
             <h3 className={`rr-g-text-body font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
@@ -1781,7 +1781,7 @@ export function RemoteAccessSetting({
                   Review changes
                 </Button>
               ) : null}
-              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention && !turnOnAgainShown ? (
+              {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention && !turnOnAgainShown && phase !== "review" ? (
                 <Button tone="outlined"
                   disabled={busy}
                   onClick={() =>

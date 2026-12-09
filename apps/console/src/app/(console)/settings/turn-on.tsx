@@ -12,7 +12,7 @@ import { TechnicalDisclosure } from "../components/page-kinds.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, DisclosureDetails, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain, withoutVendorName } from "./plain-text.ts";
-import { PARTIAL_SETUP_APPROVAL_DETAILS, READER_UNSTATED, serviceName, SETUP_APPROVAL_DETAILS, SETUP_INPUT_SOURCE, TRAFFIC_READERS_LABEL } from "./way-text.ts";
+import { PARTIAL_SETUP_APPROVAL_DETAILS, READER_UNSTATED, serviceName, SETUP_APPROVAL_DETAILS, SETUP_INPUT_SOURCE, stepWords, TRAFFIC_READERS_LABEL, type WayWords } from "./way-words.ts";
 import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
@@ -51,7 +51,7 @@ export function TurnOnCard({
   changed,
   onTurnOn,
   steps = [],
-  wayTitle = null,
+  words = null,
 }: {
   review: Review;
   /** Owner steps the route approval satisfies (the trial's consent). Their facts are shown here, beside the review's. */
@@ -61,8 +61,8 @@ export function TurnOnCard({
   changed: string[] | null;
   /** May return a promise; the card ignores a second click until it settles. */
   onTurnOn: (review: Review) => void;
-  /** The selected way's name, above the one line per kind. */
-  wayTitle?: string | null;
+  /** The selected way's own words: its name above the one line per kind, and its name in sentences. Null when the library gave none. */
+  words?: WayWords | null;
 }) {
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const submitting = useRef(false);
@@ -85,7 +85,7 @@ export function TurnOnCard({
     candidate.consentFactsDigest === consent.consentFactsDigest &&
     steps.every((step) => step.consent?.facts !== undefined && step.consent.disclosures != null);
   const { shown, unknown } = splitFacts(consent?.facts ?? []);
-  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate, language);
+  const { lines: routeLines, remaining, unread } = formatDisclosures(candidate, words, language);
   const reduced = shortFactLines(routeLines, language);
   const lines = [...routeLines.map((line) => line.text), ...steps.map((step) => step.disclosure.text), ...steps.map((step) => step.label)];
   const bound = [remaining, ...steps.map((step) => step.consent?.disclosures)];
@@ -101,7 +101,7 @@ export function TurnOnCard({
   const details = complete ? (
     <div className="grid gap-2" data-disclosure="">
       <h4 className="rr-g-text-body cursor-pointer text-muted-foreground">
-        Details · everything {serviceName(candidate.providerId)} tells us about this connection
+        Details · everything {serviceName(words)} tells us about this connection
       </h4>
       <div className="grid gap-3">
         {consent.scope?.query.target ? <p className="pdpp-caption break-words">Connects to: {consent.scope.query.target}</p> : null}
@@ -118,7 +118,7 @@ export function TurnOnCard({
         <PlainDisclosure value={bound} except={lines} providerId={candidate.providerId} />
         <ConsentDisclosures value={consent.disclosures} providerId={candidate.providerId} />
         <ConsentFacts facts={shown} providerId={candidate.providerId} />
-        <UnknownFactsCount count={unknown} service={serviceName(candidate.providerId)} />
+        <UnknownFactsCount count={unknown} service={serviceName(words)} />
         {steps.map((step) => (
           <div className="grid gap-2" key={step.id}>
             <h4 className="pdpp-label">{plain(step.label)}</h4>
@@ -140,7 +140,7 @@ export function TurnOnCard({
       ) : null}
       {complete ? (
         <>
-          {compact && wayTitle ? <p className="pdpp-caption">For {wayTitle}:</p> : null}
+          {compact && words ? <p className="pdpp-caption">For {plain(words.title)}:</p> : null}
           <ul className="grid gap-2">
             {shownLines.map((line) => (
               <FactLineItem key={line.text} line={line} />
@@ -195,6 +195,10 @@ export function AllowCard({
   const field = draft.configuration.inputRequirements.find((item) => item.actionId === action.id);
   const { consent, obtainUrl: actionObtainUrl, hasRejectedObtainUrl, ...knownAction } = action;
   const complete = consent?.facts !== undefined && consent.disclosures != null;
+  // A step that has its own words shows them; the library's engineer text for it moves into the closed fold.
+  // A step with none (a library that does not write them yet) shows the library's text, as before.
+  const words = stepWords(action, field);
+  const own = words.title !== null;
   const actionHelp = action.help?.trim();
   const fieldHelp = field?.help?.trim();
   const source = field?.obtainUrl || field?.hasRejectedObtainUrl
@@ -202,7 +206,12 @@ export function AllowCard({
     : { obtainUrl: actionObtainUrl, hasRejectedObtainUrl };
   const obtainUrl = source.obtainUrl ? URL.parse(source.obtainUrl) : null;
   const safeObtainUrl = obtainUrl?.protocol === "https:" && !obtainUrl.username && !obtainUrl.password ? obtainUrl.href : null;
-  const fieldLabel = (field?.secret ? action.secretLabel : action.valueLabel) ?? field?.label;
+  const libraryFieldLabel = (field?.secret ? action.secretLabel : action.valueLabel) ?? field?.label;
+  const fieldLabel = (own ? words.fieldLabel : null) ?? libraryFieldLabel;
+  // The line that says where to get the value: the library's own words when it has them, else the app's generic text.
+  const hasSource = Boolean(source.obtainUrl || source.hasRejectedObtainUrl);
+  const sourceLine = own ? words.obtainHelp : hasSource ? SETUP_INPUT_SOURCE : null;
+  const libraryLines = own ? [...new Set([action.label, actionHelp, fieldHelp, libraryFieldLabel].filter((line): line is string => Boolean(line?.trim())))] : [];
   const reader = consent?.facts?.find((fact) =>
     fact.id === "payload-readers" && fact.known && typeof fact.value === "string" && fact.value.trim() !== ""
   );
@@ -237,27 +246,29 @@ export function AllowCard({
   }
   return (
     <section aria-label="Allow this step" className="grid gap-3 rounded-xl border p-4">
-      <h3 className="pdpp-label">{plain(action.label)}</h3>
+      <h3 className="pdpp-label">{plain(words.title ?? action.label)}</h3>
       {field ? (
         <>
-          {actionHelp || fieldHelp ? <p className="rr-g-text-body">{actionHelp || fieldHelp}</p> : null}
-          {safeObtainUrl ? (
+          {own ? null : actionHelp || fieldHelp ? <p className="rr-g-text-body">{actionHelp || fieldHelp}</p> : null}
+          {sourceLine ? (
             <p className="rr-g-text-body">
-              <a
-                className="underline"
-                href={safeObtainUrl}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void openResource(safeObtainUrl, { kind: "external-url" });
-                }}
-              >
-                {SETUP_INPUT_SOURCE}
-              </a>
+              {safeObtainUrl ? (
+                <a
+                  className="underline"
+                  href={safeObtainUrl}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void openResource(safeObtainUrl, { kind: "external-url" });
+                  }}
+                >
+                  {sourceLine}
+                </a>
+              ) : (
+                sourceLine
+              )}
             </p>
-          ) : source.obtainUrl || source.hasRejectedObtainUrl ? (
-            <p className="rr-g-text-body">{SETUP_INPUT_SOURCE}</p>
           ) : null}
-          <Field id="turn-on-field" label={plain(fieldLabel ?? field.label)} help={actionHelp && fieldHelp !== actionHelp ? fieldHelp : undefined}>
+          <Field id="turn-on-field" label={plain(fieldLabel ?? field.label)} help={!own && actionHelp && fieldHelp !== actionHelp ? fieldHelp : undefined}>
             <Input
               autoComplete="off"
               id="turn-on-field"
@@ -306,6 +317,7 @@ export function AllowCard({
       {field ? (
         <TechnicalDisclosure label={complete ? SETUP_APPROVAL_DETAILS : PARTIAL_SETUP_APPROVAL_DETAILS}>
           <div className="rr-g-stack">
+            {libraryLines.length > 0 ? effectList(libraryLines) : null}
             {otherEffects.length ? effectList(otherEffects) : null}
             {consent ? (
               <ApprovalDisclosure

@@ -23,7 +23,8 @@ import { ProviderSetup } from "./provider-setup.tsx";
 import { ConsentDisclosures, PlainDisclosure, RuntimeRouteConsentCard, SetupApprovalCard } from "./reachability-consent.tsx";
 import { diagnosticsText } from "./diagnostics.tsx";
 import { setupCards } from "./setup-services.ts";
-import { trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { libraryWayFacts, trialConsentAction } from "./real-gozar-shapes.fixture.ts";
+import { serviceHeading, wayWordsById } from "./way-words.ts";
 import { TurnOnCard } from "./turn-on.tsx";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
@@ -330,6 +331,7 @@ const isoA = "2026-11-18T13:00:01.000Z";
 const isoB = "2026-11-18T13:05:42.477Z";
 const provider = (providerId: string, label: string, reach: string) => ({
   providerId,
+  ...libraryWayFacts(providerId),
   label,
   reach,
   transport: "https_tunnel",
@@ -736,7 +738,10 @@ test("setup, approval and consent cards show no codes, flags or ISO times", () =
     ),
   ];
   // RAISE rule 1: changed route details use a separate approval action label.
-  assert.match(html[1] ?? "", /Use the new details/);
+  assert.match(html[1] ?? "", /Approve again/);
+  assert.match(html[1] ?? "", /I approve this connection again\./);
+  assert.doesNotMatch(html[1] ?? "", /changed details|new details/, "the approval claims no change");
+  assert.match(html[1] ?? "", /DataConnect asks you to approve this connection again\. Nothing about it has changed unless it says so below\./);
   assert.doesNotMatch(html[1] ?? "", /Turn on again/);
   for (const markup of html) {
     const dom = new JSDOM(`<div id="r">${markup}</div>`);
@@ -964,8 +969,9 @@ test("the Tailscale setup card names the family, not the way", () => {
     providerId, providerLabel, draftId: null, usage: "durable", committed: false,
     setup: { operationId: `op-${providerId}`, actionId: "tailscale-setup", expectedConfigurationRevision: "r" },
   });
-  const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")]);
-  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "Temporary address"]);
+  const catalog = { providers: ["tailscale-funnel", "localhost-run"].map((id) => ({ providerId: id, ...libraryWayFacts(id) })) };
+  const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")], (id) => serviceHeading(wayWordsById(catalog, id)));
+  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "The temporary address"]);
 });
 
 test("copied details show a local time, never an ISO time", () => {

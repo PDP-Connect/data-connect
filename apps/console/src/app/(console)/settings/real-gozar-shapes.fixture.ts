@@ -196,3 +196,5 @@ export function projectRouteFixture(address?: { portInAddress?: boolean | null; 
   } satisfies RouteView;
   return projectRoute(route, { providerId, approvedConsentFactsDigest: null });
 }
+
+export { approvedWayWords, libraryWayFacts } from "./approved-way-words.ts";
