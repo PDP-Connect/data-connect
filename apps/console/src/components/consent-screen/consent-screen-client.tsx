@@ -67,7 +67,7 @@ import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
-import { technicalListLabel, technicalLists } from "./consent-stream-presentation.ts";
+import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
 import type {
@@ -483,7 +483,7 @@ function SourceRow({
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
   const limited = source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id]));
-  const allSelected = selected.length === total && total > 0;
+  const allSelected = ordinaryListsChosen(source, selection[source.id]);
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
   // doesn't jump it open, unchecking doesn't collapse it. Reuses the same
@@ -516,10 +516,11 @@ function SourceRow({
             <input
               aria-label={rowLabel}
               checked={allSelected}
+              disabled={!source.streams.some(stream => !stream.inventoryOnly)}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
                 if (el) {
-                  el.indeterminate = selected.length > 0 && !allSelected;
+                  el.indeterminate = source.streams.some(stream => !stream.inventoryOnly && selection[source.id]?.[stream.name]) && !allSelected;
                 }
               }}
               type="checkbox"
@@ -828,13 +829,13 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     }
     setSelection((prev) => ({
       ...prev,
-      [sourceId]: Object.fromEntries(source.streams.map((s) => [s.name, checked])),
+      [sourceId]: withBulkChoice(source, checked, prev[sourceId]),
     }));
   }
 
   function selectShown(checked: boolean) {
     setSelection(previous => ({ ...previous, ...Object.fromEntries(visibleSources.map(source => [
-      source.id, Object.fromEntries(source.streams.map(stream => [stream.name, checked])),
+      source.id, withBulkChoice(source, checked, previous[source.id]),
     ])) }));
   }
 
@@ -886,7 +887,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } else if (e.key === "Enter" && activeIndex >= 0 && visibleSources[activeIndex]) {
       e.preventDefault();
       const source = visibleSources[activeIndex];
-      const allSelected = source.streams.every((s) => selection[source.id]?.[s.name]);
+      const allSelected = ordinaryListsChosen(source, selection[source.id]);
       toggleSource(source.id, !allSelected);
     } else if (e.key === "Escape") {
       setSearch("");
@@ -1122,7 +1123,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         )}
       </div>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
+        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${ordinaryListsChosen(activeSource, selection[activeSource.id]) ? "unticks" : "ticks"} it.` : ""}
       </span>
       {query ? <div className={styles.searchCount}>
         {formatCount(visibleSources.length, language)} of {formatCount(model.sources.length, language)} data sources match

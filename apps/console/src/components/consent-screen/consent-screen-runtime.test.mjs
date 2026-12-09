@@ -1177,16 +1177,47 @@ function pickerRegressionModel() {
 function pickerRegressionView(m=pickerRegressionModel(), acceptAction=async()=>({ok:true,redirectUrl:""})) {
  return render(createElement(ConsentScreen,{model:m,openKinds:true,acceptAction,rejectAction:async()=>({ok:false,message:"This request has expired."})}));
 }
-test("B2 a technical record type is folded away, unchosen until its source is ticked, then sent with it",async()=>{
- let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:true,redirectUrl:""}});
+test("B2 a folded technical kind stays out of source ticks, Select all and Enter, and goes in only when ticked itself",async()=>{
+ let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:false,message:"captured"}});
  assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
  assert.equal(v.getAllByRole("checkbox",{name:/Your saved tracks/}).length,1);
  const fold=v.getByText("1 technical list",{selector:"summary"}).closest("details");
  assert.equal(fold.open,false);
- assert.ok(within(fold).getByText("Backup inventory"));
+ const tech=within(fold).getByRole("checkbox",{name:/Backup inventory/});
  fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ assert.equal(tech.checked,false);
+ fireEvent.click(v.getByRole("button",{name:"Select all"}));
+ assert.equal(tech.checked,false);
+ assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,true);
+ await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
+ assert.ok(sent.sources[0].streamNames.length>0);assert.ok(!sent.sources[0].streamNames.includes("backup_inventory"));
+ fireEvent.click(tech);
  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
  assert.ok(sent.sources[0].streamNames.includes("backup_inventory"));
+});
+test("Enter on a found source ticks its ordinary lists only, and the search still finds and clears them",async()=>{
+ const sample=structuredClone(buildConsentDemoModel("normal"));
+ sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:`Person ${i}`,streams:[...sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`,selected:false})),{...sample.sources[0].streams[0],name:"cache_inventory",label:"Cache inventory",id:`account-${i}:cache_inventory`,selected:false,inventoryOnly:true}]}));
+ let posted;
+ const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async d=>{posted=d;return {ok:false,message:"captured"}},rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ const box=view.getByRole("searchbox");
+ fireEvent.change(box,{target:{value:"Person 3"}});
+ fireEvent.keyDown(box,{key:"ArrowDown"});fireEvent.keyDown(box,{key:"Enter"});
+ assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,true);
+ await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-3"]);
+ assert.ok(!posted.sources[0].streamNames.includes("cache_inventory"));
+ fireEvent.keyDown(box,{key:"Enter"});
+ assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,false);
+});
+test("a technical kind chosen on purpose survives unticking its source and Clear",()=>{
+ const m=pickerRegressionModel();m.sources[0].streams.find(x=>x.name==="backup_inventory").selected=true;
+ const v=pickerRegressionView(m);
+ const tech=within(v.getByText("1 technical list",{selector:"summary"}).closest("details")).getByRole("checkbox",{name:/Backup inventory/});
+ assert.equal(tech.checked,true);
+ fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ fireEvent.click(v.getByRole("button",{name:"Clear"}));
+ assert.equal(tech.checked,true);
 });
 test("B3 missing retention statement stays visible",()=>{
  const v=pickerRegressionView();assert.ok(v.getByText("This app did not say how long it keeps your data."));
@@ -1731,7 +1762,7 @@ test("the rendered consent picker uses the shared order before its decision cont
   assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-test("approval has one last counted technical fold and sends the full selected scope", async () => {
+test("approval has one last counted technical fold; Select all leaves it out until its own box is ticked", async () => {
   const source = model.sources[0];
   const stream = source.streams[0];
   const technical = { ...stream, id: "example:technical", name: "archive_metadata", label: "Archive metadata", selectionValue: "fixture-archive", selected: false, inventoryOnly: true };
@@ -1754,6 +1785,9 @@ test("approval has one last counted technical fold and sends the full selected s
   fireEvent.click(view.getByRole("button", { name: "Select all" }));
   await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
   assert.ok(posted);
+  assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["daily_entries"]);
+  fireEvent.click(within(fold).getByRole("checkbox", { name: /Archive metadata/ }));
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
   assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["archive_metadata", "daily_entries"]);
 });
 
