@@ -4,4 +4,4 @@ SET replay_count = MIN(replay_count + 1, ?),
     latest_input_index = ?,
     latest_run_id = ?,
     last_seen_at = ?
-WHERE receipt_id = ?
+WHERE receipt_id = ? AND owner_subject_id = ?

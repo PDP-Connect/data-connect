@@ -194,7 +194,7 @@ export interface MountRefConnectorsContext {
   // cannot diverge from the agent path.
   deleteConnection: (
     connectorInstanceId: string,
-    options: { ownerSubjectId: string; now?: string | undefined }
+    options: { ownerSubjectId: string; now?: string | undefined; scope: PersonScope }
   ) => Promise<ConnectionDeleteSummary>;
   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
@@ -1784,7 +1784,7 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
       let connectorKey: string | null = null;
       try {
         const now = ctx.now ? ctx.now() : undefined;
-        const summary = await ctx.deleteConnection(connectionId as string, { now, ownerSubjectId });
+        const summary = await ctx.deleteConnection(connectionId as string, { now, ownerSubjectId, scope: ownPersonScope(req) });
         connectionId = summary.connection_id;
         connectorKey = ctx.canonicalConnectorKey(summary.connector_id) ?? summary.connector_id;
         ctx.invalidateConnectorSummariesCache?.();

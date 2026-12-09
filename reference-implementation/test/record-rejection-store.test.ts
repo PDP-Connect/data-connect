@@ -26,7 +26,7 @@ import {
   listRetainedSizeStreams,
   reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import {
   createRecordRejectionStore,
   DEFAULT_RECORD_REJECTION_OWNER_QUOTA_BYTES,
@@ -231,12 +231,14 @@ async function insertFromSeparateSqliteProcess(
 ) {
   const dbModule = new URL("../server/db.ts", import.meta.url).href;
   const storeModule = new URL("../server/stores/record-rejection-store.ts", import.meta.url).href;
+  const scopeModule = new URL("../server/person-scope.ts", import.meta.url).href;
   const script = `
     import { closeDb, initDb } from ${JSON.stringify(dbModule)};
+    import { personScopeFromCheckedSubject } from ${JSON.stringify(scopeModule)};
     import { insertOrReplaySqliteRecordRejection } from ${JSON.stringify(storeModule)};
     initDb(${JSON.stringify(dbPath)});
     try {
-      const receipt = insertOrReplaySqliteRecordRejection(${JSON.stringify(input)});
+      const receipt = insertOrReplaySqliteRecordRejection({ ...${JSON.stringify({ ...input, scope: input.scope.personId })}, scope: personScopeFromCheckedSubject(${JSON.stringify(input.scope.personId)}, "owner_session") });
       console.log(JSON.stringify({ ok: true, receiptId: receipt.receiptId }));
     } catch (error) {
       console.log(JSON.stringify({ ok: false, code: error?.code ?? "unknown" }));
@@ -268,7 +270,7 @@ test("SQLite record rejection store replays exact inputs and keeps payload metad
     connectorId: "test_connector",
     connectorInstanceId: "cin_test",
     inputIndex: 2,
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     rawLine: '{"id":null}',
     reasonCode: "invalid_record_identity",
     runId: "run_1",
@@ -299,7 +301,7 @@ test("SQLite record rejection store replays exact inputs and keeps payload metad
   assert.equal(changedReason.replayed, false);
   assert.equal(changedReason.code, "malformed_ndjson");
 
-  const page = await store.list({ connectorInstanceId: "cin_test", limit: 10, ownerSubjectId: "owner_a" });
+  const page = await store.list({ connectorInstanceId: "cin_test", limit: 10, scope: personScopeFromCheckedSubject("owner_a", "owner_session") });
   assert.equal(page.items.length, 2);
   const item = page.items.find((candidate) => candidate.receiptId === first.receiptId);
   assert.ok(item);
@@ -310,7 +312,7 @@ test("SQLite record rejection store replays exact inputs and keeps payload metad
 
   const detail = await store.getDetail({
     connectorInstanceId: "cin_test",
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     receiptId: first.receiptId,
   });
   assert.equal(detail?.payloadText, input.rawLine);
@@ -387,7 +389,7 @@ test("SQLite record rejection store tracks bounded run provenance and stale-afte
     connectorId: "test_connector",
     connectorInstanceId: "cin_test",
     inputIndex: 0,
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     rawLine,
     reasonCode: "invalid_record_identity",
     runId: "run_first",
@@ -397,7 +399,7 @@ test("SQLite record rejection store tracks bounded run provenance and stale-afte
     connectorId: "test_connector",
     connectorInstanceId: "cin_test",
     inputIndex: 3,
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     rawLine,
     reasonCode: "invalid_record_identity",
     runId: "run_latest",
@@ -405,7 +407,7 @@ test("SQLite record rejection store tracks bounded run provenance and stale-afte
   });
   let detail = await store.getDetail({
     connectorInstanceId: "cin_test",
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     receiptId: first.receiptId,
   });
   assert.equal(detail?.status, "pending");
@@ -418,7 +420,7 @@ test("SQLite record rejection store tracks bounded run provenance and stale-afte
   const changed = markSqliteAcceptedRecordRejectionsStale({
     connectorId: "test_connector",
     connectorInstanceId: "cin_test",
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     rawLine,
     recordKey: "same",
     runId: "run_accept",
@@ -427,7 +429,7 @@ test("SQLite record rejection store tracks bounded run provenance and stale-afte
   assert.equal(changed, 1);
   detail = await store.getDetail({
     connectorInstanceId: "cin_test",
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     receiptId: first.receiptId,
   });
   assert.equal(detail?.status, "stale_after_acceptance");
@@ -438,7 +440,7 @@ test("SQLite record rejection store tracks bounded run provenance and stale-afte
     markSqliteAcceptedRecordRejectionsStale({
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       rawLine,
       recordKey: "same",
       runId: "run_accept_2",
@@ -472,7 +474,7 @@ test("SQLite record rejection list narrows to a run inside the owner and connect
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
       inputIndex,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       rawLine,
       reasonCode: "invalid_record_identity",
       runId,
@@ -486,14 +488,14 @@ test("SQLite record rejection list narrows to a run inside the owner and connect
   await reject(5, '{"id":"a"}', "run_c");
   await reject(0, '{"id":"a"}', "run_a_other_owner", {
     connectorInstanceId: "cin_other",
-    ownerSubjectId: "owner_b",
+    scope: personScopeFromCheckedSubject("owner_b", "owner_session"),
   });
   const ids = (page: { items: readonly { receiptId: string }[] }) => page.items.map((item) => item.receiptId);
   const list = (extra: { cursor?: string | null; limit?: number; runId?: string | null }) =>
     store.list({
       connectorInstanceId: "cin_test",
       limit: 10,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       ...extra,
     });
   // Pin created_at so the list order is A < B < A2 whatever the clock did: B sits between the two run_a
@@ -524,7 +526,7 @@ test("SQLite record rejection list narrows to a run inside the owner and connect
 
   // Each scope condition on its own: same connection with another owner, and the owner's other connection.
   const asOwnerB = (extra: { cursor?: string | null; limit?: number }) =>
-    store.list({ connectorInstanceId: "cin_test", limit: 10, ownerSubjectId: "owner_b", ...extra });
+    store.list({ connectorInstanceId: "cin_test", limit: 10, scope: personScopeFromCheckedSubject("owner_b", "owner_session"), ...extra });
   assert.deepEqual(ids(await asOwnerB({})), [], "another owner does not see this connection");
   const wholeConnectionFirstPage = await list({ limit: 1 });
   assert.ok(wholeConnectionFirstPage.nextCursor);
@@ -534,7 +536,7 @@ test("SQLite record rejection list narrows to a run inside the owner and connect
     "another owner does not see this connection after a cursor"
   );
   const otherConnection = (extra: { cursor?: string | null }) =>
-    store.list({ connectorInstanceId: "cin_other", limit: 10, ownerSubjectId: "owner_a", ...extra });
+    store.list({ connectorInstanceId: "cin_other", limit: 10, scope: personScopeFromCheckedSubject("owner_a", "owner_session"), ...extra });
   assert.deepEqual(ids(await otherConnection({})), [], "the owner's other connection has no receipts");
   assert.deepEqual(
     ids(await otherConnection({ cursor: wholeConnectionFirstPage.nextCursor })),
@@ -552,7 +554,7 @@ test("SQLite record rejection list breaks created_at ties by receipt_id, across 
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
       inputIndex,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       rawLine,
       reasonCode: "invalid_record_identity",
       runId: "run_a",
@@ -565,7 +567,7 @@ test("SQLite record rejection list breaks created_at ties by receipt_id, across 
     .run(first.receiptId, second.receiptId);
   const [low, high] = [first.receiptId, second.receiptId].sort();
   const list = (extra: { cursor?: string | null; limit?: number }) =>
-    store.list({ connectorInstanceId: "cin_test", limit: 10, ownerSubjectId: "owner_a", ...extra });
+    store.list({ connectorInstanceId: "cin_test", limit: 10, scope: personScopeFromCheckedSubject("owner_a", "owner_session"), ...extra });
 
   assert.deepEqual(
     (await list({})).items.map((item) => item.receiptId),
@@ -597,7 +599,7 @@ test("SQLite record rejection retained-size accounting covers insert, replay, re
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
       inputIndex: 2,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       rawLine: '{"id":null}',
       reasonCode: "invalid_record_identity",
       runId: "run_1",
@@ -630,7 +632,7 @@ test("SQLite record rejection retained-size accounting covers insert, replay, re
 
     const reopenedStore = createRecordRejectionStore();
     assert.equal(
-      await reopenedStore.deleteForConnection({ connectorInstanceId: "cin_test", ownerSubjectId: "owner_a" }),
+      await reopenedStore.deleteForConnection({ connectorInstanceId: "cin_test", scope: personScopeFromCheckedSubject("owner_a", "owner_session") }),
       1
     );
     [connection] = await listRetainedSizeConnections({ connectorInstanceId: "cin_test" });
@@ -667,7 +669,7 @@ test("SQLite record rejection receipt and audit fact roll back together", () => 
         connectorId: "test_connector",
         connectorInstanceId: "cin_test",
         inputIndex: 0,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         rawLine: '{"id":null}',
         reasonCode: "invalid_record_identity",
         runId: "run_1",
@@ -701,7 +703,7 @@ test("SQLite caller-owned rejection insert seam rolls back receipt quota and aud
           connectorId: "test_connector",
           connectorInstanceId: "cin_test",
           inputIndex: 0,
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
           rawLine: "caller-rollback",
           reasonCode: "malformed_ndjson",
           runId: "run_1",
@@ -730,7 +732,7 @@ test("SQLite record rejection store refuses quota exhaustion without acknowledgi
         connectorId: "test_connector",
         connectorInstanceId: "cin_test",
         inputIndex: 0,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         quotaBytes: 1,
         rawLine: "too-large",
         reasonCode: "malformed_ndjson",
@@ -752,7 +754,7 @@ test("SQLite record rejection store enforces the UTF-8 line-byte ceiling before 
     connectorInstanceId: "cin_test",
     inputIndex: 0,
     maxPayloadBytes: 4,
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     quotaBytes: 100,
     rawLine: "éé",
     reasonCode: "malformed_ndjson",
@@ -767,7 +769,7 @@ test("SQLite record rejection store enforces the UTF-8 line-byte ceiling before 
         connectorInstanceId: "cin_test",
         inputIndex: 1,
         maxPayloadBytes: 4,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         quotaBytes: 100,
         rawLine: "ééa",
         reasonCode: "malformed_ndjson",
@@ -802,7 +804,7 @@ test("SQLite record rejection store preserves NUL, distinct invalid UTF-8, and m
         connectorId: "test_connector",
         connectorInstanceId: "cin_test",
         inputIndex,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         quotaBytes: 1000,
         rawLine: entry.rawLine,
         reasonCode: entry.reasonCode,
@@ -814,7 +816,7 @@ test("SQLite record rejection store preserves NUL, distinct invalid UTF-8, and m
   assert.notEqual(receipts[1]?.receiptId, receipts[2]?.receiptId);
   const details = await Promise.all(
     receipts.map((receipt) =>
-      store.getDetail({ connectorInstanceId: "cin_test", ownerSubjectId: "owner_a", receiptId: receipt.receiptId })
+      store.getDetail({ connectorInstanceId: "cin_test", scope: personScopeFromCheckedSubject("owner_a", "owner_session"), receiptId: receipt.receiptId })
     )
   );
   for (const [index, detail] of details.entries()) {
@@ -836,7 +838,7 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
     connectorInstanceId: "cin_test",
     maxConnectionReceipts: 2,
     maxOwnerReceipts: 3,
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     quotaBytes: 1000,
     reasonCode: "malformed_ndjson",
     runId: "run_1",
@@ -870,7 +872,7 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
     connectorInstanceId: "cin_c",
     inputIndex: 0,
     maxOwnerReceipts: 1,
-    ownerSubjectId: "owner_b",
+    scope: personScopeFromCheckedSubject("owner_b", "owner_session"),
     quotaBytes: 1000,
     rawLine: "owner-b-isolated",
     reasonCode: "malformed_ndjson",
@@ -895,7 +897,7 @@ test("SQLite record rejection store matches ingest lifecycle and exact run-histo
         connectorId: "test_connector",
         connectorInstanceId,
         inputIndex: 0,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         rawLine: `{"connection":"${connectorInstanceId}"}`,
         reasonCode: "invalid_record_identity",
         runId,
@@ -909,7 +911,7 @@ test("SQLite record rejection store matches ingest lifecycle and exact run-histo
         connectorId: "test_connector",
         connectorInstanceId: "cin_revoked",
         inputIndex: 0,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         rawLine: "revoked",
         reasonCode: "malformed_ndjson",
         runId: "run_revoked",
@@ -924,7 +926,7 @@ test("SQLite record rejection store matches ingest lifecycle and exact run-histo
         connectorId: "test_connector",
         connectorInstanceId: "cin_draft",
         inputIndex: 1,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         rawLine: "terminal",
         reasonCode: "malformed_ndjson",
         runId: "run_draft",
@@ -946,7 +948,7 @@ test("SQLite record rejection store enforces owner isolation, run fence, restart
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
       inputIndex: 0,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       rawLine: '{"bad":true}',
       reasonCode: "invalid_record_identity",
       runId: "run_1",
@@ -955,7 +957,7 @@ test("SQLite record rejection store enforces owner isolation, run fence, restart
     assert.equal(
       await store.getDetail({
         connectorInstanceId: "cin_test",
-        ownerSubjectId: "owner_b",
+        scope: personScopeFromCheckedSubject("owner_b", "owner_session"),
         receiptId: receipt.receiptId,
       }),
       null
@@ -965,7 +967,7 @@ test("SQLite record rejection store enforces owner isolation, run fence, restart
         connectorId: "test_connector",
         connectorInstanceId: "cin_test",
         inputIndex: 1,
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         rawLine: '{"bad":false}',
         reasonCode: "invalid_record_identity",
         runId: "missing_run",
@@ -980,20 +982,20 @@ test("SQLite record rejection store enforces owner isolation, run fence, restart
       (
         await restarted.getDetail({
           connectorInstanceId: "cin_test",
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
           receiptId: receipt.receiptId,
         })
       )?.payloadText,
       '{"bad":true}'
     );
     assert.equal(
-      await restarted.deleteForConnection({ connectorInstanceId: "cin_test", ownerSubjectId: "owner_a" }),
+      await restarted.deleteForConnection({ connectorInstanceId: "cin_test", scope: personScopeFromCheckedSubject("owner_a", "owner_session") }),
       1
     );
     assert.equal(
       await restarted.getDetail({
         connectorInstanceId: "cin_test",
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         receiptId: receipt.receiptId,
       }),
       null
@@ -1016,7 +1018,7 @@ test("SQLite transaction-aware delete hook rolls back quota and rows with its ca
     connectorId: "test_connector",
     connectorInstanceId: "cin_test",
     inputIndex: 0,
-    ownerSubjectId: "owner_a",
+    scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
     rawLine: "rollback-me",
     reasonCode: "malformed_ndjson",
     runId: "run_1",
@@ -1026,7 +1028,7 @@ test("SQLite transaction-aware delete hook rolls back quota and rows with its ca
     writeTransaction(() => {
       deleteSqliteRecordRejectionsForConnectionWithinTransaction({
         connectorInstanceId: "cin_test",
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       });
       throw new Error("injected caller failure");
     })
@@ -1035,7 +1037,7 @@ test("SQLite transaction-aware delete hook rolls back quota and rows with its ca
     (
       await createRecordRejectionStore().getDetail({
         connectorInstanceId: "cin_test",
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         receiptId: receipt.receiptId,
       })
     )?.payloadText,
@@ -1055,7 +1057,7 @@ test("SQLite BEGIN IMMEDIATE keeps concurrent owner quota admission drift-free a
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
       inputIndex: 0,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       quotaBytes: 4,
       reasonCode: "malformed_ndjson",
       runId: "run_1",
@@ -1194,7 +1196,7 @@ test("SQLite record rejection migration relaxes legacy pending-only status check
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
       inputIndex: 0,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       rawLine: '{"key":"same","data":{"id":"same"}}',
       reasonCode: "invalid_record_identity",
       runId: "run_1",
@@ -1204,7 +1206,7 @@ test("SQLite record rejection migration relaxes legacy pending-only status check
       markSqliteAcceptedRecordRejectionsStale({
         connectorId: "test_connector",
         connectorInstanceId: "cin_test",
-        ownerSubjectId: "owner_a",
+        scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         rawLine: '{"key":"same","data":{"id":"same"}}',
         recordKey: "same",
         runId: "run_accept",
@@ -1333,7 +1335,7 @@ test("SQLite record rejection migration converts legacy text payloads, rekeys v2
       (
         await createRecordRejectionStore().getDetail({
           connectorInstanceId: "cin_test",
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
           receiptId: "rr_legacy",
         })
       )?.payloadBase64,
@@ -1454,7 +1456,7 @@ test("Postgres record rejection store contract", {
       connectorId: "test_connector",
       connectorInstanceId: "cin_test",
       inputIndex: 0,
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       quotaBytes: 1000,
       rawLine: '{"id":null}',
       reasonCode: "invalid_record_identity",
@@ -1496,7 +1498,7 @@ test("Postgres record rejection store contract", {
     assert.equal(Number(saturated.rows[0]?.replay_count), RECORD_REJECTION_REPLAY_COUNT_MAX);
     const provenance = await store.getDetail({
       connectorInstanceId: "cin_test",
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       receiptId: first.receiptId,
     });
     assert.equal(provenance?.status, "pending");
@@ -1507,7 +1509,7 @@ test("Postgres record rejection store contract", {
         const changed = await markPostgresAcceptedRecordRejectionsStaleWithClient(client, {
           connectorId: "test_connector",
           connectorInstanceId: "cin_test",
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
           rawLine: input.rawLine,
           recordKey: "accepted_pg",
           runId: "run_pg_accept",
@@ -1519,7 +1521,7 @@ test("Postgres record rejection store contract", {
     );
     const stale = await store.getDetail({
       connectorInstanceId: "cin_test",
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       receiptId: first.receiptId,
     });
     assert.equal(stale?.status, "stale_after_acceptance");
@@ -1527,7 +1529,7 @@ test("Postgres record rejection store contract", {
     assert.equal(stale?.acceptedRecordKey, "accepted_pg");
     const staleChangedReason = await store.getDetail({
       connectorInstanceId: "cin_test",
-      ownerSubjectId: "owner_a",
+      scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
       receiptId: changedReasonReplay.receiptId,
     });
     assert.equal(staleChangedReason?.status, "stale_after_acceptance");
@@ -1575,7 +1577,7 @@ test("Postgres record rejection store contract", {
       byteReceipts.map((receipt) =>
         store.getDetail({
           connectorInstanceId: "cin_test",
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
           receiptId: receipt.receiptId,
         })
       )
@@ -1589,14 +1591,14 @@ test("Postgres record rejection store contract", {
     }
     await assertPostgresQuotaMatchesRows("owner_a");
     assert.equal(
-      (await store.list({ connectorInstanceId: "cin_test", limit: 1, ownerSubjectId: "owner_a" })).items.length,
+      (await store.list({ connectorInstanceId: "cin_test", limit: 1, scope: personScopeFromCheckedSubject("owner_a", "owner_session") })).items.length,
       1
     );
     assert.equal(
       (
         await store.getDetail({
           connectorInstanceId: "cin_test",
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
           receiptId: first.receiptId,
         })
       )?.payloadText,
@@ -1606,7 +1608,7 @@ test("Postgres record rejection store contract", {
       withPostgresTransaction(async (client) => {
         await deletePostgresRecordRejectionsForConnectionWithClient(client, {
           connectorInstanceId: "cin_test",
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
         });
         throw new Error("injected caller failure");
       })
@@ -1615,7 +1617,7 @@ test("Postgres record rejection store contract", {
       (
         await store.getDetail({
           connectorInstanceId: "cin_test",
-          ownerSubjectId: "owner_a",
+          scope: personScopeFromCheckedSubject("owner_a", "owner_session"),
           receiptId: first.receiptId,
         })
       )?.payloadText,
@@ -1708,7 +1710,7 @@ test("Postgres record rejection store contract", {
       connectorInstanceId: "cin_c",
       inputIndex: 0,
       maxOwnerReceipts: 1,
-      ownerSubjectId: "owner_b",
+      scope: personScopeFromCheckedSubject("owner_b", "owner_session"),
       quotaBytes: 1000,
       rawLine: "owner-b-isolated",
       reasonCode: "malformed_ndjson",
@@ -1717,7 +1719,7 @@ test("Postgres record rejection store contract", {
     });
     await assertPostgresQuotaMatchesRows("owner_a");
     await assertPostgresQuotaMatchesRows("owner_b");
-    assert.equal(await store.deleteForConnection({ connectorInstanceId: "cin_test", ownerSubjectId: "owner_a" }), 7);
+    assert.equal(await store.deleteForConnection({ connectorInstanceId: "cin_test", scope: personScopeFromCheckedSubject("owner_a", "owner_session") }), 7);
     await assertPostgresQuotaMatchesRows("owner_a");
     const canonicalRetained = await postgresQuery<{ bytes: string; count: string }>(
       "SELECT COALESCE(SUM(payload_bytes), 0)::bigint AS bytes, COUNT(*)::bigint AS count FROM record_rejections"

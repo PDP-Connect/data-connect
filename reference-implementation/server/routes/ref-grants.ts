@@ -150,7 +150,7 @@ export interface MountRefGrantsContext {
   readonly getClientEventSubscriptionStore: () => ClientEventSubscriptionStore;
   readonly getCumulativeClientAccessForPackage: (id: string, scope: PersonScope) => Promise<CumulativeClientAccess | null>;
   readonly getGrantPackageForOwner: (id: string, scope: PersonScope) => Promise<GrantPackageSummaryRow | null>;
-  readonly getSubscriptionSummary: (subscriptionId: string, subjectId: string) => Promise<SubscriptionSummaryRow | null>;
+  readonly getSubscriptionSummary: (scope: PersonScope, subscriptionId: string) => Promise<SubscriptionSummaryRow | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
   // event-subscriptions substrate
   readonly listAllSubscriptions: (filters: ListAllSubscriptionsFilters) => Promise<readonly SubscriptionRow[]>;
@@ -423,7 +423,7 @@ export function mountRefEventSubscriptionsList(app: AppLike, ctx: MountRefGrants
             status: typeof req.query.status === "string" ? req.query.status : null,
           },
           {
-            getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(id, ownDataOwner(req)),
+            getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(ownPersonScope(req), id),
             listAllSubscriptions: (filters) => ctx.listAllSubscriptions({ ...filters, subjectId: ownDataOwner(req) }),
           }
         );
@@ -445,7 +445,7 @@ export function mountRefEventSubscriptionsGet(app: AppLike, ctx: MountRefGrantsC
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const detail = await executeRefClientEventSubscriptionsGet(subscriptionIdFromParams(req.params), {
-          getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(id, ownDataOwner(req)),
+          getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(ownPersonScope(req), id),
           listAttemptsForSubscription: ctx.listAttemptsForSubscription,
         });
         res.json(detail);
@@ -472,15 +472,15 @@ export function mountRefEventSubscriptionsDisable(app: AppLike, ctx: MountRefGra
         const body = req.body as Record<string, unknown> | null | undefined;
         const reason = body && typeof body === "object" && typeof body.reason === "string" ? body.reason : null;
         const subscriptionId = subscriptionIdFromParams(req.params);
-        if (!(await ctx.getSubscriptionSummary(subscriptionId, ownDataOwner(req)))) {
+        if (!(await ctx.getSubscriptionSummary(ownPersonScope(req), subscriptionId))) {
           throw new RefClientEventSubscriptionsDisableNotFoundError(subscriptionId);
         }
         const out = await executeRefClientEventSubscriptionsDisable(
-          { reason, subscriptionId },
+          { reason, scope: ownPersonScope(req), subscriptionId },
           { nowIso: ctx.nowIso, store: ctx.getClientEventSubscriptionStore() }
         );
         const detail = await executeRefClientEventSubscriptionsGet(out.subscriptionId, {
-          getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(id, ownDataOwner(req)),
+          getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(ownPersonScope(req), id),
           listAttemptsForSubscription: ctx.listAttemptsForSubscription,
         });
         res.json(detail);

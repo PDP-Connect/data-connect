@@ -3,12 +3,13 @@
 
 import { createHash } from "node:crypto";
 import { getDb } from "../db.ts";
+import { type PersonScope, type SystemScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./owner-password-verifier-store.ts";
-import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
+import type { OwnerBearerSummary, OwnerSessionLookup, OwnerSessionLookupIntent, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
 
 interface SessionRow {
@@ -128,11 +129,11 @@ function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: strin
 }
 
 export async function isCurrentConsoleBearer(
-  subjectId: string,
+  scope: PersonScope,
   sessionIdHash: string | null,
   publicId: string,
 ): Promise<boolean> {
-  const args = [subjectId, CONSOLE_OWNER_CLIENT_ID, sessionIdHash];
+  const args = [requirePersonScope(scope).personId, CONSOLE_OWNER_CLIENT_ID, sessionIdHash];
   const sql = selectOwnerBearerSql(true);
   const rows = isPostgresStorageBackend()
     ? (await postgresQuery<OwnerBearerRow>(sql, args)).rows
@@ -208,30 +209,42 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         })
         .immediate();
     },
-    // A session is admitted only while its person exists and has not been removed.
-    async readSession(idHash, nowSeconds): Promise<OwnerSessionRecord | null> {
+    async readSession(
+      system: SystemScope,
+      idHash: string,
+      nowSeconds: number,
+      intent: OwnerSessionLookupIntent = "authenticate"
+    ): Promise<OwnerSessionLookup | null> {
+      requireSystemScope(system);
+      // Possession of the exact cookie authorizes ending its session even when it cannot authenticate.
+      type LookupRow = SessionRow & { person_active: boolean | number };
       const row = isPostgresStorageBackend()
-        ? (await postgresQuery<SessionRow>(
-            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${ACTIVE_PERSON}`,
-            [idHash, nowSeconds]
+        ? (await postgresQuery<LookupRow>(
+            `SELECT *, ${ACTIVE_PERSON} AS person_active FROM owner_sessions WHERE id_hash = $1`,
+            [idHash]
           )).rows[0]
         : getDb()
-            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`)
-            .get<SessionRow>(idHash, nowSeconds);
-      return row ? toSessionRecord(row) : null;
+            .prepare(`SELECT *, ${ACTIVE_PERSON} AS person_active FROM owner_sessions WHERE id_hash = ?`)
+            .get<LookupRow>(idHash);
+      if (!row) return null;
+      const record = toSessionRecord(row);
+      const active = Boolean(row.person_active) && record.revokedAt === null && record.exp > nowSeconds;
+      return active || intent === "sign_out" ? { record, active } : null;
     },
-    async revokeSession(idHash, nowSeconds): Promise<void> {
+    async revokeSession(scope, idHash, nowSeconds): Promise<void> {
+      const { personId } = requirePersonScope(scope);
       if (isPostgresStorageBackend()) {
-        await postgresQuery("UPDATE owner_sessions SET revoked_at = $1 WHERE id_hash = $2 AND revoked_at IS NULL", [nowSeconds, idHash]);
+        await postgresQuery("UPDATE owner_sessions SET revoked_at = $1 WHERE id_hash = $2 AND subject_id = $3 AND revoked_at IS NULL", [nowSeconds, idHash, personId]);
       } else {
-        getDb().prepare("UPDATE owner_sessions SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL").run(nowSeconds, idHash);
+        getDb().prepare("UPDATE owner_sessions SET revoked_at = ? WHERE id_hash = ? AND subject_id = ? AND revoked_at IS NULL").run(nowSeconds, idHash, personId);
       }
     },
-    async touchSession(idHash, nowSeconds, rolling): Promise<void> {
+    async touchSession(scope, idHash, nowSeconds, rolling): Promise<void> {
+      const { personId } = requirePersonScope(scope);
       // Only a live session of an active person is touched, so using a session never revives one that ended.
       const staleBefore = nowSeconds - 30;
       if (isPostgresStorageBackend()) {
-        const live = `WHERE id_hash = $2 AND last_seen_at <= $3 AND revoked_at IS NULL AND expires_at > $1 AND ${ACTIVE_PERSON}`;
+        const live = `WHERE id_hash = $2 AND last_seen_at <= $3 AND subject_id = $${rolling ? 6 : 4} AND revoked_at IS NULL AND expires_at > $1 AND ${ACTIVE_PERSON}`;
         await postgresQuery(
           rolling
             ? `UPDATE owner_sessions SET last_seen_at = $1,
@@ -239,11 +252,11 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
                ${live}`
             : `UPDATE owner_sessions SET last_seen_at = $1 ${live}`,
           rolling
-            ? [nowSeconds, idHash, staleBefore, rolling.idleSeconds, rolling.absoluteMaxSeconds]
-            : [nowSeconds, idHash, staleBefore]
+            ? [nowSeconds, idHash, staleBefore, rolling.idleSeconds, rolling.absoluteMaxSeconds, personId]
+            : [nowSeconds, idHash, staleBefore, personId]
         );
       } else {
-        const live = `WHERE id_hash = ? AND last_seen_at <= ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`;
+        const live = `WHERE id_hash = ? AND last_seen_at <= ? AND subject_id = ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`;
         if (rolling) {
           getDb()
             .prepare(
@@ -251,13 +264,14 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
                  expires_at = MAX(expires_at, MIN(? + ?, created_at + ?))
                ${live}`
             )
-            .run(nowSeconds, nowSeconds, rolling.idleSeconds, rolling.absoluteMaxSeconds, idHash, staleBefore, nowSeconds);
+            .run(nowSeconds, nowSeconds, rolling.idleSeconds, rolling.absoluteMaxSeconds, idHash, staleBefore, personId, nowSeconds);
         } else {
-          getDb().prepare(`UPDATE owner_sessions SET last_seen_at = ? ${live}`).run(nowSeconds, idHash, staleBefore, nowSeconds);
+          getDb().prepare(`UPDATE owner_sessions SET last_seen_at = ? ${live}`).run(nowSeconds, idHash, staleBefore, personId, nowSeconds);
         }
       }
     },
-    async listSessions(subjectId, nowSeconds): Promise<readonly OwnerSessionRecord[]> {
+    async listSessions(scope, nowSeconds): Promise<readonly OwnerSessionRecord[]> {
+      const subjectId = requirePersonScope(scope).personId;
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<SessionRow>(
             "SELECT * FROM owner_sessions WHERE subject_id = $1 AND revoked_at IS NULL AND expires_at > $2 ORDER BY created_at DESC",
@@ -268,7 +282,8 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             .all<SessionRow>(subjectId, nowSeconds);
       return rows.map(toSessionRecord);
     },
-    async revokeOtherSessions(subjectId, keepIdHash, nowSeconds): Promise<void> {
+    async revokeOtherSessions(scope, keepIdHash, nowSeconds): Promise<void> {
+      const subjectId = requirePersonScope(scope).personId;
       if (isPostgresStorageBackend()) {
         await postgresQuery(
           "UPDATE owner_sessions SET revoked_at = $1 WHERE subject_id = $2 AND id_hash <> $3 AND revoked_at IS NULL",
@@ -280,7 +295,8 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
           .run(nowSeconds, subjectId, keepIdHash);
       }
     },
-    async revokeAllSessions(subjectId, nowSeconds): Promise<void> {
+    async revokeAllSessions(scope, nowSeconds): Promise<void> {
+      const subjectId = requirePersonScope(scope).personId;
       if (isPostgresStorageBackend()) {
         await postgresQuery("UPDATE owner_sessions SET revoked_at = $1 WHERE subject_id = $2 AND revoked_at IS NULL", [
           nowSeconds,
@@ -290,7 +306,8 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         getDb().prepare("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL").run(nowSeconds, subjectId);
       }
     },
-    async revokeByPublicId(subjectId, publicId, nowSeconds): Promise<boolean> {
+    async revokeByPublicId(scope, publicId, nowSeconds): Promise<boolean> {
+      const subjectId = requirePersonScope(scope).personId;
       const row = isPostgresStorageBackend()
         ? (await postgresQuery<{ id_hash: string }>(
             "SELECT id_hash FROM owner_sessions WHERE subject_id = $1 AND session_id = $2 AND revoked_at IS NULL",
@@ -300,14 +317,15 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             .prepare("SELECT id_hash FROM owner_sessions WHERE subject_id = ? AND session_id = ? AND revoked_at IS NULL")
             .get<{ id_hash: string }>(subjectId, publicId);
       if (!row) return false;
-      await this.revokeSession(row.id_hash, nowSeconds);
+      await this.revokeSession(scope, row.id_hash, nowSeconds);
       return true;
     },
     async listOwnerBearers(
-      subjectId,
+      scope,
       nowSeconds,
       requireConsoleOwnerSessionBinding = false
     ): Promise<readonly OwnerBearerSummary[]> {
+      const subjectId = requirePersonScope(scope).personId;
       const query = selectOwnerBearerSql(false, requireConsoleOwnerSessionBinding);
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<OwnerBearerRow>(query, [subjectId])).rows
@@ -316,7 +334,8 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         .filter((row) => effectiveBearerExpiry(row) > nowSeconds * 1000)
         .map(projectBearer);
     },
-    async revokeOwnerBearer(subjectId, publicId, nowSeconds): Promise<boolean> {
+    async revokeOwnerBearer(scope, publicId, nowSeconds): Promise<boolean> {
+      const subjectId = requirePersonScope(scope).personId;
       const rows = isPostgresStorageBackend()
         ? (await postgresQuery<OwnerBearerRow>(selectOwnerBearerSql(), [subjectId])).rows
         : getDb().prepare(selectOwnerBearerSql()).all<OwnerBearerRow>(subjectId);

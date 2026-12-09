@@ -78,6 +78,7 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
@@ -180,7 +181,7 @@ function sqlitePurge() {
       throw new Error("deleteRecordRejectionsPostgres must not be called by the SQLite store");
     },
     deleteRecordRejectionsSqlite: (connectorInstanceId: string, ownerSubjectId: string) =>
-      deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId, ownerSubjectId }),
+      deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId, scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session") }),
     deleteRecordRowsPostgres: () => {
       throw new Error("deleteRecordRowsPostgres must not be called by the SQLite store");
     },
@@ -201,7 +202,7 @@ function postgresPurge() {
     deleteRecordRejectionsPostgres: (client: unknown, connectorInstanceId: string, ownerSubjectId: string) =>
       deletePostgresRecordRejectionsForConnectionWithClient(
         client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-        { connectorInstanceId, ownerSubjectId }
+        { connectorInstanceId, scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session") }
       ),
     deleteRecordRejectionsSqlite: () => {
       throw new Error("deleteRecordRejectionsSqlite must not be called by the Postgres store");

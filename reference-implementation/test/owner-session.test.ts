@@ -25,6 +25,7 @@ import { createPeopleStore } from "../server/stores/people-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
@@ -128,7 +129,7 @@ async function checkLegacyOwnerKeyInventory(
   await register(appId, label);
   await issue(clientId, "owner");
   await issue(appId, "client");
-  const bearers = await getOwnerSessionStore().listOwnerBearers("legacy_inventory", Math.floor(Date.now() / 1000));
+  const bearers = await getOwnerSessionStore().listOwnerBearers(personScopeFromCheckedSubject("legacy_inventory", "owner_session"), Math.floor(Date.now() / 1000));
   assert.deepEqual(bearers.map((bearer) => bearer.label), ["You (owner key)"]);
 }
 

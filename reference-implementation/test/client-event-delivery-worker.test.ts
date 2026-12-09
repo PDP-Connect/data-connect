@@ -41,6 +41,10 @@ import {
   getDefaultClientEventSubscriptionStore,
   listAttemptsForQueue,
 } from "../server/stores/client-event-subscription-store.ts";
+import { personScopeForConnectionOwner, personScopeFromCheckedSubject, runAsRequest, systemScope } from "../server/person-scope.ts";
+
+const DELIVERY_SCOPE = systemScope("test: deliver queued client events");
+const scopeOf = (subjectId: string) => personScopeFromCheckedSubject(subjectId, "bearer");
 
 // ---------------------------------------------------------------------------
 // Shared server lifecycle
@@ -201,12 +205,12 @@ test("classifyRow: active subscription delivers any event type", async (t) => {
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
 
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const farFuture = new Date(Date.now() + 60_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const testRow = due.find((r) => r.event_type === "pdpp.subscription.test");
   assert.ok(testRow, "pdpp.subscription.test row must be claimable for active subscription");
   assert.equal(testRow.subscription_status, "active");
@@ -226,7 +230,7 @@ test("classifyRow: pending_verification subscription delivers only pdpp.subscrip
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const farFuture = new Date(Date.now() + 60_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const verifyRow = due.find((r) => r.event_type === "pdpp.subscription.verify");
   const testRow = due.find((r) => r.event_type === "pdpp.subscription.test");
   assert.ok(verifyRow, "verify event must be present");
@@ -269,15 +273,15 @@ test("classifyRow: disabled_revoked subscription delivers only pdpp.grant.revoke
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   // Apply grant revoke — marks subscription disabled_revoked and enqueues pdpp.grant.revoked.
   assert.ok(actor.grantId, "test actor fixture must carry a grantId");
-  await executeApplyGrantRevoke(actor.grantId, deps());
+  await executeApplyGrantRevoke(scopeOf("worker_test_owner"), actor.grantId, deps());
 
   const farFuture = new Date(Date.now() + 60_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const revokedRow = due.find((r) => r.event_type === "pdpp.grant.revoked");
   assert.ok(revokedRow, "pdpp.grant.revoked row must be present");
   assert.equal(revokedRow.subscription_status, "disabled_revoked");
@@ -310,7 +314,7 @@ test("classifyRow: disabled subscription delivers only pdpp.subscription.verify,
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
-  await executeUpdateSubscription(actor, created.subscriptionId, { enabled: false }, deps());
+  await executeUpdateSubscription(scopeOf("worker_test_owner"), actor, created.subscriptionId, { enabled: false }, deps());
 
   let transportCalls = 0;
   const worker = createDeliveryWorker({
@@ -334,7 +338,7 @@ test("classifyRow: disabled subscription delivers only pdpp.subscription.verify,
   assert.equal(result.attempted, 1, "only pdpp.subscription.verify attempted for disabled");
   assert.equal(transportCalls, 1, "transport called exactly once");
 
-  const due = await listDueQueue(new Date(Date.now() + 120_000).toISOString());
+  const due = await listDueQueue(DELIVERY_SCOPE, new Date(Date.now() + 120_000).toISOString());
   assert.equal(
     due.some((row) => row.event_type === "pdpp.subscription.test"),
     false,
@@ -353,7 +357,7 @@ test("classifyRow: disabled_failure subscription delivers only pdpp.subscription
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
   const now = new Date().toISOString();
-  await deps().store.updateStatus(created.subscriptionId, "disabled_failure", now, now, "delivery_failed");
+  await deps().store.updateStatus(personScopeFromCheckedSubject("worker_test_owner", "bearer"), created.subscriptionId, "disabled_failure", now, now, "delivery_failed");
 
   let transportCalls = 0;
   const worker = createDeliveryWorker({
@@ -377,7 +381,7 @@ test("classifyRow: disabled_failure subscription delivers only pdpp.subscription
   assert.equal(result.attempted, 1, "only pdpp.subscription.verify attempted for disabled_failure");
   assert.equal(transportCalls, 1, "transport called exactly once");
 
-  const due = await listDueQueue(new Date(Date.now() + 120_000).toISOString());
+  const due = await listDueQueue(DELIVERY_SCOPE, new Date(Date.now() + 120_000).toISOString());
   assert.equal(
     due.some((row) => row.event_type === "pdpp.subscription.test"),
     false,
@@ -394,7 +398,7 @@ test("inFlight guard: concurrent tick() calls do not double-process", async (t) 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
 
   // Drain the auto-enqueued subscription.verify row with a prep tick so the
   // test event is the only pending row when the inFlight guard test starts.
@@ -452,7 +456,7 @@ test("inFlight guard: concurrent tick() calls do not double-process", async (t) 
   assert.equal(transportCallCount, 1, "transport called exactly once despite concurrent tick()");
 });
 
-test("happy path: enqueue test event, tick delivers it and logs attempt", async (t) => {
+test("a request-triggered tick delivers the event and logs the attempt outside the request context", async (t) => {
   await setup();
   t.after(teardown);
 
@@ -461,23 +465,26 @@ test("happy path: enqueue test event, tick delivers it and logs attempt", async 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
     nowMs: () => Date.now() + 60_000,
     randomJitterFactor: () => 1,
-    transport: async () => ({ bodyText: "ok", errorMessage: null, latencyMs: 8, statusCode: 200 }),
+    transport: async () => {
+      personScopeForConnectionOwner(DELIVERY_SCOPE, actor.subjectId);
+      return { bodyText: "ok", errorMessage: null, latencyMs: 8, statusCode: 200 };
+    },
   });
 
-  const result = await worker.tick();
+  const result = await runAsRequest(() => worker.tick());
   assert.ok(result.attempted >= 1, "tick must attempt at least the test event");
   const testOutcome = result.outcomes.find((o) => o.kind === "delivered");
   assert.ok(testOutcome, "pdpp.subscription.test must result in delivered outcome");
 
   // Verify attempt was logged in the store.
   const farFuture = new Date(Date.now() + 60_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const testQueueRow = due.find((r) => r.event_type === "pdpp.subscription.test");
   // Delivered rows are removed from due queue.
   assert.equal(testQueueRow, undefined, "delivered row must not appear in due queue again");
@@ -492,7 +499,7 @@ test("retry path: non-2xx transport response increments attempt_count and resche
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -507,7 +514,7 @@ test("retry path: non-2xx transport response increments attempt_count and resche
 
   // The attempt must be logged.
   const farFuture = new Date(Date.now() + 120_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const testRow = due.find((r) => r.event_type === "pdpp.subscription.test");
   assert.ok(testRow, "retried row must appear again in due queue at next_attempt_at");
   assert.equal(testRow.attempt_count, 1, "attempt_count must be incremented to 1 after first retry");
@@ -533,7 +540,7 @@ test("410 Gone: worker disables subscription immediately and does not reschedule
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -552,7 +559,7 @@ test("410 Gone: worker disables subscription immediately and does not reschedule
 
   // The queue row must not appear in a future due scan — it was finalized.
   const farFuture = new Date(Date.now() + 120_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const testRow = due.find(
     (r) => r.event_type === "pdpp.subscription.test" && r.subscription_id === created.subscriptionId
   );
@@ -568,11 +575,11 @@ test("410 Gone: attempt_count is NOT incremented (permanent disable consumes no 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   // Claim the queue to know the initial attempt_count.
-  const preDue = await listDueQueue(new Date(Date.now() + 60_000).toISOString());
+  const preDue = await listDueQueue(DELIVERY_SCOPE, new Date(Date.now() + 60_000).toISOString());
   const preRow = preDue.find((r) => r.event_type === "pdpp.subscription.test");
   assert.ok(preRow, "test row must be claimable before tick");
   const initialAttemptCount = preRow.attempt_count;
@@ -602,7 +609,7 @@ test("429: worker reschedules without incrementing attempt_count", async (t) => 
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -623,7 +630,7 @@ test("429: worker reschedules without incrementing attempt_count", async (t) => 
 
   // attempt_count must still be 0 — throttle does NOT consume a retry slot.
   const farFuture = new Date(Date.now() + 120_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const testRow = due.find(
     (r) => r.event_type === "pdpp.subscription.test" && r.subscription_id === created.subscriptionId
   );
@@ -647,7 +654,7 @@ test("429 with retry-after header: next_attempt_at respects the header value", a
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const retryAfterSecs = 300; // 5 minutes
@@ -671,7 +678,7 @@ test("429 with retry-after header: next_attempt_at respects the header value", a
   // The row should NOT appear in a claim window that ends before retryAfterSecs from now.
   // Use tickBefore as the conservative lower bound for the scheduled time.
   const tooSoon = new Date(tickBefore + (retryAfterSecs - 10) * 1000).toISOString();
-  const dueEarly = await listDueQueue(tooSoon);
+  const dueEarly = await listDueQueue(DELIVERY_SCOPE, tooSoon);
   const earlyRow = dueEarly.find(
     (r) => r.event_type === "pdpp.subscription.test" && r.subscription_id === created.subscriptionId
   );
@@ -679,7 +686,7 @@ test("429 with retry-after header: next_attempt_at respects the header value", a
 
   // But it must appear after the full delay (use tickAfter as upper bound).
   const afterDelay = new Date(tickAfter + (retryAfterSecs + 10) * 1000).toISOString();
-  const dueAfter = await listDueQueue(afterDelay);
+  const dueAfter = await listDueQueue(DELIVERY_SCOPE, afterDelay);
   const lateRow = dueAfter.find(
     (r) => r.event_type === "pdpp.subscription.test" && r.subscription_id === created.subscriptionId
   );
@@ -695,7 +702,7 @@ test("502 Bad Gateway: worker throttles without incrementing attempt_count", asy
 
   const actor = makeActor();
   const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  await executeVerificationOutcome(scopeOf("worker_test_owner"), created.subscriptionId, "verified", deps());
   await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
 
   const worker = createDeliveryWorker({
@@ -715,7 +722,7 @@ test("502 Bad Gateway: worker throttles without incrementing attempt_count", asy
   assert.equal(outcome.statusCode, 502);
 
   const farFuture = new Date(Date.now() + 120_000).toISOString();
-  const due = await listDueQueue(farFuture);
+  const due = await listDueQueue(DELIVERY_SCOPE, farFuture);
   const testRow = due.find(
     (r) => r.event_type === "pdpp.subscription.test" && r.subscription_id === created.subscriptionId
   );

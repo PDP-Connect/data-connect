@@ -27,6 +27,7 @@
  */
 
 import type { ClientEventSubscriptionStore, SubscriptionRow } from "../as-client-event-subscriptions/index.ts";
+import type { PersonScope } from "../../server/person-scope.ts";
 
 const DEFAULT_DISABLED_REASON = "operator_disabled";
 const MAX_DISABLED_REASON_BYTES = 256;
@@ -51,6 +52,7 @@ export class RefClientEventSubscriptionsDisableInvalidRequestError extends Error
 
 export interface RefClientEventSubscriptionsDisableInput {
   readonly reason?: string | null;
+  readonly scope: PersonScope;
   readonly subscriptionId: string;
 }
 
@@ -105,7 +107,7 @@ export async function executeRefClientEventSubscriptionsDisable(
   }
   const reason = validateReason(input.reason) ?? DEFAULT_DISABLED_REASON;
   const now = dependencies.nowIso();
-  await dependencies.store.updateStatus(row.subscription_id, "disabled", now, now, reason);
+  await dependencies.store.updateStatus(input.scope, row.subscription_id, "disabled", now, now, reason);
   await dependencies.store.dropQueuedForSubscription(row.subscription_id);
   return {
     disabledAt: now,

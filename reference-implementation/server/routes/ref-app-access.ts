@@ -36,7 +36,7 @@ export interface AppAccessRouteContext {
     context: { request_id?: string },
   ) => Promise<{ ended_grant_ids: string[]; event_failures?: unknown[] }>;
   getPackage: (id: string, scope: PersonScope) => Promise<Record<string, unknown> | null>;
-  applyRevokeSideEffects: (id: string) => Promise<void>;
+  applyRevokeSideEffects: (id: string, scope: PersonScope) => Promise<void>;
   pdppError: PdppErrorFn;
   handleError: (res: unknown, error: unknown) => void;
 }
@@ -133,7 +133,7 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
             }
             for (const id of ended.ended_grant_ids) {
               try {
-                await ctx.applyRevokeSideEffects(id);
+                await ctx.applyRevokeSideEffects(id, personScope);
               } catch (error) {
                 // Best-effort, as in the single-grant route. Log which grant and what kind of failure, never the
                 // error's message or body, which can carry token or provider detail.

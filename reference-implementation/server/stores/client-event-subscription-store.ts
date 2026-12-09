@@ -32,6 +32,7 @@ import type {
   SubscriptionStatus,
 } from "../../operations/as-client-event-subscriptions/index.ts";
 import { getDb } from "../db.ts";
+import { type PersonScope, type SystemScope, requirePersonScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { sqlAll } from "./people-store.ts";
 
@@ -73,8 +74,8 @@ export function createSqliteClientEventSubscriptionStore(): ClientEventSubscript
   // driver. Methods below return synchronously; the operation layer awaits
   // everything uniformly.
   return {
-    deleteSubscription(id): void {
-      exec(referenceQueries.clientEventSubscriptionsDeleteSubscription, [id]);
+    deleteSubscription(scope, id): void {
+      exec(referenceQueries.clientEventSubscriptionsDeleteSubscription, [id, requirePersonScope(scope).personId]);
     },
     dropQueuedForSubscription(id): void {
       exec(referenceQueries.clientEventSubscriptionsDropQueuedForSubscription, [id]);
@@ -125,11 +126,23 @@ export function createSqliteClientEventSubscriptionStore(): ClientEventSubscript
         ),
       ];
     },
-    updateSecret(id, secretHash, secretText, updatedAt): void {
-      exec(referenceQueries.clientEventSubscriptionsUpdateSecret, [secretHash, secretText, updatedAt, id]);
+    updateSecret(scope, id, secretHash, secretText, updatedAt): void {
+      exec(referenceQueries.clientEventSubscriptionsUpdateSecret, [
+        secretHash,
+        secretText,
+        updatedAt,
+        id,
+        requirePersonScope(scope).personId,
+      ]);
     },
-    updateStatus(id, status, updatedAt, disabledAt, disabledReason): void {
-      exec(referenceQueries.clientEventSubscriptionsUpdateStatus, [status, updatedAt, disabledAt, disabledReason, id]);
+    updateStatus(scope, id, status, updatedAt, disabledAt, disabledReason): void {
+      getDb()
+        .prepare(
+          `UPDATE client_event_subscriptions
+              SET status = ?, updated_at = ?, disabled_at = ?, disabled_reason = ?
+            WHERE subscription_id = ? AND subject_id = ?`
+        )
+        .run(status, updatedAt, disabledAt, disabledReason, id, requirePersonScope(scope).personId);
     },
   };
 }
@@ -181,8 +194,11 @@ function pgSubscriptionRow(raw: Record<string, unknown>): SubscriptionRow {
 
 export function createPostgresClientEventSubscriptionStore(): ClientEventSubscriptionStore {
   return {
-    async deleteSubscription(id): Promise<void> {
-      await postgresQuery("DELETE FROM client_event_subscriptions WHERE subscription_id = $1", [id]);
+    async deleteSubscription(scope, id): Promise<void> {
+      await postgresQuery("DELETE FROM client_event_subscriptions WHERE subscription_id = $1 AND subject_id = $2", [
+        id,
+        requirePersonScope(scope).personId,
+      ]);
     },
     async dropQueuedForSubscription(id): Promise<void> {
       await postgresQuery(
@@ -268,25 +284,25 @@ export function createPostgresClientEventSubscriptionStore(): ClientEventSubscri
       );
       return result.rows.map(pgSubscriptionRow);
     },
-    async updateSecret(id, secretHash, secretText, updatedAt): Promise<void> {
+    async updateSecret(scope, id, secretHash, secretText, updatedAt): Promise<void> {
       await postgresQuery(
         `UPDATE client_event_subscriptions
             SET secret_hash = $1,
                 secret_text = $2,
                 updated_at = $3
-          WHERE subscription_id = $4`,
-        [secretHash, secretText, updatedAt, id]
+          WHERE subscription_id = $4 AND subject_id = $5`,
+        [secretHash, secretText, updatedAt, id, requirePersonScope(scope).personId]
       );
     },
-    async updateStatus(id, status, updatedAt, disabledAt, disabledReason): Promise<void> {
+    async updateStatus(scope, id, status, updatedAt, disabledAt, disabledReason): Promise<void> {
       await postgresQuery(
         `UPDATE client_event_subscriptions
             SET status = $1,
                 updated_at = $2,
                 disabled_at = $3,
                 disabled_reason = $4
-          WHERE subscription_id = $5`,
-        [status, updatedAt, disabledAt, disabledReason, id]
+          WHERE subscription_id = $5 AND subject_id = $6`,
+        [status, updatedAt, disabledAt, disabledReason, id, requirePersonScope(scope).personId]
       );
     },
   };
@@ -365,7 +381,8 @@ function pgQueueRow(raw: Record<string, unknown>): QueueRow {
   };
 }
 
-export async function listDueQueue(beforeIso: string): Promise<QueueRow[]> {
+export async function listDueQueue(system: SystemScope, beforeIso: string): Promise<QueueRow[]> {
+  requireSystemScope(system);
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<QueueRow>(
       `SELECT q.queue_id,
@@ -403,7 +420,8 @@ export async function listDueQueue(beforeIso: string): Promise<QueueRow[]> {
 // reclaim the row if a process dies before recording the result.
 const DELIVERY_CLAIM_MS = 60_000;
 
-export async function claimQueueDelivery(row: QueueRow, nowMs: number): Promise<string | null> {
+export async function claimQueueDelivery(system: SystemScope, row: QueueRow, nowMs: number): Promise<string | null> {
+  requireSystemScope(system);
   const claimId = randomUUID();
   const now = new Date(nowMs).toISOString();
   const deadline = new Date(nowMs + DELIVERY_CLAIM_MS).toISOString();
@@ -433,11 +451,13 @@ type QueueTransition = {
 };
 
 export async function finishQueueDelivery(
+  system: SystemScope,
   row: QueueRow,
   claimId: string,
   now: string,
   transition: QueueTransition
 ): Promise<boolean> {
+  requireSystemScope(system);
   const { attempt, attemptCount, nextAttemptAt, status, lastError, subscriptionStatus } = transition;
   const params = [attemptCount, nextAttemptAt, status, lastError, row.queue_id, claimId, now];
   const attemptParams = attempt
@@ -636,8 +656,8 @@ function pgSummaryRow(raw: Record<string, unknown>): SubscriptionSummaryRow {
   };
 }
 
-export async function getSubscriptionSummary(subscriptionId: string, subjectId: string): Promise<SubscriptionSummaryRow | null> {
-  if (!subjectId) throw new Error("Subject required");
+export async function getSubscriptionSummary(scope: PersonScope, subscriptionId: string): Promise<SubscriptionSummaryRow | null> {
+  const subjectId = requirePersonScope(scope).personId;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       `SELECT s.subscription_id,

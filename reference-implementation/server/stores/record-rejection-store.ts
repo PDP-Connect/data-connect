@@ -9,6 +9,7 @@ import { postgresEmitSpineEventWithClient } from "../../lib/postgres-spine.ts";
 import { emitSqliteSpineEventSynchronously, type SpineEventInput } from "../../lib/spine.ts";
 import { getDb } from "../db.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
+import { type PersonScope, postgresPersonConnectionFilter, requirePersonScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "../record-rejection-replay-key.ts";
 import { applyRetainedSizeRecordRejectionDelta, markRetainedSizeConnectionDirty } from "../retained-size-read-model.ts";
@@ -44,7 +45,7 @@ export interface InsertOrReplayRecordRejectionInput {
   readonly maxConnectionReceipts?: number;
   readonly maxOwnerReceipts?: number;
   readonly maxPayloadBytes?: number;
-  readonly ownerSubjectId: string;
+  readonly scope: PersonScope;
   readonly quotaBytes?: number;
   readonly rawLine: Buffer | string;
   readonly reasonCode: string;
@@ -58,7 +59,7 @@ export interface MarkAcceptedRecordRejectionsStaleInput {
   readonly auditTraceId?: string | null;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
-  readonly ownerSubjectId: string;
+  readonly scope: PersonScope;
   readonly rawLine: Buffer | string;
   readonly recordKey?: string | null;
   readonly runId?: string | null;
@@ -174,7 +175,7 @@ function decodeUtf8IfLossless(value: Buffer): string | null {
 function replayKey(input: InsertOrReplayRecordRejectionInput): string {
   return recordRejectionReplayKey({
     connectorInstanceId: input.connectorInstanceId,
-    ownerSubjectId: input.ownerSubjectId,
+    ownerSubjectId: input.scope.personId,
     payload: rawLineBytes(input),
     reasonCode: input.reasonCode,
     stream: input.stream,
@@ -329,7 +330,7 @@ function assertInput(input: InsertOrReplayRecordRejectionInput): void {
 
 function assertRequiredInputStrings(input: InsertOrReplayRecordRejectionInput): void {
   for (const [name, value] of [
-    ["ownerSubjectId", input.ownerSubjectId],
+    ["ownerSubjectId", requirePersonScope(input.scope).personId],
     ["connectorInstanceId", input.connectorInstanceId],
     ["connectorId", input.connectorId],
     ["stream", input.stream],
@@ -472,13 +473,13 @@ interface SqliteRecordRejectionTransactionHandle {
 
 function assertSqliteWritable(
   db: SqliteRecordRejectionTransactionHandle,
-  ownerSubjectId: string,
+  scope: PersonScope,
   connectorInstanceId: string,
   connectorId: string,
   runId?: string | null
 ) {
   const connection = getOneOn<{ status: string }>(db, referenceQueries.recordRejectionsGetConnectionStatus, [
-    ownerSubjectId,
+    scope.personId,
     connectorInstanceId,
     connectorId,
   ]);
@@ -530,6 +531,7 @@ function prepareRecordRejectionInsert(input: InsertOrReplayRecordRejectionInput)
 
 function replaySqliteRecordRejection(
   db: SqliteRecordRejectionTransactionHandle,
+  scope: PersonScope,
   receiptId: string,
   reasonCode: string,
   inputIndex: number,
@@ -542,6 +544,7 @@ function replaySqliteRecordRejection(
     runId ?? null,
     lastSeenAt,
     receiptId,
+    scope.personId,
   ]);
   return {
     code: reasonCode,
@@ -556,10 +559,10 @@ function admitSqliteRecordRejectionQuota(
   input: InsertOrReplayRecordRejectionInput,
   prepared: PreparedRecordRejectionInsert
 ): void {
-  execOn(db, referenceQueries.recordRejectionsEnsureQuotaOwner, [input.ownerSubjectId, nowIso()]);
+  execOn(db, referenceQueries.recordRejectionsEnsureQuotaOwner, [input.scope.personId, nowIso()]);
   const connectionCount =
     getOneOn<{ count: number }>(db, referenceQueries.recordRejectionsCountForConnection, [
-      input.ownerSubjectId,
+      input.scope.personId,
       input.connectorInstanceId,
     ])?.count ?? 0;
   if (connectionCount + 1 > prepared.connectionReceiptQuota) {
@@ -571,7 +574,7 @@ function admitSqliteRecordRejectionQuota(
   const admitted = execOn(db, referenceQueries.recordRejectionsAdmitQuota, [
     prepared.bytes,
     nowIso(),
-    input.ownerSubjectId,
+    input.scope.personId,
     prepared.bytes,
     prepared.quota,
     prepared.ownerReceiptQuota,
@@ -591,23 +594,23 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   assertSqliteConnectionOwnerMayWrite(db, input.connectorInstanceId);
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
-  assertSqliteWritable(db, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
+  assertSqliteWritable(db, input.scope, input.connectorInstanceId, input.connectorId, input.runId);
   const existing = getOneOn<{
     created_at: string;
     payload_bytes: number;
     payload_sha256: string;
     reason_code: string;
     receipt_id: string;
-  }>(db, referenceQueries.recordRejectionsGetByReplayKey, [prepared.key]);
+  }>(db, referenceQueries.recordRejectionsGetByReplayKey, [prepared.key, input.scope.personId]);
   if (existing) {
-    return replaySqliteRecordRejection(db, existing.receipt_id, existing.reason_code, input.inputIndex, input.runId);
+    return replaySqliteRecordRejection(db, input.scope, existing.receipt_id, existing.reason_code, input.inputIndex, input.runId);
   }
   admitSqliteRecordRejectionQuota(db, input, prepared);
   const receiptId = newReceiptId();
   const createdAt = nowIso();
   execOn(db, referenceQueries.recordRejectionsInsert, [
     receiptId,
-    input.ownerSubjectId,
+    input.scope.personId,
     input.connectorInstanceId,
     input.connectorId,
     input.stream,
@@ -687,11 +690,11 @@ export function insertOrReplayHostedSqliteRecordRejection(
 
 export function getSqliteRecordRejectionDetail(args: {
   connectorInstanceId: string;
-  ownerSubjectId: string;
   receiptId: string;
+  scope: PersonScope;
 }): RecordRejectionDetail | null {
   const row = getOne<RecordRejectionRow>(referenceQueries.recordRejectionsGetDetail, [
-    args.ownerSubjectId,
+    requirePersonScope(args.scope).personId,
     args.connectorInstanceId,
     args.receiptId,
   ]);
@@ -704,8 +707,8 @@ export function listSqliteRecordRejections(args: {
   limit: number;
   maxConnectionReceipts?: number;
   maxOwnerReceipts?: number;
-  ownerSubjectId: string;
   quotaBytes?: number;
+  scope: PersonScope;
   runId?: string | null;
 }): RecordRejectionPage {
   const limit = pageSize(args.limit);
@@ -714,7 +717,7 @@ export function listSqliteRecordRejections(args: {
   const query = cursor
     ? referenceQueries.recordRejectionsListAfterCursor
     : referenceQueries.recordRejectionsListFirstPage;
-  const scope = [args.ownerSubjectId, args.connectorInstanceId];
+  const scope = [requirePersonScope(args.scope).personId, args.connectorInstanceId];
   const params = cursor
     ? [...scope, cursor.createdAt, cursor.receiptId, runId, runId, runId]
     : [...scope, runId, runId, runId];
@@ -738,26 +741,26 @@ export function listSqliteRecordRejections(args: {
 
 export function deleteSqliteRecordRejectionsForConnectionWithinTransaction(args: {
   connectorInstanceId: string;
-  ownerSubjectId: string;
+  scope: PersonScope;
 }): number {
   const total =
     getOne<{ bytes: number }>(referenceQueries.recordRejectionsSumPayloadBytesForConnection, [
-      args.ownerSubjectId,
+      requirePersonScope(args.scope).personId,
       args.connectorInstanceId,
     ])?.bytes ?? 0;
   const deleted = exec(referenceQueries.recordRejectionsDeleteForConnection, [
-    args.ownerSubjectId,
+    requirePersonScope(args.scope).personId,
     args.connectorInstanceId,
   ]);
   if (deleted.changes > 0) {
-    exec(referenceQueries.recordRejectionsReleaseQuota, [total, deleted.changes, nowIso(), args.ownerSubjectId]);
+    exec(referenceQueries.recordRejectionsReleaseQuota, [total, deleted.changes, nowIso(), requirePersonScope(args.scope).personId]);
   }
   return deleted.changes;
 }
 
 export function deleteSqliteRecordRejectionsForConnection(args: {
   connectorInstanceId: string;
-  ownerSubjectId: string;
+  scope: PersonScope;
 }): number {
   const deleted = writeTransaction(() => deleteSqliteRecordRejectionsForConnectionWithinTransaction(args));
   if (deleted > 0) {
@@ -784,7 +787,7 @@ export function markSqliteAcceptedRecordRejectionsStaleInTransaction(
     input.recordKey ?? null,
     acceptedAt,
     acceptedAt,
-    input.ownerSubjectId,
+    input.scope.personId,
     input.connectorInstanceId,
     input.connectorId,
     input.stream,
@@ -798,7 +801,7 @@ export function markSqliteAcceptedRecordRejectionsStale(input: MarkAcceptedRecor
 
 async function assertPostgresWritable(
   client: PoolClient,
-  ownerSubjectId: string,
+  scope: PersonScope,
   connectorInstanceId: string,
   connectorId: string,
   runId?: string | null
@@ -807,17 +810,18 @@ async function assertPostgresWritable(
     `SELECT status FROM connector_instances
       WHERE owner_subject_id = $1 AND connector_instance_id = $2 AND connector_id = $3
       FOR UPDATE`,
-    [ownerSubjectId, connectorInstanceId, connectorId]
+    [scope.personId, connectorInstanceId, connectorId]
   );
   if (connection.rowCount !== 1 || connection.rows[0]?.status === "revoked") {
     throw new RecordRejectionStoreError("connection_not_writable", "Connection is not writable.");
   }
   if (runId) {
+    const ownRuns = postgresPersonConnectionFilter(scope, 3);
     const run = await client.query<{ status: string }>(
       `SELECT status FROM run_history
-        WHERE run_id = $1 AND connector_instance_id = $2
+        WHERE run_id = $1 AND connector_instance_id = $2 AND ${ownRuns.sql}
         FOR UPDATE`,
-      [runId, connectorInstanceId]
+      [runId, connectorInstanceId, ownRuns.param]
     );
     if (run.rows[0]?.status !== "running") {
       throw new RecordRejectionStoreError("run_not_writable", "Run is not writable.");
@@ -827,6 +831,7 @@ async function assertPostgresWritable(
 
 async function replayPostgresRecordRejection(
   client: PoolClient,
+  scope: PersonScope,
   receiptId: string,
   reasonCode: string,
   inputIndex: number,
@@ -839,8 +844,8 @@ async function replayPostgresRecordRejection(
           latest_input_index = $2,
           latest_run_id = $3,
           last_seen_at = $4
-    WHERE receipt_id = $5`,
-    [RECORD_REJECTION_REPLAY_COUNT_MAX, inputIndex, runId ?? null, lastSeenAt, receiptId]
+    WHERE receipt_id = $5 AND owner_subject_id = $6`,
+    [RECORD_REJECTION_REPLAY_COUNT_MAX, inputIndex, runId ?? null, lastSeenAt, receiptId, scope.personId]
   );
   return { code: reasonCode, inputIndex, receiptId, replayed: true };
 }
@@ -854,13 +859,13 @@ async function admitPostgresRecordRejectionQuota(
     `INSERT INTO record_rejection_quota(owner_subject_id, pending_payload_bytes, pending_receipt_count, updated_at)
      VALUES($1, 0, 0, $2)
      ON CONFLICT(owner_subject_id) DO NOTHING`,
-    [input.ownerSubjectId, nowIso()]
+    [input.scope.personId, nowIso()]
   );
   const connectionCount = await client.query<{ count: string }>(
     `SELECT COUNT(*)::bigint AS count
        FROM record_rejections
       WHERE owner_subject_id = $1 AND connector_instance_id = $2`,
-    [input.ownerSubjectId, input.connectorInstanceId]
+    [input.scope.personId, input.connectorInstanceId]
   );
   if (Number(connectionCount.rows[0]?.count ?? 0) + 1 > prepared.connectionReceiptQuota) {
     throw new RecordRejectionStoreError(
@@ -876,7 +881,7 @@ async function admitPostgresRecordRejectionQuota(
     WHERE owner_subject_id = $3
       AND pending_payload_bytes + $1 <= $4
       AND pending_receipt_count + 1 <= $5`,
-    [prepared.bytes, nowIso(), input.ownerSubjectId, prepared.quota, prepared.ownerReceiptQuota]
+    [prepared.bytes, nowIso(), input.scope.personId, prepared.quota, prepared.ownerReceiptQuota]
   );
   if (admitted.rowCount !== 1) {
     throw new RecordRejectionStoreError("record_rejection_quota_exceeded", "Record rejection quota is exhausted.");
@@ -890,7 +895,7 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
   await assertPostgresConnectionOwnerMayWrite(client, input.connectorInstanceId);
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
-  await assertPostgresWritable(client, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
+  await assertPostgresWritable(client, input.scope, input.connectorInstanceId, input.connectorId, input.runId);
   const existing = await client.query<{
     created_at: string;
     payload_bytes: number | string;
@@ -900,14 +905,15 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
   }>(
     `SELECT receipt_id, reason_code, payload_sha256, payload_bytes, created_at
        FROM record_rejections
-      WHERE replay_key = $1
+      WHERE replay_key = $1 AND owner_subject_id = $2
       LIMIT 1`,
-    [prepared.key]
+    [prepared.key, input.scope.personId]
   );
   const [existingRow] = existing.rows;
   if (existingRow) {
     return await replayPostgresRecordRejection(
       client,
+      input.scope,
       existingRow.receipt_id,
       existingRow.reason_code,
       input.inputIndex,
@@ -925,7 +931,7 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
   ) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, 'pending', $17, $18)`,
     [
       receiptId,
-      input.ownerSubjectId,
+      input.scope.personId,
       input.connectorInstanceId,
       input.connectorId,
       input.stream,
@@ -1040,7 +1046,7 @@ export async function markPostgresAcceptedRecordRejectionsStaleWithClient(
       input.runId ?? null,
       input.recordKey ?? null,
       acceptedAt,
-      input.ownerSubjectId,
+      input.scope.personId,
       input.connectorInstanceId,
       input.connectorId,
       input.stream,
@@ -1067,8 +1073,8 @@ export function markAcceptedRecordRejectionsStale(input: MarkAcceptedRecordRejec
 
 export async function getPostgresRecordRejectionDetail(args: {
   connectorInstanceId: string;
-  ownerSubjectId: string;
   receiptId: string;
+  scope: PersonScope;
 }): Promise<RecordRejectionDetail | null> {
   const row = await postgresQuery<RecordRejectionRow>(
     `SELECT r.*, q.pending_payload_bytes, q.pending_receipt_count,
@@ -1082,7 +1088,7 @@ export async function getPostgresRecordRejectionDetail(args: {
        JOIN record_rejection_quota q ON q.owner_subject_id = r.owner_subject_id
       WHERE r.owner_subject_id = $1 AND r.connector_instance_id = $2 AND r.receipt_id = $3
       LIMIT 1`,
-    [args.ownerSubjectId, args.connectorInstanceId, args.receiptId]
+    [requirePersonScope(args.scope).personId, args.connectorInstanceId, args.receiptId]
   );
   return row.rows[0] ? mapDetail(row.rows[0]) : null;
 }
@@ -1093,13 +1099,13 @@ export async function listPostgresRecordRejections(args: {
   limit: number;
   maxConnectionReceipts?: number;
   maxOwnerReceipts?: number;
-  ownerSubjectId: string;
   quotaBytes?: number;
+  scope: PersonScope;
   runId?: string | null;
 }): Promise<RecordRejectionPage> {
   const limit = pageSize(args.limit);
   const cursor = decodeCursor(args.cursor);
-  const params: unknown[] = [args.ownerSubjectId, args.connectorInstanceId];
+  const params: unknown[] = [requirePersonScope(args.scope).personId, args.connectorInstanceId];
   let cursorClause = "";
   if (cursor) {
     cursorClause = "AND (created_at, receipt_id) > ($3, $4)";
@@ -1154,18 +1160,18 @@ export async function deletePostgresRecordRejectionsForConnectionWithClient(
   client: PoolClient,
   args: {
     connectorInstanceId: string;
-    ownerSubjectId: string;
+    scope: PersonScope;
   }
 ): Promise<number> {
   const total = await client.query<{ bytes: string }>(
     `SELECT COALESCE(SUM(payload_bytes), 0)::bigint AS bytes
          FROM record_rejections
         WHERE owner_subject_id = $1 AND connector_instance_id = $2`,
-    [args.ownerSubjectId, args.connectorInstanceId]
+    [requirePersonScope(args.scope).personId, args.connectorInstanceId]
   );
   const deleted = await client.query(
     "DELETE FROM record_rejections WHERE owner_subject_id = $1 AND connector_instance_id = $2",
-    [args.ownerSubjectId, args.connectorInstanceId]
+    [requirePersonScope(args.scope).personId, args.connectorInstanceId]
   );
   if ((deleted.rowCount ?? 0) > 0) {
     await client.query(
@@ -1174,7 +1180,7 @@ export async function deletePostgresRecordRejectionsForConnectionWithClient(
                 pending_receipt_count = pending_receipt_count - $2,
                 updated_at = $3
           WHERE owner_subject_id = $4`,
-      [Number(total.rows[0]?.bytes ?? 0), deleted.rowCount ?? 0, nowIso(), args.ownerSubjectId]
+      [Number(total.rows[0]?.bytes ?? 0), deleted.rowCount ?? 0, nowIso(), requirePersonScope(args.scope).personId]
     );
   }
   return deleted.rowCount ?? 0;
@@ -1182,7 +1188,7 @@ export async function deletePostgresRecordRejectionsForConnectionWithClient(
 
 export function deletePostgresRecordRejectionsForConnection(args: {
   connectorInstanceId: string;
-  ownerSubjectId: string;
+  scope: PersonScope;
 }): Promise<number> {
   return withPostgresTransaction((client) => deletePostgresRecordRejectionsForConnectionWithClient(client, args), {
     lockConnectorInstanceId: args.connectorInstanceId,

@@ -31,6 +31,7 @@ import {
   insertOrReplaySqliteRecordRejection,
 } from "../server/stores/record-rejection-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const TOP_REGEX_0 = /injected record-purge failure/;
 const TOP_REGEX_1 = /injected post-purge cleanup failure/;
@@ -103,7 +104,7 @@ interface ConnectorInstanceDeletePurgeLike {
 // `purge` that stubs out the record phase (see `stubPurge`).
 const realSqlitePurge = {
   deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string) =>
-    deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, ownerSubjectId }),
+    deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session") }),
   deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
   enumerateStreams: (storageTarget: { connector_id: string; connector_instance_id: string }) =>
     enumerateConnectionStreams(storageTarget),
@@ -1837,7 +1838,7 @@ test("SQLite deleteConnection rolls back record-rejection receipt and quota when
       connectorId: "reddit",
       connectorInstanceId: "cin_atomic",
       inputIndex: 0,
-      ownerSubjectId: "owner_1",
+      scope: personScopeFromCheckedSubject("owner_1", "owner_session"),
       rawLine: '{"id":"bad"}',
       reasonCode: "invalid_record_identity",
       stream: "s",
@@ -1866,7 +1867,7 @@ test("SQLite deleteConnection rolls back record-rejection receipt and quota when
             deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string): number => {
               const deleted = deleteSqliteRecordRejectionsForConnectionWithinTransaction({
                 connectorInstanceId: id,
-                ownerSubjectId,
+                scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session"),
               });
               rejectionPurgeRan = true;
               assert.equal(deleted, 1, "rejection receipt deleted mid-transaction");

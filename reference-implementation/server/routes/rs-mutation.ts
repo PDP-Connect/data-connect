@@ -38,6 +38,7 @@ import {
   executeListSubscriptions,
   executeUpdateSubscription,
 } from "../../operations/as-client-event-subscriptions/index.ts";
+import { type PersonScope, personScopeFromBearer, personScopeFromCheckedSubject } from "../person-scope.ts";
 import {
   type BlobsUploadDependencies,
   type BlobsUploadInput,
@@ -454,9 +455,9 @@ export interface MountRsMutationContext {
     connectorId: string;
     connectorInstanceId: string;
     inputIndex: number;
-    ownerSubjectId: string;
     rawLine: Buffer;
     runId?: string | null;
+    scope: PersonScope;
     stream: string;
   }) => Promise<RejectionReceipt> | RejectionReceipt;
   // Every other owner-connection mutation route (revoke, reactivate,
@@ -473,10 +474,10 @@ export interface MountRsMutationContext {
     auditTraceId: string | null;
     connectorId: string;
     connectorInstanceId: string;
-    ownerSubjectId: string;
     rawLine: Buffer;
     recordKey?: string | null;
     runId?: string | null;
+    scope: PersonScope;
     stream: string;
   }) => Promise<unknown> | unknown;
   readonly markAcquisitionBatchCommitted?: (
@@ -553,6 +554,13 @@ export interface MountRsMutationContext {
   readonly toPublicConnectorStateProjection: (state: unknown) => unknown;
 }
 
+function ingestOwnerScope(ctx: MountRsMutationContext, req: RouteRequest): PersonScope | null {
+  // The route's requireToken middleware supplies the introspected subject,
+  // and requireOwner checks the token kind before either rejection callback runs.
+  const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
+  return ownerSubjectId ? personScopeFromCheckedSubject(ownerSubjectId, "owner_token") : null;
+}
+
 function insertHostedRejectionReceipt(
   ctx: MountRsMutationContext,
   req: RouteRequest,
@@ -564,24 +572,24 @@ function insertHostedRejectionReceipt(
   if (!ctx.insertOrReplayRecordRejection) {
     throw new Error("hosted rejection receipt persistence is not configured");
   }
-  const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
-  if (!ownerSubjectId) {
+  const scope = ingestOwnerScope(ctx, req);
+  if (!scope) {
     throw new Error("owner-token subject is not available for rejection receipt persistence");
   }
   if (!namespace.connectorInstanceId) {
     throw new Error("connector instance is required for rejection receipt persistence");
   }
   return ctx.insertOrReplayRecordRejection({
-    auditActorId: ownerSubjectId,
+    auditActorId: scope.personId,
     auditActorType: "subject",
     auditTraceId: traceId,
     code: input.code,
     connectorId: namespace.connectorId ?? input.connectorId,
     connectorInstanceId: namespace.connectorInstanceId,
     inputIndex: input.inputIndex,
-    ownerSubjectId,
     rawLine: input.rawLine,
     runId,
+    scope,
     stream: input.stream,
   });
 }
@@ -875,13 +883,14 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
         }
         const body = (req.body || {}) as Record<string, unknown>;
         const out = await executeUpdateSubscription(
+          personScopeFromBearer(req.tokenInfo),
           actor,
           subscriptionIdFromParams(req.params),
           {
             ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
             ...(body.rotate_secret === true ? { rotateSecret: true } : {}),
-          } as Parameters<typeof executeUpdateSubscription>[2],
-          clientEventSubsDeps() as Parameters<typeof executeUpdateSubscription>[3]
+          } as Parameters<typeof executeUpdateSubscription>[3],
+          clientEventSubsDeps() as Parameters<typeof executeUpdateSubscription>[4]
         );
         return res.json(out);
       } catch (err) {
@@ -903,9 +912,10 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
           return rejectMissingClientGrant(ctx, res);
         }
         await executeDeleteSubscription(
+          personScopeFromBearer(req.tokenInfo),
           actor,
           subscriptionIdFromParams(req.params),
-          clientEventSubsDeps() as Parameters<typeof executeDeleteSubscription>[2]
+          clientEventSubsDeps() as Parameters<typeof executeDeleteSubscription>[3]
         );
         return res.status(204).end();
       } catch (err) {
@@ -1235,20 +1245,20 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           return insertHostedRejectionReceipt(ctx, req, input, namespace, runId, mutationContext.traceId);
         },
         markAcceptedRecordRejectionsStale: async (input) => {
-          const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
-          if (!(ctx.markAcceptedRecordRejectionsStale && ownerSubjectId)) {
+          const scope = ingestOwnerScope(ctx, req);
+          if (!(ctx.markAcceptedRecordRejectionsStale && scope)) {
             return;
           }
           await ctx.markAcceptedRecordRejectionsStale({
-            auditActorId: ownerSubjectId,
+            auditActorId: scope.personId,
             auditActorType: "subject",
             auditTraceId: mutationContext.traceId,
             connectorId: input.connectorId,
             connectorInstanceId: input.connectorInstanceId,
-            ownerSubjectId,
             rawLine: input.rawLine,
             recordKey: input.recordKey ?? null,
             runId: input.runId ?? runId,
+            scope,
             stream: input.stream,
           });
         },

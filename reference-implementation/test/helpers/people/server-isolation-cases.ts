@@ -34,6 +34,7 @@ import {
   signInAs,
 } from "./world.ts";
 import { scopeFor } from "../scope-for.ts";
+import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
 
 const DATASET_COUNT_PATHS = new Map<string, readonly string[]>([
   ["AS GET /_ref/dataset/summary", ["record_count"]],
@@ -351,7 +352,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
       connectorId: p.connectorId,
       connectorInstanceId: p.connectionId,
       inputIndex: 0,
-      ownerSubjectId: p.subject,
+      scope: personScopeFromCheckedSubject(p.subject, "owner_session"),
       rawLine: `private rejected line of ${personId}`,
       reasonCode: "invalid_record",
       runId: p.runs.running,

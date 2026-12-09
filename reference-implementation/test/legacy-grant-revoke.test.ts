@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { createServer, type RequestListener } from "node:http"
 import test from "node:test"
 import express from "express"
-import { revokeGrant, requirePersistedGrantState } from "../server/auth.ts"
+import { introspect, revokeGrant, requirePersistedGrantState } from "../server/auth.ts"
 import { closeDb, getDb, initDb } from "../server/db.ts"
 import {
   bootstrapPostgresSchema,
@@ -39,6 +39,7 @@ for (const sourcePresent of [true, false])
       )
     )
     grant.grant_id = id
+    const ownerToken = `owner_${crypto.randomUUID()}`
     if (!sourcePresent) delete grant.source
     const execute = async (sql: string, params: unknown[] = []) =>
       pg
@@ -74,6 +75,10 @@ for (const sourcePresent of [true, false])
       await write(
         "INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind) VALUES (?, ?, 'owner', 'client', 'client')",
         [id, id]
+      )
+      await write(
+        "INSERT INTO tokens(token_id, subject_id, token_kind) VALUES (?, 'owner', 'owner')",
+        [ownerToken]
       )
       await write(
         "INSERT INTO oauth_refresh_tokens(refresh_token_hash, family_id, generation, client_id, grant_id, subject_id, created_at) VALUES (?, ?, 0, 'client', ?, 'owner', '2026-01-01')",
@@ -116,7 +121,11 @@ for (const sourcePresent of [true, false])
         handleError: (res, err) => {
           ;(res as { status: (status: number) => { json: (body: unknown) => void } }).status(500).json({ error: String(err) })
         },
-        introspect: async () => ({ active: true, pdpp_token_kind: "owner" }),
+        // Real introspection; only its nullable grant_id becomes the route's optional one.
+        introspect: async token => {
+          const { grant_id: grantId, ...info } = await introspect(token)
+          return grantId == null ? info : { ...info, grant_id: grantId }
+        },
         pdppError: (res, status, code, message) =>
           (res as { status: (status: number) => { json: (body: unknown) => void } }).status(status).json({ code, message }),
         revokeGrant,
@@ -129,7 +138,7 @@ for (const sourcePresent of [true, false])
         assert.ok(address && typeof address !== "string")
         const response = await fetch(
           `http://127.0.0.1:${address.port}/grants/${id}/revoke`,
-          { method: "POST", headers: { authorization: "Bearer owner" } }
+          { method: "POST", headers: { authorization: `Bearer ${ownerToken}` } }
         )
         assert.equal(response.status, 200, await response.text())
       } finally {

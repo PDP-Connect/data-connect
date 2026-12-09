@@ -26,6 +26,7 @@ import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-re
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const ownerSubject = "provider-test-admin";
 
@@ -460,7 +461,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			const live = await readSession(...args);
 			// Let the admin gate pass. Revoke after the handler reads the live
 			// session but before it can enter the activation transaction.
-			if (args[0] === sessionHash(revokedAdmin) && !revoking && ++reads === 2) {
+			if (args[1] === sessionHash(revokedAdmin) && !revoking && ++reads === 2) {
 				assert.ok(live);
 				revoking = true;
 				assert.equal((await post("/owner/logout", {}, revokedAdmin)).status, 204);
@@ -497,7 +498,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const memberPerson = (await people.list()).find((person) => !person.isAdmin);
 		assert.ok(memberPerson);
 		const now = Math.floor(Date.now() / 1000);
-		const sessionsBefore = await ownerSessions.listSessions(memberPerson.subjectId, now);
+		const sessionsBefore = await ownerSessions.listSessions(personScopeFromCheckedSubject(memberPerson.subjectId, "owner_session"), now);
 		const replaceAtSessionWrite = mock.method(ownerSessions, "createSession", async (...args: Parameters<typeof createSession>) => {
 			assert.equal(await tryReplacement(fixture.clientId), "enabled", "the same registration can be updated");
 			return await createSession(...args);
@@ -506,7 +507,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			const staleLogin = await get(inFlight.callback, inFlight.browser);
 			assert.equal(staleLogin.status, 403, "a config transition at the session write refuses the stale sign-in");
 			assert.equal(staleLogin.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_session=")), false);
-			assert.deepEqual(await ownerSessions.listSessions(memberPerson.subjectId, now), sessionsBefore);
+			assert.deepEqual(await ownerSessions.listSessions(personScopeFromCheckedSubject(memberPerson.subjectId, "owner_session"), now), sessionsBefore);
 		} finally {
 			replaceAtSessionWrite.mock.restore();
 		}

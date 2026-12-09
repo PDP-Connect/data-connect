@@ -22,6 +22,9 @@ import {
   type QueuedEventForEnqueue,
   type SubscriptionRow,
 } from "../operations/as-client-event-subscriptions/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const scopeOf = (subjectId: string) => personScopeFromCheckedSubject(subjectId, "bearer");
 
 const REGEXP_1 = /^[a-z0-9]+$/;
 const REGEXP_2 = /not in grant/;
@@ -33,7 +36,7 @@ function makeInMemoryStore(): ClientEventSubscriptionStore & {
   const queue: QueuedEventForEnqueue[] = [];
   return {
     __dump: () => ({ queue: [...queue], subs: [...subs.values()] }),
-    deleteSubscription(id) {
+    deleteSubscription(_scope, id) {
       subs.delete(id);
     },
     dropQueuedForSubscription(id) {
@@ -59,14 +62,14 @@ function makeInMemoryStore(): ClientEventSubscriptionStore & {
     listSubscriptionsByGrant(grantId) {
       return [...subs.values()].filter((s) => s.grant_id === grantId);
     },
-    updateSecret(id, secretHash, secretText, updatedAt) {
+    updateSecret(_scope, id, secretHash, secretText, updatedAt) {
       const row = subs.get(id);
       if (!row) {
         return;
       }
       subs.set(id, { ...row, secret_hash: secretHash, secret_text: secretText, updated_at: updatedAt });
     },
-    updateStatus(id, status, updatedAt, disabledAt, disabledReason) {
+    updateStatus(_scope, id, status, updatedAt, disabledAt, disabledReason) {
       const row = subs.get(id);
       if (!row) {
         return;
@@ -221,9 +224,9 @@ test("shared owner-agent client cannot manage another person's subscription", as
   assert.equal((await executeListSubscriptions(a, deps(store))).data.length, 1);
   assert.equal((await executeListSubscriptions(b, deps(store))).data.length, 0);
   await assert.rejects(executeGetSubscription(b, created.subscriptionId, deps(store)), { status: 404 });
-  await assert.rejects(executeUpdateSubscription(b, created.subscriptionId, { enabled: false }, deps(store)), { status: 404 });
+  await assert.rejects(executeUpdateSubscription(scopeOf("B"), b, created.subscriptionId, { enabled: false }, deps(store)), { status: 404 });
   await assert.rejects(executeEnqueueTestEvent(b, created.subscriptionId, deps(store)), { status: 404 });
-  await assert.rejects(executeDeleteSubscription(b, created.subscriptionId, deps(store)), { status: 404 });
+  await assert.rejects(executeDeleteSubscription(scopeOf("B"), b, created.subscriptionId, deps(store)), { status: 404 });
   assert.equal((await executeGetSubscription(a, created.subscriptionId, deps(store))).status, "pending_verification");
   assert.equal(store.__dump().queue.length, 1);
 });
@@ -257,6 +260,7 @@ test("subscription access requires the same subject, client and grant", async ()
   const before = store.__dump();
   await assert.rejects(
     executeUpdateSubscription(
+      scopeOf("other_subject"),
       actor({ subjectId: "other_subject" }),
       created.subscriptionId,
       { enabled: false, rotateSecret: true },
@@ -265,7 +269,7 @@ test("subscription access requires the same subject, client and grant", async ()
     notFound
   );
   assert.deepEqual(store.__dump(), before);
-  await assert.rejects(executeDeleteSubscription(actor(), other.subscriptionId, d), notFound);
+  await assert.rejects(executeDeleteSubscription(scopeOf("owner_local"), actor(), other.subscriptionId, d), notFound);
   await assert.rejects(executeEnqueueTestEvent(actor(), other.subscriptionId, d), notFound);
 });
 
@@ -305,7 +309,7 @@ test("verification handshake transitions pending_verification → active", async
     { actor: actor(), callbackUrl: "https://example.com/hook" },
     deps(store)
   );
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps(store));
+  await executeVerificationOutcome(scopeOf("owner_local"), created.subscriptionId, "verified", deps(store));
   const row = await store.getSubscriptionById(created.subscriptionId);
   assert.ok(row, "expected the subscription row to exist");
   assert.equal(row.status, "active");
@@ -317,18 +321,18 @@ test("update toggles enabled/disabled and rotates secret", async () => {
     { actor: actor(), callbackUrl: "https://example.com/hook" },
     deps(store)
   );
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps(store));
+  await executeVerificationOutcome(scopeOf("owner_local"), created.subscriptionId, "verified", deps(store));
 
   // disable
-  let out = await executeUpdateSubscription(actor(), created.subscriptionId, { enabled: false }, deps(store));
+  let out = await executeUpdateSubscription(scopeOf("owner_local"), actor(), created.subscriptionId, { enabled: false }, deps(store));
   assert.equal(out.subscription.status, "disabled");
 
   // re-enable
-  out = await executeUpdateSubscription(actor(), created.subscriptionId, { enabled: true }, deps(store));
+  out = await executeUpdateSubscription(scopeOf("owner_local"), actor(), created.subscriptionId, { enabled: true }, deps(store));
   assert.equal(out.subscription.status, "active");
 
   // rotate
-  out = await executeUpdateSubscription(actor(), created.subscriptionId, { rotateSecret: true }, deps(store));
+  out = await executeUpdateSubscription(scopeOf("owner_local"), actor(), created.subscriptionId, { rotateSecret: true }, deps(store));
   assert.ok(out.secret);
   const row = await store.getSubscriptionById(created.subscriptionId);
   assert.ok(row, "expected the subscription row to exist");
@@ -341,7 +345,7 @@ test("test-event enqueues a subscription.test envelope", async () => {
     { actor: actor(), callbackUrl: "https://example.com/hook" },
     deps(store)
   );
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps(store));
+  await executeVerificationOutcome(scopeOf("owner_local"), created.subscriptionId, "verified", deps(store));
   const out = await executeEnqueueTestEvent(actor(), created.subscriptionId, deps(store));
   const queued = store.__dump().queue.find((q) => q.eventId === out.eventId);
   assert.ok(queued, "expected the test event to be queued");
@@ -358,7 +362,7 @@ test("delete is grant-scoped and drops queued events", async () => {
   );
   // queue is non-empty from the verify enqueue
   assert.equal(store.__dump().queue.length, 1);
-  await executeDeleteSubscription(actor(), created.subscriptionId, deps(store));
+  await executeDeleteSubscription(scopeOf("owner_local"), actor(), created.subscriptionId, deps(store));
   assert.equal(
     store
       .__dump()
@@ -374,9 +378,9 @@ test("grant revoke emits at most one grant.revoked, drops queued, marks disabled
     { actor: actor(), callbackUrl: "https://example.com/hook" },
     deps(store)
   );
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps(store));
+  await executeVerificationOutcome(scopeOf("owner_local"), created.subscriptionId, "verified", deps(store));
 
-  const out = await executeApplyGrantRevoke("grant_1", deps(store));
+  const out = await executeApplyGrantRevoke(scopeOf("owner_local"), "grant_1", deps(store));
   assert.equal(out.affected, 1);
   assert.equal(out.notified, 1);
   const row = await store.getSubscriptionById(created.subscriptionId);
@@ -399,8 +403,8 @@ test("record delivery failure marks subscription disabled_failure once", async (
     { actor: actor(), callbackUrl: "https://example.com/hook" },
     deps(store)
   );
-  await executeVerificationOutcome(created.subscriptionId, "verified", deps(store));
-  await executeRecordDeliveryFailure(created.subscriptionId, deps(store));
+  await executeVerificationOutcome(scopeOf("owner_local"), created.subscriptionId, "verified", deps(store));
+  await executeRecordDeliveryFailure(scopeOf("owner_local"), created.subscriptionId, deps(store));
   const row = await store.getSubscriptionById(created.subscriptionId);
   assert.ok(row, "expected the subscription row to exist");
   assert.equal(row.status, "disabled_failure");

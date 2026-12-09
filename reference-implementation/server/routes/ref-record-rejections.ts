@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
+import type { PersonScope } from "../person-scope.ts";
 
 interface RouteRequest {
   readonly params: Readonly<Record<string, string>>;
@@ -62,22 +63,22 @@ interface RecordRejectionPage {
 interface RecordRejectionStore {
   getDetail: (input: {
     connectorInstanceId: string;
-    ownerSubjectId: string;
     receiptId: string;
+    scope: PersonScope;
   }) => Promise<RecordRejectionDetail | null> | RecordRejectionDetail | null;
   list: (input: {
     connectorInstanceId: string;
     cursor?: string | null;
     limit: number;
-    ownerSubjectId: string;
     runId: string | null;
+    scope: PersonScope;
   }) => Promise<RecordRejectionPage> | RecordRejectionPage;
 }
 
 export interface MountRefRecordRejectionsContext {
   createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
   createRequestRecordRejectionStore: () => RecordRejectionStore;
-  getOwnerSubjectId: (req: unknown) => string;
+  ownerScope: (req: unknown) => PersonScope;
   handleError: (res: unknown, err: unknown) => void;
   maxRecordRejectionPageSize?: number;
   pdppError: PdppErrorFn;
@@ -135,13 +136,14 @@ async function resolveOwnedConnection(
   ctx: MountRefRecordRejectionsContext,
   req: RouteRequest,
   connectorInstanceId: string
-): Promise<{ connectorInstanceId: string; ownerSubjectId: string } | null> {
-  const ownerSubjectId = ctx.getOwnerSubjectId(req);
+): Promise<{ connectorInstanceId: string; scope: PersonScope } | null> {
+  // The host resolves the signed-in person before looking up the connection.
+  const scope = ctx.ownerScope(req);
   const instance = await ctx.createRequestConnectorInstanceStore().get(connectorInstanceId);
-  if (!instance || instance.ownerSubjectId !== ownerSubjectId) {
+  if (!instance || instance.ownerSubjectId !== scope.personId) {
     return null;
   }
-  return { connectorInstanceId: instance.connectorInstanceId, ownerSubjectId };
+  return { connectorInstanceId: instance.connectorInstanceId, scope };
 }
 
 function projectMetadata(item: RecordRejectionMetadata): Record<string, unknown> {
@@ -209,8 +211,8 @@ export function mountRefRecordRejections(app: AppLike, ctx: MountRefRecordReject
           connectorInstanceId: owned.connectorInstanceId,
           cursor,
           limit,
-          ownerSubjectId: owned.ownerSubjectId,
           runId,
+          scope: owned.scope,
         });
         return res.json({
           data: page.items.map(projectMetadata),
@@ -242,8 +244,8 @@ export function mountRefRecordRejections(app: AppLike, ctx: MountRefRecordReject
         }
         const item = await ctx.createRequestRecordRejectionStore().getDetail({
           connectorInstanceId: owned.connectorInstanceId,
-          ownerSubjectId: owned.ownerSubjectId,
           receiptId,
+          scope: owned.scope,
         });
         if (!item) {
           return sendNotFound(ctx, res);

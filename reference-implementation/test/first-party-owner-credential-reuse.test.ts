@@ -48,6 +48,7 @@ import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const TEST_PASSWORD = "placeholder-test-password";
 const SUBJECT = "owner_local";
@@ -159,11 +160,11 @@ async function mintLikeConsole(asUrl: string, cookie: string): Promise<string> {
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 async function liveBearerLabels(): Promise<string[]> {
-  return (await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds())).map((b) => b.label).sort();
+  return (await getOwnerSessionStore().listOwnerBearers(personScopeFromCheckedSubject(SUBJECT, "owner_session"), nowSeconds())).map((b) => b.label).sort();
 }
 
 async function liveSessionLabels(): Promise<string[]> {
-  return (await getOwnerSessionStore().listSessions(SUBJECT, nowSeconds())).map((s) => s.label ?? "").sort();
+  return (await getOwnerSessionStore().listSessions(personScopeFromCheckedSubject(SUBJECT, "owner_session"), nowSeconds())).map((s) => s.label ?? "").sort();
 }
 
 async function isActive(token: string): Promise<boolean> {
@@ -640,7 +641,7 @@ const DAY_SECONDS = 24 * 60 * 60;
 /** Revoke an owner bearer the way Settings does, by its public id. */
 async function revokeInSettings(token: string): Promise<void> {
   const publicId = `tok_${createHash("sha256").update(token).digest("base64url")}`;
-  assert.equal(await getOwnerSessionStore().revokeOwnerBearer(SUBJECT, publicId, nowSeconds()), true);
+  assert.equal(await getOwnerSessionStore().revokeOwnerBearer(personScopeFromCheckedSubject(SUBJECT, "owner_session"), publicId, nowSeconds()), true);
 }
 
 function setExpiry(token: string, secondsFromNow: number): void {
@@ -782,7 +783,7 @@ test(
         await post(`${asUrl}/oauth/owner_bearer`, cookie, { client_id: CONSOLE_CLIENT })
       ).json()) as { expires_in: number; subject_id: string };
       assert.equal(viaEndpoint.subject_id, SUBJECT);
-      const [session] = await getOwnerSessionStore().listSessions(SUBJECT, nowSeconds());
+      const [session] = await getOwnerSessionStore().listSessions(personScopeFromCheckedSubject(SUBJECT, "owner_session"), nowSeconds());
       assert.ok(session);
       assert.ok(viaEndpoint.expires_in > 0);
       assert.ok(Math.abs(viaEndpoint.expires_in - (session.exp - nowSeconds())) <= 1);
@@ -1052,7 +1053,7 @@ if (POSTGRES_URL) {
             assert.equal(await isActive(runtimeBearer), true);
 
             const raceCookie = await desktopSignIn(asUrl, "Session for the issuance fence");
-            const [raceSession] = await getOwnerSessionStore().listSessions(SUBJECT, nowSeconds());
+            const [raceSession] = await getOwnerSessionStore().listSessions(personScopeFromCheckedSubject(SUBJECT, "owner_session"), nowSeconds());
             assert.ok(raceSession);
             let reportBeforeInsert!: () => void;
             let finishInsert!: () => void;
@@ -1177,7 +1178,7 @@ if (POSTGRES_URL) {
       assert.equal(await isActive(bearer), true);
       assert.deepEqual(await pendingRequestClientIds(), []);
 
-      assert.equal(await getOwnerSessionStore().revokeOwnerBearer(MINTER, `tok_${createHash("sha256").update(bearer).digest("base64url")}`, nowSeconds()), true);
+      assert.equal(await getOwnerSessionStore().revokeOwnerBearer(personScopeFromCheckedSubject(MINTER, "owner_session"), `tok_${createHash("sha256").update(bearer).digest("base64url")}`, nowSeconds()), true);
       await assert.rejects(
         issueFirstPartyOwnerBearer(CONSOLE_CLIENT, scopeFor(MINTER), {
           faultHook: (stage) => {

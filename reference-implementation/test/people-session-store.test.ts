@@ -15,12 +15,14 @@ import {
 } from "../server/postgres-storage.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { ownerPasswordVerifierRevision } from "../server/stores/owner-password-verifier-store.ts";
-import type { OwnerSessionRecord } from "../server/owner-session.ts";
+import { createOwnerSessionController, type OwnerSessionRecord } from "../server/owner-session.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 
 const DAY = 24 * 60 * 60;
+const LOOKUP = systemScope("test: find the person a session belongs to");
 const SIGNED_IN = 1_800_000_000;
 const ROLLING = { absoluteMaxSeconds: 90 * DAY, idleSeconds: 30 * DAY };
 
@@ -55,7 +57,7 @@ function sessionFor(subject: string, idHash: string): OwnerSessionRecord {
 }
 
 async function expiryOf(subject: string, at: number): Promise<number | undefined> {
-	return (await getOwnerSessionStore().listSessions(subject, at))[0]?.exp;
+	return (await getOwnerSessionStore().listSessions(personScopeFromCheckedSubject(subject, "owner_session"), at))[0]?.exp;
 }
 
 eachBackend("using a session that already ended does not bring it back", async () => {
@@ -65,15 +67,15 @@ eachBackend("using a session that already ended does not bring it back", async (
 
 	// Past its end: a touch must not push the end out again.
 	const late = SIGNED_IN + 31 * DAY;
-	await store.touchSession("ended-1", late, ROLLING);
-	assert.equal(await store.readSession("ended-1", late), null, "still ended");
+	await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "ended-1", late, ROLLING);
+	assert.equal(await store.readSession(LOOKUP, "ended-1", late), null, "still ended");
 	assert.equal(await expiryOf("owner_local", SIGNED_IN), SIGNED_IN + 30 * DAY, "end unchanged");
 
 	// Signed out: a touch must not change a revoked session either.
 	assert.equal(await store.createSession(sessionFor("owner_local", "revoked-1")), true);
-	await store.revokeSession("revoked-1", SIGNED_IN + 10);
-	await store.touchSession("revoked-1", SIGNED_IN + 2 * DAY, ROLLING);
-	assert.equal(await store.readSession("revoked-1", SIGNED_IN + 2 * DAY), null);
+	await store.revokeSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "revoked-1", SIGNED_IN + 10);
+	await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "revoked-1", SIGNED_IN + 2 * DAY, ROLLING);
+	assert.equal(await store.readSession(LOOKUP, "revoked-1", SIGNED_IN + 2 * DAY), null);
 });
 
 eachBackend("a removed person's session is not lengthened by use", async () => {
@@ -83,7 +85,7 @@ eachBackend("a removed person's session is not lengthened by use", async () => {
 	assert.equal(await store.createSession(sessionFor("owner_local", "removed-touch")), true);
 	await sql("UPDATE people SET removed_at = ? WHERE subject_id = ?", [SIGNED_IN + 5, "owner_local"]);
 
-	await store.touchSession("removed-touch", SIGNED_IN + 2 * DAY, ROLLING);
+	await store.touchSession(personScopeFromCheckedSubject("owner_local", "owner_session"), "removed-touch", SIGNED_IN + 2 * DAY, ROLLING);
 	await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", ["owner_local"]);
 	assert.equal(
 		await expiryOf("owner_local", SIGNED_IN),
@@ -164,7 +166,55 @@ eachBackend("a session is never minted for a subject that is not an active perso
 	assert.equal(await store.createSession(sessionFor("owner_local", "removed")), false, "removed person");
 	await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", ["owner_local"]);
 	assert.equal(await store.createSession(sessionFor("owner_local", "active")), true, "active person");
-	assert.equal(await store.readSession("ghost", SIGNED_IN), null);
-	assert.equal(await store.readSession("removed", SIGNED_IN), null);
-	assert.ok(await store.readSession("active", SIGNED_IN));
+	assert.equal(await store.readSession(LOOKUP, "ghost", SIGNED_IN), null);
+	assert.equal(await store.readSession(LOOKUP, "removed", SIGNED_IN), null);
+	assert.ok(await store.readSession(LOOKUP, "active", SIGNED_IN));
+});
+
+eachBackend("signing out with the cookie of a paused person's session still ends it, even after the person comes back", async () => {
+	await createPeopleStore().adoptInstallOwner("owner_local");
+	const controller = createOwnerSessionController({
+		enabled: true,
+		sessionStore: getOwnerSessionStore(),
+		subjectId: "owner_local",
+	});
+	const setCookie = await controller.issueSessionCookieHeader({}, { label: "x" });
+	assert.ok(setCookie);
+	const cookie = setCookie.split(";")[0] ?? "";
+	assert.ok(await controller.readSessionRecordFromCookieHeader(cookie), "the cookie works while the person is active");
+
+	// The person is paused without the pause ending their sessions (a row the sign-out must still find).
+	await sql("UPDATE people SET paused_at = ? WHERE subject_id = ?", [Math.floor(Date.now() / 1000), "owner_local"]);
+	assert.equal(await controller.readSessionRecordFromCookieHeader(cookie), null, "refused while paused");
+	assert.equal(await controller.revokeSessionFromCookieHeader(cookie), false, "no live session to report");
+
+	await sql("UPDATE people SET paused_at = NULL WHERE subject_id = ?", ["owner_local"]);
+	assert.equal(await controller.readSessionRecordFromCookieHeader(cookie), null, "the signed-out cookie stays refused after the person is back");
+});
+
+eachBackend("cookie sign-out reports whether the matching session was active", async () => {
+	await createPeopleStore().adoptInstallOwner("owner_local");
+	const store = getOwnerSessionStore();
+	const controller = createOwnerSessionController({ enabled: true, sessionStore: store, subjectId: "owner_local" });
+	assert.equal(await controller.revokeSessionFromCookieHeader(), false);
+
+	const setCookie = await controller.issueSessionCookieHeader();
+	assert.ok(setCookie);
+	const cookie = setCookie.split(";")[0];
+	const session = await controller.readSessionRecordFromCookieHeader(cookie);
+	assert.ok(session);
+	assert.equal(await controller.revokeSessionFromCookieHeader(cookie), true);
+	assert.equal(await controller.revokeSessionFromCookieHeader(cookie), false, "already revoked");
+
+	const expiringSetCookie = await controller.issueSessionCookieHeader();
+	assert.ok(expiringSetCookie);
+	const expiringCookie = expiringSetCookie.split(";")[0];
+	const expiringSession = await controller.readSessionRecordFromCookieHeader(expiringCookie);
+	assert.ok(expiringSession);
+	const now = Math.floor(Date.now() / 1000);
+	await sql("UPDATE owner_sessions SET expires_at = ? WHERE id_hash = ?", [now - 1, expiringSession.idHash]);
+	assert.equal(await controller.readSessionRecordFromCookieHeader(expiringCookie), null);
+	assert.equal(await controller.revokeSessionFromCookieHeader(expiringCookie), false, "expired");
+	const signedOut = await store.readSession(LOOKUP, expiringSession.idHash, now, "sign_out");
+	assert.ok(signedOut && signedOut.record.revokedAt !== null, "sign-out still revokes the expired session");
 });

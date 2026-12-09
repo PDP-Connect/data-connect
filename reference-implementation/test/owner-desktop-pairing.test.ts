@@ -29,6 +29,7 @@ import { createOwnerPasswordVerifierStore, setOwnerPassword } from "../server/st
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { startPeopleWorld } from "./helpers/people/world.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 // The instance identity file lives under PDPP_DATA_DIR; keep it out of the working tree.
 const IDENTITY_DATA_DIR = mkdtempSync(join(tmpdir(), "pdpp-desktop-pairing-identity-"));
@@ -652,7 +653,7 @@ test("pending_pairing_redeemed_while_revoke_all_runs_ends_up_revoked", async () 
     const outcome = await redeeming;
     assert.equal(outcome.status, 401, "a redeem that finished after revocation must not hand out a session");
     assert.deepEqual(outcome.body, INVALID_CODE_ERROR);
-    const live = await store.listSessions(controller.subjectId, Math.floor(Date.now() / 1000));
+    const live = await store.listSessions(personScopeFromCheckedSubject(controller.subjectId, "owner_session"), Math.floor(Date.now() / 1000));
     assert.deepEqual(live, [], "the session minted during the race was revoked, so nothing is live");
   } finally {
     await rm(dataDir, { force: true, recursive: true });

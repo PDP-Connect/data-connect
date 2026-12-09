@@ -45,6 +45,9 @@ import {
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const PUBLISH_SCOPE = systemScope("publish a connector manifest to every connection of the connector");
 
 const PUBLISHER = "https://publishers.example/accepted";
 const DOC_ONE = "https://docs.example/manifests/one.json";
@@ -207,7 +210,7 @@ for (const path of ["registration", "activation"] as const) {
       if (path === "registration") {
         await registerConnector(manifest, { skipDerivedRepair: true });
       } else {
-        await publishConnectorActivation(installRecord(key, manifest));
+        await publishConnectorActivation(PUBLISH_SCOPE, installRecord(key, manifest));
       }
       const before = await storedManifestBytes(key);
       const rowBefore = await storedConnectorRowFor(key);
@@ -229,7 +232,7 @@ for (const path of ["registration", "activation"] as const) {
         const result = await postRegister(returned);
         assert.equal(result.outcome, "success", JSON.stringify(result));
       } else {
-        await publishConnectorActivation(installRecord(key, returned));
+        await publishConnectorActivation(PUBLISH_SCOPE, installRecord(key, returned));
       }
       assert.equal(await storedManifestBytes(key), before, "the stored JSON bytes are unchanged");
       assert.deepEqual(await storedConnectorRowFor(key), rowBefore);
@@ -246,7 +249,7 @@ for (const path of ["registration", "activation"] as const) {
     if (detail.outcome !== "success") throw new Error("registry GET failed");
     const changed = { ...detail.envelope, version: "2.0.0" };
     await assert.rejects(
-      () => path === "registration" ? postRegister(changed) : publishConnectorActivation(installRecord(key, changed)),
+      () => path === "registration" ? postRegister(changed) : publishConnectorActivation(PUBLISH_SCOPE, installRecord(key, changed)),
       /publisher.*reserved.*remove source_declaration/
     );
     assert.equal(await storedManifestBytes(key), before);
@@ -261,7 +264,7 @@ for (const path of ["registration", "activation"] as const) {
     await assert.rejects(
       () => path === "registration"
         ? registerConnector(manifest, { skipDerivedRepair: true })
-        : publishConnectorActivation({ ...installRecord(key, manifest), sourceDeclarationSha256: `sha256:${"a".repeat(64)}` }),
+        : publishConnectorActivation(PUBLISH_SCOPE, { ...installRecord(key, manifest), sourceDeclarationSha256: `sha256:${"a".repeat(64)}` }),
       /publisher.*reserved/
     );
     assert.equal(await storedFor(key), null);
@@ -277,7 +280,7 @@ for (const path of ["registration", "activation"] as const) {
     if (path === "registration") {
       await registerConnector(browser, { skipDerivedRepair: true });
     } else {
-      await publishConnectorActivation(installRecord("shared-source-browser", browser));
+      await publishConnectorActivation(PUBLISH_SCOPE, installRecord("shared-source-browser", browser));
     }
     assert.equal(retainedSourceId(await storedFor("shared-source-api")), EXPLICIT_SOURCE);
     assert.equal(retainedSourceId(await storedFor("shared-source-browser")), EXPLICIT_SOURCE);
@@ -788,7 +791,7 @@ scenario(
     const registration = explicitRegistration(key, EXPLICIT_SOURCE);
     try {
       await parkedBefore(park.gate(EXPLICIT_SOURCE).arrived.promise, registration);
-      await publishConnectorActivation(
+      await publishConnectorActivation(PUBLISH_SCOPE, 
         installRecord(
           key,
           legacyManifest({
@@ -1032,7 +1035,7 @@ scenario("an installer publish keeps the retained source identity across a prove
     }),
     { skipDerivedRepair: true }
   );
-  await publishConnectorActivation(
+  await publishConnectorActivation(PUBLISH_SCOPE, 
     installRecord(
       key,
       legacyManifest({
@@ -1065,7 +1068,7 @@ scenario("an installer publish cannot rebind a retained source to an explicit di
   const before = await storedConnectorRowFor(key);
   await assert.rejects(
     () =>
-      publishConnectorActivation(
+      publishConnectorActivation(PUBLISH_SCOPE, 
         installRecord(
           key,
           legacyManifest({
@@ -1089,7 +1092,7 @@ scenario("an installer publish cannot rebind a retained source to an explicit di
 
 scenario("an installer publish accepts a fresh key without minting an identity", async () => {
   const key = "srcid-install-fresh";
-  await publishConnectorActivation(installRecord(key, legacyManifest({ connector_key: key, manifest_uri: DOC_ONE })));
+  await publishConnectorActivation(PUBLISH_SCOPE, installRecord(key, legacyManifest({ connector_key: key, manifest_uri: DOC_ONE })));
   assert.equal(retainedSourceId(await storedFor(key)), undefined);
   assert.ok(await getConnectorActivation(key));
 });

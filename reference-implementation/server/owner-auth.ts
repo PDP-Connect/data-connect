@@ -70,6 +70,7 @@ import {
   type OwnerSessionStore,
   type OwnerSessionSameSite,
 } from "./owner-session.ts";
+import { personScopeFromCheckedSubject } from "./person-scope.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -1936,7 +1937,7 @@ export function createOwnerAuthPlaceholder({
         const candidateSubject = enabled
           ? current?.sub ?? null
           : (await openInstanceSession(people, () => {}))?.sub ?? null;
-        if (candidateSubject && await isCurrentConsoleBearer(candidateSubject, current?.idHash ?? null, candidate)) {
+        if (candidateSubject && await isCurrentConsoleBearer(personScopeFromCheckedSubject(candidateSubject, "owner_session"), current?.idHash ?? null, candidate)) {
           res.setHeader(OWNER_BEARER_CACHE_ID_HEADER, candidate);
         }
       }

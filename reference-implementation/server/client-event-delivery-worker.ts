@@ -28,7 +28,11 @@ import {
   listDueQueue,
   type QueueRow,
 } from "./stores/client-event-subscription-store.ts";
+import { detachFromRequest, systemScope } from "./person-scope.ts";
 import { sqlAll } from "./stores/people-store.ts";
+
+/** One sweep delivers the queued events of every person; each row is keyed by the delivery it claimed. */
+const DELIVERY_SCOPE = systemScope("deliver queued client events");
 
 export type HttpTransport = (req: {
   url: string;
@@ -296,7 +300,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
     const subscriptionStatus = statusAfterDelivery(row, outcome);
     if (subscriptionStatus) await opts.beforeSubscriptionTransitionForTest?.();
     const attemptedAt = new Date(nowMs()).toISOString();
-    const committed = await finishQueueDelivery(row, claimId, attemptedAt, {
+    const committed = await finishQueueDelivery(DELIVERY_SCOPE, row, claimId, attemptedAt, {
       attemptCount: delivered ? row.attempt_count + 1 : outcome.attemptCount,
       nextAttemptAt: reschedule ? outcome.nextAttemptIso : attemptedAt,
       status: delivered ? "delivered" : reschedule ? "pending" : "final_failure",
@@ -351,7 +355,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
 
   async function dropRow(row: QueueRow, claimId: string, reason: string): Promise<void> {
     const now = new Date(nowMs()).toISOString();
-    await finishQueueDelivery(row, claimId, now, {
+    await finishQueueDelivery(DELIVERY_SCOPE, row, claimId, now, {
       attemptCount: row.attempt_count, nextAttemptAt: now, status: "dropped", lastError: reason,
     });
   }
@@ -365,14 +369,14 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       finishInFlight = resolve;
     });
     try {
-      const due = await listDueQueue(new Date(nowMs()).toISOString());
+      const due = await listDueQueue(DELIVERY_SCOPE, new Date(nowMs()).toISOString());
       const outcomes: DeliveryOutcome[] = [];
       for (const row of due) {
         const disposition = classifyRow(row);
         if (disposition.kind === "skip") {
           continue;
         }
-        const claimId = await claimQueueDelivery(row, nowMs());
+        const claimId = await claimQueueDelivery(DELIVERY_SCOPE, row, nowMs());
         if (!claimId) continue;
         if (disposition.kind === "drop") {
           // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
@@ -413,7 +417,8 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       }
       await inFlightDone;
     },
-    tick: tickInternal,
+    // A request can wake the worker, but the sweep runs for the whole install.
+    tick: () => detachFromRequest(tickInternal),
   };
 }
 

@@ -302,6 +302,7 @@ import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import {
   type PersonScope,
+  personScopeForConnectionOwner,
   personScopeFromBearer,
   requirePersonScope,
   personScopeFromCheckedSubject,
@@ -2664,17 +2665,22 @@ function createRequestConnectorInstanceStore() {
 
 type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
 
-function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwnedConnectionOptions) {
+/**
+ * `scope` is the person the caller acts for: the request's scope on a delete request, or the
+ * removed person's scope (made from the sweep's install-wide scope) on the people-removal sweep.
+ * The record-rejection purge runs under it.
+ */
+function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwnedConnectionOptions, scope: PersonScope) {
   return createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
     ...options,
     purge: {
-      deleteRecordRejectionsPostgres: (client, id, ownerSubjectId) =>
+      deleteRecordRejectionsPostgres: (client, id) =>
         deletePostgresRecordRejectionsForConnectionWithClient(
           client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-          { connectorInstanceId: id, ownerSubjectId }
+          { connectorInstanceId: id, scope }
         ),
-      deleteRecordRejectionsSqlite: (id, ownerSubjectId) =>
-        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, ownerSubjectId }),
+      deleteRecordRejectionsSqlite: (id) =>
+        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, scope }),
       deleteRecordRowsPostgres: (client, id) =>
         deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
       deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
@@ -2693,6 +2699,7 @@ export async function sweepExpiredPeople({
   now?: number;
   purgeBrowserProfile?: BrowserProfilePurger;
 } = {}): Promise<void> {
+  const system = systemScope("purge the connections of people removed past the retention period");
   await purgeExpiredPeople({
     importBaseDir,
     now,
@@ -2701,7 +2708,7 @@ export async function sweepExpiredPeople({
       // Only the exact connection's profile can be attributed to this person.
       const profile = await purgeBrowserProfile({ connectorInstanceId, connectorKey });
       if (profile.status === "failed") throw new Error(profile.error_code);
-      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId });
+      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId }, personScopeForConnectionOwner(system, ownerSubjectId));
     },
   });
 }
@@ -2848,10 +2855,11 @@ async function applyRecoveryOwnerSessionReset({
 
   const sessionStore = getOwnerSessionStore();
   const nowSeconds = Math.floor(Date.now() / 1000);
-  await sessionStore.revokeAllSessions(subjectId, nowSeconds);
-  const ownerBearers = await sessionStore.listOwnerBearers(subjectId, nowSeconds);
+  const resetPerson = personScopeFromCheckedSubject(subjectId, "owner_session");
+  await sessionStore.revokeAllSessions(resetPerson, nowSeconds);
+  const ownerBearers = await sessionStore.listOwnerBearers(resetPerson, nowSeconds);
   for (const bearer of ownerBearers) {
-    await sessionStore.revokeOwnerBearer(subjectId, bearer.id, nowSeconds);
+    await sessionStore.revokeOwnerBearer(resetPerson, bearer.id, nowSeconds);
   }
   try {
     renameSync(resetPath, `${resetPath}.applied`);
@@ -6352,11 +6360,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
       createRequestConnectorInstanceStore().clearDefaultAccountTombstone(input),
     createRequestConnectorInstanceStore,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      deleteOwnedConnection(connectorInstanceId, {
-        ...(options as DeleteOwnedConnectionOptions),
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
-      }),
+    deleteConnection: (connectorInstanceId: string, { scope, ...options }: { scope: PersonScope }) =>
+      deleteOwnedConnection(
+        connectorInstanceId,
+        { ...(options as DeleteOwnedConnectionOptions), importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH) },
+        scope
+      ),
     deleteSchedule: (connectorId: string, options: unknown) =>
       controller?.deleteSchedule(
         connectorId,
@@ -6626,9 +6635,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefRecordRejections(app, {
     createRequestConnectorInstanceStore,
     createRequestRecordRejectionStore,
-    getOwnerSubjectId,
     handleError,
     maxRecordRejectionPageSize: opts.maxRecordRejectionPageSize,
+    ownerScope: ownerPersonScope,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   } as unknown as Parameters<typeof mountRefRecordRejections>[1]);
@@ -7759,10 +7768,10 @@ function buildRsApp(opts: ServerOpts = {}) {
       auditTraceId: string | null;
       connectorId: string;
       connectorInstanceId: string;
-      ownerSubjectId: string;
       rawLine: Buffer;
       recordKey?: string | null;
       runId?: string | null;
+      scope: PersonScope;
       stream: string;
     }) => await markAcceptedRecordRejectionsStale(input),
     markAcquisitionBatchCommitted: async (
@@ -8449,11 +8458,12 @@ function buildRsApp(opts: ServerOpts = {}) {
     AmbiguousConnectionError,
     canonicalConnectorKey,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      deleteOwnedConnection(connectorInstanceId, {
-        ...(options as DeleteOwnedConnectionOptions),
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
-      }),
+    deleteConnection: (connectorInstanceId: string, { scope, ...options }: { scope: PersonScope }) =>
+      deleteOwnedConnection(
+        connectorInstanceId,
+        { ...(options as DeleteOwnedConnectionOptions), importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH) },
+        scope
+      ),
     emitSpineEvent,
     ensureRequestId,
     getOwnerTokenSubjectId,
