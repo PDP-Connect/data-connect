@@ -35,8 +35,9 @@ before(async () => {
 	);
 	assert.equal(staged.status, 202, staged.text);
 	stagedByB = (staged.body as { artifact_id: string }).artifact_id;
-	// Poll every 25 ms for up to 10 s; the file normally validates in well under a second.
-	for (let attempt = 0; attempt < 400; attempt++) {
+	// Poll every 25 ms until a 10 s deadline; the file normally validates in well under a second.
+	const deadline = Date.now() + 10_000;
+	while (Date.now() < deadline) {
 		const state = await artifactStatus("B", stagedByB);
 		if (state === "staged") return;
 		assert.ok(state === "validating" || state === "uploading", `B's file reached ${state}`);
