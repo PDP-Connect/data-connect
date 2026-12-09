@@ -16,3 +16,9 @@ test("source: handwritten short and full relative phrases and a second formatter
   assert.deepEqual(rule.violations('/* just now */\n// "5 minutes ago"\nrelativeTime(at, { now, language, zone })', file), []);
   assert.equal(rule.exempt?.["reference-implementation/vendor/display/src/time/timestamp.ts"], undefined);
 });
+
+test("source: the approval instruction 'started this yourself a moment ago' is not a written time", () => {
+  const file = "apps/console/src/current.ts";
+  assert.deepEqual(rule.violations('"Approve only if you started this yourself a moment ago."', file), []);
+  assert.ok(rule.violations('"You started this yourself a moment ago, 5m ago"', file).length);
+});

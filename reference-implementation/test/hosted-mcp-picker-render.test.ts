@@ -909,7 +909,7 @@ test("the approval surface follows the console wording and order", async () => {
     },
   });
   const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
-  const trustIndex = html.indexOf('hosted-ui-trust-verified">Verified</span> at');
+  const trustIndex = html.indexOf('Verified at chatgpt.com');
   const sourceIndex = html.indexOf(">Choose data sources</h2>");
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');
