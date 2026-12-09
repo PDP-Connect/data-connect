@@ -35,6 +35,7 @@ import {
 import { jsonPathForTopLevelField } from "./record-filters.ts";
 
 import { sqlAll } from "./stores/people-store.ts";
+import type { ArchivedEntryFacts } from "@pdpp/display";
 
 type SqlValue = string | number | boolean | bigint | null | undefined;
 type RetainedSizeScope = "connection" | "stream" | "record" | "blob";
@@ -3102,6 +3103,39 @@ async function seedColdConnections(
  * The person's stored figures, and whether a refresh still has work: a connection never counted (`cold`), or any
  * stream or connection the next pass would visit (`pending`). Reads the size rows only, never records.
  */
+/**
+ * What survives of each named archived entry, from its stored per-stream figures: how many records it holds and the
+ * first and last time one was saved. A count not yet computed or behind a pending recount is unknown (`null`); so are
+ * the days while their bounds are. Callers pass only entries they have already checked belong to the person.
+ */
+export async function readArchivedEntryFacts(connectorInstanceIds: readonly string[]): Promise<Map<string, ArchivedEntryFacts>> {
+  const ids = [...new Set(connectorInstanceIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await sqlAll<{
+    bounds_dirty: number | string | null;
+    connector_instance_id: string;
+    dirty: number | string | null;
+    record_count: number | string | null;
+    saved_from: string | null;
+    saved_until: string | null;
+  }>(
+    `SELECT connector_instance_id, SUM(record_count) AS record_count, MAX(dirty) AS dirty, MAX(bounds_dirty) AS bounds_dirty,
+            MIN(earliest_ingested_at) AS saved_from, MAX(latest_ingested_at) AS saved_until
+       FROM retained_size_stream WHERE connector_instance_id IN (${ids.map(() => "?").join(", ")})
+      GROUP BY connector_instance_id`,
+    ids
+  );
+  return new Map(rows.map((row) => {
+    const counted = Number(row.dirty ?? 1) === 0;
+    const bounded = counted && Number(row.bounds_dirty ?? 1) === 0;
+    return [row.connector_instance_id, {
+      record_count: counted ? Number(row.record_count ?? 0) : null,
+      saved_from: bounded ? row.saved_from : null,
+      saved_until: bounded ? row.saved_until : null,
+    }];
+  }));
+}
+
 export async function listPersonalStoredFigures(scope: PersonScope) {
   const { personId } = requirePersonScope(scope);
   const [streams, connections, cold, pending] = await Promise.all([

@@ -18,7 +18,7 @@
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import { archivesForConnectionBindings, labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import {
   connectionAccountLabels,
@@ -56,7 +56,9 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalTypeLabel,
   recordIdentifierDisclosure,
-  ARCHIVED_SOURCE_SENTENCE,
+  archivedEntryLine,
+  archivedEntryName,
+  type ArchivedEntryFacts,
 } from "@pdpp/display";
 import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
@@ -149,6 +151,8 @@ export interface ConsentPickerCapabilities {
    * an owner can still pre-authorize a stream with no data yet).
    */
   listStreamsWithRecords: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
+  /** What survives of these archived entries (see `readArchivedEntryFacts`). Absent: nothing is known of them. */
+  readArchivedEntryFacts?: (connectorInstanceIds: readonly string[]) => Promise<ReadonlyMap<string, ArchivedEntryFacts>>;
   projectBindingForWire: (
     conn: ConsentPickerBinding
   ) => { display_name?: string | null; connection_id?: string | null } | null;
@@ -1087,6 +1091,12 @@ async function buildConnectorPickerRows(
   }
   const accountInventory = inventory ?? connections;
   const labels = labelsForConnectionBindings(connectorId, connectorLabel, accountInventory, caps.projectBindingForWire);
+  // An archived entry is named by its service and the account it had, with its line under it: what it saved and when.
+  const archivedService = archivedSourceName(manifest);
+  const now = Date.now();
+  const archives = await archivesForConnectionBindings(
+    archivedService, archived, labels, caps.readArchivedEntryFacts ?? (async () => new Map()), now,
+  ).catch(() => new Map<string, ArchivedEntryFacts>());
   const offered = [
     ...connections.map((conn) => ({ conn, isArchived: false })),
     ...archived.map((conn) => ({ conn, isArchived: true })),
@@ -1095,8 +1105,9 @@ async function buildConnectorPickerRows(
     offered.map(async ({ conn, isArchived }) => {
       const projected = caps.projectBindingForWire(conn);
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
-      // An archived entry has no account name of its own: it is named as Data sources names it, under its sentence.
-      const connectionName = isArchived ? ARCHIVED_SOURCE_SENTENCE : connectionId ? labels.get(connectionId) || null : null;
+      const connectionName = isArchived
+        ? archivedEntryLine(archives.get(conn.connectorInstanceId ?? ""), { language: "en-US", now, zone: "UTC" })
+        : connectionId ? labels.get(connectionId) || null : null;
       // Real holdings for THIS connection: count manifest-declared streams
       // that actually have at least one record, never the manifest's full
       // offering. A read failure degrades to "0 held" (honest: we don't know
@@ -1118,7 +1129,7 @@ async function buildConnectorPickerRows(
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
-        connectorTypeLabel: isArchived ? archivedSourceName(manifest) : connectorLabel,
+        connectorTypeLabel: isArchived ? archivedEntryName(archivedService, labels.get(connectionId ?? "")) : connectorLabel,
         icon: manifest.icon?.svg ? {
           backgroundColor: hexColorOrNull(manifest.brand?.background_color),
           color: manifest.icon.color ?? null,
@@ -1135,9 +1146,9 @@ async function buildConnectorPickerRows(
     })
   );
   const offeredRows = rows.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  // An archived entry that reads exactly like another one is not offered: the person could give an app the wrong
-  // one of their own removed data sources. It stays off until both choosers show a fact that tells such entries
-  // apart. No account name, date or number is made up to do it.
+  // Both choosers show an archived entry's name and its line: what it saved and over which days. Two entries that
+  // still read exactly alike are not offered: the person could give an app the wrong one of their own removed data
+  // sources. No account name, date or number is made up to tell them apart.
   const looks = ({ row }: (typeof offeredRows)[number]) => JSON.stringify(archivedRowFacts(row));
   const archivedLooks = new Map<string, number>();
   for (const entry of offeredRows) {
@@ -1148,8 +1159,9 @@ async function buildConnectorPickerRows(
 
 /**
  * What both choosers (the hosted page and the Console) show of an archived row, and so all a person can tell two
- * apart by. The hosted page also shows how many kinds a row holds; the Console does not, so it is not one of these.
- * A fact joins this list only when both choosers render it.
+ * apart by: its name (service and account) and its line (the sentence, its record count and the days it saved them).
+ * The hosted page also shows how many kinds a row holds; the Console does not, so it is not one of these. A fact joins
+ * this list only when both choosers render it.
  */
 function archivedRowFacts(row: HostedMcpPickerRow): readonly string[] {
   return [row.connectorTypeLabel, row.connectionName ?? ""];
