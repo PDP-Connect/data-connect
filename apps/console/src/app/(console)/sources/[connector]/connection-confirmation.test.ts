@@ -147,6 +147,17 @@ test("the owner sees the full structured acknowledgement record", () => {
   ]) {
     assert.equal(html.includes(value), true, `rendered record is missing ${value}`);
   }
+  // One word for people: "type of data", never "kind".
+  assert.ok(html.includes("Types of data"), "the streams label says types of data");
+  assert.doesNotMatch(html, /\b[Kk]inds? of record/);
+  const everything = renderConfirmation({
+    ...ACTIONS,
+    acknowledgedLoss: { acknowledgedAt: "2026-08-21T00:00:00.000Z", acknowledgedBy: "Alex", cause: "provider_data_contradictory", note: null, scope: "partial", streams: [] },
+    connectionId: "connection-1",
+    latestKnownGaps: [LOSS_GAP],
+    pendingHorizons: [],
+  });
+  assert.ok(everything.includes("All types of data"), "a record with no streams named covers all types of data");
 });
 
 test("malformed evidence dates do not expose raw ISO-looking text", () => {

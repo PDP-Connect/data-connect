@@ -339,7 +339,7 @@ test("field titles label controls without exposing raw names", async () => {
   const source = view.getByRole("checkbox", { name: "Spotify" });
   fireEvent.click(source);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   const stream = titledModel.sources[0].streams[0];
   const panel = view.getByRole("checkbox", { name: stream.label }).parentElement;
@@ -368,7 +368,7 @@ async function journey() {
   const view = render(createElement(ConsentScreen, props));
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   const saved = model.sources[0].streams.find((stream) => stream.name === "saved_tracks");
   const panel = view.getByRole("checkbox", { name: saved.label }).parentElement;
@@ -538,7 +538,7 @@ async function kindAccessibilityFixture() {
   const label = description.closest("label");
   const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   return { view, stream, sentence, description, tick };
 }
@@ -705,7 +705,7 @@ test("a kind's description shares its tick target while More remains a separate 
   const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
   assert.equal(tick.checked, false);
   assert.equal(view.queryByRole("button", { name: "Limit fields or dates" }), null);
-  fireEvent.click(view.getByRole("button", {name:/^Show kinds of data for/}));
+  fireEvent.click(view.getByRole("button", {name:/^Show types of data for/}));
   await act(async () => fireEvent.click(description));
   assert.equal(tick.checked, true);
   assert.ok(view.getByRole("button", { name: "Limit fields or dates" }));
@@ -888,6 +888,34 @@ test("no connected data sources says to connect one, then return to the app", ()
   );
   assert.ok(view.getByText(/You have no data sources yet/));
   assert.equal(view.queryByRole("button", { name: "Allow" }), null);
+  // Two ways on: add a source, or leave the request for Home.
+  assert.equal(view.getByRole("link", { name: "Add a data source" }).getAttribute("href"), "/data-sources/add");
+  assert.equal(view.getByRole("link", { name: "Go to Home" }).getAttribute("href"), "/");
+});
+
+test("Allow is greyed with its reason in plain words directly above the buttons until a data source is ticked", async () => {
+  let accepted = 0;
+  const view = render(
+    createElement(ConsentScreen, {
+      model: buildConsentDemoModel("normal"),
+      acceptAction: async () => {
+        accepted++;
+        return { ok: false, message: "unused" };
+      },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    })
+  );
+  const allow = () => view.getByRole("button", { name: "Allow" });
+  assert.equal(allow().disabled, true, "nothing ticked: Allow cannot be pressed");
+  const reason = view.getByText("Tick at least one data source.");
+  assert.equal(reason.tagName, "P");
+  assert.equal(reason.querySelector("a") ?? reason.closest("a"), null, "the reason is not a link");
+  assert.ok(reason.nextElementSibling?.contains(allow()), "the reason sits directly above the buttons");
+  await act(async () => fireEvent.click(allow()));
+  assert.equal(accepted, 0, "a greyed Allow posts nothing");
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+  assert.equal(allow().disabled, false, "one source ticked: Allow can be pressed");
+  assert.equal(view.queryByText("Tick at least one data source."), null);
 });
 
 test("Everything below posts the same decision as ticking each data source", async () => {
@@ -1054,7 +1082,7 @@ test("only a declared purpose is attributed to the app", () => {
  const view=render(createElement(ConsentScreen,{...props,model:sample}));
  assert.equal(view.queryByText(/It says it will:/),null);
  view.rerender(createElement(ConsentScreen,{...props,model:{...sample,purpose:{...sample.purpose,declared:true,description:"Help me plan meals."}}}));
- assert.ok(view.getByText("ChatGPT says this is for: Help me plan meals."));
+ assert.ok(view.getByText("ChatGPT says: “Help me plan meals.”"));
 });
 
 test("unlabelled accounts keep IDs inside their disclosure, without a redundant browse count", () => {
@@ -1262,7 +1290,7 @@ test("B6 reversed dates show a local error and prevent approval",()=>{
 test("separate expand button has aria wiring and never ticks the account",()=>{
  const v=pickerRegressionView(buildConsentDemoModel("one"));
  const tick=v.getByRole("checkbox",{name:"Spotify"});
- const expand=v.getByRole("button",{name:/Hide kinds of data for/});
+ const expand=v.getByRole("button",{name:/Hide types of data for/});
  const panel=document.getElementById(expand.getAttribute("aria-controls"));
  fireEvent.click(expand);assert.equal(tick.checked,false);assert.equal(panel.hidden,true);
  fireEvent.click(tick);assert.equal(expand.getAttribute("aria-expanded"),"false");
@@ -1276,7 +1304,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
  assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
- assert.ok(v.getByText("2 of 2 kinds · some limited"));
+ assert.ok(v.getByText("2 of 2 types · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
   action();assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
  }
@@ -1331,10 +1359,10 @@ test("N1 verified domain never describes a different return host",()=>{
 });
 test("N2 a purpose shows only when the requester declared it",()=>{
  const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",declared:true,description:"Read your data to answer your questions."};
- const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says this is for: Read your data to answer your questions."));
+ const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says: “Read your data to answer your questions.”"));
  cleanup();
  m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
- assert.equal(pickerRegressionView(m).queryByText(/says this is for/),null);
+ assert.equal(pickerRegressionView(m).queryByText(/says: “|says it wants your data/),null);
 });
 test("N3 server-built held-data disclosure is complete on the console",()=>{
  assert.ok(model.afterGrant);
@@ -1496,7 +1524,7 @@ test("picker shows the facts it states before Allow even when the selected data 
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
   await act(async () => {});
-  fireEvent.click(view.getByRole("button", { name: /^Hide kinds of data/ }));
+  fireEvent.click(view.getByRole("button", { name: /^Hide types of data/ }));
   fireEvent.click(view.getByRole("button", { name: "24 hours" }));
   const allow = view.getByRole("button", { name: "Allow" });
   const walker = document.createTreeWalker(view.container, window.NodeFilter.SHOW_TEXT);
@@ -1504,7 +1532,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (let node = walker.nextNode(); node && (node.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING); node = walker.nextNode()) {
     if (!node.parentElement.closest("[hidden], details:not([open]), script, style")) visible += node.textContent + " ";
   }
-  assert.match(visible.replace(/\s+/g, " "), /1 of 7 kinds/);
+  assert.match(visible.replace(/\s+/g, " "), /1 of 7 types/);
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
@@ -1569,7 +1597,7 @@ test("a review of one data source with one kind shows no kind count", () => {
   });
   assert.doesNotMatch(view.container.textContent ?? "", /\b1 kind\b/);
   const two = renderReview("review");
-  assert.match(two.container.textContent ?? "", /2 kinds/);
+  assert.match(two.container.textContent ?? "", /2 types of data/);
 });
 
 test("one service with two data sources says '2 data sources' once", () => {
@@ -1607,7 +1635,8 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
     return root.textContent ?? "";
   };
   const declared = renderReview("review");
-  assert.match(shown(declared), /says this is for: /);
+  assert.match(shown(declared), /says(?:: “| it wants your data )/);
+  assert.doesNotMatch(shown(declared), /says this is for/);
   assert.doesNotMatch(shown(declared), /Used for:/);
   cleanup();
   const assigned = render(createElement(ConsentScreen, {
@@ -1618,7 +1647,7 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
     },
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  assert.doesNotMatch(shown(assigned), /Used for:|says this is for|context for your AI assistant/);
+  assert.doesNotMatch(shown(assigned), /Used for:|says: “|says it wants your data|context for your AI assistant/);
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────

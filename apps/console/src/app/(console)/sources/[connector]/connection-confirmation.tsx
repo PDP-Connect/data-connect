@@ -75,7 +75,7 @@ function HorizonEvidence({ horizons, language, zone }: { horizons: readonly RefC
       {horizons.map((horizon) => (
     <div className="border-t border-border pt-3" key={horizon.horizonId}>
           <dl className="grid gap-3 sm:grid-cols-2">
-            <EvidenceField language={language} zone={zone} label="Kind of record" value={horizon.stream} />
+            <EvidenceField language={language} zone={zone} label="Type of data" value={horizon.stream} />
             <EvidenceField language={language} zone={zone} label="Earliest available" value={horizon.earliestAvailable} />
             <EvidenceField language={language} zone={zone} label="Basis" value={horizon.basis} />
             <EvidenceField language={language} zone={zone} label="Reason" value={horizon.reason} />
@@ -184,7 +184,7 @@ function LossEvidence({ record, language, zone }: { record: RefAcknowledgedLossR
         <EvidenceField language={language} zone={zone} label="Scope" value={record.scope} />
         <EvidenceField language={language} zone={zone} label="Acknowledged by" value={record.acknowledgedBy} />
         <EvidenceField language={language} zone={zone} label="Acknowledged at" value={record.acknowledgedAt} />
-        <EvidenceField language={language} zone={zone} label="Kinds of record" value={record.streams?.join(", ") || "All kinds of record"} />
+        <EvidenceField language={language} zone={zone} label="Types of data" value={record.streams?.join(", ") || "All types of data"} />
         <EvidenceField language={language} zone={zone} label="Note" value={record.note} />
       </dl>
     </div>

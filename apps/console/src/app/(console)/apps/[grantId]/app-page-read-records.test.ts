@@ -23,7 +23,7 @@ async function renderApp(props: Parameters<typeof import("./app-page.tsx").AppPa
   ));
 }
 
-test("app detail shows latest records above the day rows only when records resolve", async () => {
+test("app detail shows latest records above the day rows under one heading", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);
   const [clientId] = app.clientIds;
@@ -37,7 +37,7 @@ test("app detail shows latest records above the day rows only when records resol
     sources: [],
   };
   const withoutRecords = await renderApp({ app, recent });
-  assert.ok(!withoutRecords.includes("Latest records it read"));
+  assert.equal(withoutRecords.split("What it has read lately").length - 1, 1, "one heading for what it read");
   const withRecords = await renderApp({
     app,
     recent: {
@@ -48,7 +48,9 @@ test("app detail shows latest records above the day rows only when records resol
       }],
     },
   });
-  assert.ok(withRecords.includes("Latest records it read"));
+  // One heading names what the app read; the records under it carry no second heading.
+  assert.equal(withRecords.split("What it has read lately").length - 1, 1, "one heading for what it read");
+  assert.ok(!withRecords.includes("Latest records it read"));
   const recordPosition = withRecords.indexOf("/data-sources/cin_notes/field_notes/note-1");
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });

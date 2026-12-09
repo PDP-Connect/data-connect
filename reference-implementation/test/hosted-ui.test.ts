@@ -371,6 +371,8 @@ test("hosted-ui: missing consent request uses one clear next step", async () => 
     assert.match(html, /Nothing was shared/);
     assert.match(html, /Go back to the app and start again\./);
     assert.equal((html.match(/no longer available/gi) ?? []).length, 1);
+    // A way on, as a control: the page is not a dead end.
+    assert.match(html, /<a class="hosted-ui-button" data-variant="primary" href="\/">Go to Home<\/a>/);
   });
 });
 

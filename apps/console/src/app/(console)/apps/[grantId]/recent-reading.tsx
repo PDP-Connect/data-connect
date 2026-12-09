@@ -53,7 +53,6 @@ export function RecentReading({
     <RowGroup
       action={rows.length && !recordsFailed ? activityLink : undefined}
       label="What it has read lately"
-      note={records.length ? "Latest records it read" : undefined}
     >
       <AppReadRecordRows language={language} records={records} now={now} zone={timeZone ?? offset} />
       {rows.slice(0, 5).map((row) => (

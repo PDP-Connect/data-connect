@@ -685,7 +685,7 @@ test("empty connector set renders a calm owner message with no form controls", a
 // The hosted-MCP authorize shortcut never receives `authorization_details`
 // from the client — this picker assigns its own fixed purpose to every grant it
 // issues. The app declared nothing, so the page shows no purpose at all: a purpose
-// shows only when the app declared it, worded "{App} says this is for: …" (as the
+// shows only when the app declared it, worded as the app's own quoted words (as the
 // console words it). Neither the server's default sentence, its description, nor its
 // registry code may reach the owner.
 
@@ -699,6 +699,8 @@ test("picker never shows its own default purpose, as a server sentence or as the
     "context for your AI assistant",
     HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     "says this is for",
+    "says: “",
+    "says it wants your data",
     "Purpose description",
     "The app says",
   ]) {
@@ -718,9 +720,9 @@ test("a purpose the app declared is shown as the app's claim, even when it match
     { declared: true, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     { declared: true, purpose_code: "assist.search", purpose_description: "Help me plan meals." },
   ], ui);
-  assert.match(lines, /ChatGPT says this is for: Help me plan meals\./);
+  assert.match(lines, /ChatGPT says: “Help me plan meals\.”/);
   assert.ok(lines.includes(HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION), "an app-declared purpose remains visible when its words match the picker default");
-  assert.equal(lines.split("ChatGPT says this is for:").length - 1, 2, "duplicate declared wording is shown once");
+  assert.equal(lines.split("ChatGPT says: “").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
     renderPurposeLines("ChatGPT", [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
     "",

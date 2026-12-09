@@ -1316,10 +1316,12 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-weight: var(--approval-action-weight);
 }
 
-/* Match the console approval's task measure and outlined action, without changing other hosted pages. */
+/* Match the console approval's task measure and outlined action, without changing other hosted pages.
+   The head is never wider than the page's column: wider, it was centred past both edges and the title
+   lost its first letters on a desktop ("sistant wants to read Steam"). Its title wraps instead. */
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head {
   align-self: center;
-  width: min(calc(100vw - 32px), 42rem);
+  width: min(100%, 42rem);
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head > .hosted-ui-intro {
   min-width: 0;

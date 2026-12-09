@@ -74,11 +74,11 @@ test("the console review, console picker and server pages use the shared approva
   ] as const) {
     const imports = source.split('} from "@pdpp/display";')[0] ?? "";
     for (const name of names) assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
-    for (const typed of ["says this is for:", "It says it will:", "Account ending in"]) {
+    for (const typed of ["says this is for:", " says: “", "says it wants your data", "It says it will:", "Account ending in"]) {
       assert.ok(!source.includes(typed), `${renderer} has no copy of "${typed}"`);
     }
   }
-  assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says this is for: Plan meals.");
+  assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says: “Plan meals.”");
   // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
   const server = read(renderers[0]!);
   assert.match(server.split('} from "@pdpp/display";')[0] ?? "", /\bapprovalConfirmation\b/, "the server page imports the confirmation sentence");
@@ -106,9 +106,13 @@ test("approval purpose displays known codes, prefers free text and omits unknown
   const { approvalPurpose } = await import("@pdpp/display");
   const app = "Practice Reader";
   const code = "https://pdpp.dev/purpose/personalization";
-  assert.equal(approvalPurpose(app, null, code), "Practice Reader says this is for: to personalize what it shows you.");
-  assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says this is for: to find what you asked for.");
-  assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says this is for: Plan meals.");
+  assert.equal(approvalPurpose(app, null, code), "Practice Reader says it wants your data to personalize what it shows you.");
+  assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says it wants your data to find what you asked for.");
+  // The app's own words are quoted as its words, never run on after "this is for:".
+  assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says: “Plan meals.”");
+  assert.equal(approvalPurpose(app, "Help me plan meals?", null), "Practice Reader says: “Help me plan meals.”");
+  // A description that is itself a known code reads as the code does.
+  assert.equal(approvalPurpose(app, code, null), "Practice Reader says it wants your data to personalize what it shows you.");
   assert.equal(approvalPurpose(app, null, "unknown"), "");
   assert.equal(approvalPurpose(app, null, "https://pdpp.dev/purpose/unknown"), "");
   assert.equal(approvalPurpose(app, "https://example.test/purpose"), "");

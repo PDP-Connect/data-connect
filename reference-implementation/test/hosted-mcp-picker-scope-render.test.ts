@@ -240,6 +240,15 @@ test("a stream that supports neither axis renders no scope control at all", asyn
   );
 });
 
+test("a closed disclosure says everything is included, without counting fields", async () => {
+  const html = await renderPicker();
+  const summaries = [...html.matchAll(/<summary class="hosted-ui-scope-summary"><bdi>([^<]*)<\/bdi><\/summary>/g)].map((m) => m[1]);
+
+  // messages narrows fields and dates; memories narrows fields only.
+  assert.ok(summaries.includes("Everything · all dates"), summaries.join(" | "));
+  assert.equal(summaries.some((summary) => /\bfields\b/.test(summary ?? "")), false, "no field count while nothing is left out");
+});
+
 test("the disclosure is closed by default, so the common path is unchanged", async () => {
   const html = await renderPicker();
   const disclosure = html.match(/<details class="hosted-ui-scope"[^>]*>/g) ?? [];

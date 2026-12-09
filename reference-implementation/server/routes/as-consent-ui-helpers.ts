@@ -23,6 +23,7 @@ import {
   approvalAppName,
   approvalBreadth,
   approvalConfirmation,
+  approvalConfirmFirst,
   approvalCopies,
   approvalDurationChoiceLength,
   approvalEnd,
@@ -78,13 +79,10 @@ import { base64UrlSha256 } from "../oauth-substrate/primitives.ts";
 export interface ConsentUiRenderer {
   escapeHtml: (input: unknown) => string;
   renderActionRow: (
-    actions: Array<{
-      label: string;
-      variant: string;
-      method: string;
-      action: string;
-      hidden: Array<{ name: string; value: string }>;
-    }>
+    actions: Array<{ label: string; variant: string } & (
+      | { href: string }
+      | { method: string; action: string; hidden: Array<{ name: string; value: string }> }
+    )>
   ) => string;
   renderHostedDocument: (opts: { title: string; providerName: string; body: string; consoleStyle?: boolean }) => string;
   renderKeyValueList: (items: Array<{ label: string; value?: unknown; html?: string }>) => string;
@@ -1365,6 +1363,8 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
         }),
         surface: "human",
       }),
+      // A way on from a request that can no longer be answered; the header's mark links to the same Home.
+      ui.renderActionRow([{ href: "/", label: approvalLabels.home, variant: "primary" }]),
     ].join("\n"),
     consoleStyle: true,
     providerName,
@@ -1516,8 +1516,33 @@ function batchSummaryLine(cards: PendingConsentCard[], expiresAt: string | null)
   return approvalSummaryLine(cards.length, durations.size === 1 && only ? only : approvalDurationWords.unknown);
 }
 
+/**
+ * The tick that confirms a reviewed decision, then the reason a greyed Allow gives while it is not ticked,
+ * in plain words directly above the two buttons. The script greys Allow on the same fact the form's `required`
+ * already enforces; without scripts the browser's check stands, and the server still refuses an unconfirmed post.
+ */
 function renderReviewedConfirmation(): string {
-  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>`;
+  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>
+<script>
+(() => {
+  // The buttons come after this line in the page, so wire up once it has been read.
+  const wire = () => {
+    const box = document.querySelector('input[name="confirm_reviewed_decision"]');
+    const allow = document.querySelector('#hosted-ui-final-review button[type="submit"]');
+    const reason = document.querySelector("[data-approval-confirm-reason]");
+    if (!box || !allow) return;
+    const sync = () => {
+      allow.disabled = !box.checked;
+      if (reason) reason.hidden = box.checked;
+    };
+    box.addEventListener("change", sync);
+    sync();
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
+  else wire();
+})();
+</script>
+<p data-approval-confirm-reason>${approvalConfirmFirst}</p>`;
 }
 
 interface PendingClientClaims {
@@ -3226,7 +3251,6 @@ function renderStreamScopeControls(
   if (!(canNarrowFields || scope.timeField)) {
     return "";
   }
-  const totalFields = scope.requiredFields.length + scope.optionalFields.length;
   const label = humanizeStreamLabel(streamName).toLowerCase();
 
   const fieldControls = canNarrowFields
@@ -3270,7 +3294,8 @@ function renderStreamScopeControls(
       </fieldset>`
     : "";
 
-  const summary = canNarrowFields ? `All ${totalFields} fields · all dates` : "All dates";
+  // With every field included the line says so in one word; a count of fields appears only once some are left out.
+  const summary = canNarrowFields ? "Everything · all dates" : "All dates";
 
   const timeLabel = scope.timeField && stream ? consentFieldText(stream, scope.timeField).label : humanizeStreamLabel(scope.timeField || "");
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
@@ -3656,7 +3681,7 @@ export async function renderHostedMcpSourceSelection(
   ).join("")}.</noscript>`;
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <p data-approval-summary data-hosted-mcp-picker-selection-note><a href="#hosted-mcp-sources" data-hosted-mcp-jump>${approvalPickerNeedsSource}</a>${noScriptLength}</p>
+          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3777,11 +3802,6 @@ export async function renderHostedMcpSourceSelection(
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
-}
-[data-hosted-mcp-picker-selection-note] a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
@@ -4052,27 +4072,6 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
   let currentSelection = { count: 0, hasSelection: false };
 
-  // With nothing ticked the note is the way to the list: the list can sit below the fold. The click
-  // is cancelled only once there is a list to go to; without one the link keeps its ordinary jump.
-  // Focus goes to the first source the person can tick, or to the list heading when there is none.
-  const jumpToSources = (event) => {
-    const list = document.getElementById("hosted-mcp-sources");
-    if (!list) return;
-    event.preventDefault();
-    list.scrollIntoView?.({ block: "start" });
-    // Not a choice inside a disabled fieldset (:disabled), nor one that is hidden or collapsed.
-    const choice = sourceBoxes().find((box) => box.matches(":not(:disabled)") && (typeof box.checkVisibility === "function" ? box.checkVisibility() : !box.closest("[hidden]")));
-    (choice || list.querySelector("h2") || list).focus?.({ preventScroll: true });
-  };
-  const showNeedsSource = () => {
-    if (!summary) return;
-    const link = document.createElement("a");
-    link.href = "#hosted-mcp-sources";
-    link.setAttribute("data-hosted-mcp-jump", "");
-    link.textContent = needsSource;
-    link.addEventListener("click", jumpToSources);
-    summary.replaceChildren(link);
-  };
 
   const durationSentenceFor = (chosen) => {
     const length = chosen?.dataset.length || "";
@@ -4096,10 +4095,12 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     if (summary) {
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
-      if (currentSelection.hasSelection && sentence) {
-        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
+      // While Allow is greyed this line is its reason, as plain words directly above the two buttons;
+      // it follows the same selection that greys Allow.
+      if (currentSelection.hasSelection) {
+        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + (sentence ? words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase()) : "");
       } else {
-        showNeedsSource();
+        summary.textContent = needsSource;
       }
     }
   };

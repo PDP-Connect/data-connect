@@ -128,7 +128,7 @@ const GO_TO_RECORD_UNSCOPED_RE =
 const GO_TO_RECORD_FEEDBACK_RE =
   /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
-  /The full list opens the whole kind; text search, date range, and local filters stay in Explore/;
+  /The full list opens every record of this type; text search, date range, and local filters stay in Explore/;
 const HEADER_FULL_LIST_DETAILS_RE =
   /<details className="rr-x-technical-details rr-x-explore-details">[\s\S]*fullListHref[\s\S]*<Link className="rr-link" href=\{fullListHref\}>Open the full list →/;
 const SEARCH_HAS_MORE_RE =

@@ -60,7 +60,7 @@ export const redesignScenes = [
   ...([
     ["approved", "approved", "ChatGPT can read your data now"],
     ["refused", "denied", "You did not allow ChatGPT"],
-    ["expired", "expired", "That request ran out"],
+    ["expired", "expired", "The request from ChatGPT ran out"],
   ] as const).map(([name, status, expect]) => defineScene({
     id: `assistant-outcome-${name}`,
     title: `Connect: a ${name} request`,
@@ -112,7 +112,7 @@ export const redesignScenes = [
     id: "app-latest-records",
     title: "The app page shows recent records above its daily reading activity",
     steps: [steam("a", steamRun(8)), { grant: { as: "g", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], readStream: "owned_games" } }],
-    pages: [{ path: "/apps/{grant:g}", expect: "Latest records it read" }],
+    pages: [{ path: "/apps/{grant:g}", expect: "What it has read lately" }],
   }),
   defineScene({
     id: "home-today-three-sources",

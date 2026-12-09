@@ -998,6 +998,8 @@ button.rr-g-chip:focus-visible {
 .rr-g-steps-path [data-state="current"] > .rr-g-steps-path__number { background: var(--foreground); color: var(--background); }
 .rr-g-steps-path__title { font-size: var(--text-intro); font-weight: var(--weight-title); line-height: var(--row-mark); }
 .rr-g-steps-path [data-state="later"] { color: var(--muted-foreground); }
+/* A failure said inside a step keeps the step's text size; its colour still sets it apart from the step's own lines. */
+.rr-g-steps-path .rr-g-verdict { font-size: var(--text-second); line-height: var(--leading-second); }
 .rr-g-record-figure { display: block; color: var(--foreground); font-size: var(--text-row); }
 .rr-g-record-day { color: var(--muted-foreground); font-size: var(--text-label); padding-block: var(--row-gap); }
 
