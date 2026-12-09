@@ -32,7 +32,7 @@ interface TestManifest {
   capabilities: { auth: Record<string, unknown> & { deployment_config?: { env_alias?: string }[] } };
   connector_id?: string;
   connector_key?: string;
-  manifest_uri?: string;
+  manifest_uri?: string | undefined;
   version?: string;
   [key: string]: unknown;
 }
