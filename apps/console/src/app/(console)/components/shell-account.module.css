@@ -22,13 +22,10 @@
 
 .summary::-webkit-details-marker { display: none; }
 
-/* The chevron is an in-flow flex item. On a touch screen globals.css gives every summary an
-   invisible ::after hit area (absolute, centred); without these three lines the chevron kept that
-   position and was drawn over the middle of the name. The summary is already 44px tall. */
 .summary::after {
+  /* The touch-size rule in globals.css makes every summary's ::after an absolute, centred hit area.
+     This arrow is drawn in the row, after the name, so it must leave that placement. */
   position: static;
-  top: auto;
-  left: auto;
   width: .4rem;
   height: .4rem;
   flex: none;
@@ -36,6 +33,11 @@
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: translateY(-.1rem) rotate(45deg);
+}
+
+/* The arrow took the place of globals.css's 44 px hit area, so on a touch screen the row is that tall itself. */
+@media (pointer: coarse) {
+  .summary { min-height: 44px; }
 }
 
 .name {
