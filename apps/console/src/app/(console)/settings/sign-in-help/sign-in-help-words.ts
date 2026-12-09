@@ -13,9 +13,9 @@ export const SIGN_IN_HELP_PATH = "/settings/password-and-sign-in";
 /** A change that did not save, here and on the People page. */
 export const CHANGE_NOT_SAVED = "That change couldn’t be saved. Try again.";
 export const HELP_LINK_FAILED = "Could not make a link for this person. Try again.";
-/** The person's browser was set up at an address this server no longer answers at, so a link could not work. */
+/** The person's browser was set up at an address that is no longer among the addresses this DataConnect is set up to use (whether an address answers now is not checked), so a link could not work. */
 export const HELP_LINK_ADDRESS_GONE =
-  "This person turned on admin help at an address this DataConnect no longer uses, so a link would not work. They can use their recovery code instead.";
+  "This person turned on admin help at an address this DataConnect no longer uses, so a link would not work. They can find the ways back in on the Forgot password page.";
 
 /** The recovery-code step while joining. */
 export function joinHelpLabel(admin: string): string {

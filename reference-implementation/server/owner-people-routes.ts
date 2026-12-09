@@ -616,15 +616,20 @@ ${elsewhere}
 	const pageAdmin = requireOpenServerRequest
 		? Object.assign(
 				async (req: R, res: S, next: () => void) => {
-					let admitted = false;
-					await requireOpenServerRequest(req, res, () => {
-						admitted = true;
-					});
-					if (admitted) await requirePageAdmin(req, res, next);
+					if (await openServerAdmits(req, res)) await requirePageAdmin(req, res, next);
 				},
 				{ [READS_THROUGH_READ_AUTHORITY]: true as const },
 			)
 		: requirePageAdmin;
+	/** With no password, the owner gate's own decision, run before a route reads anything of the request. */
+	async function openServerAdmits(req: R, res: S): Promise<boolean> {
+		if (!requireOpenServerRequest) return true;
+		let admitted = false;
+		await requireOpenServerRequest(req, res, () => {
+			admitted = true;
+		});
+		return admitted;
+	}
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -1003,6 +1008,7 @@ ${elsewhere}
 	});
 
 	post("/owner/sign-in-help", async (req, res) => {
+		if (!(await openServerAdmits(req, res))) return;
 		if (!deps.csrfAuthorized(req, res)) return;
 		// The session gate comes before the body is read, as on every owner write.
 		const person = await signedInWithAppPassword(req, res);
@@ -1063,6 +1069,7 @@ ${elsewhere}
 	/** A link is used signed out, like an invitation: nobody's session is in the browser that sets the password. */
 	async function mayUseHelpLink(req: R, res: S): Promise<boolean> {
 		res.setHeader("Cache-Control", "no-store");
+		if (!(await openServerAdmits(req, res))) return false;
 		if (!deps.enabled) {
 			error(res, 404, "owner_auth_disabled", "Owner sign-in is disabled.");
 			return false;
@@ -1213,7 +1220,7 @@ ${elsewhere}
 		const issued = await orBusy(res, HELP_LINK_BUSY_MESSAGE, () => issueSignInHelpLink(helper, target, answersAt));
 		if (issued === null) return;
 		if (issued.kind === "address_gone") {
-			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server no longer answers at. They can use their recovery code instead.");
+			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server is no longer set up to use, so a link would not work. They can find the ways back in on the Forgot password page.");
 			return;
 		}
 		if (issued.kind === "no_address") {

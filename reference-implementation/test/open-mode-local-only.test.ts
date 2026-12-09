@@ -638,10 +638,6 @@ const OPEN_WRITES = new Set([
   "POST /owner/invite/accept",
   "POST /owner/password/change",
   "POST /owner/desktop-pairings/redeem",
-  // A help link's page, for someone signed out: bound to the link's token and to the browser where help was turned
-  // on (people-sign-in-help.ts). With no password set these answer owner_auth_disabled.
-  "POST /owner/sign-in-help/preview",
-  "POST /owner/sign-in-help/use",
   // Signs a caller's nonce with the server's public identity key; it reads nothing of the owner's.
   "POST /owner/desktop-pairings/identity",
 ]);

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // "Help Maya sign in again" on the desktop, when the address Maya's browser used was the only one other devices
-// could open and it is gone. The admin is told Maya can use her recovery code, as when any other address is gone,
-// and no link is made. The server is real; only the desktop's address list is a stand-in (no verified route, no
+// could open and it is gone. The admin is pointed to the Forgot password page, which offers Maya only ways that work, and no
+// link is made. The server is real; only the desktop's address list is a stand-in (no verified route, no
 // configured local-network address).
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
@@ -30,7 +30,7 @@ interface World {
   people: Record<"A" | "B", { sessionCookie: string }>;
 }
 
-test("with no address left that another device can open, the admin is pointed to the person's recovery code and no link is made", async (t) => {
+test("with no address left that another device can open, the admin is pointed to the Forgot password page and no link is made", async (t) => {
   const worldModule: string = "../../../../../../../reference-implementation/test/helpers/people/world.ts";
   const { startPeopleWorld, B_PASSWORD } = await import(worldModule) as {
     startPeopleWorld(opts: { appManagedPassword: true }): Promise<World>;
@@ -66,6 +66,9 @@ test("with no address left that another device can open, the admin is pointed to
   const { helpSignIn } = await import("./people-actions.ts");
   const { HELP_LINK_ADDRESS_GONE } = await import("../sign-in-help/sign-in-help-words.ts");
   assert.deepEqual(await helpSignIn(b.id), { ok: false, message: HELP_LINK_ADDRESS_GONE });
+  // B has no recovery code here, so the advice must not depend on one.
+  assert.ok(!HELP_LINK_ADDRESS_GONE.includes("recovery code"), HELP_LINK_ADDRESS_GONE);
+  assert.ok(HELP_LINK_ADDRESS_GONE.includes("Forgot password page"), HELP_LINK_ADDRESS_GONE);
 
   const activity = await (await fetch(new URL("/owner/sign-in-help/activity", world.asUrl), {
     headers: { Accept: "application/json", Cookie: admin },

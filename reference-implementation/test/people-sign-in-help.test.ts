@@ -331,7 +331,9 @@ test("a link is made on the address B's browser used, and not at all once the se
 	const gone = await call(a, `/owner/people/${encodeURIComponent(ids.B)}/sign-in-help`, { answersAt: ["https://a-new-address.example"] });
 	assert.equal(gone.status, 409);
 	assert.equal((gone.body?.error as { code?: string } | undefined)?.code, "sign_in_help_address_gone");
-	assert.match(String((gone.body?.error as { message?: string } | undefined)?.message), /recovery code/);
+	// The admin is not told whether the person has a recovery code: the advice holds either way.
+	assert.doesNotMatch(String((gone.body?.error as { message?: string } | undefined)?.message), /recovery code/);
+	assert.match(String((gone.body?.error as { message?: string } | undefined)?.message), /Forgot password page/);
 	assert.equal((await sqlAll("SELECT link_id FROM people_sign_in_help_links WHERE person_id = ?", [ids.B])).length, linksBefore, "no link is made");
 
 	const here = new URL(world.asUrl).origin;
