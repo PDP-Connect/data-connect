@@ -120,6 +120,7 @@ import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 type SemanticManifestStream = SearchSemanticManifestStream & {
   query?: { search?: { semantic_fields?: string[] } };
@@ -5481,15 +5482,15 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async persistSnapshot({ snapshotId, query, planHash, resultsJson }) {
     await postgresQuery(
       `
-      INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
-      VALUES ($1, $2, $3, $4::jsonb)
+      INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json, created_at)
+      VALUES ($1, $2, $3, $4::jsonb, $5)
       ON CONFLICT(snapshot_id) DO UPDATE SET
         query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
-        created_at = (now() AT TIME ZONE 'utc')::text
+        created_at = excluded.created_at
       `,
-      [snapshotId, query, planHash, resultsJson]
+      [snapshotId, query, planHash, resultsJson, nowIso()]
     );
   },
 };
@@ -5499,7 +5500,7 @@ const sqliteSemanticSearchStore: SemanticSearchStore = {
     getOne(referenceQueries.searchSemanticRecordsGetRecordByKey, [connectorInstanceId, stream, recordKey]),
   loadSnapshotRow: (snapshotId) => getOne(referenceQueries.searchSemanticSnapshotsGetById, [snapshotId]),
   persistSnapshot: ({ snapshotId, query, planHash, resultsJson }) => {
-    exec(referenceQueries.searchSemanticSnapshotsInsert, [snapshotId, query, planHash, resultsJson]);
+    exec(referenceQueries.searchSemanticSnapshotsInsert, [snapshotId, query, planHash, resultsJson, nowIso()]);
   },
 };
 
@@ -5753,7 +5754,7 @@ function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticS
   if (!row) {
     return null;
   }
-  const createdAt = new Date(`${String(row.created_at)}Z`).getTime();
+  const createdAt = Date.parse(zoneStoredUtcTimestamp(String(row.created_at)));
   if (Number.isFinite(createdAt) && Date.now() - createdAt > SNAPSHOT_TTL_MS) {
     return null;
   }

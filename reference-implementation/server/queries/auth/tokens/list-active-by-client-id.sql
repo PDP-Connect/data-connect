@@ -14,4 +14,4 @@
 SELECT token_id, token_kind, created_at, expires_at
 FROM tokens
 WHERE client_id = ? AND subject_id = ? AND revoked = 0
-ORDER BY created_at DESC
+ORDER BY julianday(created_at) DESC

@@ -791,7 +791,8 @@ fn run_supervisor(
         let spawned_pgid = None;
         observer.spawned(&spec.label, spawned_pid, spawned_pgid, port);
 
-        match wait_for_readiness(&spec.readiness, port, &state, &spawned.stdout_lines) {
+        let readiness = wait_for_readiness(&spec.readiness, port, &state, &spawned.stdout_lines);
+        let readiness_failure = match readiness {
             ReadinessOutcome::Ready => {
                 emit(&spec, &sink, LifecycleState::Ready);
                 if !readiness_reported {
@@ -812,16 +813,17 @@ fn run_supervisor(
                     return;
                 }
                 let (stdout_tail, stderr_tail) = spawned.output.drain();
-                log_exit_before_readiness(&spec.label, status.as_ref(), &stdout_tail, &stderr_tail);
+                log_exit_before_readiness(&spec.label, Some(&status), &stdout_tail, &stderr_tail);
                 emit(
                     &spec,
                     &sink,
                     LifecycleState::Exited {
-                        code: status.and_then(|status| status.code()),
+                        code: status.code(),
                     },
                 );
+                format!("{} exited before readiness ({status})", spec.label)
             }
-            ReadinessOutcome::TimedOut(message) => {
+            ReadinessOutcome::Failed(message) => {
                 log::error!("[{}] {}", spec.label, message);
                 match stop_current_child(&spec, &state) {
                     Ok(Some(status)) => emit(
@@ -839,6 +841,7 @@ fn run_supervisor(
                         return;
                     }
                 }
+                format!("{}: {message}", spec.label)
             }
             ReadinessOutcome::StopRequested => {
                 let _ = stop_current_child(&spec, &state);
@@ -850,7 +853,7 @@ fn run_supervisor(
                 state.finish();
                 return;
             }
-        }
+        };
 
         if state.stopping.load(Ordering::Acquire) {
             emit_stopped(&spec, &state, &sink);
@@ -863,10 +866,7 @@ fn run_supervisor(
 
         if !schedule_restart(&spec, &state, &sink, &mut restart_count, "readiness failed") {
             if !readiness_reported {
-                let _ = ready_sender.send(Err(format!(
-                    "{} did not become ready before its deadline",
-                    spec.label
-                )));
+                let _ = ready_sender.send(Err(readiness_failure));
             }
             state.finish();
             return;
@@ -1624,8 +1624,8 @@ fn spec_requires_adjacent_port(spec: &ProcessSpec) -> bool {
 
 enum ReadinessOutcome {
     Ready,
-    Exited(Option<ExitStatus>),
-    TimedOut(String),
+    Exited(ExitStatus),
+    Failed(String),
     StopRequested,
 }
 
@@ -1647,10 +1647,10 @@ fn wait_for_readiness(
                 return ReadinessOutcome::StopRequested;
             }
             if let Some(status) = child_exit_status(state) {
-                return ReadinessOutcome::Exited(Some(status));
+                return ReadinessOutcome::Exited(status);
             }
             if Instant::now() >= deadline {
-                return ReadinessOutcome::TimedOut(format!(
+                return ReadinessOutcome::Failed(format!(
                     "stdout marker {:?} was not seen before the deadline",
                     marker
                 ));
@@ -1665,9 +1665,9 @@ fn wait_for_readiness(
                     // exit status when the child writes and exits at once.
                     thread::sleep(READINESS_POLL_INTERVAL);
                     if let Some(status) = child_exit_status(state) {
-                        return ReadinessOutcome::Exited(Some(status));
+                        return ReadinessOutcome::Exited(status);
                     }
-                    return ReadinessOutcome::TimedOut(
+                    return ReadinessOutcome::Failed(
                         "stdout closed before its readiness marker was seen".to_string(),
                     );
                 }
@@ -1686,7 +1686,7 @@ fn wait_for_readiness(
             {
                 Ok(client) => client,
                 Err(error) => {
-                    return ReadinessOutcome::TimedOut(format!(
+                    return ReadinessOutcome::Failed(format!(
                         "HTTP readiness client failed: {error}"
                     ))
                 }
@@ -1696,10 +1696,10 @@ fn wait_for_readiness(
                     return ReadinessOutcome::StopRequested;
                 }
                 if let Some(status) = child_exit_status(state) {
-                    return ReadinessOutcome::Exited(Some(status));
+                    return ReadinessOutcome::Exited(status);
                 }
                 if Instant::now() >= deadline {
-                    return ReadinessOutcome::TimedOut(format!(
+                    return ReadinessOutcome::Failed(format!(
                         "HTTP readiness URL {url} did not respond successfully before the deadline"
                     ));
                 }
@@ -2409,7 +2409,7 @@ mod tests {
         let spawned = spawn_process(&spec, 0).unwrap();
         state.child.lock().unwrap().replace(spawned.child);
 
-        let ReadinessOutcome::Exited(Some(status)) =
+        let ReadinessOutcome::Exited(status) =
             wait_for_readiness(&spec.readiness, 0, &state, &spawned.stdout_lines)
         else {
             panic!("fast child should exit before readiness");
@@ -2418,9 +2418,37 @@ mod tests {
         let message =
             exit_before_readiness_message(&spec.label, Some(&status), &stdout_tail, &stderr_tail);
 
+        assert_eq!(status.code(), Some(23));
         assert!(message.contains("exit_code=Some(23)"), "{message}");
         assert!(message.contains("fast stdout tail"), "{message}");
         assert!(message.contains("fast stderr tail"), "{message}");
+
+        let Err(error) = Supervisor::new(spec, RecordingSink::default()).start() else {
+            panic!("fast child should fail to start");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("test-sidecar exited before readiness ({status})")
+        );
+    }
+
+    #[test]
+    fn closed_stdout_reports_why_readiness_failed() {
+        let script = node_script("require('node:fs').closeSync(1); setInterval(() => {}, 1000);");
+        let spec = base_spec(
+            script.path(),
+            Readiness::StdoutMarker {
+                marker: "never emitted".to_string(),
+                deadline: Duration::from_secs(3),
+            },
+        );
+        let Err(error) = Supervisor::new(spec, RecordingSink::default()).start() else {
+            panic!("child with closed stdout should fail to start");
+        };
+        assert_eq!(
+            error.to_string(),
+            "test-sidecar: stdout closed before its readiness marker was seen"
+        );
     }
 
     /// Waits for `child` to exit, killing it after `timeout` so a failing test
@@ -2650,7 +2678,7 @@ process.exit(23);"#,
         let state = SupervisorState::new();
         let spawned = spawn_process(&spec, 0).unwrap();
         state.child.lock().unwrap().replace(spawned.child);
-        let ReadinessOutcome::Exited(Some(status)) =
+        let ReadinessOutcome::Exited(status) =
             wait_for_readiness(&spec.readiness, 0, &state, &spawned.stdout_lines)
         else {
             panic!("leader should exit before readiness");
@@ -3261,8 +3289,12 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 host_header: None,
             },
         );
-        let result = Supervisor::new(spec, ArcSink(Arc::clone(&sink))).start();
-        assert!(result.is_err());
+        let Err(error) = Supervisor::new(spec, ArcSink(Arc::clone(&sink))).start() else {
+            panic!("probe without the trusted host header should fail to start");
+        };
+        assert!(error
+            .to_string()
+            .ends_with("did not respond successfully before the deadline"));
     }
 
 
