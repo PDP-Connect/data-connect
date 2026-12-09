@@ -20,7 +20,9 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { request } from "node:http";
 import test from "node:test";
 import type { RouteView } from "@tnunamak/gozar";
@@ -29,7 +31,10 @@ import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { serverMayBeReachableFromOutside, startServer } from "../server/index.ts";
 import { LOCAL_REQUESTS_ONLY, NOT_ANSWERING_WHILE_REACHABLE } from "../server/owner-auth.ts";
+import { unhostedRouteMayRemain } from "../server/reachability/host.ts";
+import { OPERATIONS_FOLDER, ReachabilityOperations } from "../server/reachability/operations.ts";
 import { ReachabilityService } from "../server/reachability/service.ts";
+import { HOME_RECORD, REACHABILITY_HOME_ENV } from "../server/reachability/socket-home.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
@@ -394,13 +399,127 @@ test("with no owner password, a server that cannot tell what it published refuse
 });
 
 test("unknown is never nothing published: an unsettled or failed remote access host counts as maybe reachable", () => {
-  const known = { hostFailed: false, hostUnavailable: false, postureOn: false, serviceMayCarry: false, settled: true };
+  const known = {
+    hostFailed: false,
+    hostUnavailable: false,
+    postureOn: false,
+    serviceMayCarry: false,
+    settled: true,
+    unhostedRouteMayRemain: false,
+  };
   assert.equal(serverMayBeReachableFromOutside(known), false, "a settled host that holds nothing");
   assert.equal(serverMayBeReachableFromOutside({ ...known, settled: false }), true, "before the host has settled");
   assert.equal(serverMayBeReachableFromOutside({ ...known, hostFailed: true }), true, "a host that failed to start");
   assert.equal(serverMayBeReachableFromOutside({ ...known, hostUnavailable: true }), true, "a host that reported itself unavailable");
   assert.equal(serverMayBeReachableFromOutside({ ...known, serviceMayCarry: true }), true, "a service that may carry requests");
   assert.equal(serverMayBeReachableFromOutside({ ...known, postureOn: true }), true, "the saved remote-access posture on");
+  assert.equal(
+    serverMayBeReachableFromOutside({ ...known, unhostedRouteMayRemain: true }),
+    true,
+    "no host selected for data on which remote access was set up before"
+  );
+});
+
+/** Runs `run` with a fresh data folder and the given environment, restoring both after. */
+async function withDataFolder(env: Record<string, string>, run: (dataDir: string) => Promise<void>): Promise<void> {
+  const dataDir = mkdtempSync(join(tmpdir(), "open-mode-unhosted-"));
+  const applied: Record<string, string> = { ...env, PDPP_DATA_DIR: dataDir };
+  const previous = Object.fromEntries(Object.keys(applied).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, applied);
+  try {
+    await run(dataDir);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+}
+
+test("with no host selected, only data on which remote access was never set up rules out an earlier route", async (t) => {
+  await t.test("no host was ever set up and the journal is empty", () =>
+    withDataFolder({}, async (dataDir) => {
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), false);
+    })
+  );
+  for (const name of ["reachability", "reachability-home"]) {
+    await t.test(`a host folder (${name}) is left`, () =>
+      withDataFolder({}, async (dataDir) => {
+        mkdirSync(join(dataDir, name));
+        assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+      })
+    );
+  }
+  await t.test("the record of where the desktop keeps its remote access files is left", () =>
+    withDataFolder({}, async (dataDir) => {
+      writeFileSync(join(dataDir, HOME_RECORD), "{}");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("the journal names an operation", () =>
+    withDataFolder({}, async (dataDir) => {
+      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("the journal folder holds a file that is not a readable record", () =>
+    withDataFolder({}, async (dataDir) => {
+      mkdirSync(join(dataDir, OPERATIONS_FOLDER));
+      writeFileSync(join(dataDir, OPERATIONS_FOLDER, "00000000-0000-4000-8000-000000000000.json"), "not json");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("the journal folder cannot be read", () =>
+    withDataFolder({}, async (dataDir) => {
+      writeFileSync(join(dataDir, OPERATIONS_FOLDER), "not a folder");
+      assert.equal(unhostedRouteMayRemain({ dataDir, env: {} }), true);
+    })
+  );
+  await t.test("the desktop row was asked for but not selected", () =>
+    withDataFolder({}, async (dataDir) => {
+      const env = { PDPP_MANAGED_DESKTOP_HOST: "1" };
+      assert.equal(unhostedRouteMayRemain({ dataDir, env }), true);
+    })
+  );
+  await t.test("the owner chose a remote access home", () =>
+    withDataFolder({}, async (dataDir) => {
+      const env = { [REACHABILITY_HOME_ENV]: join(dataDir, "elsewhere") };
+      assert.equal(unhostedRouteMayRemain({ dataDir, env }), true);
+    })
+  );
+});
+
+test("with no owner password and no host selected, the server refuses this device unless remote access was never set up", async (t) => {
+  const timeline = (asPort: number, host: string) =>
+    send(asPort, "GET", "/_ref/records/timeline?limit=1", { Accept: "application/json", ...relayed(host) });
+  await t.test("no host was ever set up and nothing is journaled: this device is the owner", () =>
+    withDataFolder({}, () =>
+      withServer({}, async ({ asPort }) => {
+        const answer = await timeline(asPort, `127.0.0.1:${asPort}`);
+        assert.equal(answer.status, 200, answer.body.slice(0, 200));
+      })
+    )
+  );
+  const refused = async (asPort: number) => {
+    for (const host of [`127.0.0.1:${asPort}`, `localhost:${asPort}`]) {
+      const answer = await timeline(asPort, host);
+      assert.equal(answer.status, 403, `${host}: ${answer.body.slice(0, 200)}`);
+      assert.equal(
+        (JSON.parse(answer.body) as { error?: { message?: string } }).error?.message,
+        NOT_ANSWERING_WHILE_REACHABLE.message
+      );
+    }
+  };
+  await t.test("an earlier run journaled a route start", () =>
+    withDataFolder({}, async (dataDir) => {
+      await new ReachabilityOperations(join(dataDir, OPERATIONS_FOLDER)).start("start", null, () => new Promise(() => {}));
+      await withServer({}, ({ asPort }) => refused(asPort));
+    })
+  );
+  await t.test("the desktop row was asked for, but its supervisor evidence does not match", () =>
+    withDataFolder({ PDPP_MANAGED_DESKTOP_HOST: "1" }, () => withServer({}, ({ asPort }) => refused(asPort)))
+  );
 });
 
 test("with no owner password and nothing published, the same relay-shaped request from this device is the owner", async () => {
