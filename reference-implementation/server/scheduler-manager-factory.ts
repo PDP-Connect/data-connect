@@ -35,6 +35,7 @@ import { canonicalConnectorKey } from "./connector-key.ts";
 import { getConnectorSummaryEvidence, reconcileDirtyConnectorSummaryEvidence } from "./connector-summary-read-model.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { systemScope } from "./person-scope.ts";
 import { getSyncState, putSyncState } from "./records.ts";
 import { getConnectorAttentionProjection, getConnectorSummaryForRoute } from "./ref-control.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
@@ -796,8 +797,9 @@ export function createReferenceSchedulerManager({
         // occasionally missing one debt-bounded forward run.
         try {
           const instanceId = connectorInstanceId || connectorId;
-          await reconcileDirtyConnectorSummaryEvidence([instanceId]);
-          const evidence = await getConnectorSummaryEvidence(instanceId);
+          const repairScope = systemScope("repair summary evidence for connections the scheduler ran");
+          await reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]);
+          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
           return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);

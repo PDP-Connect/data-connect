@@ -7,6 +7,7 @@
  * nothing after the abort, and its in-flight key must stay held until the work it left running has stopped.
  */
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -140,7 +141,7 @@ test("a SQLite repair stopped in the middle of its backfill writes nothing after
 	withDriftedRecord(async () => {
 		const { entered, release } = pauseBackfill();
 		const controller = new AbortController();
-		const round = runRecordDerivedRepairRound({
+		const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
 			connectorId: CONNECTOR_ID,
 			signal: controller.signal,
 			stopGraceMs: 20,
@@ -163,7 +164,7 @@ test("the stopped repair's round waits for the backfill to stop, and its key sta
 		const { entered, release } = pauseBackfill();
 		const controller = new AbortController();
 		let roundSettled = false;
-		const round = runRecordDerivedRepairRound({
+		const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
 			connectorId: CONNECTOR_ID,
 			signal: controller.signal,
 			stopGraceMs: 5000,
@@ -187,7 +188,7 @@ test("a round that gives up on a backfill still running keeps its key held until
 	withDriftedRecord(async () => {
 		const { entered, release } = pauseBackfill();
 		const controller = new AbortController();
-		const round = runRecordDerivedRepairRound({
+		const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), {
 			connectorId: CONNECTOR_ID,
 			signal: controller.signal,
 			stopGraceMs: 20,
@@ -200,7 +201,7 @@ test("a round that gives up on a backfill still running keeps its key held until
 			connectorId: CONNECTOR_ID,
 			nowIso: "2999-01-01T00:00:00.000Z",
 		};
-		const whileRunning = await runRecordDerivedRepairRound(later);
+		const whileRunning = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), later);
 		assert.equal(
 			whileRunning.attempted,
 			0,
@@ -211,7 +212,7 @@ test("a round that gives up on a backfill still running keeps its key held until
 		release.resolve();
 		await untilIdle();
 		__setSqliteRecordSortBackfillPhaseHookForTest(null);
-		const afterwards = await runRecordDerivedRepairRound(later);
+		const afterwards = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), later);
 		assert.equal(
 			afterwards.completed,
 			1,

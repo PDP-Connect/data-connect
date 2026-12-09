@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
@@ -39,6 +40,7 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const ISSUER = "https://as.example";
+const SETUP_SCOPE = systemScope("test the pairwise identity setup");
 const SECTOR = "https://sector.example/applications.json";
 const OTHER_SECTOR = "https://other.example/sector.json";
 const INTERNAL_SUBJECT = "person-4";
@@ -72,7 +74,7 @@ async function setup(): Promise<void> {
 			issuer: ISSUER,
 		});
 	}
-	await completePairwiseIdentityLegacyBackfill(ISSUER);
+	await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 }
 
 function context() {
@@ -1302,7 +1304,7 @@ if (POSTGRES_URL) {
 					clientSector: SECTOR,
 					issuer: ISSUER,
 				});
-				await completePairwiseIdentityLegacyBackfill(ISSUER);
+				await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 				await recordPairwiseAsInstanceAuthority({
 					canonicalSourceId: SOURCE,
 					declarationVersion: "declaration-v1",

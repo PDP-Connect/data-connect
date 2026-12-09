@@ -29,6 +29,8 @@ import { listConnectorSummaries } from "../server/ref-control.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const SOURCE_ID = "https://test.pdpp.dev/connectors/grant-fail-closed";
 const CONNECTOR_ID = "grant-fail-closed";
 const STREAM = "messages";
@@ -87,7 +89,7 @@ test(
 
     // Simulate the owner viewing the dashboard / catalog. This is the read
     // that previously materialized a phantom default-account connection.
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     assert.equal(summaries.length, 0, "owner with zero connections sees zero connections after the read");
     assert.equal(
       store.listByOwner(OWNER_AUTH_DEFAULT_SUBJECT_ID).length,

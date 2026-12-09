@@ -319,6 +319,14 @@ test("when who is asking cannot be read, the review page says so instead of gues
   assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
 });
 
+test("a single-source review whose client could not be read names no app and no address, only that it could not check", () => {
+  // The saved review still holds the name the request gave; it is not a successful read of who is asking now.
+  const html = visibleMarkup(render(consent(), false, null, true));
+  assert.match(html, /Could not check who is asking\./);
+  assert.doesNotMatch(html, /Says it is|Concert Finder is asking|No address given|go back to|verified at/);
+  assert.doesNotMatch(html.replace(/Could not check who is asking\./g, ""), /Could not check who is asking/);
+});
+
 test("the review page does not label the app website as a return destination", () => {
   const original = artifact();
   const detail = consent({
