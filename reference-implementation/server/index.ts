@@ -3240,12 +3240,16 @@ export async function resolveProviderAuthDeploymentEnv(
     providerSignInRegistry.loadShipped()
   );
   const mayRead = providerSignInEnvNames(manifest as SignInDefinitionLike, providerSignInRegistry.loadShipped());
-  const identityGroup = manifestProviderIdentityGroup(manifest as ConnectorManifest);
-  if (!identityGroup) {
-    return env;
-  }
   const entries = connectionConfigDeploymentFieldsFromManifest(manifest as ConnectorManifest);
-  if (entries.length === 0) {
+  for (const entry of entries) {
+    // A legacy entry names no env alias and readiness only asks whether a setting of that
+    // name exists: say "set", never copy the value.
+    if (entry.envAlias === null && process.env[entry.logicalKey]?.trim()) {
+      env[entry.logicalKey] = "set";
+    }
+  }
+  const identityGroup = manifestProviderIdentityGroup(manifest as ConnectorManifest);
+  if (!identityGroup || entries.length === 0) {
     return env;
   }
   const resolver = createDeploymentConfigResolver({
