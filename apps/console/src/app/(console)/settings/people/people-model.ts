@@ -3,6 +3,7 @@
 
 import { COUNT_LANGUAGE, countWords, joinList } from "@pdpp/display/plain-words";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
+import { LINK_WAITING } from "pdpp-reference-implementation/sign-in-service-words";
 import { z } from "zod";
 
 export const PEOPLE_PATH = "/settings/people";
@@ -28,6 +29,8 @@ const person = z.object({
   signInService: z.string().nullable().optional(),
   joinedThroughService: z.string().nullable().optional(),
   noLongerIn: z.object({ groups: z.array(z.string()), since: z.string() }).nullable().optional(),
+  /** A password of their own, and their link to the active sign-in service: proven by a sign-in through it, or waiting. */
+  signInWays: z.object({ password: z.boolean(), service: z.enum(["proven", "waiting"]).nullable() }).optional(),
 });
 
 const invitation = z.object({
@@ -39,6 +42,8 @@ const invitation = z.object({
 export const peopleRoster = z.object({
   people: z.array(person),
   invites: z.array(invitation),
+  /** The sign-in service set up here, by name; null when a password is the only way in. */
+  activeSignInService: z.string().nullable().optional(),
 });
 
 export type PeopleRosterModel = z.infer<typeof peopleRoster> & { now: number };
@@ -66,6 +71,30 @@ export function rosterOrder(people: readonly RosterPerson[]): RosterPerson[] {
     .map((person, index) => ({ person, index }))
     .sort((a, b) => rank(a.person) - rank(b.person) || a.index - b.index)
     .map(({ person }) => person);
+}
+
+/** The service before the admin has named it, as Settings calls it. */
+const UNNAMED_SERVICE = "your sign-in service";
+
+/**
+ * The method line on a person's row: how they sign in, as one sentence. Only on a server with a sign-in service set
+ * up; where a password is the only way in, no row has one. A link no sign-in has proven yet says so inside the
+ * sentence, after the service it waits on.
+ */
+export function signInWay(
+  ways: RosterPerson["signInWays"],
+  service: string | null | undefined
+): { words: string; waiting: string | null } | null {
+  if (service == null || !ways) {
+    return null;
+  }
+  const options = [ways.password ? "a password" : null, ways.service ? service.trim() || UNNAMED_SERVICE : null].filter(
+    (option): option is string => option !== null
+  );
+  if (options.length === 0) {
+    return null;
+  }
+  return { words: `Signs in with ${options.join(" or ")}`, waiting: ways.service === "waiting" ? LINK_WAITING : null };
 }
 
 const MEGABYTE = 1_000_000;

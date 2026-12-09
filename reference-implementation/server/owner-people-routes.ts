@@ -161,6 +161,12 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly signInNameRequired: () => Promise<boolean>;
 }
 
+/** A person's link to the active sign-in service: proven by a sign-in through it, waiting for one, or none. */
+function linkState(link: { readonly proven: boolean } | undefined): "proven" | "waiting" | null {
+	if (link === undefined) return null;
+	return link.proven ? "proven" : "waiting";
+}
+
 /** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
 function providerMethod(link: { readonly proven: boolean } | undefined, label: string | undefined): string | null {
 	if (link === undefined || label === undefined) return null;
@@ -630,6 +636,11 @@ ${elsewhere}
 				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
 				providerMethod(providerContacts.get(person.subjectId), activeProvider?.label),
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
+			// The same two facts, for People to say in its own words: a password of their own, and the service link.
+			signInWays: {
+				password: !["disabled", "provider"].includes(deps.credentialSourceFor(person)),
+				service: linkState(providerContacts.get(person.subjectId)),
+			},
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
@@ -649,6 +660,7 @@ ${elsewhere}
 						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
 						// The name of the sign-in service this person signs in through, if any.
 						signInService: person.signInService,
+						signInWays: person.signInWays,
 						joinedThroughService: person.join ? person.join.joinedAt : null,
 						noLongerIn: person.join?.noLongerMatchingSince
 							? { groups: person.join.ruleGroups, since: person.join.noLongerMatchingSince } : null,
@@ -671,6 +683,8 @@ ${elsewhere}
 					storageBytes: 0,
 				})),
 				...(serverStorageBytes === undefined ? {} : { serverStorageBytes }),
+				// The sign-in service people can use here, by name; null when a password is the only way in.
+				...(management ? { activeSignInService: deps.enabled && activeProvider ? activeProvider.label : null } : {}),
 			});
 			return;
 		}

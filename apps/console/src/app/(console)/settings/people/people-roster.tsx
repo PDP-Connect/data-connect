@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
-import { LINK_WAITING } from "pdpp-reference-implementation/sign-in-service-words";
 import { Menu } from "@base-ui/react/menu";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -21,7 +20,7 @@ import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
-import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, spaceWords } from "./people-model.ts";
+import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, signInWay, spaceWords } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 import { personDate } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
@@ -60,23 +59,45 @@ function initials(name: string) {
     .join("");
 }
 
-/** The line under a name: how the person is known at sign-in, each value once. No line when there is none. */
-/**
- * The line under a person's name: the sign-in service's email, then the sign-in name. While no sign-in has proven
- * the service link, the mark sits beside the email, on the same row, so a waiting link never reads as a proven one
- * (#1168's roster conditions). The server marks the wait on the sign-in method from the same link (owner-people-routes).
- */
+/** The line under a name: how the person is known at sign-in, the service's email then the sign-in name, each once. */
 function SignInLine({ person }: { person: PeopleRosterModel["people"][number] }) {
-  const waiting = person.signInContact !== null && person.signInMethod.includes(LINK_WAITING);
   const name = person.signInName && person.signInName !== person.signInContact ? person.signInName : null;
   if (!person.signInContact && !name) return null;
   return (
     <p className={styles.signInName}>
       {person.signInContact ? <span className={styles.contact}>{person.signInContact}</span> : null}
-      {waiting ? <> <span className={styles.waiting}>{LINK_WAITING}</span></> : null}
       {person.signInContact && name ? " · " : null}
       {name}
     </p>
+  );
+}
+
+/**
+ * The method line and the space used: two items, never one string. The waiting words for a link no sign-in has
+ * proven are inside the method sentence and nowhere else. On a phone the size sits beside the method when it fits and
+ * drops whole to its own line when it does not; on a wider screen it is in its own column.
+ */
+function WaysAndSpace({ person, service }: { person: RosterPerson; service: string | null | undefined }) {
+  const way = signInWay(person.signInWays, service);
+  return (
+    <div className={styles.ways}>
+      {way ? (
+        <p className={styles.method}>
+          {way.words}
+          {way.waiting ? <> <span className={styles.waiting}>{way.waiting}</span></> : null}
+        </p>
+      ) : null}
+      {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
+      <p className={styles.space}>
+        {person.storageBytes === null ? null : (
+          <>
+            {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
+            <span className="sr-only max-sm:not-sr-only">Space used: </span>
+            {spaceWords(person.storageBytes)}
+          </>
+        )}
+      </p>
+    </div>
   );
 }
 
@@ -269,16 +290,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
                   ) : null}
                 </div>
               </div>
-              {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
-              <p className={styles.space}>
-                {person.storageBytes === null ? null : (
-                  <>
-                    {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
-                    <span className="sr-only max-sm:not-sr-only">Space used: </span>
-                    {spaceWords(person.storageBytes)}
-                  </>
-                )}
-              </p>
+              <WaysAndSpace person={person} service={roster.activeSignInService} />
               <div className={styles.actions}>
                 <PersonActions
                   onChange={(change) => choose(person, change)}

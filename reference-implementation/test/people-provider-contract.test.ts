@@ -1379,15 +1379,19 @@ peopleTest("settings-says-an-unproven-link-waits-for-the-next-sign-in-through-th
 	// The same fact in People, read the way the page reads it on each load.
 	const roster = async () => {
 		const list = await (await world.get("/owner/people?view=management", world.admin)).json() as {
-			people: Array<{ id: string; signInContact: string | null; signInMethod: string }>;
+			activeSignInService: string | null;
+			people: Array<{ id: string; signInContact: string | null; signInMethod: string; signInWays: { password: boolean; service: string | null } }>;
 		};
 		const entry = list.people.find((person) => person.id === maya.personId);
-		return { contact: entry?.signInContact, method: String(entry?.signInMethod) };
+		// People's method line is said from these: the service set up here, and her two ways in.
+		assert.equal(list.activeSignInService, "Household");
+		return { contact: entry?.signInContact, method: String(entry?.signInMethod), ways: entry?.signInWays };
 	};
 	const waits = async (because: string) => {
 		const row = await roster();
 		assert.equal(row.contact, "maya-stored@household.invalid", `${because}: the email shown is the waiting link's own`);
 		assert.match(row.method, /^Password and .*Household.* \(waiting for their next sign-in\)$/u, `${because}: still waiting`);
+		assert.deepEqual(row.ways, { password: true, service: "waiting" }, `${because}: her password, and a link that waits`);
 	};
 	await waits("before any sign-in");
 	// Nothing but her own sign-in through the service proves it: not her password, and not another account at the
@@ -1405,6 +1409,7 @@ peopleTest("settings-says-an-unproven-link-waits-for-the-next-sign-in-through-th
 	assert.match(after.method, /Household/u);
 	assert.doesNotMatch(after.method, /waiting/u);
 	assert.equal(after.contact, "maya@household.invalid");
+	assert.deepEqual(after.ways, { password: true, service: "proven" });
 	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
 	assert.match((await roster()).method, /\(waiting for their next sign-in\)$/u);
 })));

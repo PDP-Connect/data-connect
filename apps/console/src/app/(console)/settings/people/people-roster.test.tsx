@@ -28,14 +28,17 @@ async function renderRoster(roster: PeopleRosterModel) {
   return document;
 }
 
-test("people roster shows names, 'You', space in words and separate invitation expiry, and no sign-in column", async () => {
+test("people roster shows names, 'You', space in words and separate invitation expiry, and on a password-only server no sign-in method", async () => {
+  // #1153: where a password is the only way in, no row says how its person signs in.
+  const password = { password: true, service: null };
   const document = await renderRoster({
     now: 1_000_000,
+    activeSignInService: null,
     people: [
-      { ...base, id: "removed", canRestore: true, name: "Jo Rivera", signInName: "jo", signInMethod: "Password", state: "being removed", storageBytes: 512 },
-      { ...base, id: "member", name: "Maya Rivera", signInName: "maya", signInMethod: "Pocket ID", storageBytes: 1_200_000_000 },
-      { ...base, id: "owner", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", storageBytes: 6_400_000_000 },
-      { ...base, id: "new", name: "Kit Rivera", signInName: null, signInMethod: "Password", storageBytes: 0 },
+      { ...base, id: "removed", canRestore: true, name: "Jo Rivera", signInName: "jo", signInMethod: "Password", signInWays: password, state: "being removed", storageBytes: 512 },
+      { ...base, id: "member", name: "Maya Rivera", signInName: "maya", signInMethod: "Password", signInWays: password, storageBytes: 1_200_000_000 },
+      { ...base, id: "owner", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", signInWays: password, storageBytes: 6_400_000_000 },
+      { ...base, id: "new", name: "Kit Rivera", signInName: null, signInMethod: "Password", signInWays: password, storageBytes: 0 },
     ],
     invites: [{ id: "invite", name: "Alex Rivera", expiresAt: 1_000_000 + 7 * 86_400 }],
   });
@@ -46,7 +49,7 @@ test("people roster shows names, 'You', space in words and separate invitation e
   assert.ok(text.includes("No data yet"));
   assert.ok(text.includes("Under 1 MB"));
   assert.ok(!/\b\d+ B\b/.test(text), "no figure is shown in bytes");
-  assert.ok(!text.includes("How they sign in") && !text.includes("Pocket ID") && !text.includes("Password"));
+  assert.ok(!text.includes("How they sign in") && !text.includes("Signs in") && !/password/iu.test(text), "no row has a method line");
   assert.ok(!text.includes("—"), "no row shows a dash");
   assert.equal(document.querySelector("h2")?.textContent, "Invitations");
   assert.ok(text.includes("expires in 7 days"));
@@ -72,19 +75,52 @@ test("a person who signs in through a service shows its contact under the name, 
   assert.ok(jo.includes("jo") && !jo.includes(" · "), "a contact equal to the sign-in name shows once");
 });
 
-test("a sign-in service link waiting for its next sign-in shows the mark beside the email; a proven link does not", async () => {
+test("on a server with a sign-in service every row says how its person signs in, in one of four sentences", async () => {
   const document = await renderRoster({
     now: 1,
+    activeSignInService: "Pocket ID",
     people: [
-      { ...base, id: "w", name: "Jordan Okafor", signInContact: "jordan@household.invalid", signInName: null, signInMethod: "Pocket ID (waiting for their next sign-in)", storageBytes: 0 },
-      { ...base, id: "p", name: "Maya Rivera", signInContact: "maya@household.invalid", signInName: null, signInMethod: "Pocket ID", storageBytes: 0 },
+      { ...base, id: "pw", name: "Kit Rivera", signInName: "kit", signInMethod: "Password", signInWays: { password: true, service: null }, storageBytes: 0 },
+      { ...base, id: "sv", name: "Maya Rivera", signInContact: "maya@household.invalid", signInName: null, signInMethod: "Pocket ID", signInWays: { password: false, service: "proven" }, storageBytes: 0 },
+      { ...base, id: "both", name: "Sam Rivera", signInContact: "sam@household.invalid", signInName: "sam", signInMethod: "Password and Pocket ID", signInWays: { password: true, service: "proven" }, storageBytes: 0 },
+      { ...base, id: "wait", name: "Jordan Okafor", signInContact: "jordan@household.invalid", signInName: null, signInMethod: "Pocket ID (waiting for their next sign-in)", signInWays: { password: false, service: "waiting" }, storageBytes: 1_200_000_000 },
+      { ...base, id: "pwwait", name: "Ada Lee", signInContact: "ada@household.invalid", signInName: "ada", signInMethod: "Password and Pocket ID (waiting for their next sign-in)", signInWays: { password: true, service: "waiting" }, storageBytes: 0 },
     ],
     invites: [],
   });
-  // The paragraph that carries the email: the mark, when there is one, is on that same line.
-  const signIn = (email: string) => [...document.querySelectorAll("li p")].find((p) => p.textContent?.includes(email))?.textContent ?? "";
-  assert.equal(signIn("jordan@household.invalid"), "jordan@household.invalid (waiting for their next sign-in)", "the mark is on the email's own line");
-  assert.equal(signIn("maya@household.invalid"), "maya@household.invalid", "a proven link shows the email alone");
+  const row = (name: string) => [...document.querySelectorAll("li")].find((li) => li.textContent?.includes(name));
+  // The method line: the paragraph in the person's own row that says how they sign in. (Class names are stubbed here.)
+  const lines = (name: string) => [...(row(name)?.querySelectorAll("p") ?? [])].map((p) => p.textContent ?? "");
+  const method = (name: string) => {
+    const said = lines(name).filter((line) => line.startsWith("Signs in with"));
+    assert.equal(said.length, 1, `${name} has one method line`);
+    return said[0];
+  };
+  assert.equal(method("Kit Rivera"), "Signs in with a password");
+  assert.equal(method("Maya Rivera"), "Signs in with Pocket ID");
+  assert.equal(method("Sam Rivera"), "Signs in with a password or Pocket ID");
+  assert.equal(method("Jordan Okafor"), "Signs in with Pocket ID (waiting for their next sign-in)");
+  assert.equal(method("Ada Lee"), "Signs in with a password or Pocket ID (waiting for their next sign-in)");
+  // The waiting words live in the method line and nowhere else: not beside the email.
+  for (const name of ["Jordan Okafor", "Ada Lee"]) {
+    assert.equal(row(name)?.textContent?.split("waiting for their next sign-in").length, 2, `${name}: the waiting words appear once`);
+  }
+  const email = [...document.querySelectorAll("li p")].find((p) => p.textContent?.includes("jordan@household.invalid"));
+  assert.equal(email?.textContent, "jordan@household.invalid", "the email's line carries the email alone");
+  // The size is its own item, never inside the sentence.
+  assert.ok(!method("Jordan Okafor")?.includes("GB"));
+  assert.ok(lines("Jordan Okafor").includes("Space used: 1.20 GB"), "the size is a line of its own");
+});
+
+test("a sign-in service with no name yet is called your sign-in service", async () => {
+  const document = await renderRoster({
+    now: 1,
+    activeSignInService: "",
+    people: [{ ...base, id: "sv", name: "Maya Rivera", signInName: "maya", signInMethod: "Password", signInWays: { password: true, service: "proven" }, storageBytes: 0 }],
+    invites: [],
+  });
+  const said = [...document.querySelectorAll("li p")].map((p) => p.textContent).filter((line) => line?.startsWith("Signs in"));
+  assert.deepEqual(said, ["Signs in with a password or your sign-in service"]);
 });
 
 test("the space figure carries its label for a phone", async () => {
