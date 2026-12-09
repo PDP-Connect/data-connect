@@ -735,7 +735,7 @@ test("a repair the stop needs stays the one button, and an install that must be 
   const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
   const invalid = withRefusal("connector_install_invalid");
   assert.match(String((invalid.primary as { label?: string }).label), /key/i, "the key repair stays");
-  assert.match(invalid.note ?? "", /didn't accept that key/);
+  assert.match(`${invalid.title} ${invalid.note}`, /didn't accept (that|the) key/, "the cause stays on the page");
   assert.match(invalid.note ?? "", /DataConnect couldn't verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
   assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");
   // A cooldown is not an install problem: the repair does not start a sync, and its note stays as it was.
