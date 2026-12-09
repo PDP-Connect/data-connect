@@ -5744,11 +5744,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
             // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
             let pairing = null;
             try {
-              const subjectId = getOwnerSubjectId(req as ReqLike);
               const exporterStoreCast = deviceExporterStore as {
                 listDevices: (...args: unknown[]) => unknown;
               };
-              const devices = await exporterStoreCast.listDevices(subjectId);
+              const devices = await exporterStoreCast.listDevices(ownerPersonScope(req as ReqLike));
               const activeDevices = Array.isArray(devices)
                 ? (devices as Record<string, unknown>[]).filter((d) => d.status === "active")
                 : [];

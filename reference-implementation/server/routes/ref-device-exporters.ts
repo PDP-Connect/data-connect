@@ -34,6 +34,7 @@ import {
   type RegisteredCollectionProfileRelease,
 } from "../../operations/local-device-terminal-collection.ts";
 import { mapWithConcurrency } from "../concurrency.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
@@ -338,9 +339,12 @@ interface DeviceExporterStore {
   getBatchOutcome: (deviceId: string, batchId: string) => Promise<BatchOutcomeRow | null>;
   getDevice: (deviceId: string) => Promise<DeviceRow | null>;
   getSourceInstance: (deviceId: string, sourceInstanceId: string) => Promise<SourceInstanceRow | null>;
+  getDeviceForOwner: (scope: PersonScope, deviceId: string) => Promise<DeviceRow | null>;
   listBatchOutcomes: (options: { limit: number }) => Promise<BatchOutcomeRow[]>;
-  listDevices: (ownerSubjectId: string) => Promise<DeviceRow[]>;
+  listBatchOutcomesForOwner: (scope: PersonScope, options: { limit: number }) => Promise<BatchOutcomeRow[]>;
+  listDevices: (scope: PersonScope) => Promise<DeviceRow[]>;
   listSourceInstances: (options?: { deviceId?: string | null }) => Promise<SourceInstanceRow[]>;
+  listSourceInstancesForOwner: (scope: PersonScope) => Promise<SourceInstanceRow[]>;
   markDeviceHeartbeat: (
     deviceId: string,
     params: { receivedAt: string; agentVersion: string | null; lastError: unknown }
@@ -412,7 +416,8 @@ interface DeviceExporterStore {
     collectorProtocolVersion: string | null;
     now: string;
   }) => Promise<{ deviceId: string; sourceInstanceId: string; adopted: boolean }>;
-  revokeDevice: (deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
+  revokeDevice: (scope: PersonScope, deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
+  revokeDeviceByCredential: (deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
   revokeEnrollmentCode: (id: string, at: string) => Promise<void>;
   // Revoke every non-revoked credential for the device and install exactly one
   // fresh credential (idempotent re-enroll rotation). See
@@ -1057,7 +1062,7 @@ async function performFirstEnrollment(
     // winner, e.g. a revoke raced in): this attempt's device is not the one
     // that actually won the code. Revoke it so no active credential for an
     // abandoned device survives this request.
-    await ctx.deviceExporterStore.revokeDevice(deviceId, now.toISOString());
+    await ctx.deviceExporterStore.revokeDeviceByCredential(deviceId, now.toISOString());
     ctx.pdppError(res, 409, "invalid_request", "Enrollment code was consumed by another device", "enrollment_code");
     return;
   }
@@ -1770,10 +1775,11 @@ async function buildDeviceExporterDiagnostics(
   ownerSubjectId: string
 ): Promise<unknown[]> {
   const store = ctx.deviceExporterStore;
+  const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_session");
   const [devices, sourceInstances, outcomes] = await Promise.all([
-    store.listDevices(ownerSubjectId),
-    store.listSourceInstances(),
-    store.listBatchOutcomes({ limit: 5000 }),
+    store.listDevices(scope),
+    store.listSourceInstancesForOwner(scope),
+    store.listBatchOutcomesForOwner(scope, { limit: 5000 }),
   ]);
   const now = Date.now();
   const connectorInstances = await ctx.createRequestConnectorInstanceStore().listByOwner(ownerSubjectId);
@@ -2304,13 +2310,14 @@ export function mountRefDeviceExporterRevoke(app: AppLike, ctx: MountRefDeviceEx
   const revoke = (onlyUnused: boolean) => async (req: RouteRequest, res: RouteResponse) => {
     try {
       const deviceId = decodeURIComponent(req.params.deviceId as string);
-      const device = await ctx.deviceExporterStore.getDevice(deviceId);
-      if (!device || device.ownerSubjectId !== ctx.getOwnerSubjectId(req)) {
+      const scope = personScopeFromCheckedSubject(ctx.getOwnerSubjectId(req), "owner_session");
+      const device = await ctx.deviceExporterStore.getDeviceForOwner(scope, deviceId);
+      if (!device) {
         ctx.pdppError(res, 404, "not_found", "Device exporter not found");
         return;
       }
       const revokedAt = new Date().toISOString();
-      if (!(await ctx.deviceExporterStore.revokeDevice(deviceId, revokedAt, onlyUnused))) {
+      if (!(await ctx.deviceExporterStore.revokeDevice(scope, deviceId, revokedAt, onlyUnused))) {
         ctx.pdppError(res, 409, "invalid_request", "This collector is no longer an unused set-up.");
         return;
       }
@@ -2351,7 +2358,7 @@ export function mountRefDeviceExporterSelfRevoke(app: AppLike, ctx: MountRefDevi
           return;
         }
         const revokedAt = new Date().toISOString();
-        await ctx.deviceExporterStore.revokeDevice(deviceId, revokedAt);
+        await ctx.deviceExporterStore.revokeDeviceByCredential(deviceId, revokedAt);
         res.json({ device_id: deviceId, object: "device_exporter_revocation", revoked_at: revokedAt });
       } catch (err) {
         ctx.handleError(res, err);

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -136,7 +137,7 @@ async function runConformance(
   assert.equal(asRecord(await driver.call("findCredentialByTokenHash", "sha256:device-token")).lastUsedAt, LATER);
   assert.equal(await driver.call("markDeviceHeartbeat", "dev_1", { lastError: null, receivedAt: LATER }), 1);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).lastHeartbeatAt, LATER);
-  const devicesList = asArray(await driver.call("listDevices", "owner_1"));
+  const devicesList = asArray(await driver.call("listDevices", personScopeFromCheckedSubject("owner_1", "owner_session")));
   assert.equal(asRecord(devicesList[0]).lastHeartbeatAt, LATER);
 
   await driver.call("upsertSourceInstance", {
@@ -310,10 +311,10 @@ async function runConformance(
   assert.equal(byOtherInstance.length, 0);
 
   // A collector can authenticate or ingest after the console listed it for cleanup.
-  assert.equal(await driver.call("revokeDevice", "dev_1", LATER, true), false);
+  assert.equal(await driver.call("revokeDeviceByCredential", "dev_1", LATER, true), false);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "active");
 
-  await driver.call("revokeDevice", "dev_1", LATER);
+  await driver.call("revokeDeviceByCredential", "dev_1", LATER);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "revoked");
   assert.equal(asRecord(await driver.call("findCredentialByTokenHash", "sha256:device-token")).status, "revoked");
 }
@@ -420,7 +421,7 @@ async function runRevokeCascade({
     updatedAt: now,
   });
 
-  await deviceStore.revokeDevice("dev_revoke", LATER);
+  await deviceStore.revokeDeviceByCredential("dev_revoke", LATER);
 
   assert.equal(mustExist(await deviceStore.getDevice("dev_revoke"), "dev_revoke exists").status, "revoked");
   const revokedSource = mustExist(await deviceStore.getSourceInstance("dev_revoke", "src_revoke"), "src_revoke exists");
@@ -511,7 +512,7 @@ async function runRevokeCascadeShared({
   // Revoking the old device must revoke its own source instance but MUST NOT
   // revoke the shared connector_instance — the new device's source instance
   // is still active and references it.
-  await deviceStore.revokeDevice("dev_old", LATER);
+  await deviceStore.revokeDeviceByCredential("dev_old", LATER);
 
   const oldSource = mustExist(await deviceStore.getSourceInstance("dev_old", "src_old"), "src_old exists");
   assert.equal(oldSource.status, "revoked");
@@ -533,7 +534,7 @@ async function runRevokeCascadeShared({
   // instances referencing it, the shared connector_instance must flip to
   // revoked.
   const EVEN_LATER = "2026-04-30T12:02:00.000Z";
-  await deviceStore.revokeDevice("dev_new", EVEN_LATER);
+  await deviceStore.revokeDeviceByCredential("dev_new", EVEN_LATER);
 
   const sharedAfterSecond = mustExist(await instanceStore.get("cin_shared"), "cin_shared exists");
   assert.equal(sharedAfterSecond.status, "revoked");
