@@ -2193,7 +2193,6 @@
 			"a fetch whose headers come from a source the walk cannot resolve (lib/ask/harness/mcp-client.ts#createMcpClient)"
 		],
 		"console page /connect-an-app": [
-			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
@@ -2400,14 +2399,12 @@
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/remote-access": [
-			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/technical": [
-			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"

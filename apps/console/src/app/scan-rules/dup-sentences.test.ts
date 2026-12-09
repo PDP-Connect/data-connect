@@ -88,7 +88,6 @@ test("a demo, practice, fixture, story or scene file may repeat any sentence", (
   for (const name of [
     "sources-demo-data.ts",
     "app-practice-sources.ts",
-    "real-gozar-shapes.fixture.ts",
     "intro.story.tsx",
     "empty-scene.tsx",
   ]) {

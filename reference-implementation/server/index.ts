@@ -486,13 +486,8 @@ import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
 import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
-import { OPERATIONS_FOLDER, ReachabilityOperations } from "./reachability/operations.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
-import {
-  REACHABILITY_RESTART_RECONCILE_DEADLINE_MS,
-  REACHABILITY_SHUTDOWN_DEADLINE_MS,
-} from "./reachability/service.ts";
-import { ReachabilitySetups } from "./reachability/setups.ts";
+import { REMOTE_ACCESS_RELEASE_DEADLINE_MS } from "./reachability/remote-access-route.ts";
 import { mountOwnerReachability } from "./routes/owner-reachability.ts";
 import { mountOwnerAppConfig } from "./routes/owner-app-config.ts";
 import { createOwnerShowOnTodayStore } from "./stores/owner-show-on-today-store.ts";
@@ -1000,10 +995,6 @@ interface ServerOpts {
   reachableFromOutside?: () => boolean;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
-  /** Test seam for detached startup recovery; production uses the retry policy defaults. */
-  reachabilityRecoveryRetry?: Partial<import("./reachability/service.ts").RecoveryRetry>;
-  /** The operation journal shared by the owner routes and the shutdown path. */
-  reachabilityOperations?: ReachabilityOperations;
   acceptedCollectorProtocolVersions?: readonly string[];
   /** Internal onboarding handoff. This value is never accepted from the PAR request. */
   acceptedProviderNativeRevision?: {
@@ -8897,9 +8888,9 @@ function buildRsApp(opts: ServerOpts = {}) {
     unavailable: opts.reachability?.unavailable,
     passwordSet: opts.reachability?.passwordSet,
     statePaths: opts.reachability?.statePaths,
-    operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER), !!opts.reachability?.service),
-    setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
-    usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
+    hostCapabilities: opts.reachability?.hostCapabilities,
+    hostSettings: opts.reachability?.hostSettings,
+    hostSettingsDisconnect: opts.reachability?.hostSettingsDisconnect,
     requireToken, requireOwner, requireAdmin: requireInstallAdmin, requireAdminBearer: requireInstallAdminBearer,
   } as unknown as Parameters<typeof mountOwnerReachability>[1]);
   mountOwnerRemoteAccess(app, {
@@ -10334,41 +10325,22 @@ async function startServerOwned(
     // The owner gate the routes would expose: open (no sign-in) means a route stays refused.
     ownerSignInOn: () => recoveryAuthBridge.current?.enabled === true,
     profile: opts.reachabilityProfile,
-    ...(opts.reachabilityRecoveryRetry !== undefined ? { recoveryRetry: opts.reachabilityRecoveryRetry } : {}),
     rsPort: requestedRsPort,
   }).catch((err) => {
     logger.warn({ code: (err as { code?: string }).code }, "Remote access host is unavailable");
     reachabilityHostFailed = true;
     return undefined;
   });
-  const reachabilityOperations = new ReachabilityOperations(
-    path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER),
-    !!reachability?.service
-  );
-  // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
+  // The route this host opened itself; a route the caller passed in is the caller's to release.
   const ownedReachability = opts.reachability ? undefined : reachability?.service;
   if (ownedReachability) {
     owner.own("reachability", async () => {
-      await ownedReachability.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+      await ownedReachability.release(REMOTE_ACCESS_RELEASE_DEADLINE_MS);
     });
   }
   owner.checkpoint("reachability setup");
-  // A crash or SIGKILL leaves the last owner's route behind. Close it with its
-  // retained handle before any start is accepted. The call raises the start
-  // fence synchronously and returns at once; readiness does not wait for the
-  // close, only a Turn on does (refused until the pass settles).
-  void reachability?.service
-    ?.reconcileAfterRestart(REACHABILITY_RESTART_RECONCILE_DEADLINE_MS, reachabilityOperations)
-    .then((restart) => {
-      if (restart.confirmed.length || restart.unconfirmed.length) {
-        logger.info(
-          { confirmed: restart.confirmed.length, unconfirmed: restart.unconfirmed.length },
-          "reachability restart reconcile finished"
-        );
-      }
-    })
-    .catch(() => logger.warn("reachability restart reconcile failed"));
-  // The service now answers for every route it holds, including the restart reconcile it just began.
+  // The route now answers for itself: until its first settle (after the resource server binds) it
+  // says a request may come from outside.
   reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
@@ -10413,7 +10385,6 @@ async function startServerOwned(
     providerName,
     referenceRevision: opts.referenceRevision,
     reachability,
-    reachabilityOperations,
     reachabilityContract,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
@@ -10442,18 +10413,15 @@ async function startServerOwned(
   runtimeContext.selfCallRsUrl = `http://${selfCallUrlHost}:${rsPort}`;
   await controller.promoteBrowserSurfaceLeasesAfterBoot();
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
-  // Until this settles, and after it fails, what the library holds is unknown, so no request is proven local.
+  // The library finishes what an earlier run left and brings back a route the owner left on. It needs the
+  // resource server listening. Until it settles, and after it fails, no request is proven local.
   const reachabilityRecoveryDone: Promise<void> =
     !opts.reachability && reachability?.service
-      ? reachability.service.recoverFromLibrary().then(
+      ? reachability.service.boot().then(
           () => undefined,
-          () => logger.warn("reachability library recovery remains unknown")
+          () => logger.warn("remote access could not settle what an earlier run left")
         )
       : Promise.resolve();
-  if (!opts.reachability) {
-    // An address the owner left on comes back by itself; its status reads "Turning on again" meanwhile.
-    void reachability?.service?.resumeStayingOn().catch(() => logger.warn("reachability stay-on resume failed"));
-  }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
   owner.checkpoint("resource server bound");
 
@@ -10839,7 +10807,6 @@ async function startServerOwned(
     releaseDeliveryWorkerLease(0);
   });
   rsServer.once("close", () => {
-    if (!opts.reachability) reachability?.service?.closeObservers();
     releaseDeliveryWorkerLease(1);
   });
   // Restore missing installs after schedule hydration. A restored implementation
@@ -10972,13 +10939,13 @@ async function startServerOwned(
     // evidence-sweep round — see connector-maintenance-sweep.ts).
     stopConnectorMaintenanceSweep,
     stopPostgresDerivedIndexMaintenance,
-    // Settles when the boot listing of the reachability library has succeeded or failed.
+    // Settles when remote access has settled what an earlier run left, or failed to.
     reachabilityRecoveryDone,
-    // Closes the routes this host owns. The CLI shutdown path awaits it before
+    // Hands the route back to the library for the next start. The CLI shutdown path awaits it before
     // storage closes; it is bounded and idempotent.
     stopReachability: async () => {
       if (!opts.reachability && reachability?.service) {
-        await reachability.service.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+        await reachability.service.release(REMOTE_ACCESS_RELEASE_DEADLINE_MS);
       }
     },
   };
@@ -12264,9 +12231,10 @@ if (isMainModule(import.meta.url, process.argv[1])) {
           finish();
         }
       });
-    // Close the remote-access routes this process owns beside the HTTP drain.
-    // Its wait is bounded by the close deadline plus the journal grace;
-    // returning does not guarantee its journal writes landed.
+    // Release the remote-access route this process owns beside the HTTP drain:
+    // the route and the owner's choice stay for the next start. The wait is
+    // bounded by REMOTE_ACCESS_RELEASE_DEADLINE_MS plus one second; what the
+    // library has not finished by then, the next start's settle finishes.
     const reachabilityClosed = (server.stopReachability?.() ?? Promise.resolve()).catch((err) => {
       cliLogger.warn({ err }, "remote access route close failed during shutdown");
     });

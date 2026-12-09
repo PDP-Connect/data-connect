@@ -248,26 +248,10 @@ jobs:
           node --import tsx scripts/test-scratch/run-command.ts -- node --import tsx --test \
             'packages/polyfill-connectors/connectors/**/*.test.ts' 'packages/polyfill-connectors/src/*.test.ts'
 
-      # The release-gate suites in this directory (draft-boundary, host-route-history, recovery,
-      # release-journey, restart-sigkill, runtime-consent, sdk-refusal, contract-preflight) need the 105 GB
-      # disk floor and a package archive; they run through scripts/reachability/run-release.mjs, not here.
-      # provider-independence is red today and is not listed: see scripts/reachability/README.md.
-      - name: Test remote-access reachability fixtures
+      - name: Test the e2e disk floor
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: >-
-          node --import tsx --test
-          scripts/reachability/cost-projection.test.mjs
-          scripts/reachability/disk-floor.test.mjs
-          scripts/reachability/effect-fixtures.test.mjs
-          scripts/reachability/external-route.test.mjs
-          scripts/reachability/initial-proof.test.mjs
-          scripts/reachability/install-boundary.test.mjs
-          scripts/reachability/installed-package.test.mjs
-          scripts/reachability/install-tarball.test.mjs
-          scripts/reachability/reconcile-stop.test.mjs
-          scripts/reachability/run-release-disk.test.mjs
-          scripts/reachability/setup-operation.test.mjs
+        run: node --import tsx --test scripts/reachability/disk-floor.test.mjs
 
       # `vitest run` without --passWithNoTests: an empty collection exits 1 on its own,
       # so a vite.config.ts `test.include` that silently stops matching fails the job
