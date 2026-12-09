@@ -297,6 +297,23 @@ test("every sentence on the step is set at one size: plain paragraphs, nothing s
   }
 });
 
+test("with no name yet, the name field's help is the one sentence in the field style; the rest are plain paragraphs", async () => {
+  reset();
+  const page = await openCheck("");
+  try {
+    const form = page.container.querySelector("form")!;
+    assert.equal(form.querySelector(".pdpp-field .pdpp-field__hint")?.textContent, "The invitation shows it.", "the field's own help is there");
+    const sentences = [...form.querySelectorAll("p, small, [class*='help'], [class*='hint']")].filter((el) => !el.closest(".pdpp-field"));
+    assert.ok(sentences.length >= 1, "the step's sentence");
+    for (const sentence of sentences) {
+      assert.equal(sentence.tagName, "P", `"${sentence.textContent}" is a paragraph`);
+      assert.equal(sentence.getAttribute("class"), null, `"${sentence.textContent}" carries no size of its own`);
+    }
+  } finally {
+    await close(page);
+  }
+});
+
 test("a page that is out of date after the pass is shown the stored name and still opens the invite form", async () => {
   reset();
   Object.assign(server, { displayName: "Sam B", passed: true, signInName: "sam" });
