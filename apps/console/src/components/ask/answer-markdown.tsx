@@ -61,9 +61,11 @@ function styled<T extends keyof React.JSX.IntrinsicElements>(
 	Tag: T,
 	className: string,
 ) {
-	return ({ node: _node, ...props }: Props<T>) => {
+	return (props: Props<T>) => {
+		const elementProps = { ...props };
+		delete elementProps.node;
 		const Element = Tag as React.ElementType;
-		return <Element className={className} {...props} />;
+		return <Element className={className} {...elementProps} />;
 	};
 }
 

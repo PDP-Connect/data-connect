@@ -35,13 +35,11 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   await requireAdminConsolePage("/server-checks");
   let report: DeploymentDiagnostics | null = null;
   let unreachable = false;
-  let loadError = "Server checks could not be loaded";
   try {
     report = await getDeploymentDiagnostics();
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       unreachable = true;
-      loadError = err.message;
     } else {
       throw err;
     }

@@ -907,7 +907,7 @@ test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: con
             catch (error) {
               await deletion.catch(() => {});
               await uninstall.query("ROLLBACK");
-              if ((error as { code?: string }).code === "40P01") throw new Error("PostgreSQL 40P01: deadlock detected");
+              if ((error as { code?: string }).code === "40P01") throw new Error("PostgreSQL 40P01: deadlock detected", { cause: error });
               throw error;
             }
           }
