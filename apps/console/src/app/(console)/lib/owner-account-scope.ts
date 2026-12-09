@@ -49,18 +49,17 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
   if (
     value.object !== "owner_account" ||
     typeof value.preferencesScope !== "string" ||
-    !PREFERENCES_SCOPE_PATTERN.test(value.preferencesScope)
+    !PREFERENCES_SCOPE_PATTERN.test(value.preferencesScope) ||
+    (value.name !== null && (typeof value.name !== "string" || !value.name.trim()))
   ) {
     return null;
   }
-  if (value.csrfToken === null && value.name === null) {
+  if (value.csrfToken === null) {
     return { preferencesScope: value.preferencesScope, kind: "open" };
   }
   if (
     typeof value.csrfToken === "string" &&
-    value.csrfToken.length > 0 &&
-    typeof value.name === "string" &&
-    value.name.trim().length > 0
+    value.csrfToken.length > 0
   ) {
     return { preferencesScope: value.preferencesScope, kind: "signed" };
   }

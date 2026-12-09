@@ -39,10 +39,10 @@ test("date-only schema values use the console date formatter", () => {
   assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z"), 0, "en-US"), "Jan 15");
 });
 
-test("zoned and zoneless event fields show the same day as Explore", () => {
+test("zoned fields use the viewer’s clock and wall times keep their written clock", () => {
   const now = Date.UTC(2026, 11, 12);
   const schema = { format: "date-time" };
-  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago", "en-US"), "Nov 25");
+  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago", "en-US"), "Nov 25, 12:30 AM");
   assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago", "en-US"), "Nov 24, 6:30 PM");
 });
 
@@ -50,4 +50,35 @@ test("machine enum values stay in technical details while free text and readable
   const data = { body_source: "text_plain", size: "large", comment: "text_plain" };
   const properties = { body_source: { enum: ["text_plain", "text_html"] }, size: { enum: ["small", "large"] } };
   assert.deepEqual(recordFieldEntries(data, [], properties), [["size", "large"], ["comment", "text_plain"]]);
+});
+
+test("only page code is removed from readable text fields", () => {
+  const data = {
+    markup: "  <!doctype html><html><body>Imported page</body></html>",
+    script: "/* Imported script */\n(function () { return 1; })();",
+    minified: "window.pageData={ready:true};",
+    markdown: "<details>Imported rich text</details>",
+    prose: "See https://example.test/guide#start for the steps.",
+    url: "https://example.test/guide#start",
+    handle: "alex.rivera",
+  };
+  const properties = {
+    markdown: { type: "string", contentMediaType: "text/markdown" },
+    url: { title: "Link", type: ["string", "null"], format: "uri" },
+  };
+  assert.deepEqual(recordFieldEntries(data, [], properties), [
+    ["markdown", data.markdown], ["url", data.url], ["prose", data.prose], ["handle", data.handle],
+  ]);
+});
+
+test("a line comment must be followed by page code before the field is set aside", () => {
+  const data = {
+    code: "// Page loader\n// Generated source\nwindow.pageData={ready:true};",
+    prose: "// Note from the archive\nPlease bring a copy.",
+    path: "/guide/start",
+    address: "//example.test/guide",
+  };
+  assert.deepEqual(recordFieldEntries(data, []), [
+    ["prose", data.prose], ["path", data.path], ["address", data.address],
+  ]);
 });

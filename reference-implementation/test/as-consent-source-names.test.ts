@@ -902,9 +902,10 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
       ? "Spotify · Personal" : "Spotify · Work", pending), "GET /consent", "html");
     const visible = String(response.body).split(/<button[^>]*>Allow<\/button>/u)[0]!
       .replace(/<details\b[\s\S]*?<\/details>/gu, "").replace(/<[^>]*>/gu, " ");
-    const expected = [client.client_display.name, approvalLabels.read, "Spotify", "Personal", "Saved tracks",
-      "Fields: Artist", "1 specific record", "1 Jan 2026", "Work", "Playlists", approvalLabels.duration,
-      approvalDuration("continuous", final ? frozen.expires_at : null), approvalCopies("Listening Tools")];
+    const expected = [client.client_display.name, approvalLabels.duration,
+      approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("Listening Tools"),
+      approvalLabels.read, "Spotify", "Personal", "Saved tracks",
+      "Fields: Artist", "1 specific record", "1 Jan 2026", "Work", "Playlists"];
     let previous = -1;
     for (const fact of expected) {
       const position = visible.indexOf(fact, previous + 1);

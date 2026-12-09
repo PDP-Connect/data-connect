@@ -153,7 +153,7 @@ export interface MountAsConsentContext {
   providerName: string;
   resolveBaseUrl: (req: RouteRequest) => string;
   resolveSourceName?: ConsentSourceNameLookup;
-  resolveReturnHost?: (clientId: string) => Promise<string | null>;
+  resolveReturnHost?: (clientId: string, deviceCode: string | null) => Promise<string | null>;
   /**
    * The RFC 9207 `iss` for authorization responses on this request. Must be
    * the same value `/.well-known/oauth-authorization-server` reports as
@@ -617,12 +617,12 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return { deviceCode, pending };
   }
 
-  async function consentDisplayFacts(pending: PendingGrant, owner: string) {
+  async function consentDisplayFacts(pending: PendingGrant, owner: string, deviceCode: string | null) {
     const clientId = pending.request.client?.client_id;
     const host = clientId && ctx.resolveReturnHost
-      ? ctx.resolveReturnHost(clientId).then(
+      ? ctx.resolveReturnHost(clientId, deviceCode).then(
           returnHost => ({ returnHost }),
-          () => ({ returnHostUnreadable: true }),
+          () => ({ returnHost: null }),
         )
       : null;
     const [sourceNames, returnTo] = await Promise.all([resolveSourceNames(pending, owner), host]);
@@ -752,7 +752,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");
           return;
         }
-        const { pending } = await getPendingGrantFromRequestUri(requestUri, {
+        const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, {
           baseUrl: resolveBaseUrlForRequest(req),
           scope: ownPersonScope(req),
         });
@@ -760,7 +760,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
-        const display = await consentDisplayFacts(pending, ownDataOwner(req));
+        const display = await consentDisplayFacts(pending, ownDataOwner(req), deviceCode);
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
@@ -852,7 +852,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           });
           return;
         }
-        const display = await consentDisplayFacts(pending, ownDataOwner(req));
+        const display = await consentDisplayFacts(pending, ownDataOwner(req), deviceCode);
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(

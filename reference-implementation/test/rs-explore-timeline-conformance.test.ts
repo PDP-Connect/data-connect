@@ -38,6 +38,10 @@ import { ingestRecord } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
+
+// These fixtures place records by the dates they pass as emitted_at, so each is first copied at its emitted_at.
+__setFirstCopyClockForTest((emittedAt) => emittedAt);
 
 // The install's one owner: what the explore reads see on an install with one person.
 const INSTALL_OWNER = personScopeFromOwnerToken({});

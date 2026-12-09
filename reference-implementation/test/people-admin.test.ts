@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
-import { applyRetainedSizeBlobDelta } from "../server/retained-size-read-model.ts";
+import { getDb } from "../server/db.ts";
+import { postgresQuery } from "../server/postgres-storage.ts";
+import { applyRetainedSizeBlobDelta, rebuildRetainedSize } from "../server/retained-size-read-model.ts";
 import { createPeopleInvite, createPeopleStore, redeemPeopleInvite, sqlAll } from "../server/stores/people-store.ts";
 import { enableOidc, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -18,6 +20,15 @@ function sessionHash(cookie: string): string {
 
 before(async () => { world = await startPeopleWorld(); });
 after(async () => { await world?.close(); });
+
+async function exec(sql: string, params: unknown[]): Promise<void> {
+  if (world.backend === "postgres") {
+    let index = 0;
+    await postgresQuery(sql.replace(/\?/gu, () => `$${++index}`), params);
+    return;
+  }
+  getDb().prepare(sql).run(...params);
+}
 
 function request(route: string, cookie?: string, body?: object, accept = "application/json") {
   return fetch(new URL(route, world.asUrl), {
@@ -76,6 +87,10 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     headers: { Authorization: `Bearer ${A.ownerToken}` },
   });
   assert.equal(bearer.status, 401);
+  // A person with nothing connected stores nothing: 0, before any recount. Unknown versus measured is checked below.
+  const beforeRecount = (await (await request(path, A.sessionCookie)).json()) as { people: { name: string; storageBytes: number | null }[] };
+  assert.equal(beforeRecount.people.find((entry) => entry.name === "Provider guest")?.storageBytes, 0, "nothing connected is 0");
+  await rebuildRetainedSize();
   const response = await request(path, A.sessionCookie);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
@@ -99,6 +114,22 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   }
   const providerPerson = await people.findBySubject(joined.person.subjectId);
   assert.ok(providerPerson);
+  // A person with no connection, or only a connection that holds nothing, stores nothing: 0. A connection written to
+  // but not yet measured makes the size unknown (null), never a made-up 0, until a measurement: then its figure.
+  // The roster tells unknown from zero.
+  const rosterEntry = async () => ((await (await request(path, A.sessionCookie)).json()) as { people: { name: string; storageBytes: number | null }[] }).people
+    .find((candidate) => candidate.name === providerPerson.name);
+  assert.equal((await rosterEntry())?.storageBytes, 0, "no connection: nothing stored");
+  await exec(
+    "INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at) VALUES(?, ?, ?, 'Empty', 'account', 'binding-empty', '2026-01-01', '2026-01-01')",
+    ["cin_people_admin_empty", joined.person.subjectId, A.connectorId]
+  );
+  assert.equal((await rosterEntry())?.storageBytes, 0, "a connection that holds nothing: zero, with no recount");
+  // A first write's size row (dirty, no measurement yet), as a save leaves it before any refresh.
+  await exec("INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty) VALUES(?, ?, 1)", ["cin_people_admin_empty", A.connectorId]);
+  assert.equal((await rosterEntry())?.storageBytes, null, "written to, not yet measured: unknown");
+  await rebuildRetainedSize();
+  assert.equal((await rosterEntry())?.storageBytes, 0, "measured: its figure");
   const providerEntry = entries.find((candidate: { name: string }) => candidate.name === providerPerson.name);
   assert.equal(providerEntry?.signInMethod, "Pocket ID", "a person without a password uses the active linked provider");
   assert.equal(providerEntry?.signInContact, "guest@provider.example.test");
@@ -120,7 +151,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
 
   const aId = (await people.findBySubject(A.subject))?.name;
   const bId = (await people.findBySubject(B.subject))?.name;
-  const amount = (items: { name: string; storageBytes: number }[], id: string | undefined) =>
+  const amount = (items: { name: string; storageBytes: number | null }[], id: string | undefined) =>
     items.find((entry) => entry.name === id)?.storageBytes;
   const aBytes = amount(entries, aId);
   const bBytes = amount(entries, bId);
@@ -132,10 +163,11 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     stream: "attachments",
   });
   const { people: updated } = (await (await request(path, A.sessionCookie)).json()) as {
-    people: { name: string; storageBytes: number }[];
+    people: { name: string; storageBytes: number | null }[];
   };
+  // The list shows the last fully measured size until a recount runs; a delta does not move it.
   assert.equal(amount(updated, aId), aBytes);
-  assert.equal(amount(updated, bId), bBytes + 731);
+  assert.equal(amount(updated, bId), bBytes);
 
   const html = await request(path, A.sessionCookie, undefined, "text/html");
   assert.equal(html.status, 200);
