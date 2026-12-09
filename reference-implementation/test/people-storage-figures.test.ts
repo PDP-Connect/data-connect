@@ -10,10 +10,12 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   applyRetainedSizeBlobDelta,
   getPersonalRetainedSize,
   rebuildRetainedSize,
+  reconcilePersonalRetainedSize,
 } from "../server/retained-size-read-model.ts";
 import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
 import type { PeopleWorld } from "./helpers/people/world.ts";
@@ -190,4 +192,45 @@ test("one stored thing that two people's sources bind counts for each of them, a
   assert.equal(bytesOf(later, b.name), Number(bytesOf(earlier, b.name)) + shared.byteLength, "B's size counts it");
   assert.equal(later.serverStorageBytes, earlier.serverStorageBytes, "the server total counts it once");
   assert.ok(Number(bytesOf(later, a.name)) + Number(bytesOf(later, b.name)) > Number(later.serverStorageBytes));
+});
+
+test("deleting the source that first stored a shared file leaves it counted once, for the person who still keeps it", async () => {
+  // Runs after the test above: A's source stored the file and B's source binds it too.
+  const { A, B } = world.people;
+  const shared = Buffer.byteLength("secret bytes of a");
+  const reconcile = () =>
+    Promise.all(
+      [A, B].map((person) =>
+        reconcilePersonalRetainedSize(personScopeFromCheckedSubject(person.subject, "owner_session"))
+      )
+    );
+  await reconcile();
+  const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(A.subject), getPersonalRetainedSize(B.subject)]);
+  const earlier = (await listing(A.sessionCookie)).body;
+
+  const deleted = await fetch(`${world.rsUrl}/v1/owner/connections/${A.connectionId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${await issueOwnerToken(A.subject, { clientId: "pdpp_cli" })}` },
+  });
+  assert.equal(deleted.status, 200);
+
+  // At once, and again after each person's automatic pass: the file is still stored, so it stays in the total
+  // once and now counts as what B's source keeps.
+  for (const moment of ["after the delete", "after the pass"]) {
+    if (moment === "after the pass") {
+      // biome-ignore lint/performance/noAwaitInLoops: the pass must run between the two readings.
+      await reconcile();
+    }
+    const later = (await listing(A.sessionCookie)).body;
+    assert.equal(
+      later.serverStorageBytes,
+      Number(earlier.serverStorageBytes) - ownA.total_retained_bytes + shared,
+      `${moment}: the total loses A's own data but keeps the shared file`
+    );
+    assert.equal(
+      (await getPersonalRetainedSize(B.subject)).total_retained_bytes,
+      ownB.total_retained_bytes + shared,
+      `${moment}: B's own Storage page now counts the file B keeps`
+    );
+  }
 });

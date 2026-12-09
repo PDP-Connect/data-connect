@@ -424,6 +424,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsDeleteAdvanceRecordResetGeneration: MutationQuery;
   readonly recordsDeleteCountRecordsByConnector: ReadOneQuery;
   // Records — owner-driven deletion paths.
+  readonly recordsDeleteAddSharedBlobBytesToHeirsByInstance: MutationQuery;
   readonly recordsDeleteCountRecordsByInstance: ReadOneQuery;
   readonly recordsDeleteCountRecordsByStream: ReadOneQuery;
   readonly recordsDeleteDeleteAttentionRecordsByInstance: MutationQuery;
@@ -438,6 +439,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsDeleteDeleteRecordsByConnector: MutationQuery;
   readonly recordsDeleteDeleteRecordsByInstance: MutationQuery;
   readonly recordsDeleteDeleteRecordsByStream: MutationQuery;
+  readonly recordsDeleteHandOnSharedBlobsByInstance: MutationQuery;
   readonly recordsDeleteDeleteVersionCounterByConnector: MutationQuery;
   readonly recordsDeleteDeleteVersionCounterByInstance: MutationQuery;
   readonly recordsDeleteDeleteVersionCounterByStream: MutationQuery;
@@ -943,6 +945,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsDeleteDeleteBlobBindingsByInstance",
     "recordsDeleteDeleteBlobsByInstance",
     "recordsDeleteDeleteBlobsByStream",
+    "recordsDeleteAddSharedBlobBytesToHeirsByInstance",
+    "recordsDeleteHandOnSharedBlobsByInstance",
     "recordsDeleteDeleteAttentionRecordsByInstance",
     "recordsDeleteListDistinctStreamsByConnector",
     "recordsDeleteListInstanceStreamsByConnector",

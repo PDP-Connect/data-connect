@@ -6840,6 +6840,10 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   // again. Repairing this needs a returning-many read primitive the bounded
   // `lib/db.ts` layer does not expose yet.
   exec(referenceQueries.recordsDeleteDeleteBlobsByInstance, [connectorInstanceId]);
+  // A blob this connection stored that another still binds stays stored: hand it on, bytes first, so it is still
+  // counted once (see hand-on-shared-blobs-by-instance.sql).
+  exec(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance, [connectorInstanceId, connectorInstanceId]);
+  exec(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
   return count;
@@ -6912,6 +6916,12 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
   }
 }
 
+/** A registered statement is written with `?` placeholders; PostgreSQL wants `$n`. */
+function postgresPlaceholders(sql: string): string {
+  let index = 0;
+  return sql.replace(/\?/gu, () => `$${++index}`);
+}
+
 /**
  * Phase 2 (Postgres): same as the SQLite arm, but binds against the explicit
  * transaction `client` the store opened, so the record-family deletes run in
@@ -6937,6 +6947,14 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     client,
     unbound.rows.map((row) => row.blob_id)
   );
+  // The same two statements as the SQLite arm: a shared blob this connection stored is handed on, bytes first.
+  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance.sql), [
+    connectorInstanceId,
+    connectorInstanceId,
+  ]);
+  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance.sql), [
+    connectorInstanceId,
+  ]);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;
