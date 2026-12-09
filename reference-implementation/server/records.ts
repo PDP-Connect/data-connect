@@ -86,7 +86,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -9369,18 +9369,25 @@ function writeSemanticTimes(
  * SQLite write transaction, so they commit together or not at all: a throw from `withinPage` rolls the page back.
  * Synchronous on purpose, so no other JavaScript runs between the read and the commit.
  *
+ * `system` is the install-wide scope of the round that works the queue; one person's scope is refused.
+ *
  * The caller holds the connection's write turn (`withConnectorInstanceWrite`) for this one call and gives it back
  * before the next page; that is what keeps a sync of the same connection from waiting for the whole stream.
  */
-export function sqliteRepairSemanticTimesPage(input: {
-  readonly afterRecordKey: string | null;
-  readonly connectorId: string;
-  readonly connectorInstanceId: string;
-  readonly facts: SemanticTimeStreamFacts;
-  readonly pageRows: number;
-  /** Runs inside the page's transaction, after its writes, with the last key the page covered (not for an empty page). */
-  readonly withinPage?: (lastRecordKey: string) => void;
-}): { readonly done: boolean; readonly lastRecordKey: string | null; readonly updated: number } {
+export function sqliteRepairSemanticTimesPage(
+  system: SystemScope,
+  input: {
+    readonly afterRecordKey: string | null;
+    readonly connectorId: string;
+    readonly connectorInstanceId: string;
+    readonly facts: SemanticTimeStreamFacts;
+    readonly pageRows: number;
+    /** Runs inside the page's transaction, after its writes, with the last key the page covered (not for an empty page). */
+    readonly withinPage?: (lastRecordKey: string) => void;
+  }
+): { readonly done: boolean; readonly lastRecordKey: string | null; readonly updated: number } {
+  // The queue is install-wide: the page refuses one person's scope before it reads or writes anything.
+  requireSystemScope(system);
   const { connectorId, connectorInstanceId, facts } = input;
   return writeTransaction(() => {
     const rows = readSemanticTimeRows(

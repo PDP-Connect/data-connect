@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   __setRecordDerivedRepairHookForTest,
@@ -26,6 +27,7 @@ import {
   backfillSqliteRecordSemanticTimesForManifest,
   ingestRecord,
   semanticTimePageSql,
+  sqliteRepairSemanticTimesPage,
 } from "../server/records.ts";
 import { createPeopleInvite, listPeopleInvites } from "../server/stores/people-store.ts";
 import { markRecordDerivedRepairPendingSqlite } from "../server/stores/record-derived-repair-store.ts";
@@ -44,6 +46,8 @@ import {
   semanticTimes,
   target,
 } from "./helpers/record-derived-repair-sqlite-seed.ts";
+
+const system = systemScope("test record-derived repair");
 
 const PAGE_ROWS = 4;
 
@@ -73,7 +77,7 @@ function recordRevisions(): { changes: number; versions: string } {
 test("the paged repair stores exactly the dates the whole-stream transaction stored", () =>
   withDb(async () => {
     await seedDrifted();
-    const result = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const result = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.deepEqual(result, { attempted: 1, completed: 1, failed: 0, incomplete: false });
     assert.deepEqual(semanticTimes(), EXPECTED_AFTER_REPAIR);
     assert.equal(pendingRow(), null);
@@ -83,7 +87,7 @@ test("the paged repair and the direct registration backfill agree on identical r
   let paged: Record<string, string> = {};
   await withDb(async () => {
     await seedDrifted();
-    await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     paged = semanticTimes();
   });
   await withDb(async () => {
@@ -105,7 +109,7 @@ test("the repair writes one page per write turn and moves the checkpoint with ea
         });
       }
     });
-    await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     // Nine live rows at four a page: three pages. Each starts after the one before it committed, and the deleted
     // row is never read, so it stays as it was.
     assert.deepEqual(seen, [
@@ -139,7 +143,7 @@ test("a sync that arrives while a page holds the write turn is saved before the 
         });
       }
     });
-    await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     await sync;
     assert.deepEqual(events, ["page 1 starts", "sync saved", "page 2 starts", "page 3 starts"]);
     // The task still had work when the sync was saved: the first page had committed, nothing more.
@@ -167,7 +171,7 @@ test("a sync that starts and finishes between two pages is saved while the task 
         drifted: Object.values(semanticTimes()).filter((value) => value === DRIFTED).length,
       };
     });
-    await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     // Still to do: k06, k07, k08 and the deleted k09, which no page reads (k05 was just saved with its own date).
     assert.deepEqual(saved, { checkpoint: "k04", drifted: 4 });
     assert.equal(semanticTimes().k05, "2028-08-08T00:00:00.000Z");
@@ -187,7 +191,7 @@ test("the event loop runs a full turn between pages, so timers and I/O are not s
         setImmediate(() => events.push("immediate"));
       }
     });
-    await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     const first = events.indexOf("page 1");
     const second = events.indexOf("page 2");
     assert.ok(events.indexOf("immediate") > first && events.indexOf("immediate") < second, events.join(", "));
@@ -228,7 +232,7 @@ test("an update saved between pages wins over the page that would have repaired 
         }
       }
     });
-    await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.equal(semanticTimes().k06, "2030-01-01T00:00:00.000Z");
     assert.ok(invited, "the invitation was refused while a page held the connection's write turn");
     assert.deepEqual(
@@ -253,7 +257,7 @@ test("a stop between pages writes nothing more and leaves the checkpoint where t
       if (point === "before-page") page += 1;
       if (point === "after-page" && page === 1) controller.abort(new Error("repair stopped at its bound"));
     });
-    const result = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, signal: controller.signal });
+    const result = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID, signal: controller.signal });
     assert.deepEqual(result, { attempted: 1, completed: 0, failed: 1, incomplete: false });
     assert.equal(page, 1);
     assert.deepEqual(pendingRow()?.after_record_key, "k04");
@@ -275,7 +279,7 @@ test("a stop that lands while a page holds the write turn rolls that page back, 
       page += 1;
       if (page === 2) controller.abort(new Error("repair stopped at its bound"));
     });
-    const result = await runRecordDerivedRepairRound({
+    const result = await runRecordDerivedRepairRound(system, {
       connectorId: CONNECTOR_ID,
       signal: controller.signal,
       stopGraceMs: 1000,
@@ -301,12 +305,12 @@ test("a publication that re-queues the stream mid-repair stops the old job's pag
         );
       }
     });
-    const stale = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const stale = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.deepEqual(stale, { attempted: 1, completed: 0, failed: 0, incomplete: true });
     assert.equal(pendingRow()?.after_record_key, null, "the new job starts from the beginning");
     assert.equal(semanticTimes().k05, DRIFTED, "the old job's second page wrote under the new job");
     __setRecordDerivedRepairHookForTest(null);
-    const fresh = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const fresh = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.equal(fresh.completed, 1);
     assert.deepEqual(semanticTimes(), EXPECTED_AFTER_REPAIR);
   }));
@@ -316,7 +320,7 @@ test("only the queued connection and stream are repaired", () =>
     await seedDrifted();
     insertInstance(OTHER_INSTANCE);
     insertRow(OTHER_INSTANCE, "x01", { id: "x01", received_at: "2026-02-01T00:00:00.000Z" }, DRIFTED);
-    await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.equal(semanticTimes().k01, EXPECTED_AFTER_REPAIR.k01);
     assert.deepEqual(semanticTimes(OTHER_INSTANCE), { x01: DRIFTED });
   }));
@@ -328,7 +332,7 @@ test("a stream that left the manifest completes its row without touching records
       { connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE, stream: "gone" },
       new Date().toISOString()
     );
-    const done = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const done = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.deepEqual(done, { attempted: 2, completed: 2, failed: 0, incomplete: false });
     assert.equal(pendingRow(), null);
     // A queue row whose connector has no registered manifest stays queued, with the failure on it.
@@ -336,7 +340,7 @@ test("a stream that left the manifest completes its row without touching records
       { connectorId: "ghost_connector", connectorInstanceId: "cin_ghost", stream: "messages" },
       new Date().toISOString()
     );
-    const missing = await runRecordDerivedRepairRound({ connectorId: "ghost_connector" });
+    const missing = await runRecordDerivedRepairRound(system, { connectorId: "ghost_connector" });
     assert.deepEqual(missing, { attempted: 1, completed: 0, failed: 1, incomplete: false });
     const ghost = getDb()
       .prepare("SELECT attempts, last_error FROM record_derived_repair_pending WHERE connector_instance_id = 'cin_ghost'")
@@ -353,7 +357,7 @@ test("the deadline stops a repair between pages and the next round resumes from 
       if (point === "before-page") page += 1;
       if (point === "after-page" && page === 1) await new Promise((settle) => setTimeout(settle, 30));
     });
-    const first = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, maxDurationMs: 10 });
+    const first = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID, maxDurationMs: 10 });
     assert.equal(first.incomplete, true);
     assert.equal(first.completed, 0);
     assert.equal(pendingRow()?.after_record_key, "k04");
@@ -362,7 +366,7 @@ test("the deadline stops a repair between pages and the next round resumes from 
       .prepare("UPDATE records SET semantic_time = ? WHERE connector_instance_id = ? AND record_key = 'k01'")
       .run(DRIFTED, INSTANCE);
     __setRecordDerivedRepairHookForTest(null);
-    const second = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const second = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.equal(second.completed, 1);
     assert.equal(semanticTimes().k01, DRIFTED, "the second round started over instead of from the checkpoint");
     assert.equal(semanticTimes().k08, EXPECTED_AFTER_REPAIR.k08);
@@ -382,4 +386,37 @@ test("a page seeks from the checkpoint through the index, so the cost of a page 
     assert.doesNotMatch(first, /TEMP B-TREE/, first);
     assert.match(later, /record_key>\?/, `a later page scans from the start of the stream: ${later}`);
     assert.doesNotMatch(later, /TEMP B-TREE|SCAN/, later);
+  }));
+
+test("the install-wide repair refuses one person's scope and a forged one before it reads or writes, on the round and on the page", () =>
+  withDb(async () => {
+    await seedDrifted();
+    const person = personScopeFromCheckedSubject("owner_local", "owner_session");
+    const forged = { kind: "system", purpose: "forged" };
+    const before = { pending: pendingRow(), times: semanticTimes() };
+    for (const wrong of [person, forged, undefined]) {
+      await assert.rejects(runRecordDerivedRepairRound(wrong as never, { connectorId: CONNECTOR_ID }), TypeError);
+      assert.throws(
+        () =>
+          sqliteRepairSemanticTimesPage(wrong as never, {
+            afterRecordKey: null,
+            connectorId: CONNECTOR_ID,
+            connectorInstanceId: INSTANCE,
+            facts: { consentTimeField: "received_at", cursorField: "received_at", stream: "messages" },
+            pageRows: PAGE_ROWS,
+          }),
+        TypeError
+      );
+    }
+    assert.deepEqual({ pending: pendingRow(), times: semanticTimes() }, before);
+    // The scope the round holds is the one the page takes: with it the same page call writes.
+    const page = sqliteRepairSemanticTimesPage(system, {
+      afterRecordKey: null,
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: INSTANCE,
+      facts: { consentTimeField: "received_at", cursorField: "received_at", stream: "messages" },
+      pageRows: PAGE_ROWS,
+    });
+    assert.deepEqual(page, { done: false, lastRecordKey: "k04", updated: 4 });
+    assert.equal(semanticTimes().k04, EXPECTED_AFTER_REPAIR.k04);
   }));

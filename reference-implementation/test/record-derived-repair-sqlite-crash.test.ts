@@ -18,6 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { systemScope } from "../server/person-scope.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import { type CrashChildExit, spawnCrashChild } from "./helpers/crash-harness.ts";
@@ -29,6 +30,8 @@ import {
   seedDrifted,
   semanticTimes,
 } from "./helpers/record-derived-repair-sqlite-seed.ts";
+
+const system = systemScope("test record-derived repair");
 
 const CHILD = join(import.meta.dirname, "fixtures/crash/record-derived-repair-child.ts");
 const PAGE_ROWS = 4;
@@ -85,7 +88,7 @@ test("killed between two pages, the restart finishes from the committed checkpoi
     assert.equal(semanticTimes().k05, DRIFTED);
     // A row before the checkpoint that drifts again must stay as it is: the restart starts after the checkpoint.
     getDb().prepare("UPDATE records SET semantic_time = ? WHERE record_key = 'k01'").run(DRIFTED);
-    const result = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const result = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.deepEqual(result, { attempted: 1, completed: 1, failed: 0, incomplete: false });
     assert.deepEqual(semanticTimes(), { ...EXPECTED_AFTER_REPAIR, k01: DRIFTED });
     assert.equal(pendingRow(), null);
@@ -103,7 +106,7 @@ test("killed inside a page, between its writes and its commit, the page is rolle
     for (const key of ["k05", "k06", "k07", "k08"]) {
       assert.equal(semanticTimes()[key], DRIFTED, `${key} kept a value from the unfinished page`);
     }
-    const result = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const result = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.deepEqual(result, { attempted: 1, completed: 1, failed: 0, incomplete: false });
     assert.deepEqual(semanticTimes(), EXPECTED_AFTER_REPAIR);
     assert.equal(pendingRow(), null);
@@ -116,7 +119,7 @@ test("killed inside the first page, nothing is written and the restart repairs e
     reopen(dbPath);
     assert.equal(pendingRow()?.after_record_key, null);
     assert.ok(Object.entries(semanticTimes()).every(([key, value]) => key === "k10" || value === DRIFTED));
-    const result = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+    const result = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID });
     assert.equal(result.completed, 1);
     assert.deepEqual(semanticTimes(), EXPECTED_AFTER_REPAIR);
   }));

@@ -9,13 +9,15 @@ import { armCrashPoints } from "../../helpers/crash-harness.ts";
 armCrashPoints();
 
 const { initDb } = await import("../../../server/db.ts");
+const { systemScope } = await import("../../../server/person-scope.ts");
 const { __setSqliteRecordDerivedRepairPageRowsForTest, runRecordDerivedRepairRound } = await import(
   "../../../server/record-derived-repair.ts"
 );
 
 const [dbPath, connectorId, pageRows] = process.argv.slice(2) as [string, string, string];
 await initDb(dbPath);
+const system = systemScope("process-kill test of the derived repair");
 __setSqliteRecordDerivedRepairPageRowsForTest(Number(pageRows));
-const result = await runRecordDerivedRepairRound({ connectorId });
+const result = await runRecordDerivedRepairRound(system, { connectorId });
 process.stdout.write(`${JSON.stringify(result)}\n`);
 process.exit(0);
