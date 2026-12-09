@@ -567,6 +567,7 @@ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean 
       title="Save your recovery code"
     >
       <div className="rr-g-stack">
+        <p>Save this code now. You won’t see it again.</p>
         <div className="rr-g-copy">
           <span className="sr-only">Recovery code: </span>
           <code className="rr-g-copy__value">{code}</code>
