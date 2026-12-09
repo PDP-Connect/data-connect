@@ -208,3 +208,17 @@ test("Home after skipping setup has no Add a data source link in the Data source
   const group = html.slice(html.indexOf(">Data sources<"));
   assert.ok(!group.includes("Add a data source"), "no header link in the Data sources section");
 });
+
+test("a grouped Needs you row puts its button in the shared row so a phone stacks it under the words", () => {
+  const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
+  data.needsVisible = true;
+  data.needs = [{
+    detail: "Travel laptop and Household", items: [],
+    id: "group:collector", kind: "group", needKind: "collector",
+    name: "3 data sources couldn’t copy records from your devices.", syncNote: null,
+  }];
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  assert.match(html, /<li class="rr-g-need-row"[^>]*data-need-kind="collector"[\s\S]*<button[^>]*class="[^"]*rr-g-need-action[^"]*"[^>]*>Check your devices<\/button>/);
+  // The words keep the full width: the button is no longer the row's trailing cell.
+  assert.doesNotMatch(html, /rr-g-row__action/);
+});

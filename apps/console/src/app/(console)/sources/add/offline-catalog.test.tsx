@@ -27,7 +27,7 @@ test("Add presents a pending first catalog read as a check in progress", () => {
   });
   const html = render(<AddSourceList model={model} query="" />);
   assert.match(html, /Checking what can be installed…/);
-  assert.doesNotMatch(html, /load-failed|No services are installed/);
+  assert.doesNotMatch(html, /load-failed|No data sources can be added yet/);
 });
 
 test("the catalog response says whether the list is fresh and when it was fetched", () => {
@@ -97,11 +97,11 @@ test("empty, unmatched, stale and failed service reads each have their own next 
   const noMatch = render(<AddSourceList model={model} query="unlisted" />);
   const stale = render(<AddSourceList model={model} notFresh={{ fetchedAt: null }} query="" />);
   const failed = render(<AddSourceLoadFailed />);
-  assert.match(empty, /No services are installed on this server yet\..*Open data source updates/);
+  assert.match(empty, /No data sources can be added yet\..*Open Data source updates/);
   assert.match(empty, /Couldn&#x27;t check your existing accounts\./);
-  assert.match(noMatch, /No services match .*unlisted.*Clear search/);
+  assert.match(noMatch, /No data sources match .*unlisted.*Clear search/);
   assert.match(stale, /Showing the last available list\..*Check again/);
-  assert.match(failed, /Couldn&#x27;t load the list of services\..*Try again/);
+  assert.match(failed, /Couldn&#x27;t load the list of data sources\..*Try again/);
   assert.doesNotMatch(failed, /Server settings/);
 });
 
@@ -111,8 +111,8 @@ test("a failed service read cannot rule out an unmatched search", () => {
     existingConnectionIds: {}, lifecycleFor: () => null,
   });
   const html = render(<AddSourceList model={model} query="unlisted" />);
-  assert.match(html, /Couldn&#x27;t load the list of services/);
-  assert.doesNotMatch(html, /No services match/);
+  assert.match(html, /Couldn&#x27;t load the list of data sources/);
+  assert.doesNotMatch(html, /No data sources match/);
   assert.match(html, /Clear search/);
 });
 

@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { gettingReadyCopy, programCopy } from "../../../apps/console/src/app/(console)/sources/add/connect-copy.ts"
 import { defineScene } from "../scene-types.ts"
 
 const collectorPage = "/data-sources/add/codex"
-const localSetup = [{ role: "button", name: "Set up on this computer" }] as const
+const addCollector = [{ role: "button", name: gettingReadyCopy.add("OpenAI Codex CLI") }] as const
+const localSetup = [...addCollector, { role: "button", name: programCopy.localSetup }] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
 const retiredKind = {
   stream: "coverage_diagnostics",
@@ -18,13 +20,13 @@ export const desktopWalkScenes = [
     title: "Add a data source: copy a one-time setup command for the same network",
     publicOrigin: "http://192.168.23.7:7664",
     steps: [],
-    pages: [{ expect: "This command works once and for 15 minutes.", path: collectorPage }],
+    pages: [{ actions: addCollector, also: [programCopy.sameNetwork], expect: programCopy.enrollmentLifetime(15), path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
     steps: [],
-    pages: [{ expect: "Set up on this computer", path: collectorPage }],
+    pages: [{ actions: addCollector, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-before-sync",
