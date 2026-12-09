@@ -44,13 +44,13 @@
     "README.md"
   ],
   "scripts": {
-    "build": "npm run build --workspace=@pdpp/connector-protocol --workspace=@pdpp/collector-runtime && rm -rf dist && tsc -p tsconfig.build.json && tsx scripts/postbuild.ts",
-    "prepack": "npm run build",
+    "build": "pnpm --dir ../connector-protocol run build && pnpm --dir ../collector-runtime run build && rm -rf dist && tsc -p tsconfig.build.json && tsx scripts/postbuild.ts",
+    "prepack": "pnpm run build",
     "pack-install-run": "node --import tsx scripts/pack-install-run.ts",
     "pin:collection-profiles": "tsx scripts/pin-collection-profiles.ts",
     "test": "tsx scripts/run-tests.ts",
     "validate:package": "tsx scripts/validate-package.ts",
-    "verify": "npm test && npm run validate:package && npm run pack-install-run"
+    "verify": "pnpm test && pnpm run validate:package && pnpm run pack-install-run"
   },
   "dependencies": {
     "@sigstore/bundle": "^5.0.1",

@@ -19,6 +19,8 @@ export interface OneSyncModel {
   kindNames?: Record<string,string>;
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
+  /** The server's whole-run rejection total. Unknown on old runs and in practice. */
+  permanentlyRejected?: number | null;
   missing: { name: string; canRetry: boolean; stream?: string | null }[];
   /** Raw own-run evidence plus a confirmed retry schedule on the same exact latest run. */
   knownGaps?: unknown;

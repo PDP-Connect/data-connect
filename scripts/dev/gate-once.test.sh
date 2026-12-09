@@ -20,7 +20,7 @@ check() { # name, condition result (0 = ok), detail
 
 repo="${work}/repo"; mkdir "$repo"; cd "$repo"
 git init -q -b main .; git config user.email t@example.com; git config user.name t
-echo '{"lockfileVersion":3}' >package-lock.json; echo a >file.txt
+echo "lockfileVersion: '9.0'" >pnpm-lock.yaml; echo a >file.txt
 git add . && git -c commit.gpgsign=false commit -q -m init
 gate="${here}/gate-once.sh"
 count() { wc -l <"${work}/runs" 2>/dev/null || echo 0; }

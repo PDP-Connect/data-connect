@@ -58,8 +58,10 @@ test("the PostgreSQL projection binds entries, snapshot and owner in that order"
 test("SQLite names the declared parent without mixing connections", () => {
   const db = new DatabaseSync(":memory:");
   try {
-    db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER); CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT)");
+    db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER); CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT); CREATE TABLE people (subject_id TEXT)");
     db.exec("INSERT INTO connector_instances VALUES ('a','owner-a'),('b','owner-b'),('c','owner-a')");
+    // Two owners are two people: the person filter reads how many people the server has had.
+    db.exec("INSERT INTO people VALUES ('owner-a'),('owner-b')");
     db.prepare("INSERT INTO connectors VALUES (?,?)").run("fixture", manifest);
     const insert = db.prepare("INSERT INTO records VALUES (?,?,?,?,?,?)");
     for (const [id, connection, stream, key, data, deleted] of stored) {
@@ -80,9 +82,11 @@ test("PostgreSQL honors the snapshot and isolates owners and connections", {
   const client = new Client({ connectionString: testUrl });
   await client.connect();
   try {
-    await client.query("CREATE TEMP TABLE connectors (connector_id TEXT, manifest JSONB); CREATE TEMP TABLE records (id BIGINT, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json JSONB, deleted BOOLEAN); CREATE TEMP TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT)");
+    await client.query("CREATE TEMP TABLE connectors (connector_id TEXT, manifest JSONB); CREATE TEMP TABLE records (id BIGINT, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json JSONB, deleted BOOLEAN); CREATE TEMP TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT); CREATE TEMP TABLE people (subject_id TEXT)");
     await client.query("SET search_path TO pg_temp");
     await client.query("INSERT INTO connector_instances VALUES ('a','owner-a'),('b','owner-b'),('c','owner-a')");
+    // Two owners are two people: the person filter reads how many people the server has had.
+    await client.query("INSERT INTO people VALUES ('owner-a'),('owner-b')");
     await client.query("INSERT INTO connectors VALUES ($1,$2)", ["fixture", manifest]);
     for (const [id, connection, stream, key, data, deleted] of stored) {
       // biome-ignore lint/performance/noAwaitInLoops: one connection owns the temporary tables.

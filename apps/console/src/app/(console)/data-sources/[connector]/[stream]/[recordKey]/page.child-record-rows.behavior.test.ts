@@ -49,6 +49,7 @@ const metadata = {
   cursor_field: "posted",
   expand_capabilities: [],
   field_capabilities: {
+    account_id: { granted: true, type: "text" },
     counterparty: { role: "actor", type: "text" }, display: { role: "primary-title", type: "text" },
     minor: { role: "amount", type: "currency" }, posted: { role: "event-time", schema: { format: "date" }, type: "text" },
   },

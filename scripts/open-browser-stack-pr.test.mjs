@@ -30,12 +30,12 @@ function setup() {
 	git(dir, "init", "-q", "-b", "main", work);
 	for (const f of [
 		"package.json",
-		"package-lock.json",
+		"pnpm-lock.yaml",
 		"reference-implementation/package.json",
 		"pdpp-runtime/package.json",
-		"pdpp-runtime/package-lock.json",
+		"pdpp-runtime/pnpm-lock.yaml",
 		"playwright-runner/package.json",
-		"playwright-runner/package-lock.json",
+		"playwright-runner/pnpm-lock.yaml",
 	]) {
 		mkdirSync(dirname(join(work, f)), { recursive: true });
 		writeFileSync(join(work, f), "1\n");

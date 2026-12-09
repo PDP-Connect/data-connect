@@ -36,7 +36,7 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
-import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
+import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
   isSetupInProgressSource,
@@ -682,8 +682,11 @@ export function toSourceInstanceView(
   const sourceStreamNames = streamNamesForSource(summary, collectionFactsByStream, streamRecordsByStream);
 
   const manifest = options.manifests?.find((candidate) => manifestMatchesConnectorId(candidate, connectorId));
-  const service = dataSourceServiceName(manifest ?? { display_name: summary.connector_display_name }, connectorId);
-  const hasFallbackLabel = isFallbackConnectionLabel({
+  // An archived entry has no account name and its saved name is its connector key: one rule names it.
+  const service = archived
+    ? archivedSourceName(manifest)
+    : dataSourceServiceName(manifest ?? { display_name: summary.connector_display_name }, connectorId);
+  const hasFallbackLabel = !archived && isFallbackConnectionLabel({
     connectorId,
     displayName: summary.display_name,
     name: service,

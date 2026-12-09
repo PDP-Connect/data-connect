@@ -9,6 +9,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { respondToConsoleProof } from "../server/reachability/console-proof.ts";
 import { startDesktopReachability } from "../server/reachability/desktop-host.ts";
+import { projectHostSettings } from "../server/reachability/host-settings.ts";
+import { parseDesktopLanPauseReason, readPausedSameWifiAddress } from "../server/reachability/lan-pause.ts";
+import { offRemoteAccessConfig } from "../server/remote-access-config.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "../server/reachability/secret-backend.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { privateTempRoot } from "./helpers/private-temp-root.ts";
@@ -119,6 +122,85 @@ test("desktop host accepts the owned console port only with the current parent l
   proveIdentity = false;
   assert.equal(await host.service.hostSettings().then(value => value.known && value.value.target.known), false);
   host.service.closeObservers();
+});
+
+test("both supervised LAN pause reasons reach the host-settings read without becoming a saved preference", async (t) => {
+  const root = await scratch();
+  const dataDir = join(root, "unified");
+  const leases = join(root, "run");
+  const reasonEnv = "PDPP_DESKTOP_LAN_PAUSED";
+  const env = {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
+    PDPP_DATA_DIR: dataDir,
+    PDPP_MANAGED_DESKTOP_HOST: "1",
+    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+  };
+  const previous = Object.fromEntries([...Object.keys(env), reasonEnv].map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await Promise.all([mkdir(dataDir), mkdir(leases)]);
+  // Only the RI's real parent lease is needed. With no console lease this fixture makes no HTTP probe.
+  await writeFile(join(leases, "reference-implementation.json"), JSON.stringify({
+    label: "reference-implementation", pid: process.ppid, owner_pid: process.pid, owner_started_at_ticks: 123, port: 12345,
+  }));
+  const configPath = join(dataDir, "remote-access.json");
+  let previousRevision: string | undefined;
+  for (const reason of ["no_network", "public_address"] as const) {
+    await writeFile(configPath, JSON.stringify({ posture: "my_devices_only", console_port: null }));
+    process.env[reasonEnv] = reason;
+    const host = await startDesktopReachability({
+      dataDir, bindHost: "127.0.0.1", owner: "lan-pause-fixture", passwordConfigured: false,
+    });
+    assert.ok(host?.service);
+    try {
+      const observation = await host.service.hostSettings();
+      assert.ok(observation.known);
+      const projected = projectHostSettings(observation.value);
+      assert.equal(projected.mode, "lan");
+      assert.equal(projected.lanPaused, reason);
+      assert.deepEqual(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, host.readPausedLanReason), reason);
+      assert.notEqual(projected.revision, previousRevision);
+      previousRevision = projected.revision;
+      const saved = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+      assert.equal(saved.posture, "my_devices_only");
+      assert.equal(Object.hasOwn(saved, "lan_paused"), false);
+      await writeFile(configPath, JSON.stringify(offRemoteAccessConfig()));
+      const off = await host.service.hostSettings();
+      assert.ok(off.known);
+      assert.equal(Object.hasOwn(projectHostSettings(off.value), "lanPaused"), false);
+      assert.equal(await host.readPausedLanReason?.(), undefined);
+    } finally {
+      host.service.closeObservers();
+    }
+  }
+});
+
+test("an unrelated Connect address has no paused LAN reason", async () => {
+  for (const invalid of [undefined, "1", "0", "private", "no_network "]) {
+    assert.equal(parseDesktopLanPauseReason(invalid), undefined);
+  }
+  let reads = 0;
+  const read = async () => {
+    reads++;
+    return "public_address" as const;
+  };
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", true, read), undefined);
+  assert.equal(await readPausedSameWifiAddress("https://example.test/mcp", false, read), undefined);
+  assert.equal(await readPausedSameWifiAddress("http://192.168.1.9:12345/mcp", false, read), undefined);
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp?other=1", false, read), undefined);
+  assert.equal(await readPausedSameWifiAddress(null, false, read), undefined);
+  assert.equal(reads, 0);
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, undefined), undefined);
+  assert.equal(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, read), "public_address");
+  assert.equal(reads, 1);
 });
 
 test("desktop custody seals bytes, scopes access and survives reopening with the same key", async (t) => {

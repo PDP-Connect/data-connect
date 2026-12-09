@@ -109,6 +109,9 @@ pub(crate) struct RemoteAccessConfig {
     /// restarts), always re-detected at validation time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) my_devices_only: Option<MyDevicesOnlyOptions>,
+    /// Fresh launch observation only; a saved config cannot claim a pause.
+    #[serde(skip)]
+    pub(crate) runtime_lan_pause_reason: Option<LanPauseReason>,
     /// The ngrok authtoken, sealed by the reference server's
     /// `createCredentialCipherFromEnv()` under the SAME
     /// `PDPP_CREDENTIAL_ENCRYPTION_KEY` this process generated
@@ -275,6 +278,21 @@ pub(crate) struct MyDevicesOnlyOptions {
     pub(crate) lan_host: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LanPauseReason {
+    NoNetwork,
+    PublicAddress,
+}
+
+impl LanPauseReason {
+    pub(crate) fn env_value(self) -> &'static str {
+        match self {
+            Self::NoNetwork => "no_network",
+            Self::PublicAddress => "public_address",
+        }
+    }
+}
+
 /// True for an RFC1918 IPv4 address, IPv4 link-local, or an IPv6 ULA/
 /// link-local address -- never loopback or `0.0.0.0`. Mirrors the TS
 /// `isPrivateLanHost` in `reference-implementation/server/remote-access-config.ts`
@@ -296,25 +314,20 @@ pub(crate) fn is_private_lan_host(address: IpAddr) -> bool {
     }
 }
 
-/// Detect this machine's own LAN IPv4 address for the `MyDevicesOnly`
-/// posture -- never owner-typed, since DHCP makes it unstable across
-/// restarts. No LAN-detection crate is added for this: connecting a UDP
-/// socket to a public address (never sending anything) and reading
-/// `local_addr()` is the portable way to learn the outbound-facing local
-/// address without a new dependency or platform-specific interface
-/// enumeration. The target address (a Cloudflare resolver) is never
-/// contacted -- `connect` on a UDP socket only selects a local route, no
-/// packet leaves the machine.
-///
-/// Returns `None` when no such route exists (no network connection) or the
-/// resolved local address is not actually private -- callers must treat
-/// both as "posture unavailable" and never fall back to a public or
-/// loopback address.
-pub(crate) fn detect_lan_host() -> Option<IpAddr> {
+/// Sample the outbound-facing local IPv4 address without sending a packet.
+/// UDP connect only asks the OS which local route it would use. An unavailable
+/// sample and a selected non-private address stay distinct for pause reporting;
+/// this does not enumerate other interfaces.
+fn observe_lan_route_address() -> Option<IpAddr> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("8.8.8.8:80").ok()?;
     let address = socket.local_addr().ok()?.ip();
-    is_private_lan_host(address).then_some(address)
+    (!address.is_loopback() && !address.is_unspecified()).then_some(address)
+}
+
+/// Only a private or link-local address may enable a LAN listener.
+pub(crate) fn detect_lan_host() -> Option<IpAddr> {
+    observe_lan_route_address().filter(|address| is_private_lan_host(*address))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -671,6 +684,7 @@ pub(crate) fn off_remote_access_config() -> RemoteAccessConfig {
         ngrok: None,
         cloudflare_tunnel: None,
         my_devices_only: None,
+        runtime_lan_pause_reason: None,
         ngrok_authtoken_sealed: None,
         cloudflare_tunnel_token_sealed: None,
         tunnel_error: None,
@@ -695,6 +709,57 @@ fn validate_my_devices_only_config(
     let lan_host = detect_lan_host()
         .ok_or_else(|| "Local network (LAN) access requires a detected LAN network interface".to_string())?;
     Ok(my_devices_only_config_for_host(config.console_port, lan_host))
+}
+
+impl RemoteAccessConfig {
+    pub(crate) fn lan_bind_host(&self) -> Option<&str> {
+        if self.posture != RemoteAccessPosture::MyDevicesOnly {
+            return None;
+        }
+        self.my_devices_only.as_ref().map(|lan| lan.lan_host.as_str())
+    }
+
+    pub(crate) fn lan_paused(&self) -> bool {
+        self.posture == RemoteAccessPosture::MyDevicesOnly && self.lan_bind_host().is_none()
+    }
+
+    pub(crate) fn lan_pause_reason(&self) -> Option<LanPauseReason> {
+        if self.lan_paused() {
+            self.runtime_lan_pause_reason
+        } else {
+            None
+        }
+    }
+}
+
+// Loading a persisted preference is not the same as enabling a LAN listener.
+// Without fresh private-address evidence, retain the choice and port but strip
+// the old origin, trusted hosts, provider data and any reachability observation.
+// This snapshot never goes back on disk and is never accepted as a write.
+pub(crate) fn resolve_stored_remote_access_config(
+    config: RemoteAccessConfig,
+    detect: impl FnOnce() -> Option<IpAddr>,
+) -> Result<RemoteAccessConfig, String> {
+    if config.posture != RemoteAccessPosture::MyDevicesOnly || config.console_port == Some(0) {
+        return validate_remote_access_config(config);
+    }
+    Ok(match detect() {
+        Some(host) if is_private_lan_host(host) => {
+            my_devices_only_config_for_host(config.console_port, host)
+        }
+        address => RemoteAccessConfig {
+            posture: RemoteAccessPosture::MyDevicesOnly,
+            console_port: config.console_port,
+            runtime_lan_pause_reason: Some(if address
+                .is_some_and(|host| !host.is_loopback() && !host.is_unspecified())
+            {
+                LanPauseReason::PublicAddress
+            } else {
+                LanPauseReason::NoNetwork
+            }),
+            ..off_remote_access_config()
+        },
+    })
 }
 
 /// The pure half of `validate_my_devices_only_config`: given an already-
@@ -723,6 +788,7 @@ fn my_devices_only_config_for_host(
         ngrok: None,
         cloudflare_tunnel: None,
         my_devices_only: Some(MyDevicesOnlyOptions { lan_host: host }),
+        runtime_lan_pause_reason: None,
         ngrok_authtoken_sealed: None,
         cloudflare_tunnel_token_sealed: None,
         tunnel_error: None,
@@ -866,7 +932,7 @@ pub(crate) fn load_remote_access_config(app: &AppHandle) -> Result<RemoteAccessC
         .map_err(|error| format!("Failed to read remote-access configuration: {error}"))?;
     let config = serde_json::from_str(&content)
         .map_err(|error| format!("Failed to parse remote-access configuration: {error}"))?;
-    validate_remote_access_config(config)
+    resolve_stored_remote_access_config(config, observe_lan_route_address)
 }
 
 pub(crate) fn save_remote_access_config(
@@ -994,6 +1060,46 @@ mod tests {
     }
 
     #[test]
+    fn stored_lan_pauses_without_fresh_private_address_and_resumes_only_on_detected_private_address() {
+        let old_host = "192.168.20.4".parse().unwrap();
+        let current_host = "10.20.30.4".parse().unwrap();
+        let saved = my_devices_only_config_for_host(Some(4321), old_host);
+        for (sample, reason) in [
+            (None, LanPauseReason::NoNetwork),
+            (Some("127.0.0.1".parse().unwrap()), LanPauseReason::NoNetwork),
+            (Some("203.0.113.4".parse().unwrap()), LanPauseReason::PublicAddress),
+        ] {
+            let paused = resolve_stored_remote_access_config(saved.clone(), || sample).unwrap();
+            assert!(paused.lan_paused());
+            assert_eq!(paused.lan_pause_reason(), Some(reason));
+            assert_eq!(paused.lan_bind_host(), None);
+            assert_eq!(paused.fields, ReachabilityFields::loopback());
+            assert_eq!(paused.console_port, Some(4321));
+            assert!(paused.provider.is_none());
+            assert!(serde_json::to_value(&paused)
+                .unwrap()
+                .get("runtime_lan_pause_reason")
+                .is_none());
+        }
+        let resumed =
+            resolve_stored_remote_access_config(saved, || Some(current_host)).unwrap();
+        assert!(!resumed.lan_paused());
+        assert_eq!(resumed.lan_pause_reason(), None);
+        assert_eq!(resumed.lan_bind_host(), Some("10.20.30.4"));
+        assert_eq!(
+            resumed.fields.reference_origin.as_deref(),
+            Some("http://10.20.30.4:4321")
+        );
+    }
+
+    #[test]
+    fn stored_lan_pause_does_not_mask_invalid_pinned_port() {
+        let saved = my_devices_only_config_for_host(Some(0), "192.168.20.4".parse().unwrap());
+        let result = resolve_stored_remote_access_config(saved, || panic!("invalid pin"));
+        assert_eq!(result.unwrap_err(), "Pinned console port cannot be zero");
+    }
+
+    #[test]
     fn is_private_lan_host_rejects_loopback_and_public_addresses() {
         for address in ["127.0.0.1", "8.8.8.8", "1.1.1.1", "172.15.0.1", "172.32.0.1", "0.0.0.0"] {
             assert!(
@@ -1116,6 +1222,7 @@ mod tests {
             }),
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1146,6 +1253,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1332,6 +1440,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1363,6 +1472,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1388,6 +1498,7 @@ mod tests {
             }),
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1409,6 +1520,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1427,6 +1539,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1450,6 +1563,7 @@ mod tests {
             }),
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: Some("ngrok TLS endpoint failed: ERR_NGROK_312".to_string()),
@@ -1472,6 +1586,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: Some("a failure from a since-abandoned provider".to_string()),
@@ -1503,6 +1618,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,
@@ -1526,6 +1642,7 @@ mod tests {
             ngrok: None,
             cloudflare_tunnel: None,
             my_devices_only: None,
+            runtime_lan_pause_reason: None,
             ngrok_authtoken_sealed: None,
             cloudflare_tunnel_token_sealed: None,
             tunnel_error: None,

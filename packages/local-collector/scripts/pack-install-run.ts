@@ -140,6 +140,9 @@ async function main(): Promise<void> {
   const collectorTarball = await packPackage(packageRoot);
 
   const tempRoot = await mkdtemp(path.join(tmpdir(), "pdpp-local-collector-pack-"));
+  // The in-process reference servers write their identity key file to their data directory on first
+  // start. Keep it in the temporary folder, not in the package the receipt checks is clean.
+  process.env.PDPP_DATA_DIR = path.join(tempRoot, "reference-server-data");
   const projectDir = path.join(tempRoot, "project");
   const npmCacheDir = path.join(tempRoot, "npm-cache");
   // The collector installs connectors under the platform state root. Pointing
