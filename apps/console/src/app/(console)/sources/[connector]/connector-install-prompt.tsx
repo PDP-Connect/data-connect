@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { recordsKept } from "@pdpp/display/standing-words";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useTransition } from "react";
 import { connectorReinstallWords, REINSTALL_SOURCE } from "../../lib/source-status-words.ts";
@@ -70,7 +71,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, inst
         {connectorReinstallWords(displayName, installedFilesInvalid)}
       </p> : null}
       {notice ? (
-        <p className="pdpp-caption min-w-0 break-words text-muted-foreground">Your records stay.</p>
+        <p className="pdpp-caption min-w-0 break-words text-muted-foreground">{recordsKept("en-US")}</p>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Button tone="filled"

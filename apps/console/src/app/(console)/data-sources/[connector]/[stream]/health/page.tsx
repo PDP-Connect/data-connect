@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { readPersonLanguage } from "../../../../history/server-day.ts";
 import { navTrail } from "../../../../components/navigation-trail.ts";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { TechnicalPage } from "../../../../components/page-kinds.tsx";
@@ -107,6 +109,7 @@ export default async function StreamHealthPage({
       connectorId={connectorId}
       connectorIcon={connectorIcon}
       health={health}
+      language={await readPersonLanguage()}
       sourceLabel={sourceLabel}
       streamName={streamName}
     />
@@ -121,6 +124,7 @@ function StreamHealthReport({
   connectorId,
   connectorIcon,
   health,
+  language,
   sourceLabel,
   streamName,
 }: {
@@ -128,12 +132,13 @@ function StreamHealthReport({
   connectorId: string;
   connectorIcon: ConnectorManifest["icon"];
   health: StreamHealth;
+  language: string;
   sourceLabel: string;
   streamName: string;
 }) {
   const { fields, sampled, totalRecords, limited } = health;
   const streamPath = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
-  const checkedCount = sampled.toLocaleString();
+  const checkedCount = formatCount(sampled, language);
   const absent = fields.filter((field) => field.declared && !field.present).map((field) => field.name);
   const missing = fields.filter((field) => field.present && field.nullCount > 0);
   const present = fields.filter((field) => field.present && field.nullCount === 0).map((field) => field.name);
@@ -142,7 +147,7 @@ function StreamHealthReport({
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage
-        intro={`${checkedCount} record${sampled === 1 ? "" : "s"} checked${limited ? ` out of ${totalRecords.toLocaleString()}` : ""} · nothing you need to do`}
+        intro={`${countWords(sampled, { one: "record", other: "records" }, language)} checked${limited ? ` out of ${formatCount(totalRecords, language)}` : ""} · nothing you need to do`}
         mark={<ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />}
         title={`Technical details for ${kind}`}
         trail={navTrail(
@@ -164,7 +169,7 @@ function StreamHealthReport({
                 <ul className="rr-g-group__body">
                   {missing.map((field) => (
                     <li key={field.name}>
-                      <Row name={field.name} second={`Missing from ${field.nullCount.toLocaleString()} of ${checkedCount}`} />
+                      <Row name={field.name} second={`Missing from ${formatCount(field.nullCount, language)} of ${checkedCount}`} />
                     </li>
                   ))}
                 </ul>

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { APP_TECHNICAL_DETAILS_INTRO } from "../../app-action-words.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../../components/page-kinds.tsx";
 import { Row } from "../../../components/row.tsx";
@@ -41,7 +42,7 @@ export default async function AppTechnicalPage({
   ];
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage intro="Ids, records and logs for whoever is helping you with a problem." title={`Technical details for ${app.name}`} trail={navTrail("/apps", { href: `/apps/${encodeURIComponent(grantId)}`, label: app.name }, { label: "Technical details" })}>
+      <TechnicalPage intro={APP_TECHNICAL_DETAILS_INTRO} title={`Technical details for ${app.name}`} trail={navTrail("/apps", { href: `/apps/${encodeURIComponent(grantId)}`, label: app.name }, { label: "Technical details" })}>
       {registrationIds.length > 0 ? <section aria-labelledby="app-registration-ids">
         <h2 id="app-registration-ids">Registration IDs</h2>
         <ul>{registrationIds.map((id) => <li key={id}><Row name={<code>{id}</code>} /></li>)}</ul>
