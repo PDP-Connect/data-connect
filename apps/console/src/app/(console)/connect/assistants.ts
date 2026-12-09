@@ -27,7 +27,3 @@ export function assistantNeedsAddress(id: string, origin: string) {
 export function assistantNeedsAddressKind(id: string, reach: AddressKind) {
   return reach === "unusable" || (selectedAssistant(id)?.runsOn === "internet" && reach !== "public");
 }
-
-export const localAssistantNames = new Intl.ListFormat("en").format(
-  assistants.filter((app) => app.runsOn === "this-computer").map((app) => namedAssistantName(app) ?? "other apps"),
-);

@@ -7,16 +7,22 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
+import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { issueSessionCookie, recordFetches, startReference } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
+let ownerSessionCookie: string | undefined;
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", {
   namedExports: {
-    cookies: async () => ({ get: () => undefined }),
+    cookies: async () => ({
+      get: (name: string) => name === "pdpp_owner_session" && ownerSessionCookie
+        ? { name, value: ownerSessionCookie }
+        : undefined,
+    }),
     headers: async () => new Headers({ host: "localhost" }),
   },
 });
@@ -56,11 +62,11 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   const { sqlAll, previewPeopleInvite } = await import(
     `${referenceDir}/server/stores/people-store.ts`
   ) as {
-    sqlAll(sql: string, params: readonly unknown[]): Promise<{ person_id: string }[]>;
+    sqlAll<Rows = { person_id: string }>(sql: string, params: readonly unknown[]): Promise<Rows[]>;
     previewPeopleInvite(token: string): Promise<{ invitedBy: string | null } | null>;
   };
   const chosenName = "Maya Chen";
-  const owners = await sqlAll("UPDATE people SET name = ?, name_source = 'typed' RETURNING person_id", [chosenName]);
+  const owners = await sqlAll<{ person_id: string; subject_id: string }>("UPDATE people SET name = ?, name_source = 'typed' RETURNING person_id, subject_id", [chosenName]);
   assert.equal(owners.length, 1);
   const owner = owners[0];
   assert.ok(owner);
@@ -191,6 +197,53 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) },
   });
   const privateWords = [paused, removed].flatMap(({ name, signInName, contact }) => [name, signInName, contact]);
+  const storageFixtures = [
+    { id: "cin_open_admin_size", subject: owner.subject_id, name: chosenName, bytes: 137 },
+    { id: "cin_open_paused_size", subject: paused.id, name: paused.name, bytes: 281 },
+    { id: "cin_open_removed_size", subject: removed.id, name: removed.name, bytes: 463 },
+  ];
+  const connectorId = "https://test.pdpp.dev/connectors/open-people-storage";
+  const measuredAt = new Date(now * 1000).toISOString();
+  const emptySourceId = "cin_open_admin_empty";
+  const addSource = (id: string, subject: string) => sqlAll(
+    `INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name,
+      source_kind, source_binding_key, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'manual', ?, ?, ?) RETURNING connector_instance_id`,
+    [id, subject, connectorId, id, id, measuredAt, measuredAt],
+  );
+  await sqlAll("INSERT INTO connectors (connector_id, manifest, created_at) VALUES (?, ?, ?) RETURNING connector_id",
+    [connectorId, JSON.stringify({ connector_id: connectorId, streams: [], version: "1.0.0" }), measuredAt]);
+  for (const { id, subject, bytes } of storageFixtures) {
+    await addSource(id, subject);
+    // A pending recount: the new projection is larger than the last full amount.
+    await sqlAll(`INSERT INTO retained_size_connection (connector_instance_id, connector_id, measured_at,
+      measured_bytes, current_record_json_bytes, dirty, initialised, generation, measured_generation)
+      VALUES (?, ?, ?, ?, ?, 1, 1, 2, 1) RETURNING connector_instance_id`,
+    [id, connectorId, measuredAt, bytes, bytes + 1000]);
+  }
+  await addSource(emptySourceId, owner.subject_id);
+
+  await t.test("open People shows only the administrator’s last measured storage figure", async () => {
+    const response = await rosterRead();
+    assert.equal(response.status, 200);
+    const roster = await response.json();
+    assert.deepEqual(Object.keys(roster).sort(), ["invites", "people"]);
+    assert.deepEqual(roster.invites, []);
+    assert.deepEqual(roster.people.map(({ name, storageBytes }: { name: string; storageBytes: number }) =>
+      ({ name, storageBytes })), [{ name: chosenName, storageBytes: 137 }]);
+    assert.deepEqual(Object.values(roster.people[0]).filter((value) => typeof value === "number"), [137]);
+    const view = new JSDOM(pageMarkup(await People()));
+    try {
+      const { document } = view.window;
+      assert.equal(document.querySelectorAll('section[aria-label="People"] li').length, 1);
+      const text = document.body.textContent ?? "";
+      assert.match(text, /137 B/);
+      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+    } finally {
+      view.window.close();
+    }
+  });
+
 
   await t.test("open People returns only the administrator and hides retained people and pending invites", async () => {
     await sqlAll("INSERT INTO people_invites (invite_id, token_hash, inviter_id, name, expires_at) VALUES (?, ?, ?, ?, ?) RETURNING invite_id",
@@ -282,9 +335,10 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     referenceIsOpen = true;
     try {
       const cookie = await issueSessionCookie(reference.asUrl, password, signInName);
+      ownerSessionCookie = cookie;
       const response = await rosterRead(`pdpp_owner_session=${cookie}`);
       assert.equal(response.status, 200);
-      const { people } = await response.json() as { people: { name: string; signInName: string; signInContact: string; state: string }[] };
+      const { people } = await response.json() as { people: { name: string; signInName: string; signInContact: string; state: string; storageBytes: number }[] };
       assert.equal(people.length, 3);
       for (const [fixture, state] of [[paused, "paused"], [removed, "being removed"]] as const) {
         const person = people.find(({ name }) => name === fixture.name);
@@ -292,7 +346,24 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
         assert.equal(person?.signInContact, fixture.contact);
         assert.equal(person?.state, state);
       }
+      const view = new JSDOM(pageMarkup(await People()));
+      try {
+        const rows = [...view.window.document.querySelectorAll('section[aria-label="People"] li')];
+        assert.equal(rows.length, 3);
+        for (const { name, bytes } of storageFixtures) {
+          assert.equal(people.find((person) => person.name === name)?.storageBytes, bytes);
+          const row = rows.find((row) => row.textContent?.includes(name));
+          assert.ok([...row?.querySelectorAll("p") ?? []].some((cell) => cell.textContent === `${bytes} B`),
+            `${name} shows their own last measured figure of ${bytes} B`);
+        }
+      } finally {
+        view.window.close();
+      }
     } finally {
+      ownerSessionCookie = undefined;
+      await sqlAll("DELETE FROM retained_size_connection WHERE connector_id = ? RETURNING connector_instance_id", [connectorId]);
+      await sqlAll("DELETE FROM connector_instances WHERE connector_id = ? RETURNING connector_instance_id", [connectorId]);
+      await sqlAll("DELETE FROM connectors WHERE connector_id = ? RETURNING connector_id", [connectorId]);
       await sqlAll("UPDATE people SET sign_in_name = NULL WHERE person_id = ? RETURNING person_id", [owner.person_id]);
       await sqlAll("DELETE FROM people WHERE person_id IN (?, ?) RETURNING person_id", [paused.id, removed.id]);
       await sqlAll("DELETE FROM people_oidc_config WHERE revision = ? RETURNING revision", ["open-roster-fixture"]);

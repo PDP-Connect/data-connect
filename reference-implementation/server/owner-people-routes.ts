@@ -396,7 +396,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
-			storageBytes: totals.has(person.subjectId) ? totals.get(person.subjectId) : 0,
+			storageBytes: totals.get(person.subjectId) ?? null,
 		}));
 		res.setHeader("Cache-Control", "no-store");
 		if (!wantsHtml(req)) {
