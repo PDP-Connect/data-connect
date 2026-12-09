@@ -14,9 +14,11 @@ import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { approvalAppName, approvalIdentity, approvalLabels, localAppName } from "@pdpp/display";
+import { approvalIdentity, approvalLabels, localAppName, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
+import { FailureNotice } from "../components/failure-notice.tsx";
+import { TryAgainLink } from "../components/try-again.tsx";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
@@ -30,25 +32,14 @@ import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import { completionSourceSummary } from "./completion-source-summary.ts";
 import type { PasswordStatus } from "../settings/password-gate.ts";
+import { StayOnNotice } from "../settings/stay-on-notice.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
-/** Shown instead of setup advice when it is not known whether this person runs the server. */
-function TryAgain({ href }: { href: string }) {
-  return (
-    <p className="rr-g-second">
-      <Link className="underline" href={href}>Try again</Link>
-    </p>
-  );
-}
 // Without a heading above it, the sentence is the only thing that says what failed.
+// Shown instead of setup advice when it is not known whether this person runs the server.
 function AddressUnread({ href }: { href: string }) {
-  return (
-    <>
-      <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p>
-      <TryAgain href={href} />
-    </>
-  );
+  return <FailureNotice retry={<TryAgainLink href={href} />}>{SERVER_ADDRESS_UNCHECKED}</FailureNotice>;
 }
 export function ConnectView({
   apps,
@@ -101,16 +92,20 @@ export function ConnectView({
   if (outcome?.state === "expired") {
     // Only the app can send a new request, so the page names it and sends the person there, or on to Home.
     return <TaskPage
-      title={`The request from ${approvalAppName(outcome.name, "this app")} ran out.`}
-      intro={`Nothing was shared. Go back to ${approvalAppName(outcome.name, "the app")} and ask again.`}
-      submit={<Link className={primaryActionClass} href="/">{approvalLabels.home}</Link>} />;
+      title="The request from an app ran out."
+      intro="Nothing was shared. Go back to the app and ask again."
+      submit={<Link className={primaryActionClass} href="/">{approvalLabels.home}</Link>}>
+      <p className="rr-g-second"><bdi>{saysItIs(outcome.name)}</bdi></p>
+    </TaskPage>;
   }
   if (outcome?.state === "refused") {
     const startAgainHref = assistant ? `/connect-an-app?app=${encodeURIComponent(assistant.id)}` : "/connect-an-app";
     return <TaskPage
-      title={`You did not allow ${approvalAppName(outcome.name, "this app")}.`}
-      intro={`${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.`}
-      submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
+      title="You did not allow this app."
+      intro="This app can’t read your data. Nothing was shared."
+      submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>}>
+      <p className="rr-g-second"><bdi>{saysItIs(outcome.name)}</bdi></p>
+    </TaskPage>;
   }
   if (!assistant)
     return (
@@ -194,7 +189,7 @@ export function ConnectView({
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
     { title: `Add DataConnect in ${inlineName}`, state: "done" },
-    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link href="/apps">See it in Apps</Link></> },
+    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link className={buttonClass({ tone: "outlined" })} href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   const questionRows = questions.length ? (
     <RowGroup label="Try asking">
@@ -246,7 +241,8 @@ export function ConnectView({
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
-    const approvedName = outcome?.state === "approved" ? approvalAppName(outcome.name, "This app") : approvedApp?.name || "This app";
+    // An approved outcome carries only the name the request gave, which nothing here checked.
+    const approvedName = outcome?.state === "approved" ? "This app" : approvedApp?.name || "This app";
     return (
       <TaskPage
         title={`${approvedName} can read your data now`}
@@ -254,6 +250,7 @@ export function ConnectView({
           ? "This page will show what it reads."
           : "Your data remains under your control."}
       >
+        {outcome?.state === "approved" ? <p className="rr-g-second"><bdi>{saysItIs(outcome.name)}</bdi></p> : null}
         {connectedSteps}
         {questionRows}
         {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
@@ -304,7 +301,7 @@ export function ConnectView({
     steps.push({
       title: "Couldn’t check how this server is reached",
       state: "current",
-      content: <TryAgain href={`/connect?app=${encodeURIComponent(assistant.id)}`} />,
+      content: <div className="rr-g-buttons"><TryAgainLink href={`/connect?app=${encodeURIComponent(assistant.id)}`} /></div>,
     });
   } else if (blocked && member) {
     // Setting up the server's address is the job of the person who runs it, not a member's.
@@ -395,6 +392,8 @@ export function ConnectView({
   });
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
+      {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
+      {member || unread ? null : <StayOnNotice />}
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>

@@ -5,6 +5,9 @@ import { defineScene, done, record } from "../scene-types.ts"
 import { verifiedSceneClient } from "../verified-client.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
+import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
+import { sourceRecordLabel } from "../../../apps/console/src/app/(console)/lib/source-record-label.ts"
+import steamManifest from "../../../reference-implementation/test/fixtures/shipped-manifests/connectors/steam/manifest.json" with { type: "json" }
 import { APP_ACCESS_REMOVAL_FAILED } from "../../../apps/console/src/app/(console)/apps/app-action-words.ts"
 import { PEOPLE_SIGN_IN_INTRO, PEOPLE_SIGN_IN_TITLE } from "../../../apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings-words.ts"
 import {
@@ -16,6 +19,8 @@ import {
 } from "../../../apps/console/src/app/(console)/sources/[connector]/source-detail-copy.ts"
 import { REMOVE_KEEP_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
+const notCopiedHeading = "Not copied this time"
+const steamFriends = sourceRecordLabel("friends", steamManifest.streams)
 const removePath = "/data-sources/{conn:a}"
 const removeSource = "Steam"
 const openRemove = {
@@ -59,7 +64,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this." },
+      { path: "/sync-history/{run:a}", expect: "You stopped this sync." },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
@@ -72,8 +77,11 @@ export const importantViewScenes = [
     ],
     pages: [{
       path: "/sync-history/{run:a}",
-      expect: "Not copied this time",
-      also: [{ in: "Not copied this time", text: "Your Steam friends" }, { in: "Not copied this time", text: "Steam asked DataConnect to slow down." }],
+      expect: notCopiedHeading,
+      also: [
+        { in: notCopiedHeading, text: steamFriends },
+        { in: notCopiedHeading, text: gapSentence("rate_limited", steamManifest.display_name) },
+      ],
     }],
   }),
   defineScene({
@@ -92,7 +100,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "An app wants to read Steam" }],
   }),
   defineScene({
     id: "approval-review-verified-domain",

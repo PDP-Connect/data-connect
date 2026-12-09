@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { approvalIdentity } from "@pdpp/display";
+import { knownAppPlace } from "../apps/app-access-words.ts";
 
 mock.module("server-only", { namedExports: {} });
 const calls: string[] = [];
@@ -132,6 +134,9 @@ test("the address this server verified is the one shown", async () => {
     const { connectionApps } = await import("./connect-status.ts");
     const ours = connectionApps(status).find((app) => app.pendingId === "ours");
     assert.deepEqual([ours?.verified, ours?.verifiedHost], [true, "real.example"]);
+    // No return address was given, so the identity says where it was verified and adds no address sentence.
+    const identity = approvalIdentity({ name: "ChatGPT", returnHost: knownAppPlace(ours?.place), verifiedHost: ours?.verifiedHost });
+    assert.deepEqual([identity.title, identity.address], ["ChatGPT · verified at real.example", ""]);
   } finally { verifiedDomain = false; }
 });
 

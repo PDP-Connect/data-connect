@@ -3,6 +3,7 @@ import { formatCount } from "@pdpp/display/plain-words";
 import { productPageNames } from "@pdpp/display/product-words";
 import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
 import type { ReactNode } from "react";
+import { SourceName } from "../../../../components/source-name.tsx";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -20,7 +21,9 @@ import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
 import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { homeFullAccessLine } from "./home-copy.ts";
+import { FailureNotice } from "../failure-notice.tsx";
+import { TryAgainLink } from "../try-again.tsx";
+import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
@@ -57,23 +60,14 @@ function PageWarning({ href }: { href: string }) {
 }
 
 function ReadFailure({ href, message }: { href: string; message: string }) {
-  return (
-    <Text as="p" className={SECOND_LINE}>
-      {message}{" "}
-      <Link
-        className="text-primary underline-offset-4 hover:underline"
-        href={href}
-      >
-        Try again
-      </Link>
-    </Text>
-  );
+  return <FailureNotice retry={<TryAgainLink href={href} />}>{message}</FailureNotice>;
 }
 
-export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "deploymentHref" | "reloadHref"> }) {
+export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "summaryShown" | "deploymentHref" | "reloadHref"> }) {
   return <>
-    {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-    {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
+    {/* A failed summary read says so once, in its own notice; the totals warning is only for a summary that did load. */}
+    {data.warning && !data.summaryError ? <PageWarning href={data.deploymentHref} /> : null}
+    {data.summaryError ? <ReadFailure href={data.reloadHref} message={data.summaryShown ? HOME_SUMMARY_NOT_UPDATED : HOME_SUMMARY_NOT_LOADED} /> : null}
   </>;
 }
 
@@ -88,32 +82,18 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
     <NeedListRow>
       <Row
         mark={<LogoTile iconId={need.iconId} name={need.name} />}
-        name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
+        name={need.heading ?? (need.kind === "approval" ? `${need.name} is asking to read your data` : <SourceName value={need.name} />)}
         second={<>{second}
           {identity?.summary ? <span className="rr-g-need-note"><bdi>{identity.summary}</bdi></span> : null}
           {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
           {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
-      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
+      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
     </NeedListRow>
   );
 }
 
-function HomeNeedSummary({ need, language }: { need: Extract<HomeNeedRow, { kind: "group" }>; language: string }) {
-  const shown = need.items.slice(0, 3);
-  const more = need.items.length - shown.length;
-  return (
-    <div className="rr-g-second rr-g-home-need-summary">
-      <ul className="rr-g-home-need-names">
-        {shown.map((item) => <li key={item.id}><Link href={item.href}>{item.name}</Link></li>)}
-        {more > 0 ? <li>and {formatCount(more, language)} more</li> : null}
-      </ul>
-      {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}
-    </div>
-  );
-}
-
-function homeNeedEntry(need: HomeNeedRow, language: string): NeedEntry {
+function homeNeedEntry(need: HomeNeedRow): NeedEntry {
   if (need.kind !== "group") {
     return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} /> };
   }
@@ -122,17 +102,18 @@ function homeNeedEntry(need: HomeNeedRow, language: string): NeedEntry {
     kind: need.needKind,
     name: need.name,
     names: need.detail,
-    groupSummary: <HomeNeedSummary need={need} language={language} />,
+    links: need.items.map((item) => ({ name: item.name, href: item.href })),
+    nameLimit: 2,
     note: need.syncNote,
     items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} /> })),
   };
 }
 
-export function NeedsBlock({ data, language = "en-US" }: { data: HomeData; language?: string }) {
+export function NeedsBlock({ data }: { data: HomeData }) {
   if (!data.needsVisible) return null;
 
   return (
-    <NeedsYou entries={data.needs.map((need) => homeNeedEntry(need, language))} id="home-needs-heading" label={NEEDS_YOU}>
+    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
@@ -145,7 +126,7 @@ export function NeedsBlock({ data, language = "en-US" }: { data: HomeData; langu
 }
 
 function DataSourceRow({ source }: { source: HomeSourceRow }) {
-  return <Row href={source.href} name={source.name} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
+  return <Row href={source.href} name={<SourceName value={source.name} />} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
     second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
     time={sourceRecordCountLabel(source.source)} />;
 }
@@ -329,7 +310,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       {/* One column on a phone, in this order: what needs you, new records, apps, the quiet line, data sources. */}
       <div className="rr-g-split">
         <div className="rr-g-split__lead">
-          <NeedsBlock data={data} language={language} />
+          <NeedsBlock data={data} />
           {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup> : null}
           {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
         </div>

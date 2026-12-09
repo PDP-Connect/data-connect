@@ -59,7 +59,7 @@ globalThis.ResizeObserver = class {
 };
 const { ConsentScreen, ConsentUnavailable } = await import("./consent-screen-client.tsx");
 const { buildConsentDemoModel, resolveConsentDemoState } = await import("./consent-screen-demo.ts");
-const { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
+const { buildHostedMcpAuthorizationDetailForConnector, buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
   "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts"
 );
 const { resolveStreamScopeSelection } = await import(
@@ -79,7 +79,7 @@ function pickerCapabilities() {
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
   };
 }
@@ -484,7 +484,7 @@ function buildModelFor(connectorManifest) {
       isInternalConnectorId: () => false,
       listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
       listRegisteredConnectorIds: async () => [manifest.connector_id],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
     },
     {},
@@ -543,7 +543,7 @@ test("two accounts with the same kind keep unique accessibility targets within e
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => ["alice", "bob"].map(connectorInstanceId => ({ connectorInstanceId })),
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: binding => ({ display_name: binding.connectorInstanceId, connection_id: binding.connectorInstanceId }),
   }, {}, null);
   sample.sources = sample.sources.map(source => ({ ...source, streams: source.streams.slice(0, 1) }));
@@ -1344,7 +1344,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
  assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
- assert.ok(v.getByText("2 of 2 types · some limited"));
+ assert.ok(v.getByText("2 of 2 types of data · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
   action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }
@@ -1431,7 +1431,9 @@ test("an unnamed app shows its missing-name notice beside its client ID", () => 
   const m = buildConsentDemoModel("one");
   m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "This app did not provide a name." };
   const v = pickerRegressionView(m);
-  assert.ok(v.getByRole("heading", { name: approvalHeadline("unnamed-client", ["Spotify"]) }));
+  // The client ID is not a name the app gave, so the headline says "An app" and does not repeat it.
+  assert.ok(v.getByRole("heading", { name: "An app wants to read Spotify" }));
+  assert.equal(v.queryByRole("heading", { name: /unnamed-client/ }), null);
   assert.equal(v.getByText(/^An app that gave no name/).closest("details"), null);
 });
 
@@ -2063,6 +2065,7 @@ async function archivedModel(archives, { live = true, facts = {}, names = {} } =
       listActiveBindingsForGrant: async () => (live ? [{ connectorInstanceId: "account" }] : []),
       listBindingsForLabels: async () => [...(live ? [{ connectorInstanceId: "account" }] : []), ...Object.keys(archives).map(archived)],
       listRegisteredConnectorIds: async () => [manifest.connector_id],
+      listKnownEmptyStreams: async () => [],
       listStreamsWithRecords: async ({ connectorInstanceId }) => archives[connectorInstanceId] ?? ["top_artists"],
       projectBindingForWire: (binding) => ({
         display_name: binding.connectorInstanceId === "account" ? "Spotify - owner" : names[binding.connectorInstanceId] ?? manifest.connector_id,
@@ -2099,13 +2102,42 @@ test("removed data sources of one service are told apart by what they saved, and
   }
 });
 
-test("removed data sources alike in every fact both choosers show are still not offered, even when their held kinds differ", async () => {
-  // The hosted page shows how many kinds each holds; the Console does not. Neither may tell them apart by it.
+test("identical archived captions are two independent choices, and the second selects only its connection", async () => {
+  // Held kinds can differ without changing either entry's name, saved count or saved day.
   const same = span(7, "2025-06-09T08:00:00Z", "2025-06-09T09:00:00Z");
   const chooserModel = await archivedModel({ "removed-a": ["top_artists"], "removed-b": ["top_artists", "top_tracks"] }, { facts: { "removed-a": same, "removed-b": same } });
-  const view = renderChooser(chooserModel);
-  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["account"]);
-  assert.doesNotMatch(view.container.textContent, /Saved from a data source that was removed\./);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
+  const [first, second] = ["removed-a", "removed-b"].map((id) => chooserModel.sources.find((source) => source.connectionId === id));
+  assert.ok(first && second);
+  const line = SAVED("7 records", "Jun 9, 2025");
+  assert.deepEqual([first.name, first.accountLabel], [second.name, line]);
+  assert.equal(second.accountLabel, line);
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual([first.selectionValue, second.selectionValue], ["removed-a", "removed-b"]);
+  assert.deepEqual(chooserModel.sources.filter((source) => source.archived).map((source) => source.connectionId), ["removed-a", "removed-b"]);
+
+  let chosen;
+  const view = render(createElement(ConsentScreen, {
+    model: chooserModel,
+    acceptAction: async (decision) => { chosen = decision; return { ok: false, message: "Captured for test" }; },
+    rejectAction: async () => assert.fail("fixture never rejects or sends a live decision"),
+  }));
+  const twins = view.getAllByRole("checkbox", { name: `${second.name}, ${line}` });
+  assert.equal(twins.length, 2, "both twins have the same existing accessible name");
+  assert.deepEqual(twins.map((box) => box.checked), [false, false]);
+  fireEvent.click(twins[1]);
+  assert.deepEqual(twins.map((box) => box.checked), [false, true]);
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.ok(chosen);
+  assert.deepEqual(chosen.sources.map((source) => source.sourceId), [second.id]);
+
+  // A pure scope object, not an approval, grant or read: every chosen kind is pinned to the second connection.
+  const selected = chosen.sources[0];
+  const selectedSource = chooserModel.sources.find((source) => source.id === selected.sourceId);
+  assert.equal(selectedSource?.selectionValue, "removed-b");
+  assert.ok(selectedSource && selected.streamNames.length > 0);
+  const detail = buildHostedMcpAuthorizationDetailForConnector(selectedSource.connectorId, selected.streamNames, "continuous", selectedSource.connectionId);
+  assert.deepEqual(detail.streams.map((stream) => stream.instance_ids), selected.streamNames.map(() => ["removed-b"]));
 });
 
 test("a lone removed data source in the Console carries its line beside its service", async () => {

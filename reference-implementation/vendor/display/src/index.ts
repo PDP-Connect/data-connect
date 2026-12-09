@@ -42,6 +42,8 @@ export {
   approvalDurationChoiceLabels,
   approvalDurationWords,
   approvalHeadline,
+  approvalHeadlineName,
+  approvalSentenceName,
   approvalLabels,
   approvalPickerNeedsSource,
   approvalHostedSingleUseLabel,
@@ -50,11 +52,14 @@ export {
   approvalPurpose,
   approvalRetention,
   approvalIdentity,
+  approvalNameVouched,
   appConnectionsLine,
   appIdentityDescription,
   appNameSharedLine,
   connectedAppIdentity,
-  couldNotCheckWhoIsAsking,
+  returnAddressUnreadable,
+  saysItIs,
+  couldNotCheckWhy,
   localAppName,
   unknownAppName,
   approvalReviewNote,
@@ -70,6 +75,19 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
+export {
+  APPROVAL_REVIEW_SOURCE_SEARCH_FROM,
+  APPROVAL_SOURCE_SEARCH_FROM,
+  approvalNothingCopied,
+  approvalSourceCount,
+  approvalSourceMatches,
+  approvalSourceSearchFrom,
+  approvalSourceWords,
+  approvalTypeCount,
+  compareApprovalNames,
+  compareApprovalSources,
+  groupApprovalSources,
+} from "./identity/approval-sources.ts";
 export { archivedEntryLine, archivedNameDetails, type ArchivedEntryFacts, type ArchivedEntryWords } from "./identity/archived-entry.ts";
 export { archivedEntryName, connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
 export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
@@ -119,6 +137,7 @@ export type {
 } from "./record/record-kind.ts";
 export { classifyRecordKind } from "./record/record-kind.ts";
 export type { GenericField, RecordPreview } from "./record/record-preview.ts";
+export type { RecordPlacement } from "./record/record-placement.ts";
 export { buildRecordPreview, humanRecordTitle, rowPrimary, rowSecondary } from "./record/record-preview.ts";
 export { isPageCode, recordWebUrl } from "./record/record-text.ts";
 export { ATTACHMENTS_ROLE, attachmentFields, attachmentsText, declaredAttachmentsFromMetadata, type DeclaredAttachment } from "./record/attachments-text.ts";

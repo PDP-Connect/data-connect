@@ -175,14 +175,49 @@ test("an active sync says who started it, with when, and then that it is syncing
   assert.match(unknown.sentence, /^Syncing now\. Started .*ago\.$/, "with no starter the old sentence stands");
 });
 
-test("a sync that never started is never called started", async () => {
-  for (const [trigger, owner, asked] of [["manual", true, "You asked for this sync"], ["manual", false, "This sync was asked for by hand"], ["scheduled", true, "DataConnect scheduled this sync"], ["retry", true, "DataConnect tried this sync again after a failure"]] as const) {
-    const page = await render({ outcome: "could_not_start", trigger, viewerIsRunOwner: owner, kinds: null, total: null, missing: [] });
-    assert.equal(page.sentence, `${asked}. DataConnect could not start this sync.`);
-    assert.doesNotMatch(page.sentence, /\bstarted this sync/);
+test("a sync that never started says who asked for it and that DataConnect could not start it, once", async () => {
+  const unstarted = { outcome: "could_not_start", kinds: null, total: null, missing: [] };
+  // No cause DataConnect can word: the one sentence, then that DataConnect does not know why.
+  for (const [trigger, owner, said] of [
+    ["manual", true, "You asked for this sync, but DataConnect could not start it."],
+    ["manual", false, "This sync was asked for by hand, but DataConnect could not start it."],
+    ["scheduled", true, "This sync was scheduled, but DataConnect could not start it."],
+    ["retry", true, "DataConnect tried this sync again after a failure, but could not start it."],
+  ] as const) {
+    const page = await render({ ...unstarted, trigger, viewerIsRunOwner: owner, evidence: { reason: null, error: null, connector_error: null } });
+    assert.equal(page.sentence, `${said} DataConnect doesn’t know why.`);
+    assert.doesNotMatch(page.sentence, /\bstarted this sync|this sync.*this sync/i);
   }
-  const unknown = await render({ outcome: "could_not_start", trigger: null, kinds: null, total: null, missing: [] });
-  assert.equal(unknown.sentence, "DataConnect could not start this sync.");
+  const bare = await render({ ...unstarted, trigger: null, evidence: { reason: null, error: null, connector_error: null } });
+  assert.equal(bare.sentence, "DataConnect could not start this sync. DataConnect doesn’t know why.");
+});
+
+test("a sync that never started puts the starter alone before a cause that already says it could not start", async () => {
+  const unstarted = { outcome: "could_not_start", kinds: null, total: null, missing: [], evidence: { reason: "launch_failed", error: null, connector_error: null } };
+  for (const [trigger, owner, asked] of [["manual", true, "You asked for this sync."], ["manual", false, "This sync was asked for by hand."], ["scheduled", true, "DataConnect scheduled this sync."], ["retry", true, "DataConnect tried this sync again after a failure."]] as const) {
+    const page = await render({ ...unstarted, trigger, viewerIsRunOwner: owner });
+    assert.equal(page.sentence, `${asked} DataConnect could not start this sync.`);
+    assert.equal(page.sentence.match(/could not start/g)?.length, 1, "could not start is said once");
+  }
+  assert.equal((await render({ ...unstarted, trigger: null })).sentence, "DataConnect could not start this sync.");
+  const browser = await render({ ...unstarted, trigger: "scheduled", evidence: { reason: "surface_start_failed", error: null, connector_error: null } });
+  assert.equal(browser.sentence, "DataConnect scheduled this sync. DataConnect could not start its browser.");
+});
+
+test("a sync that never started and has a cause that does not say so keeps both sentences", async () => {
+  const page = await render({ outcome: "could_not_start", trigger: "manual", kinds: null, total: null, missing: [], evidence: { reason: "upstream_unavailable", error: null, connector_error: null } });
+  assert.match(page.sentence, /^You asked for this sync, but DataConnect could not start it\. .+\.$/);
+  assert.equal(page.sentence.match(/could not start/g)?.length, 1);
+});
+
+test("a finished sync with rejected records joins the starter to how it ended, then says how many were not saved", async () => {
+  const finished = { outcome: "finished", kinds: KINDS, total: 3, missing: [], permanentlyRejected: 3 };
+  assert.equal((await render({ ...finished, trigger: "manual" })).sentence, "You started this sync and it finished. DataConnect couldn’t save 3 records.");
+  assert.equal((await render({ ...finished, trigger: "scheduled" })).sentence, "DataConnect started this sync on schedule and it finished. DataConnect couldn’t save 3 records.");
+  assert.equal((await render({ ...finished, trigger: "manual", viewerIsRunOwner: false })).sentence, "This sync was started by hand and it finished. DataConnect couldn’t save 3 records.");
+  assert.equal((await render({ ...finished, trigger: "retry" })).sentence, "DataConnect started this sync again after a failure and it finished. DataConnect couldn’t save 3 records.");
+  assert.equal((await render({ ...finished, trigger: null })).sentence, "This sync finished. DataConnect couldn’t save 3 records.");
+  assert.equal((await render({ ...finished, trigger: "manual", permanentlyRejected: 0 })).sentence.startsWith("You started this sync. It finished."), true, "a known zero changes nothing");
 });
 
 test("a stopped sync keeps a cause recorded before the stop and invents none for a kind without one", async () => {

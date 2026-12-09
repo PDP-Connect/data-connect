@@ -109,6 +109,18 @@ async function loginAsOwner(
   await page.waitForLoadState("networkidle")
 }
 
+test("Explore starts at page one when the server refuses its scroll position", async ({ page }) => {
+  await loginAsOwner(page)
+  await page.goto(`${BASE_URL}/explore?order=oldest&stream=messages&cursors=expired-position`)
+  await expect(page).toHaveURL(url =>
+    url.pathname === "/explore" &&
+    url.searchParams.get("order") === "oldest" &&
+    url.searchParams.get("stream") === "messages" &&
+    !url.searchParams.has("cursors")
+  )
+  await expect(page.getByRole("heading", { name: "Explore" })).toBeVisible()
+})
+
 test("owner routes render resolved labels instead of login or skeleton shells", async ({
   page,
 }) => {

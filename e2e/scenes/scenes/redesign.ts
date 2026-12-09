@@ -58,9 +58,9 @@ export const redesignScenes = [
     pages: assistantPage("See what it wants to read"),
   }),
   ...([
-    ["approved", "approved", "ChatGPT can read your data now"],
-    ["refused", "denied", "You did not allow ChatGPT"],
-    ["expired", "expired", "The request from ChatGPT ran out"],
+    ["approved", "approved", "This app can read your data now"],
+    ["refused", "denied", "You did not allow this app"],
+    ["expired", "expired", "The request from an app ran out"],
   ] as const).map(([name, status, expect]) => defineScene({
     id: `assistant-outcome-${name}`,
     title: `Connect: a ${name} request`,

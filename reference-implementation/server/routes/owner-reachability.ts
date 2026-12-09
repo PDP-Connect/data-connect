@@ -534,6 +534,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       recovery: state.recovery,
       reasons: state.reasons,
       routes: await projectRoutes(state.routes),
+      stayOn: state.stayOn,
       type: "snapshot",
     };
   });
@@ -591,6 +592,8 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       passwordSet: ctx.passwordSet ? await ctx.passwordSet() : true,
       services: await ctx.setups.list(),
       starting: state.starting,
+      // Null where this host does not keep an address on across restarts (every route ends with the process).
+      stayOn: state.stayOn,
     };
   });
   get(

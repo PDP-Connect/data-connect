@@ -478,7 +478,7 @@ test("supervised paused LAN load handles no stored address without accepting an 
     const store = createRemoteAccessConfigStore(dir, undefined, { lanPaused: "no_network" });
     await writeFile(path, JSON.stringify(selected));
     assert.equal((await store.load()).lan_paused, "no_network");
-    await assert.rejects(createRemoteAccessConfigStore(dir).load(), /requires a detected LAN address/);
+    await assert.rejects(createRemoteAccessConfigStore(dir).load(), /needs this computer's address on your network, and DataConnect could not find one/);
     await writeFile(path, JSON.stringify({ ...selected, console_port: 0 }));
     await assert.rejects(store.load(), /Stored remote-access configuration is invalid/);
   });

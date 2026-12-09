@@ -20,12 +20,12 @@ export interface SourceAutoUpdateView {
   readonly held: HeldUpdateView | null;
   readonly blocked?: { readonly at: string | null } | null;
   /** The automatic install of this release failed. The server clears it when that version or a newer one installs. */
-  readonly installFailed: { readonly at: string; readonly digest: string; readonly version: string | null } | null;
+  readonly installFailed: { readonly at: string | null; readonly digest: string; readonly version: string | null } | null;
   /** When a failed first sync could not be undone: that update may be the cause. */
   /** `affectsYou`: the failed sync was one of this person's own. False when it was someone else's or the server did not say. */
-  readonly mayBeCause: { readonly affectsYou: boolean; readonly at: string } | null;
+  readonly mayBeCause: { readonly affectsYou: boolean; readonly at: string | null } | null;
   /** The newest release that stopped a sync and was rolled back; the sentences date it. */
-  readonly skipped: { readonly affectsYou: boolean; readonly at: string; readonly cause?: "stopped_sync" | "two_tries"; readonly digest: string; readonly version: string | null } | null;
+  readonly skipped: { readonly affectsYou: boolean; readonly at: string | null; readonly cause?: "stopped_sync" | "two_tries"; readonly digest: string; readonly version: string | null } | null;
   /** Every release that was skipped, newest or not. A release in this set is never offered or installed again. */
   readonly skippedDigests: readonly string[];
   readonly updatedAt: string | null;
@@ -97,9 +97,9 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
     connectors.set(autoUpdateKey(connectorId), {
       held: readHeld(row.held),
       ...(blocked && Object.hasOwn(blocked, "at") ? { blocked: { at: dateText(blocked.at) } } : {}),
-      installFailed: failedAt && failedDigest ? { at: failedAt, digest: failedDigest, version: text(failed?.version) } : null,
-      mayBeCause: cause ? { affectsYou: causeRow?.affects_you === true, at: cause } : null,
-      skipped: skippedAt && skippedDigest ? { affectsYou: skipped?.affects_you === true, at: skippedAt, cause: skipped?.cause === "two_tries" ? "two_tries" : "stopped_sync", digest: skippedDigest, version: text(skipped?.version) } : null,
+      installFailed: failedDigest ? { at: failedAt, digest: failedDigest, version: text(failed?.version) } : null,
+      mayBeCause: causeRow && Object.hasOwn(causeRow, "at") ? { affectsYou: causeRow.affects_you === true, at: cause } : null,
+      skipped: skippedDigest ? { affectsYou: skipped?.affects_you === true, at: skippedAt, cause: skipped?.cause === "two_tries" ? "two_tries" : "stopped_sync", digest: skippedDigest, version: text(skipped?.version) } : null,
       skippedDigests: [
         ...new Set([
           ...(Array.isArray(row.skipped_digests) ? row.skipped_digests.map((entry) => text(record(entry)?.digest)) : []),

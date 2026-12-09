@@ -60,7 +60,12 @@ export const exploreStateScenes = [defineScene({
   ] } }],
   pages: [
     { path: "/explore?connection={conn:ride}", name: "calendar-days", expect: "Ride" },
-    { path: "/data-sources/{conn:ride}/activities/1001", name: "written-day", expect: "Nov 25, 2026" },
+    {
+      path: "/data-sources/{conn:ride}/activities/1001",
+      name: "written-day",
+      // The page keeps the written time, and includes the year only when it is not this year.
+      expect: new Date().getUTCFullYear() === 2026 ? "Nov 25, 12:30 AM" : "Nov 25, 2026, 12:30 AM",
+    },
     { path: "/data-sources/{conn:ride}/activities/1002", name: "zoned-day", expect: "Ride" },
   ],
 }), defineScene({

@@ -35,7 +35,8 @@ import {
 import { mountAsConsent } from "../server/routes/as-consent.ts";
 import { createConsentStore } from "../server/stores/consent-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
-import { listPendingApprovals, projectRefApprovalClient } from "../server/ref-control.ts";
+import { listPendingApprovals, projectRefApprovalClient, requestBoundClientFacts } from "../server/ref-control.ts";
+import { resolveClientTrust } from "../server/client-trust-registry.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
@@ -204,6 +205,43 @@ test("only a client that proved its domain gets a verified domain", () => {
     projectRefApprovalClient({ ...base, client_id: "https://claude.ai/x", registration_mode: "pre_registered_public" }).verified_domain,
     null
   );
+});
+
+// The hosted review reads the client the server stored with the request. The queue says the same thing about the same
+// request, with or without a registered-client row: a client the server resolved from its metadata document has none.
+const FIELD_JOURNAL = "https://field-journal.example/client.json";
+const pendingFrom = (client: Record<string, unknown>) => JSON.stringify({ ...JSON.parse(GOOD_PAYLOAD), client });
+
+test("the queue reads the client stored with the request: a metadata-document client is verified without a registered row", async () => {
+  initDb(":memory:");
+  await createPeopleStore().adoptInstallOwner("owner_local");
+  try {
+    const stored = { client_id: FIELD_JOURNAL, client_display: { name: "Field Journal" }, registration_mode: "client_id_metadata_document" };
+    await insertPendingConsent("verified", pendingFrom(stored), "2026-11-29T10:00:03.000Z");
+    await insertPendingConsent("dynamic", pendingFrom({ client_id: "cli_dynamic", client_display: { name: "Dynamic App" }, registration_mode: "dynamic" }), "2026-11-29T10:00:02.000Z");
+    await insertPendingConsent("older", pendingFrom({ client_id: "cli_older" }), "2026-11-29T10:00:01.000Z");
+    const byId = new Map((await listedApprovals()).map((approval) => [approval.approval_id, approval]));
+    const verified = byId.get("appr_verified")?.client;
+    assert.equal(verified?.verified_domain, "field-journal.example");
+    assert.equal(verified?.display_name, "Field Journal");
+    // The same answer the hosted review derives from the same stored client.
+    assert.equal(verified?.verified_domain, resolveClientTrust({ client_id: stored.client_id, registration_mode: stored.registration_mode }).verifiedDomain);
+    const dynamic = byId.get("appr_dynamic")?.client;
+    assert.equal(dynamic?.display_name, "Dynamic App");
+    assert.equal(dynamic?.verified_domain, null, "a name the app gave is not a verified domain");
+    assert.equal(byId.get("appr_older")?.client, null, "a request that stored no registration mode and has no registered row is still unknown");
+  } finally {
+    closeDb();
+  }
+});
+
+test("a registered row for another client never describes this request", () => {
+  const registered = { client_id: "cli_other", created_at: "2026-11-01T00:00:00.000Z", metadata: { client_name: "Other" }, registration_mode: "dynamic" };
+  const stored = { client_id: FIELD_JOURNAL, name: null, registration_mode: "client_id_metadata_document" };
+  const facts = requestBoundClientFacts(stored, registered);
+  assert.equal(facts?.metadata.client_name, null);
+  assert.equal(facts?.created_at, null);
+  assert.equal(requestBoundClientFacts(null, registered), registered, "a request with nothing stored falls back to the registered row");
 });
 
 // A pending request whose stored payload is damaged must not hide the other waiting requests, must

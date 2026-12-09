@@ -237,7 +237,10 @@ function buildPracticeModel(
     model.streams = [...model.streams, { name: "coverage_diagnostics", object: "stream", record_count: 0, count_state: "known_zero", last_updated: null }];
     model.manifest = { ...model.manifest, streams: [...model.manifest.streams ?? [], { name: "coverage_diagnostics", display: { label: "Copy checks" }, description: "Copy checks" }] };
   }
-  if (state === "long-account-name") model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
+  if (state === "long-account-name") {
+    model.completeAccountCount = 1;
+    model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
+  }
   // A part of the page that could not be read offers a Try again button, never an instruction to reload.
   if (state === "newest-failed") model.newestRecordsFailed = true;
   // A sync that met a busy save path: it waits and carries on; or it stopped and the schedule resumes it; or no schedule can.
@@ -263,6 +266,7 @@ function buildPracticeModel(
   }
   // A second connection of this same source: the account goes on the line under the title.
   if (state === "two-accounts") {
+    model.completeAccountCount = 2;
     const [first] = buildRecoveryDemoModel(1).sourceInstances;
     if (first) model.sourceInstances = [first, { ...first, connector_instance_id: "cin_second_account", source_instance_id: "si_second_account" }];
     model.source = { ...model.source, display_name: "Northwind · Work" };
