@@ -47,6 +47,8 @@ export const PRIVATE_NETWORK_TEST_FILES: readonly string[] = [
   "test/people-provider-policy-isolation-b.test.ts",
   "test/people-provider-policy-isolation-c.test.ts",
   "test/people-provider-policy-isolation-d.test.ts",
+  // Runs the proofs above and checks that each registered route has its passed, unskipped leaf (the shards cannot run them).
+  "test/people-private-focused-proofs-guard.test.ts",
 ];
 
 /** Independent directory-walk discovery used only for standalone (no-authority) runs. */

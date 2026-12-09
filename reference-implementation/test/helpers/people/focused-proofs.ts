@@ -19,8 +19,18 @@ import { PRIVATE_NETWORK_TEST_FILES } from "../../../scripts/run-tests-discovery
 export interface FocusedProofInput {
 	registry: Record<string, string>;
 	routeKeys: readonly string[];
-	/** The unproven lists, so a proven route cannot stay in one. */
+	/** The unproven lists that name a route unproven on every store, so a proven route cannot stay in one. */
 	unproven: readonly Record<string, string>[];
+	/**
+	 * The list of routes unproven on PostgreSQL only. A proof that runs in the private network has no PostgreSQL leaf (the
+	 * loopback-only namespace cannot reach the PostgreSQL listener), so each such route must be named here; any other proof must not be.
+	 */
+	postgresUnproven?: Record<string, string>;
+	/**
+	 * `shared` (default): the guard runs the registered files that run on the shards. `private`: it runs only the files that
+	 * need the private network, and must itself run inside it (the runner's private-network step does this).
+	 */
+	scope?: "shared" | "private";
 	/** Folder the registry's file names are relative to (the `test/` folder). */
 	testDir: URL;
 	/** True when the runner supplied a dedicated PostgreSQL listener, so the PostgreSQL leaf must run too. */
@@ -62,6 +72,7 @@ export function focusedProofFaults(
 	const startsWorld = new Set<string>();
 	const privateNetwork = new Set<string>();
 	const privateFiles = input.privateNetworkFiles ?? PRIVATE_NETWORK_TEST_FILES;
+	const scope = input.scope ?? "shared";
 	for (const [key, file] of Object.entries(input.registry)) {
 		if (!input.routeKeys.includes(key)) {
 			faults.push(`${key}: a focused proof names a route the access manifest no longer lists`);
@@ -74,11 +85,12 @@ export function focusedProofFaults(
 		if (!keysByFile.has(file)) {
 			const source = readFileSync(new URL(file.replace(/^test\//, ""), input.testDir), "utf8");
 			if (/startPeopleWorld/.test(source)) startsWorld.add(file);
-			// A file that starts the loopback sign-in service must be in the runner's private-network list, where CI runs it.
-			// The guard cannot start it outside that namespace, so it does not run it here.
-			if (/provider-world/.test(source)) {
-				if (privateFiles.includes(`test/${file.replace(/^test\//, "")}`)) privateNetwork.add(file);
-				else faults.push(`${file}: it needs the loopback sign-in service, so list it in PRIVATE_NETWORK_TEST_FILES (scripts/run-tests-discovery.ts)`);
+			// A file in the runner's private-network list runs only there; a file that starts the loopback sign-in service must be in it.
+			// A comment that mentions the service cannot take a file out of the shard run, so the list decides, not the source.
+			const inPrivateList = privateFiles.includes(`test/${file.replace(/^test\//, "")}`);
+			if (inPrivateList) privateNetwork.add(file);
+			else if (/provider-world/.test(source)) {
+				faults.push(`${file}: it needs the loopback sign-in service, so list it in PRIVATE_NETWORK_TEST_FILES (scripts/run-tests-discovery.ts)`);
 			}
 			if (!/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source)) {
 				faults.push(`${file}: set up two people with the shared people helpers`);
@@ -93,7 +105,17 @@ export function focusedProofFaults(
 		keysByFile.set(file, [...(keysByFile.get(file) ?? []), key]);
 	}
 	for (const [file, keys] of keysByFile) {
-		if (privateNetwork.has(file)) continue;
+		for (const key of keys) {
+			const namedPostgresGap = Object.hasOwn(input.postgresUnproven ?? {}, key);
+			if (privateNetwork.has(file) && !namedPostgresGap) {
+				faults.push(`${key}: ${file} runs in the private network, where no PostgreSQL leaf runs, so list the route in unproven.postgres with the reason`);
+			}
+			if (!privateNetwork.has(file) && namedPostgresGap) {
+				faults.push(`${key}: proven by ${file}, so it leaves every unproven list`);
+			}
+		}
+		// The shards cannot start a private-network file, so the private-network step's own guard runs it and checks its leaves.
+		if (privateNetwork.has(file) !== (scope === "private")) continue;
 		let passed: Set<string>;
 		try {
 			passed = passedLeaves(new URL(file.replace(/^test\//, ""), input.testDir));
@@ -105,7 +127,7 @@ export function focusedProofFaults(
 			// A test that starts a people world takes its store from the runner, and the file ran here under the same
 			// settings, so a passed leaf titled with the route is a pass on the configured store; the other store runs
 			// when the runner's PostgreSQL lane runs the file. A test built on eachBackend names each store in its leaf title.
-			const stores = input.postgresConfigured ? ["SQLite", "PostgreSQL"] : ["SQLite"];
+			const stores = input.postgresConfigured && scope === "shared" ? ["SQLite", "PostgreSQL"] : ["SQLite"];
 			const perStore = stores.every((store) => passed.has(`${key} (${store})`));
 			// A bare title is a per-store proof only when the file starts a people world, which takes its store from the runner.
 			if (!(passed.has(key) && startsWorld.has(file)) && !perStore) {
