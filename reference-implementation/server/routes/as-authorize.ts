@@ -198,6 +198,7 @@ interface OAuthClient {
     tos_uri?: string | null;
   } | null;
   readonly registration_mode?: string | null;
+  readonly trust_signal?: { readonly method: string } | null;
 }
 
 /**
@@ -217,6 +218,7 @@ function toPendingGrantRequestClient(client: OAuthClient): NonNullable<PendingGr
     },
     client_id: client.client_id ?? null,
     registration_mode: client.registration_mode ?? "pre_registered_public",
+    set_up_on_server: client.trust_signal?.method === "same_origin_document",
   };
 }
 
