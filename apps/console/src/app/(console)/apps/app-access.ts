@@ -195,6 +195,30 @@ export function appConnectionIds(app: Pick<AppAccess, "sourceAccess">): Set<stri
   ));
 }
 
+/**
+ * The apps that can read one data source, from the data the Apps page already loads: each app's in-force
+ * sourceAccess rows name their connection, pinned or through connection_ids. Null when the source-name
+ * inventory does not hold this connection, so an unknown source shows the normal page, never an empty filter.
+ */
+export function appsReadingConnection(
+  apps: readonly AppAccess[],
+  sourceNames: ReadonlyMap<string, string>,
+  connectionId: string
+): { name: string; apps: AppAccess[] } | null {
+  const name = sourceNames.get(connectionId);
+  if (name === undefined) return null;
+  return {
+    name,
+    apps: apps.filter(
+      (app) =>
+        app.state === "reading" &&
+        app.sourceAccess.some(
+          (row) => row.in_force && (row.source.connection_id === connectionId || row.connection_ids?.includes(connectionId))
+        )
+    ),
+  };
+}
+
 export function appSourceNames(app: Pick<AppAccess, "sourceAccess" | "state">): string[] {
   return [...new Set(app.sourceAccess
     .filter(row => app.state !== "reading" || row.in_force)

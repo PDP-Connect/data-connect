@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SupportCopy } from "../components/support-copy.tsx";
+import { COULD_NOT_BE_LOADED } from "../components/load-failure-words.ts";
 import { formatConnectorKeyForDisplay } from "@pdpp/display"
 import type { ReactNode } from "react"
 import { ListPage } from "../components/page-kinds.tsx"
@@ -87,7 +88,7 @@ export default async function DeviceExportersPage({
         <RecordroomShellWithPalette>
           <CollectorPage>
             <p>
-              This could not be loaded.{" "}
+              {COULD_NOT_BE_LOADED}{" "}
               <a href="/device-exporters">Try again</a>.
             </p>
             <SupportCopy kind="load_failed" />
