@@ -31,6 +31,7 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
+import { SourceName } from "../source-name.tsx";
 import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
@@ -546,8 +547,8 @@ function SourceRow({
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
-            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
+            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>
           </label>
         </span>
@@ -617,8 +618,8 @@ function ReviewSourceRow({
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
-            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
+            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
@@ -1192,7 +1193,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const singleService = services.length === 1 && services[0]![1].length > 1;
   const dataSourceCount = singleService ? null : approvalSourceCount(model.sources.length, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>

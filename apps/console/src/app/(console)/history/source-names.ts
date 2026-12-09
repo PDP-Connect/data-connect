@@ -40,6 +40,15 @@ export function sourceName(sources: HistorySource[], id: string | null, connecto
   return "Data source";
 }
 
+/** Plain service name for a sentence about the service, never the saved account caption. */
+export function historyServiceName(sources: readonly HistorySource[], id: string | null, connector?: string | null): string {
+  const known = sources.find(source => source.id === id) ?? sources.find(source => namesSource(source, connector ?? id));
+  const service = known?.connector ?? connector;
+  return service
+    ? connectionDisplayName(null, known?.serviceName ?? known?.presentation?.title ?? formatConnectorKeyForDisplay(canonicalConnectorKey(service)), service)
+    : "Data source";
+}
+
 export function historyKindName(sources: HistorySource[], id: string | null, kind: string | null): string {
   if (!kind) { return "records"; }
   const entry = sources.find(source=>source.id===id || namesSource(source,id))?.kinds?.find(entry=>entry.name===kind);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import {historyKindName, serviceKey, sourceName} from "./source-names.ts";
+import {historyKindName, serviceKey, historyServiceName, sourceName} from "./source-names.ts";
 test("a known connection gets its account name; a service-only read does not pick an account",()=>{
  const sources=[{id:"work",connector:"gmail",name:"Gmail (work)"},{id:"personal",connector:"gmail",name:"Gmail (personal)"}];
  assert.equal(sourceName(sources,"work","gmail"),"Gmail (work)");
@@ -52,4 +52,11 @@ test("the kinds of a read recorded under a declared source address come from tha
   ];
   assert.equal(historyKindName(sources, "https://registry.pdpp.dev/sources/whatsapp", "messages"), "Chats");
   assert.equal(historyKindName(sources, "https://other.example/sources/whatsapp", "messages"), "Messages");
+});
+
+test("the service sentence keeps the connector name, not the saved account", () => {
+  const sources = [{ id: "office", connector: "parcel", name: "Parcel service - Office", serviceName: "Parcel service" }];
+  assert.equal(historyServiceName(sources, "office"), "Parcel service");
+  assert.equal(historyServiceName(sources, "outside", "parcel"), "Parcel service");
+  assert.equal(sourceName(sources, "office"), "Parcel service - Office");
 });
