@@ -178,6 +178,32 @@ test("blocks Save when a changed registration has known dependent people", async
   );
 });
 
+test("a changed address names the one person it would lock out, and what to do about it", async () => {
+  const tested = { ...active, issuer: "https://new-id.example.test", revision: "tested-draft", tested: true };
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: tested, providerOnlyPeople: ["Jo Rivera"] }),
+    (container) => {
+      const text = container.textContent ?? "";
+      assert.match(text, /Jo Rivera signs in only with Pocket ID\./);
+      assert.match(text, /Before you change these settings, Jo Rivera needs to add a password or you need to remove Jo Rivera\./);
+      assert.match(text, /Test sign-in with the new settings before saving\./);
+    }
+  );
+});
+
+test("a changed address with several people to protect asks for each of them", async () => {
+  const tested = { ...active, issuer: "https://new-id.example.test", revision: "tested-draft", tested: true };
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: tested, providerOnlyPeople: ["Jo Rivera", "Sam Lee"] }),
+    (container) => {
+      const text = container.textContent ?? "";
+      assert.match(text, /Jo Rivera signs in only with Pocket ID\./);
+      assert.match(text, /Sam Lee signs in only with Pocket ID\./);
+      assert.match(text, /Before you change these settings, each of these people needs to add a password or you need to remove them\./);
+    }
+  );
+});
+
 test("allows a label-only change when people depend on this provider", async () => {
   const tested = { ...active, label: "Home ID", revision: "tested-draft", tested: true };
   await withSettings(
