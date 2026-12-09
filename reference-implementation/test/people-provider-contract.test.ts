@@ -99,20 +99,37 @@ async function withProviderWorld(
 ): Promise<void> {
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
-	const port = await loopbackPort();
-	const origin = `http://127.0.0.1:${port}`;
-	const app = buildAsApp({
-		asPublicUrl: origin, ownerAuthPassword: OWNER_PASSWORD, ownerAuthSubjectId: ownerSubject,
-		ownerPasswordVerifierStore: createOwnerPasswordVerifierStore(),
-		...(options.desktopPassword ? { ownerPasswordManagedByDesktop: true } : {}),
-		...(options.readProviderLabel ? { readProviderLabel: options.readProviderLabel } : {}),
-		...TEST_INTROSPECTION_SERVER_OPTS,
-	});
+	// The app is built with its own address, so the port is picked before it can bind it. Another server on the
+	// machine can take that port in between; then a new port is picked and the app is built again.
+	let origin = "";
+	let app: ReturnType<typeof buildAsApp> | undefined;
+	for (let tries = 1; app === undefined; tries += 1) {
+		const port = await loopbackPort();
+		origin = `http://127.0.0.1:${port}`;
+		const built = buildAsApp({
+			asPublicUrl: origin, ownerAuthPassword: OWNER_PASSWORD, ownerAuthSubjectId: ownerSubject,
+			ownerPasswordVerifierStore: createOwnerPasswordVerifierStore(),
+			...(options.desktopPassword ? { ownerPasswordManagedByDesktop: true } : {}),
+			...(options.readProviderLabel ? { readProviderLabel: options.readProviderLabel } : {}),
+			...TEST_INTROSPECTION_SERVER_OPTS,
+		});
+		try {
+			await built.listen(port, "127.0.0.1");
+			app = built;
+		} catch (error) {
+			await built.fastify.close();
+			if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || tries === 5) throw error;
+		}
+	}
+	const listening = app;
 	const ca = getCACertificates("default");
-	const fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback` });
+	const fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback` })
+		.catch(async (error: unknown) => {
+			await listening.fastify.close();
+			throw error;
+		});
 	try {
 		setDefaultCACertificates([...ca, await readFile(fixture.certificatePath, "utf8")]);
-		await app.listen(port, "127.0.0.1");
 		const admin = await signInAs(origin, "", OWNER_PASSWORD);
 		const get = (path: string | URL, cookies = "") =>
 			fetch(new URL(path, origin), { headers: { Cookie: cookies }, redirect: "manual" });
@@ -168,7 +185,7 @@ async function withProviderWorld(
 	} finally {
 		mock.timers.reset();
 		setDefaultCACertificates(ca);
-		await Promise.all([app.fastify.close(), fixture.close()]);
+		await Promise.all([listening.fastify.close(), fixture.close()]);
 	}
 }
 
@@ -2494,15 +2511,16 @@ peopleTest("an-add-password-request-works-once-and-a-replay-changes-nothing", ()
 peopleTest("an-add-password-request-is-short-lived", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const maya = await joinThroughProvider(world, "Maya", "maya");
 	const alex = await joinThroughProvider(world, "Alex", "maya-other");
-	// Freeze the clock before either request so provider round trips do not consume the expiry window.
-	mock.timers.enable({ apis: ["Date"], now: Date.now() });
-	let late: Awaited<ReturnType<World["authorize"]>>;
+	// The clock is set from when each request started, not from when the test got here: on a slow machine the two
+	// requests themselves can take seconds.
+	const mayaAsked = Date.now();
+	const inTime = await world.authorize(await addPassword(world, maya), "maya");
+	const late = await world.authorize(await addPassword(world, alex, { signInName: "alex" }), "maya-other");
+	const alexAsked = Date.now();
+	mock.timers.enable({ apis: ["Date"], now: mayaAsked + 299 * 1000 });
 	try {
-		const inTime = await world.authorize(await addPassword(world, maya), "maya");
-		late = await world.authorize(await addPassword(world, alex, { signInName: "alex" }), "maya-other");
-		mock.timers.tick(299 * 1000);
 		assert.equal((await world.get(inTime.callback, `${maya}; ${inTime.browser}`)).status, 200, "a return inside five minutes is accepted");
-		mock.timers.tick(2 * 1000);
+		mock.timers.setTime(alexAsked + 301 * 1000);
 		const tooLate = await world.get(late.callback, `${alex}; ${late.browser}`);
 		assert.equal(tooLate.status, 400, "a return after five minutes is refused");
 		assert.deepEqual(await tooLate.json(), { error: { code: "invalid_provider_attempt" } });

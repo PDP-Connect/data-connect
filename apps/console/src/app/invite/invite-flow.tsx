@@ -13,19 +13,19 @@ import { Field } from "../(console)/components/field.tsx";
 import { Disclosure } from "../(console)/components/disclosure.tsx";
 import { HouseholdDetail, HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
-import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
 import { useViewerTimeZone } from "../(console)/explore/use-viewer-time-zone.ts";
 import { personDateWithYear, personDay } from "../(console)/history/day-cut.ts";
 import { usePersonDate } from "../(console)/history/person-date-context.tsx";
-
-const isKitScope = (value: unknown): value is KitScope =>
-  value === "none" || value === "unreadable" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
+import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
 import {
   JOIN_HELP_FAILED,
   joinHelpDetail,
   joinHelpLabel,
 } from "../(console)/settings/sign-in-help/sign-in-help-words.ts";
 import { turnSignInHelp } from "../(console)/settings/sign-in-help/turn-sign-in-help.ts";
+
+const isKitScope = (value: unknown): value is KitScope =>
+  value === "none" || value === "unreadable" || value === "saved-sign-ins" || value === "saved-sign-ins-and-data";
 
 interface Invite {
   /** Seconds since the epoch, as the server sends it; null when it sent none the page can show. */
