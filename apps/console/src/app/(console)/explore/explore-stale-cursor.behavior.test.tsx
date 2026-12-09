@@ -27,7 +27,6 @@ class Redirected extends Error {
 }
 mock.module("next/navigation", { exports: { redirect: (href: string) => { throw new Redirected(href); } } });
 
-import { RefRequestError } from "../lib/ref-client.ts";
 import { describeErrorText } from "../lib/describe-error.ts";
 import { ReferenceServerUnreachableError } from "../lib/reference-server-unreachable.ts";
 import type { DashboardDataSource } from "@pdpp/operator-ui/lib/data-source";
@@ -35,7 +34,8 @@ import { EXPLORE_RESTARTED_MESSAGE } from "./explore-presentation.ts";
 
 const serverEnvelope = (code: string, message: string) =>
   JSON.stringify({ error: { code, message, type: "invalid_request_error" } });
-const refusal = (code: string) => {
+const refusal = async (code: string) => {
+  const { RefRequestError } = await refClient;
   const body = serverEnvelope(code, "This page of Explore is out of date. Open Explore again to start from the top.");
   return new RefRequestError(describeErrorText(body, "failed"), 400, body);
 };
@@ -87,6 +87,8 @@ mock.module(new URL("../components/page-kinds.tsx", import.meta.url).href, { exp
 mock.module(new URL("./explore-canvas.tsx", import.meta.url).href, { exports: { ExploreCanvas: () => null } });
 mock.module(new URL("./explore-clock.tsx", import.meta.url).href, { exports: { ExploreClock: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
+// Loaded only after every mock above is registered: ref-client imports server-only and the owner-token module.
+const refClient = import("../lib/ref-client.ts");
 const page = import("./page.tsx");
 
 async function open(searchParams: Record<string, string | string[]>) {
@@ -124,7 +126,7 @@ const stalePosition = {
 };
 
 test("a refused feed position restarts the same view from the top, keeping filters and order", async () => {
-  timelineFailure = refusal("invalid_cursor");
+  timelineFailure = await refusal("invalid_cursor");
   const url = await redirectedTo({
     ...stalePosition,
     connection: ["ynab-1", "other-1"],
@@ -148,14 +150,14 @@ test("a refused feed position restarts the same view from the top, keeping filte
 });
 
 test("a refused Upcoming position alone restarts it the same way", async () => {
-  timelineFailure = refusal("invalid_cursor");
+  timelineFailure = await refusal("invalid_cursor");
   const url = await redirectedTo({ anchor: "2026-12-07T00:00:00Z", ucursors: "ecr1_up" });
   assert.equal(url.searchParams.has("ucursors"), false);
   assert.equal(url.searchParams.get("restarted"), "1");
 });
 
 test("the restarted page loads from the top and says why in one plain line", async () => {
-  timelineFailure = refusal("invalid_cursor");
+  timelineFailure = await refusal("invalid_cursor");
   fetched.length = 0;
   const result = await open({ order: "oldest", restarted: "1" });
   assert.deepEqual(fetched.map((read) => read.cursor), [null], "no old position is sent");
@@ -175,14 +177,16 @@ test("a page that was not restarted shows no restart line", async () => {
 });
 
 test("other failures still surface as failures", async () => {
+  const { RefRequestError } = await refClient;
   timelineFailure = new RefRequestError("boom", 500, serverEnvelope("internal_error", "boom"));
   await assert.rejects(open(stalePosition), (error: Error) => error instanceof RefRequestError);
 });
 
 test("a refusal when the URL holds no position is shown, not redirected in a loop", async () => {
   // The data source refuses even a first load (it never would for a cursor it was not sent; this pins the guard).
+  const { RefRequestError } = await refClient;
   timelineFailure = null;
-  const refusing = { ...dataSource, listExploreTimeline: async () => { throw refusal("invalid_cursor"); } } as unknown as DashboardDataSource;
-  Object.assign(dataSource as object, { listExploreTimeline: refusing.listExploreTimeline });
+  const refused = await refusal("invalid_cursor");
+  Object.assign(dataSource as object, { listExploreTimeline: async () => { throw refused; } });
   await assert.rejects(open({}), (error: Error) => error instanceof RefRequestError);
 });
