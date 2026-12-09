@@ -93,7 +93,6 @@ mock.module(new URL("../history/day-cut-client.tsx", import.meta.url).href, { ex
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 mock.module(new URL("../components/server-unreachable.tsx", import.meta.url).href, { exports: { ServerUnreachable: () => null } });
 mock.module(new URL("../components/page-kinds.tsx", import.meta.url).href, { exports: { ListPage: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
-mock.module(new URL("./explore-clock.tsx", import.meta.url).href, { exports: { ExploreClock: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
 // Loaded only after every mock above is registered: ref-client imports server-only and the owner-token module.
 const refClient = import("../lib/ref-client.ts");
