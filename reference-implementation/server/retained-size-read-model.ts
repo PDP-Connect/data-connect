@@ -588,33 +588,34 @@ function ownerConnectionsSql(binding: string): string {
 
 async function personalProjectionRows(
   table: "retained_size_connection" | "retained_size_stream",
-  subjectId: string,
+  scope: PersonScope,
   filters: readonly SqlFilter[] = []
 ): Promise<RetainedSizeRow[]> {
+  const { personId } = requirePersonScope(scope);
   const postgres = isPostgresStorageBackend();
   const owner = ownerConnectionsSql(postgres ? "$1" : "?");
   const where = filters.map(([column], index) => `AND ${column} = ${postgres ? `$${index + 2}` : "?"}`).join(" ");
   const hideMarker = table === "retained_size_connection" ? ` AND NOT ${EMPTY_MEASURED_CONNECTION_SQL}` : "";
   const sql = `SELECT * FROM ${table} WHERE connector_instance_id IN (${owner}) ${where}${hideMarker}`;
-  const parameters = [subjectId, ...filterValues(filters)];
+  const parameters = [personId, ...filterValues(filters)];
   if (postgres) {
     return (await postgresQuery<RetainedSizeRow>(sql, parameters)).rows;
   }
   return getDb().prepare(sql).all(...parameters) as RetainedSizeRow[];
 }
 
-export async function listPersonalRetainedSizeConnections(subjectId: string, filters: ConnectionFilter = {}) {
+export async function listPersonalRetainedSizeConnections(scope: PersonScope, filters: ConnectionFilter = {}) {
   const conditions: SqlFilter[] = filters.connectorInstanceId ? [["connector_instance_id", filters.connectorInstanceId]] : [];
-  return (await personalProjectionRows("retained_size_connection", subjectId, conditions)).map(shapeConnectionRow);
+  return (await personalProjectionRows("retained_size_connection", scope, conditions)).map(shapeConnectionRow);
 }
 
-export async function listPersonalRetainedSizeStreams(subjectId: string, filters: StreamFilter = {}) {
+export async function listPersonalRetainedSizeStreams(scope: PersonScope, filters: StreamFilter = {}) {
   const conditions = collectOptionalFilters({ ...filters }, STREAM_FILTER_FIELDS);
-  return (await personalProjectionRows("retained_size_stream", subjectId, conditions)).map(shapeStreamRow);
+  return (await personalProjectionRows("retained_size_stream", scope, conditions)).map(shapeStreamRow);
 }
 
-export async function getPersonalRetainedSize(subjectId: string) {
-  const rows = await personalProjectionRows("retained_size_connection", subjectId);
+export async function getPersonalRetainedSize(scope: PersonScope) {
+  const rows = await personalProjectionRows("retained_size_connection", scope);
   const computedAt = rows.reduce<string | null>(
     (latest, row) => row.computed_at && (latest === null || row.computed_at > latest) ? row.computed_at : latest,
     null
@@ -631,13 +632,14 @@ export async function getPersonalRetainedSize(subjectId: string) {
   });
 }
 
-export async function rebuildPersonalRetainedSize(subjectId: string) {
+export async function rebuildPersonalRetainedSize(scope: PersonScope) {
+  const { personId: subjectId } = requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
     await rebuildPostgres(subjectId);
   } else {
     rebuildSqlite(subjectId);
   }
-  return getPersonalRetainedSize(subjectId);
+  return getPersonalRetainedSize(scope);
 }
 
 function shapeTotalsRow(row: RetainedSizeRow) {

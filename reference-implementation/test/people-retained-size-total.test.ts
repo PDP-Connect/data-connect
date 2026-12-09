@@ -238,9 +238,9 @@ async function blobOwnerMarker(dialect: Dialect) {
     ["blob_shared", CONNECTOR_ID, "cin_b_second"]);
   const scope = personScopeFromCheckedSubject("person_b", "owner_session");
   const check = async (how: string) => {
-    const ids = (await listPersonalRetainedSizeConnections("person_b")).map((row) => row.connector_instance_id);
+    const ids = (await listPersonalRetainedSizeConnections(scope)).map((row) => row.connector_instance_id);
     assert.deepEqual(ids, ["cin_b_owner"], `${how}: the blob-owning connection is listed; the truly empty one is not`);
-    const top = (await listPersonalRetainedSizeTop("person_b", { scope: "connection", measure: "total_retained_bytes", limit: 10 })).map((row) => row.connector_instance_id);
+    const top = (await listPersonalRetainedSizeTop(scope, { scope: "connection", measure: "total_retained_bytes", limit: 10 })).map((row) => row.connector_instance_id);
     assert.deepEqual(top, ["cin_b_owner"], `${how}: and ranked`);
     assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_b"), 0, `${how}: measured zero, not blank`);
   };
