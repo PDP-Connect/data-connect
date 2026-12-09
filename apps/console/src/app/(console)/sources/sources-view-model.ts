@@ -49,7 +49,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { archivedEntryName, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -691,7 +691,10 @@ export function toSourceInstanceView(
   });
   const kind = service;
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
-  const displayName = sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
+  // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
+  const displayName = archived
+    ? archivedEntryName(service, accountLabel)
+    : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;

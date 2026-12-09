@@ -3,6 +3,8 @@
 import { connectionAccountLabels, statedConnectionAccount } from "./approval-words.ts";
 import { sourcePresentationName, type SourcePresentationInput, type SourcePresentationName } from "./source-presentation-name.ts";
 import { formatConnectionDisplayName, formatConnectorKeyForDisplay } from "./connector-display.ts";
+import { REMOVED_SOURCE_NAME } from "./data-source-service-name.ts";
+import { isArchivedSource } from "../source/source-status.ts";
 
 /** What `formatConnectionDisplayName` returns when neither the connection nor its service has a name. */
 export const NO_NAME_FALLBACK = "this data source";
@@ -28,6 +30,8 @@ export interface ConnectionNameRow {
   connector_display_name?: string | null;
   connector_id: string;
   display_name?: string | null | undefined;
+  /** `"archived"`: records saved from a data source that was removed, named by {@link archivedEntryName}. */
+  source_visibility?: string | null | undefined;
 }
 
 /** Legacy summary consumers append a caption only when the name needs clarification. */
@@ -35,6 +39,8 @@ export function connectionNameDisambiguators(rows: readonly ConnectionNameRow[])
   const labels = sourceAccountLabels(rows);
   const duplicates = new Map<string, ConnectionNameRow[]>();
   for (const row of rows) {
+    // An archived entry has its own name (see `sourceConnectionDisplayName`): it never makes a live one need a caption.
+    if (isArchivedRow(row)) continue;
     const name = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
     const key = JSON.stringify([row.connector_id, name.toLowerCase().replace(/\s+/gu, " ")]);
     const group = duplicates.get(key) ?? [];
@@ -60,6 +66,7 @@ export function sourceAccountLabels(rows: readonly ConnectionNameRow[]): Map<str
     id: row.connection_id,
     service: row.connector_id,
     serviceName: row.connector_display_name,
+    archived: isArchivedRow(row),
   })));
   for (const row of rows) {
     if (row.connection_account_label !== undefined) labels.set(row.connection_id, row.connection_account_label);
@@ -70,6 +77,7 @@ export function sourceAccountLabels(rows: readonly ConnectionNameRow[]): Map<str
 /** One display name for a service and the account label chosen for that connection. */
 export function sourceConnectionDisplayName(row: ConnectionNameRow, accountLabel = row.connection_account_label): string {
   const service = connectionDisplayName(null, row.connector_display_name, row.connector_id);
+  if (isArchivedRow(row)) return removedSourceName(archivedEntryName(service, accountLabel ?? statedAccountOf(row)));
   const saved = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
   return !accountLabel || saved === accountLabel || saved === `${service} - ${accountLabel}`
     ? saved
@@ -82,6 +90,7 @@ export function connectionPresentationNames(
   formatDate?: (date: string) => string,
 ): Map<string, SourcePresentationName> {
   const grouped = new Map<string, SourcePresentationInput[]>();
+  const archived = new Map<string, SourcePresentationName>();
   for (const row of rows) {
     const serviceId = row.connector_id;
     const service = formatConnectionDisplayName(null, row.connector_display_name, serviceId);
@@ -89,19 +98,48 @@ export function connectionPresentationNames(
       id: row.connection_id,
       serviceId,
       service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
-      account: row.connection_account_label ?? statedConnectionAccount({
-        accountIdentity: row.connection_account_identity,
-        displayName: row.display_name,
-        id: row.connection_id,
-        service: serviceId,
-        serviceName: row.connector_display_name,
-      }),
+      account: row.connection_account_label ?? statedAccountOf(row),
       connectedAt: row.connection_added_at,
     };
+    // An archived entry is never a sibling: it gets no date, and it gives none to a live source of the same service.
+    if (isArchivedRow(row)) {
+      const account = input.account?.trim() || null;
+      archived.set(row.connection_id, {
+        line: removedSourceName(archivedEntryName(input.service, account)),
+        title: removedSourceName(input.service),
+        under: account,
+      });
+      continue;
+    }
     const group = grouped.get(serviceId) ?? [];
     group.push(input);
     grouped.set(serviceId, group);
   }
-  return new Map([...grouped.values()].flatMap(group => group.map(row =>
-    [row.id, sourcePresentationName(row, group, formatDate)] as const)));
+  return new Map([...[...grouped.values()].flatMap(group => group.map(row =>
+    [row.id, sourcePresentationName(row, group, formatDate)] as const)), ...archived]);
+}
+
+function isArchivedRow(row: ConnectionNameRow): boolean {
+  return isArchivedSource({ source_visibility: row.source_visibility ?? null });
+}
+
+function statedAccountOf(row: ConnectionNameRow): string {
+  return statedConnectionAccount({
+    accountIdentity: row.connection_account_identity,
+    displayName: row.display_name,
+    id: row.connection_id,
+    service: row.connector_id,
+    serviceName: row.connector_display_name,
+  });
+}
+
+/** An archived entry's name where it stands alone (Home, Explore, Activity, an app's page): "<name> (removed)". */
+function removedSourceName(name: string): string {
+  return name === REMOVED_SOURCE_NAME ? name : `${name} (removed)`;
+}
+
+/** An archived entry's name inside the Archived group: its service, then its account after "·" when it had one. */
+export function archivedEntryName(service: string, account?: string | null): string {
+  const name = account?.trim();
+  return name ? `${service} · ${name}` : service;
 }
