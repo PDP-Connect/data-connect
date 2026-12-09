@@ -57,7 +57,7 @@ async function open(startOpen = false, insideShell = false) {
   const container = document.querySelector("#root")!;
   const root = createRoot(container);
   const invite = (
-    <PeopleInvite canInvite desktop={false} invitingAllowed outside startOpen={startOpen} />
+    <PeopleInvite canInvite desktop={false} invitingAllowed inviterId="per_admin" outside startOpen={startOpen} />
   );
   // The page shell is itself a dialog (its navigation drawer), so every dialog in a page is nested in one.
   const { IcDialog } = await import("@pdpp/brand-react");

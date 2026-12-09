@@ -18,6 +18,7 @@ async function render(invitingAllowed: boolean) {
         canInvite
         desktop={false}
         invitingAllowed={invitingAllowed}
+        inviterId="per_admin"
         outside
         startOpen={false}
       />)
