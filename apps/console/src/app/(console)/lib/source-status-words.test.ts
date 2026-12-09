@@ -1607,9 +1607,12 @@ test("someone who may not update sees the ask line and no Update button, and the
 
 test("the Data sources list puts the row under Needs you only when an update is ready and the viewer may apply it", () => {
   const stopped = stoppedWithHint("update_selector");
-  const row = (updateReadyFor?: (id: string) => boolean | undefined) => toSourcesView([stopped], { now: NOW, updateReadyFor })[0]!.statusWords;
+  const row = (updateReadyFor?: (id: string) => boolean | undefined, viewerCanUpdateConnectors = true) => toSourcesView([stopped], { now: NOW, updateReadyFor, viewerCanUpdateConnectors })[0]!.statusWords;
   assert.equal(row(() => true).needsYou, true);
   assert.equal(row(() => true).action?.label, "Update");
+  assert.equal(row(() => true, false).needsYou, false, "a member is not asked to do what only an admin can");
+  assert.equal(row(() => true, false).action, null, "a member gets no Update");
+  assert.match(row(() => true, false).words, /Ask an admin to update it\.$/);
   assert.equal(row(() => false).needsYou, false);
   assert.equal(row().needsYou, false);
   assert.equal(stopNeedsUpdate(stopped), true);
