@@ -954,7 +954,6 @@
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
 			"AS GET /owner/login",
-			"AS GET /owner/password",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
@@ -1166,10 +1165,12 @@
 			"AS POST /owner/logout"
 		],
 		"console page /settings/how-people-sign-in": [
+			"AS GET /owner/login",
 			"AS GET /owner/password",
 			"AS GET /owner/provider/config",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS POST /owner/provider/config",
 			"AS POST /owner/provider/enable"
@@ -2567,7 +2568,8 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/lib/show-on-today.ts#request@1"
+			"app/(console)/lib/show-on-today.ts#request@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /activity": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -2741,7 +2743,7 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1"
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /data-sources/add/:connector": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
@@ -2791,7 +2793,8 @@
 		],
 		"console page /server-checks": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /server-checks/access-for-scripts-and-tools": [
 			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction@1",
@@ -2802,16 +2805,19 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /server-checks/access-for-scripts-and-tools/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /server-checks/sign-in-apps-for-data-sources": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /server-checks/technical": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /settings": [
@@ -2845,7 +2851,8 @@
 		],
 		"console page /settings/how-people-sign-in": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1"
+			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /settings/password-and-sign-in": [
 			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@1",
@@ -2860,6 +2867,7 @@
 		"console page /settings/people": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/people/people-data.ts#requestPeople@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
@@ -2868,6 +2876,7 @@
 		"console page /settings/remote-access": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /settings/technical": [
