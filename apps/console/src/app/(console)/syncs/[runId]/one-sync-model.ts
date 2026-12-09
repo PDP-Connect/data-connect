@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countWords } from "@pdpp/display/plain-words";
+import { needsYouOf } from "@pdpp/display/standing-words";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { clockLabel, sentenceDayLabel, personDay } from "../../history/day-cut.ts";
 import { sourcePresentationName } from "../../lib/connection-display-name.ts";
@@ -90,7 +91,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
     case "syncing":
       return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
     case "needs_you":
-      return then(f.waiting ?? `${it} needs you to finish signing in.`);
+      return then(f.waiting ?? `${needsYouOf(it)} to finish signing in.`);
     case "could_not_start":
       return COULD_NOT_START_SYNC;
     case "interrupted":

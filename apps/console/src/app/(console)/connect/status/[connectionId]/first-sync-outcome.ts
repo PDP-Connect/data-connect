@@ -426,7 +426,7 @@ function failurePresentation(
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : repair ? note : withNextStep(note, facts) };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : ((repair ? note : withNextStep(note, facts)) || null) };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {

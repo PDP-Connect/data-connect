@@ -46,10 +46,10 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
   const storedCount = storedSourceCountSentence(m, language);
   // The cause the sentence above carries, as typed facts: what the current line need not say again.
   const said = m.outcome === "failed" ? cause.sentence : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE : m.outcome === "stopped" && !cause.stoppedByYou && sentenceFacts.cause.stopHead && sentenceFacts.cause.stopHead !== STOPPED_SYNC ? sentenceFacts.cause.stopHead : null;
-  const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, m.currentSource?.lastRunId === m.id) : null;
-  const copiedFact = runCountFact(m.outcome, m.total, language);
   // What the source says now, in its own words and without the history prefix; shown only when it adds to the sentence above.
   const nowLine = m.currentSource?.currentState?.replace(/^Now: /, "") ?? null;
+  const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, m.currentSource?.lastRunId === m.id) : null;
+  const copiedFact = runCountFact(m.outcome, m.total, language);
   const tone = ownerGap || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
