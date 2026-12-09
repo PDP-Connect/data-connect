@@ -449,6 +449,14 @@ test("a source the server could not answer for offers no Sync now, with or witho
   assert.doesNotMatch(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.parentElement?.textContent ?? "", new RegExp(refusal.until.slice(0, 16)), "no raw timestamp beside the action");
 });
 
+test("the technical page says a cooldown's time in the person's own language", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const refusal = { admitted: false as const, reason: "provider_pressure_cooldown", until: new Date(NOW.getTime() + 20 * 60_000).toISOString() };
+  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "de-DE", zone: "Europe/Berlin", model: coolingModel(refusal), now: NOW.toISOString() })));
+  assert.equal(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.textContent, "DataConnect can sync it again in 20 Minuten.");
+});
+
 test("an install the server will not run is worded on the technical page: what stopped this attempt and what to do, with no Sync now", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { SourceTechnicalDetails } = await import("./source-page.tsx");

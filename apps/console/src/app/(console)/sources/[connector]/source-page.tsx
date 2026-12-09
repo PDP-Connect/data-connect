@@ -876,6 +876,8 @@ export function ConnectorPageView({
     manualStart: source.manual_start,
     now: new Date(now),
     displayName: serviceName,
+    language,
+    zone,
   });
   const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
@@ -1127,7 +1129,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
     coverageHorizons, latestKnownGaps, streams, collectionFactsByStream, collectionOwnerActionByStream,
     connectorNotInstalled, coverageAsOf, providerOrigin, scheduleError, sourceInstancesError,
     configRevisions, configuration, displayName } = model;
-  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress), manualStart: model.source.manual_start, now: new Date(now), displayName });
+  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress), manualStart: model.source.manual_start, now: new Date(now), displayName, language, zone });
   const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);

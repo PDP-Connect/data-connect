@@ -846,6 +846,15 @@ test("derivePrimaryRowAction infers nothing: an admitted or missing answer and a
   }
 });
 
+test("derivePrimaryRowAction words the cooldown's time in the person's own language and zone", () => {
+  const now = new Date("2026-12-01T13:10:00Z");
+  const manualStart = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+  const german = derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart, now, language: "de-DE", zone: "Europe/Berlin" });
+  assert.equal(german.kind === "cooldown_wait" && german.detail, "DataConnect can sync it again in 20 Minuten.");
+  const english = derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart, now });
+  assert.equal(english.kind === "cooldown_wait" && english.detail, "DataConnect can sync it again in 20 minutes.");
+});
+
 test("derivePrimaryRowAction words an install the server refuses to run: what stopped this attempt and what to do", () => {
   const invalid = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null }, displayName: "Steam" });
   assert.deepEqual(invalid, { kind: "reinstall_needed", detail: "DataConnect couldn't verify the installed files for Steam. Steam needs to be installed again before it can sync." });
