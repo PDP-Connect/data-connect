@@ -150,7 +150,7 @@ test("a verified empty result, missing evidence, and a failed result read each h
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
-    ["No Amazon records were confirmed.", { action: "retry", label: "Try again" }],
+    ["DataConnect couldn’t confirm that any Amazon records were saved.", { action: "retry", label: "Try again" }],
     ["We couldn’t show the Amazon result right now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
   ]);
   assert.equal(unavailable.secondary?.label, "Open records");
@@ -288,11 +288,11 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   const auth = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "auth_failed" });
   const copy = firstSyncOutcome(failed, "Amazon", { ...noCounts, signedIn: true });
   const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
-  assert.deepEqual([auth.title, copy.title, unknown.title], ["Nothing was copied from Amazon.", "Nothing was copied from Amazon.", "Nothing was copied from Amazon."]);
+  assert.deepEqual([auth.title, copy.title, unknown.title], ["Amazon didn't accept the sign-in.", "Nothing was copied from Amazon.", "Nothing was copied from Amazon."]);
   assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
   assert.deepEqual(copy.primary, { action: "retry", label: "Try again" });
   assert.equal(copy.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
-  assert.equal(auth.note, "Amazon didn't accept the sign-in.");
+  assert.equal(auth.note, null, "the heading is the cause, so the note does not say it again");
   assert.equal(unknown.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).note, "Couldn’t open the sign-in page for Amazon.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");
@@ -329,9 +329,14 @@ test("a structured service error survives a generic terminal reason without expo
 });
 
 test("a rejected saved key says key and what to check; a rejected password says password", () => {
-  for (const [credential_kind, detail] of [["api_key", /didn't accept that key\. Check that all of the key was copied/], ["username_password", /Check the username and password\./]] as const) {
+  for (const [credential_kind, title, note] of [
+    ["api_key", "Amazon didn't accept the key.", "Check that all of the key was copied and that it has not expired."],
+    ["username_password", "Amazon didn't accept the sign-in.", "Check the username and password."],
+  ] as const) {
     const outcome = firstSyncOutcome({ ...failed, setup_kind: "static_secret", credential: { ...presentCredential, credential_kind } }, "Amazon", { ...noCounts, failureReason: "credential_rejected" });
-    assert.match(outcome.note ?? "", detail);
+    // The heading names the cause, not the stage ("Nothing was copied"); the note is what to check, said once.
+    assert.equal(outcome.title, title);
+    assert.equal(outcome.note, note);
   }
 });
 
@@ -447,6 +452,11 @@ test("copying names the service and a paused bookmark names the account", () => 
   const paused = firstSyncOutcome({ ...account, setup_state: "paused" }, "Amazon", noCounts);
   assert.equal(running.title, "Syncing Amazon.");
   assert.equal(paused.title, "Work purchases is paused.");
+  assert.equal(paused.note, "Nothing syncs until you resume it. Your records are kept.");
+  assert.deepEqual(paused.primary, { action: "resume", label: "Resume sync" });
+  const disconnected = firstSyncOutcome({ ...account, setup_state: "revoked" }, "Amazon", noCounts);
+  assert.equal(disconnected.title, "Work purchases was disconnected.");
+  assert.equal(disconnected.note, "Nothing syncs until you set it up again. Your records are kept.");
 });
 
 test("an instance still in setup has no schedule to read, so its page can say what is happening instead of failing", () => {
@@ -506,7 +516,7 @@ test("a failure after some records leads with what was copied; one before any sa
 test("an unproven first sync says what is known, and what trying again does", () => {
   const zero = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
   const noCount = firstSyncOutcome(status({ setup_state: "first_sync_unverified_missing_counts" }), "Amazon", noCounts);
-  assert.deepEqual([zero.title, noCount.title], ["No Amazon records were confirmed.", "No Amazon records were confirmed."]);
+  assert.deepEqual([zero.title, noCount.title], ["DataConnect couldn’t confirm that any Amazon records were saved.", "DataConnect couldn’t confirm that any Amazon records were saved."]);
   for (const outcome of [zero, noCount]) {
     assert.match(outcome.note ?? "", /Trying again syncs once more\./);
     assert.deepEqual(outcome.primary, { action: "retry", label: "Try again" });
@@ -567,7 +577,7 @@ test("a cut-off timeline cannot show that nothing was copied", () => {
 
 test("only a verified empty result says nothing was copied; an unproven zero says none were confirmed", () => {
   for (const setup_state of ["first_sync_unverified_zero", "first_sync_zero_yield", "first_sync_unverified_missing_counts"] as const) {
-    assert.equal(firstSyncOutcome(status({ setup_state }), "Amazon", noCounts).title, "No Amazon records were confirmed.");
+    assert.equal(firstSyncOutcome(status({ setup_state }), "Amazon", noCounts).title, "DataConnect couldn’t confirm that any Amazon records were saved.");
   }
   assert.equal(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", noCounts).title, "Nothing was copied from Amazon.");
 });
@@ -619,7 +629,7 @@ test("a first sync that stops on a hinted reason keeps the shared sentence, and 
   const noButton: ReadonlyArray<[string, string]> = [
     ["update_selector", "Amazon changed its site, and this data source can't read it yet."],
     ["retry_on_connector_upgrade", "This data source needs an update before it can sync again."],
-    ["not_retriable", "Amazon said this sync can't succeed by trying again."],
+    ["not_retriable", "Amazon said this sync can't succeed by trying again. Nothing for you to do."],
     ["retry_by_runtime", "Amazon asked DataConnect to try again later."],
   ];
   for (const [action, note] of noButton) {
@@ -725,7 +735,7 @@ test("a repair the stop needs stays the one button, and an install that must be 
   const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
   const invalid = withRefusal("connector_install_invalid");
   assert.match(String((invalid.primary as { label?: string }).label), /key/i, "the key repair stays");
-  assert.match(invalid.note ?? "", /didn't accept that key/);
+  assert.match(`${invalid.title} ${invalid.note}`, /didn't accept (that|the) key/, "the cause stays on the page");
   assert.match(invalid.note ?? "", /DataConnect couldn't verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
   assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");
   // A cooldown is not an install problem: the repair does not start a sync, and its note stays as it was.

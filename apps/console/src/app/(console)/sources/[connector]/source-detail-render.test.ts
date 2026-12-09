@@ -947,14 +947,22 @@ test("timing and controls follow disconnected, paused and running states", async
   const disconnected = (await renderDemo("status-3")).window.document;
   const schedule = [...disconnected.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /Change/);
-  // The header's button and the Manage row (its name, with its sentence as the second line).
-  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 2);
+  // One "Set up again" control: the header's button. The Manage list does not offer a second one.
+  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 1);
   assert.match(visibleOutsideDetails(await renderDemo("status-10")), /Not checked while paused/);
   const running = visibleOutsideDetails(await renderDemo("status-11"));
   assert.equal(running.match(/Syncing now/gu)?.length, 1);
   assert.doesNotMatch(running, /Syncing…/);
 });
 
+
+test("a disconnected source whose older run is still active keeps one Set up again control", async () => {
+  const base = buildRecoveryDemoModel(3, true);
+  const model = { ...base, overview: { ...base.overview, isRunning: true } } as typeof base;
+  const page = await renderModelPage(model);
+  const controls = [...page.document.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again");
+  assert.equal(controls.length, 1, "the header does not draw it while a run is going, so the Manage list does");
+});
 
 test("raw gap evidence stays intact under Raw report on the technical page", async () => {
   const { default: TechnicalPage } = await import("../../data-sources/[connector]/technical/page.tsx");
@@ -1244,6 +1252,19 @@ test("while a sync runs, Recent syncs lists it first and the page offers Stop", 
   assert.ok(section, "Recent syncs is listed");
   assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /In progress/);
   assert.ok([...document.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Stop"), "Stop is offered");
+});
+
+test("a sync that waits for the person reads Needs you, never In progress", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const running = buildRecoveryDemoModel(11);
+  const waiting = { ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: true })) };
+  const page = await renderModelPage(waiting);
+  const section = [...page.document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Recent syncs");
+  assert.ok(section, "Recent syncs is listed");
+  assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /Needs you/);
+  assert.doesNotMatch(section.textContent ?? "", /In progress/);
+  const moving = await renderModelPage({ ...running, recentRuns: running.recentRuns.map((run) => ({ ...run, needs_input: false })) });
+  assert.match(moving.text, /In progress/, "a sync that is moving is still In progress");
 });
 
 // Round 8 B4: the Schedule section takes the fact "the connector is not installed", not the install button's display flag.

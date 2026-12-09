@@ -159,6 +159,7 @@
   --weight-emphasis: var(--wght-500);
   --weight-title: var(--approval-title-weight);
   --title-tracking: var(--approval-title-tracking);
+  --title-overhang: var(--scale-6);
   --underline-offset: var(--scale-4);
   --underline-offset-tight: var(--scale-3);
   --button-regular: var(--scale-36);

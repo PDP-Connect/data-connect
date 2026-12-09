@@ -175,7 +175,7 @@ test("a failed day never joins a cause that needs the person to a wait on the ma
   const base={...fixture.history.data[0]!,ran:1,failed:1,last_outcome:"failed" as const,could_not_start:0,missing:undefined,evidence:{reason:"session_expired",error:null,connector_error:null}};
   const maintainers=syncDaySentence({...base,currentState:"Now: Waiting on a fix from the DataConnect maintainers."},"Venmo");
   assert.equal(maintainers,"Failed: Venmo asked for a new sign-in");
-  const same=syncDaySentence({...base,currentState:"Now: Venmo asked for a new sign-in. See Venmo for the next step."},"Venmo");
+  const same=syncDaySentence({...base,currentState:"Now: Venmo asked for a new sign-in."},"Venmo");
   assert.equal(same,"Failed: Venmo asked for a new sign-in");
   const different=syncDaySentence({...base,evidence:{reason:"rate_limited",error:null,connector_error:null},currentState:"Now: Venmo asked for a new sign-in."},"Venmo");
   assert.match(different,/ · Now: Venmo asked for a new sign-in\.$/);
@@ -200,7 +200,7 @@ test("a failed day says the cause once when Failed and Now say the same thing", 
   const fixture = syncPractice("mixed", 0);
   if (fixture.history.mode !== "days") { throw Error("mode"); }
   const base = fixture.history.data[1]!;
-  const row = { ...base, last_outcome: "failed" as const, failed: 1, cause: "session_expired", evidence: undefined, currentState: "Now: Northwind asked for a new sign-in. See Northwind for the next step." } as Parameters<typeof syncDaySentence>[0];
+  const row = { ...base, last_outcome: "failed" as const, failed: 1, cause: "session_expired", evidence: undefined, currentState: "Now: Northwind asked for a new sign-in." } as Parameters<typeof syncDaySentence>[0];
   const sentence = syncDaySentence(row, "Northwind");
   assert.equal(sentence.match(/asked for a new sign-in/g)?.length, 1, sentence);
   assert.doesNotMatch(sentence, /Now:/);

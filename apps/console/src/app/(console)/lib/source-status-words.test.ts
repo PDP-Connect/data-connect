@@ -215,7 +215,7 @@ test("first-sync retry actions use one label for both unverified first-sync rows
   assert.equal(rowFive?.label, "Try again");
   assert.equal(rowSix?.label, "Try again");
 });
-test("row 6 words an unverified empty first sync", () => assertRow(6, "No Example source records were confirmed.", "attention", { kind: "retry_first_sync", label: "Try again", filled: true }));
+test("row 6 words an unverified empty first sync", () => assertRow(6, "DataConnect couldn’t confirm that any Example source records were saved.", "attention", { kind: "retry_first_sync", label: "Try again", filled: true }));
 test("row 7 words a verified empty first sync", () => assertRow(7, "DataConnect checked Example source and found no records. If you expected some, check that this is the account you meant", "plain", { kind: "review_result", label: "Review result", filled: false }));
 test("row 8 words a required owner action", () => assertRow(8, "Needs you to sign in again", "attention", { kind: "server_cta", label: "Review this source", filled: true }));
 test("a lifecycle-paused source stays out of needs-you when an owner action is stored", () => {
@@ -452,7 +452,7 @@ test("relative time and old dates have the required human forms and omit missing
 test("source page sentences use the same row and named slots for page-owned facts", () => {
   const sentence = (candidate: RefConnectorSummary) => sourceStateSentence(candidate, { now: NOW, name: "Example source" });
   assert.deepEqual(sentence(fixture(3)), { text: "Disconnected. Your records are kept.", slot: null });
-  assert.deepEqual(sentence(fixture(5)), { text: "No Example source records were confirmed.", slot: "what_you_can_do" });
+  assert.deepEqual(sentence(fixture(5)), { text: "DataConnect couldn’t confirm that any Example source records were saved.", slot: "what_you_can_do" });
   assert.deepEqual(sentence(fixture(8)), { text: "Example source needs you to sign in again.", slot: null });
   assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", slot: null });
   assert.deepEqual(sentence(fixture(14)), { text: "Some optional data is missing. Last synced 2 hours ago.", slot: null });
@@ -1401,7 +1401,7 @@ test("not_retriable and retry_by_runtime offer no step, even when the message te
 
 // An unfamiliar code with a recognised hint: the hint has its own words, so the row never says DataConnect does not recognise the reason.
 test("not_retriable says retrying will not help and offers no step, whatever the schedule", () => {
-  const words = "Example source said this sync can't succeed by trying again.";
+  const words = "Example source said this sync can't succeed by trying again. Nothing for you to do.";
   for (const code of ["some_unlisted_code", "gone_for_good"]) for (const schedule of [undefined, ARMED]) for (const trigger_kind of ["manual", "scheduled"]) {
     const label = `${code} ${schedule ? "armed" : "no schedule"} ${trigger_kind}`;
     const cause = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { code, retryable: false, recovery_hint: { action: "not_retriable" } } }, "Example source");
@@ -2043,6 +2043,40 @@ test("an unexplained failure promises the next check only while the shared rule 
   } as RefConnectorSummary["schedule"];
   assert.match(sourceAnswer(unknownFailure(1, true), { now: NOW }).sentence.text, /will try again at the next check\./, "armed: promised");
   assert.doesNotMatch(sourceAnswer({ ...unknownFailure(1, true), schedule: blocked }, { now: NOW }).sentence.text, /try again at the next check/, "blocked: not promised");
+});
+
+test("a stopped sync that has lost its sync button to the server's refusal ends on what the server said, and never on the stop alone", () => {
+  const until = new Date(NOW.getTime() + 20 * 60_000).toISOString();
+  const refusals: Array<[string, RefConnectorSummary["manual_start"], RegExp]> = [
+    ["a cooldown with a time", { admitted: false, reason: "provider_pressure_cooldown", until }, /DataConnect can sync it again in 20 minutes\.$/],
+    ["a cooldown with no time", { admitted: false, reason: "provider_pressure_cooldown", until: null }, /DataConnect can’t start a sync yet\.$/],
+    ["a run already going", { admitted: false, reason: "run_already_active", until: null }, /A sync is already running\.$/],
+  ];
+  const stops: Array<[string, unknown]> = [
+    ["a service that was not available", { code: "upstream_unavailable", message: "503", origin: null, retryable: true }],
+    ["a reason nobody has words for", null],
+  ];
+  for (const [stop, error] of stops) {
+    for (const [label, manual_start, tail] of refusals) {
+      const answer = sourceAnswer({ ...failedAfterSource(error), manual_start }, { now: NOW });
+      assert.equal(answer.action, null, `${stop}, ${label}: no sync button while refused`);
+      assert.match(answer.sentence.text, tail, `${stop}, ${label}`);
+      assert.equal(answer.words, answer.sentence.text, `${stop}, ${label}: the row and the page say the same`);
+    }
+    // Admitted or unknown: the button is the next step, and the refusal has nothing to add.
+    for (const manual_start of [undefined, { admitted: true as const }]) {
+      const answer = sourceAnswer({ ...failedAfterSource(error), manual_start }, { now: NOW });
+      assert.ok(answer.action, `${stop}: a button follows`);
+      assert.doesNotMatch(answer.sentence.text, /can sync it again|can’t start a sync yet|already running/);
+    }
+  }
+  // A retry that is coming is the next step: the promise is said, and the refusal is not added beside it.
+  const armed = sourceAnswer({ ...unknownFailure(1, true), manual_start: { admitted: false, reason: "provider_pressure_cooldown", until } }, { now: NOW });
+  assert.match(armed.sentence.text, /will try again at the next check\./);
+  assert.doesNotMatch(armed.sentence.text, /can sync it again/);
+  // Reasons the page has no plain words for add nothing.
+  const other = sourceAnswer({ ...failedAfterSource({ code: "upstream_unavailable", message: "503", origin: null, retryable: true }), manual_start: { admitted: false, reason: "connector_not_installed", until: null } }, { now: NOW });
+  assert.doesNotMatch(other.sentence.text, /can sync it again|already running|can’t start/);
 });
 
 // Risk: a coming time ("Next sync in 4 hours", "will try again in 20 minutes") was worded in en-US whatever language the page was asked in.
