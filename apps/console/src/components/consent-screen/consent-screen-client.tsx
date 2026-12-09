@@ -31,7 +31,7 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
-import { grantExpiryDateBounds, isNamedTimeZone, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
+import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
   approvalRefused,
@@ -51,9 +51,11 @@ import {
   approvalDurationChoiceLabels,
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
+  approvalBrowserZone,
   approvalEndDayBounds,
   approvalEndOfDay,
   approvalPickerNote,
+  approvalZoneChanged,
   approvalIdentity,
   approvalReviewNote,
   approvalSummaryLine,
@@ -749,8 +751,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   useEffect(() => {
     let cancelled = false;
     const refreshClock = () => {
-      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      setClock({ now: Date.now(), timeZone: timeZone || "" });
+      setClock({ now: Date.now(), timeZone: approvalBrowserZone() });
     };
     queueMicrotask(() => {
       if (!cancelled) refreshClock();
@@ -767,7 +768,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   }, []);
   // "Pick a date" ends at the end of the picked day in the person's zone, which is sent with the day; before the
   // browser's clock is read, or when its zone is not a named one, the day ends in UTC and the page says so.
-  const endZone = clock?.timeZone && isNamedTimeZone(clock.timeZone) ? clock.timeZone : "";
+  const endZone = clock?.timeZone ?? "";
   const endBounds = grantExpiryDateBounds(clock?.now, endZone || "UTC");
   const invalidExpiry = durationChoice === "custom" && (!expiry || expiry < endBounds.min || expiry > endBounds.max);
 
@@ -964,6 +965,17 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   async function submit(action: "accept" | "reject") {
     if (action === "accept" && (invalidRange || invalidExpiry)) return;
+    // The zone can change with no event this page hears. Read it again at the press: if it moved, the page shows the
+    // end in the new zone and asks for the press again, instead of sending the day the person saw in the earlier zone.
+    if (action === "accept" && durationChoice === "custom") {
+      const zoneNow = approvalBrowserZone();
+      if (zoneNow !== endZone) {
+        setClock({ now: Date.now(), timeZone: zoneNow });
+        setSubmitState("failed");
+        setSubmitError(approvalZoneChanged);
+        return;
+      }
+    }
     if (demoOnly || !acceptAction || !rejectAction) {
       return;
     }
