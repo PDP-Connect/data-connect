@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
 import {
 	describePairwiseIssuerMismatch,
 	PairwiseAsIdentityContextSlot,
@@ -23,6 +24,7 @@ async function boot(sources: {
 }) {
 	const slot = new PairwiseAsIdentityContextSlot();
 	const issuer = await startPairwiseAfterListen({
+		system: systemScope("pairwise boot test"),
 		backfill: async () => undefined,
 		context: slot,
 		resolveIssuer: () => resolvePairwiseDeploymentIssuer(sources),
