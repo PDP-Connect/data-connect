@@ -34,3 +34,14 @@ test("the visible inventory does not print a connection identifier or duplicate 
   assert.equal(names.get("cin_fixture_1")?.line, "Example Mail");
   assert.equal(names.get("cin_fixture_2")?.line, "Example Mail · casey.reader@example.test");
 });
+
+test("a connection's account label takes precedence over its combined display name", () => {
+  const names = connectionPresentationNames([{
+    connection_id: "cin_fixture_1",
+    connector_id: "mail",
+    connector_display_name: "Example Mail",
+    connection_account_label: "mailbox@example.test",
+    display_name: "Example Mail - reader@example.test - mailbox@example.test",
+  }]);
+  assert.equal(names.get("cin_fixture_1")?.line, "Example Mail · mailbox@example.test");
+});
