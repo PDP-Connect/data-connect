@@ -1,6 +1,10 @@
 {
 	"_doc": "For each console page, route handler or server action the call walk finds forwarding the caller's session (see sessionForwardKeys in console-forward-map.ts): the authorization-server (and resource-server) routes it forwards to. The list is read from the console source by test/helpers/people/console-forward.ts, which follows calls from each entry through the functions it names (a path counts when its function, or a wrapper up to two calls down, reaches fetch) and reads the paths those functions hold as strings, templates and module constants. It does not follow data flow: a path built by a function it cannot read, a computed key or a value passed in from another module is not found. So an empty list or a short one is a reviewed classification of what the source shows, not proof that the entry makes no other network call. A path maps to every mounted route that serves it, so a method the entry never sends can appear. people-console-forward-map.test.ts fails when an entry calls a route that is not listed, when a listed route is no longer called, when a listed route has no manifest entry, and when the walk finds a path that no mounted route, console page or public file serves and that is in neither `reviewed` (with a reason) nor `unread` (an entry with an unread path stays unproven). Regenerate: node --import tsx test/helpers/people/console-forward-map.ts --write",
-	"reviewed": {},
+	"reviewed": {
+		"console page /data-sources/:connector/:stream/:recordKey": {
+			"a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource)": "The record link opens an HTTP(S) address through the desktop shell or browser navigation. This path does not make an application fetch or forward a session to the server."
+		}
+	},
 	"routes": {
 		"console action (console)/activity/day/load-more-reads.tsx#loadMoreReads": [
 			"AS GET /_ref/app-access",
