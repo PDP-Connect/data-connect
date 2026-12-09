@@ -39,7 +39,9 @@ import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
 import type { PersonScope } from "../server/person-scope.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { scopeForOwner } from "./helpers/people/owner-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const CONNECTOR_INSTANCE_ID_PATTERN = /^cin_/;
@@ -374,7 +376,7 @@ test("a pre-repin device can upload a retired kind without including it in owner
         0,
         "retired diagnostic records must not leave an unrepairable index scope"
       );
-      await reconcileDirtyConnectorSummaryEvidence([device.connector_instance_id]);
+      await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [device.connector_instance_id]);
       const connection = encodeURIComponent(device.connector_instance_id);
       const read = async <T>(path: string): Promise<T> => {
         const result = await fetch(`${asUrl}${path}`);

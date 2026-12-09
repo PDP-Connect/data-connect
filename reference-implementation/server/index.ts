@@ -308,6 +308,8 @@ import {
   personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
   personScopeFromReadAuthority,
+  personScopeForConnectionOwner,
+  detachFromRequest,
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
@@ -1250,6 +1252,8 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
 }
 
+// The maintenance tick, not a request, names a connection in the device-silence push; it acts as that connection's owner.
+const DEVICE_SILENCE_PUSH_SCOPE = systemScope("device-silence push names the owner's connection");
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
 const RS_PORT = Number.parseInt(process.env.RS_PORT || "7663", 10);
 
@@ -6372,18 +6376,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
+    getConnectorDetail: (id: string, options: { readonly scope: PersonScope }) =>
       getConnectorDetail(id, controller, options),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
-      getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+    getConnectorSummaryForRoute: (
+      routeId: string,
+      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
+    ) => getConnectorSummaryForRoute(routeId, controller, options),
+    getFleetHealthVerdict: async (scope: PersonScope) => {
       // Inventory and summaries consume one owner-visible snapshot of the
       // requesting person's own connections. This boundary removes internal
       // rows before reconciliation.
-      const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
+      const inventory = await listOwnerVisibleConnectorInstances(scope.personId);
       const summaries = await listConnectorSummaries(controller, {
         includeRunSummaries: "singleton-active",
-        ownerSubjectId,
+        scope,
         visibleConnections: inventory,
       });
       const streamHealth = await evaluateOwnerStreamCoverageAuthority({
@@ -6405,7 +6411,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     invalidateConnectorSummariesCache,
     listConnectorSummaryPage: async (
-      ownerSubjectId: string,
+      scope: PersonScope,
       page: {
         connectorId?: string | readonly string[] | null;
         cursor: unknown;
@@ -6427,7 +6433,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           after,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
         });
         return envelope;
       }
@@ -6451,7 +6457,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else if (page.profile === "retained_count_summary") {
@@ -6460,7 +6466,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else {
@@ -6469,7 +6475,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
         });
       }
       const { inventory, ...envelope } = summaryPage;
@@ -6510,7 +6516,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     parkSearchIndexDirtyScope,
     pdppError,
     rearmSearchIndexDirtyScope,
-    reconcileDirtyConnectorSummaryEvidence,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
@@ -8509,8 +8514,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) =>
-      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { ownerSubjectId }),
+    getOwnerConnectionDiagnostics: (connectorInstanceId: string, scope: PersonScope) =>
+      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { scope }),
     getOwnerTokenSubjectId,
     handleError,
     listActiveBindingsForGrant,
@@ -9605,7 +9610,9 @@ async function startServerOwned(
       await notifyDeviceSilenceOpened(result, {
         config: webPushConfig,
         connectorDisplayName: async (connectorId, ownerSubjectId, connectionId) => {
-          const summary = await getConnectorSummaryForRoute(connectionId, controller, { ownerSubjectId });
+          const summary = await getConnectorSummaryForRoute(connectionId, controller, {
+            scope: personScopeForConnectionOwner(DEVICE_SILENCE_PUSH_SCOPE, ownerSubjectId),
+          });
           return formatConnectionDisplayName(summary?.display_name, summary?.connector_display_name, connectorId);
         },
         log: logger as never,
@@ -9631,7 +9638,7 @@ async function startServerOwned(
       );
     },
     runEvidenceSweep: (args) =>
-      runBoundedSummaryEvidenceSweep({
+      runBoundedSummaryEvidenceSweep(systemScope("bounded summary evidence sweep across every connection"), {
         ...(args.afterId === undefined ? {} : { afterId: args.afterId }),
         ...(args.firstTranche === undefined ? {} : { firstTranche: args.firstTranche }),
         maxDurationMs: args.maxDurationMs,
@@ -11302,8 +11309,9 @@ export function createReferenceSchedulerManager({
         // occasionally missing one debt-bounded forward run.
         try {
           const instanceId = connectorInstanceId || connectorId;
-          await reconcileDirtyConnectorSummaryEvidence([instanceId]);
-          const evidence = await getConnectorSummaryEvidence(instanceId);
+          const repairScope = systemScope("repair a new connection's summary evidence");
+          await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]));
+          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
           return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);

@@ -53,7 +53,9 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { deleteAllRecords, deleteAllRecordsForConnector, deleteRecord, ingestRecord } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
-import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -113,8 +115,8 @@ test("record ingest dirties the matching connection summary evidence", async () 
     seedInstanceSqlite({ connectorInstanceId: instanceId });
 
     // Warm the read model so the scoped marker has a row to flip.
-    await rebuildConnectorSummaryEvidence();
-    const before = await getConnectorSummaryEvidence(instanceId);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(before, "evidence row must exist after rebuild");
     assert.equal(before.dirty, false, "evidence is clean immediately after rebuild");
     assert.equal(before.state, "fresh");
@@ -128,7 +130,7 @@ test("record ingest dirties the matching connection summary evidence", async () 
     });
     assert.equal(result.changed, true, "a new record is a changed write");
 
-    const after = await getConnectorSummaryEvidence(instanceId);
+    const after = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(after, "evidence row must exist after ingest");
     assert.equal(after.dirty, true, "record ingest marks the connection evidence dirty");
     assert.equal(after.state, "stale");
@@ -144,7 +146,7 @@ test("record ingest only dirties the connection that received the record", async
     const untouched = "cin_summary_ingest_other";
     seedInstanceSqlite({ connectorInstanceId: ingested, displayName: "Target" });
     seedInstanceSqlite({ connectorInstanceId: untouched, displayName: "Other" });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     await ingestRecord(storageTargetFor(ingested), {
       data: { id: "rec_1" },
@@ -153,10 +155,10 @@ test("record ingest only dirties the connection that received the record", async
       stream: SPOTIFY_STREAM,
     });
 
-    const ingestedEvidence = await getConnectorSummaryEvidence(ingested);
+    const ingestedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ingested);
     assert.ok(ingestedEvidence, "ingested connection evidence row must exist");
     assert.equal(ingestedEvidence.dirty, true);
-    const untouchedEvidence = await getConnectorSummaryEvidence(untouched);
+    const untouchedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, untouched);
     assert.ok(untouchedEvidence, "untouched connection evidence row must exist");
     assert.equal(
       untouchedEvidence.dirty,
@@ -183,8 +185,8 @@ test("no-op re-ingest does not dirty summary evidence", async () => {
 
     // Rebuild AFTER the first ingest so evidence is clean, then re-ingest the
     // identical payload (a no-op). The marker only fires for changed writes.
-    await rebuildConnectorSummaryEvidence();
-    const beforeReingest = await getConnectorSummaryEvidence(instanceId);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const beforeReingest = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(beforeReingest, "evidence row must exist after rebuild");
     assert.equal(beforeReingest.dirty, false);
 
@@ -195,7 +197,7 @@ test("no-op re-ingest does not dirty summary evidence", async () => {
       stream: SPOTIFY_STREAM,
     });
     assert.equal(result.changed, false, "identical re-ingest is a no-op");
-    const afterReingest = await getConnectorSummaryEvidence(instanceId);
+    const afterReingest = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(afterReingest, "evidence row must exist after re-ingest");
     assert.equal(afterReingest.dirty, false, "a no-op re-ingest must not dirty summary evidence");
   } finally {
@@ -219,8 +221,8 @@ test("deleteRecord dirties the matching connection summary evidence", async () =
       key: "rec_1",
       stream: SPOTIFY_STREAM,
     });
-    await rebuildConnectorSummaryEvidence();
-    const beforeDelete = await getConnectorSummaryEvidence(instanceId);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const beforeDelete = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(beforeDelete, "evidence row must exist after rebuild");
     assert.equal(beforeDelete.dirty, false);
 
@@ -228,7 +230,7 @@ test("deleteRecord dirties the matching connection summary evidence", async () =
     const deleted = await deleteRecord(defaultOwnerScope, storageTarget, SPOTIFY_STREAM, "rec_1");
     assert.equal(deleted, 1, "an existing record delete reports one row removed");
 
-    const after = await getConnectorSummaryEvidence(instanceId);
+    const after = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(after, "evidence row must exist after delete");
     assert.equal(after.dirty, true, "record delete marks the connection evidence dirty");
     assert.equal(after.state, "stale");
@@ -243,15 +245,15 @@ test("deleteRecord of a missing record does not dirty summary evidence", async (
     const instanceId = "cin_summary_delete_missing";
     seedInstanceSqlite({ connectorInstanceId: instanceId });
     const storageTarget = storageTargetFor(instanceId);
-    await rebuildConnectorSummaryEvidence();
-    const beforeDelete = await getConnectorSummaryEvidence(instanceId);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const beforeDelete = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(beforeDelete, "evidence row must exist after rebuild");
     assert.equal(beforeDelete.dirty, false);
 
     // No such record → the delete is a no-op and must not dirty evidence.
     const deleted = await deleteRecord(defaultOwnerScope, storageTarget, SPOTIFY_STREAM, "rec_absent");
     assert.equal(deleted, 0, "deleting a missing record is a no-op");
-    const afterDelete = await getConnectorSummaryEvidence(instanceId);
+    const afterDelete = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(afterDelete, "evidence row must exist after no-op delete");
     assert.equal(afterDelete.dirty, false, "a no-op record delete must not dirty summary evidence");
   } finally {
@@ -273,21 +275,21 @@ test("deleteAllRecords dirties only the connection whose stream was cleared", as
       key: "rec_1",
       stream: SPOTIFY_STREAM,
     });
-    await rebuildConnectorSummaryEvidence();
-    const clearedBefore = await getConnectorSummaryEvidence(cleared);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const clearedBefore = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, cleared);
     assert.ok(clearedBefore, "cleared connection evidence row must exist");
     assert.equal(clearedBefore.dirty, false);
-    const untouchedBefore = await getConnectorSummaryEvidence(untouched);
+    const untouchedBefore = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, untouched);
     assert.ok(untouchedBefore, "untouched connection evidence row must exist");
     assert.equal(untouchedBefore.dirty, false);
 
     const deletedCount = await deleteAllRecords(defaultOwnerScope, storageTargetFor(cleared), SPOTIFY_STREAM);
     assert.equal(deletedCount, 1, "one record was cleared from the stream");
 
-    const clearedAfter = await getConnectorSummaryEvidence(cleared);
+    const clearedAfter = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, cleared);
     assert.ok(clearedAfter, "cleared connection evidence row must exist after delete");
     assert.equal(clearedAfter.dirty, true, "bulk stream delete marks the cleared connection evidence dirty");
-    const untouchedAfter = await getConnectorSummaryEvidence(untouched);
+    const untouchedAfter = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, untouched);
     assert.ok(untouchedAfter, "untouched connection evidence row must exist after delete");
     assert.equal(
       untouchedAfter.dirty,
@@ -304,14 +306,14 @@ test("deleteAllRecords on an empty stream does not dirty summary evidence", asyn
   try {
     const instanceId = "cin_summary_delete_all_empty";
     seedInstanceSqlite({ connectorInstanceId: instanceId });
-    await rebuildConnectorSummaryEvidence();
-    const beforeEmptyDelete = await getConnectorSummaryEvidence(instanceId);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const beforeEmptyDelete = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(beforeEmptyDelete, "evidence row must exist after rebuild");
     assert.equal(beforeEmptyDelete.dirty, false);
 
     const deletedCount = await deleteAllRecords(defaultOwnerScope, storageTargetFor(instanceId), SPOTIFY_STREAM);
     assert.equal(deletedCount, 0, "no records to clear is a no-op");
-    const afterEmptyDelete = await getConnectorSummaryEvidence(instanceId);
+    const afterEmptyDelete = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(afterEmptyDelete, "evidence row must exist after no-op bulk delete");
     assert.equal(afterEmptyDelete.dirty, false, "a no-op bulk delete must not dirty summary evidence");
   } finally {
@@ -349,9 +351,9 @@ test("deleteAllRecordsForConnector (SQLite) dirties every instance it clears", a
       key: "rec_b",
       stream: SPOTIFY_STREAM,
     });
-    await rebuildConnectorSummaryEvidence();
-    const aBefore = await getConnectorSummaryEvidence(clearedA);
-    const bBefore = await getConnectorSummaryEvidence(clearedB);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const aBefore = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedA);
+    const bBefore = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedB);
     assert.ok(aBefore && bBefore, "both connections' evidence rows must exist after rebuild");
     assert.equal(aBefore.dirty, false);
     assert.equal(bBefore.dirty, false);
@@ -359,8 +361,8 @@ test("deleteAllRecordsForConnector (SQLite) dirties every instance it clears", a
     const { deletedCount } = await deleteAllRecordsForConnector(SPOTIFY_CONNECTOR_KEY);
     assert.equal(deletedCount, 2, "both connections' records were cleared");
 
-    const aAfter = await getConnectorSummaryEvidence(clearedA);
-    const bAfter = await getConnectorSummaryEvidence(clearedB);
+    const aAfter = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedA);
+    const bAfter = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedB);
     assert.ok(aAfter && bAfter, "both connections' evidence rows must exist after connector-wide delete");
     assert.equal(aAfter.dirty, true, "connector-wide delete marks connection A evidence dirty");
     assert.equal(bAfter.dirty, true, "connector-wide delete marks connection B evidence dirty");
@@ -408,9 +410,9 @@ test("deleteAllRecordsForConnector (PostgreSQL) dirties every instance it clears
         [connectorId, instanceId, SPOTIFY_STREAM, NOW]
       );
     }
-    await rebuildConnectorSummaryEvidence();
-    const aBefore = await getConnectorSummaryEvidence(clearedA);
-    const bBefore = await getConnectorSummaryEvidence(clearedB);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const aBefore = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedA);
+    const bBefore = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedB);
     assert.ok(aBefore && bBefore, "both connections' evidence rows must exist after rebuild");
     assert.equal(aBefore.dirty, false);
     assert.equal(bBefore.dirty, false);
@@ -418,8 +420,8 @@ test("deleteAllRecordsForConnector (PostgreSQL) dirties every instance it clears
     const { deletedCount } = await deleteAllRecordsForConnector(connectorId);
     assert.equal(deletedCount, 2, "both connections' records were cleared");
 
-    const aAfter = await getConnectorSummaryEvidence(clearedA);
-    const bAfter = await getConnectorSummaryEvidence(clearedB);
+    const aAfter = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedA);
+    const bAfter = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, clearedB);
     assert.ok(aAfter && bAfter, "both connections' evidence rows must exist after connector-wide delete");
     assert.equal(aAfter.dirty, true, "Postgres connector-wide delete marks connection A evidence dirty");
     assert.equal(bAfter.dirty, true, "Postgres connector-wide delete marks connection B evidence dirty");
@@ -569,8 +571,8 @@ test("owner revoke route dirties the revoked connection summary evidence", async
     });
 
     // Warm the read model so the revoke seam's scoped marker has a row to flip.
-    await rebuildConnectorSummaryEvidence();
-    const before = await getConnectorSummaryEvidence(instanceId);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(before, "evidence row must exist after rebuild");
     assert.equal(before.dirty, false);
 
@@ -583,7 +585,7 @@ test("owner revoke route dirties the revoked connection summary evidence", async
     assert.ok(revoke.body, "revoke response should return a body");
     assert.equal(revoke.body.status, "revoked");
 
-    const after = await getConnectorSummaryEvidence(instanceId);
+    const after = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(after, "evidence row must exist after revoke");
     assert.equal(after.dirty, true, "revoke marks the connection summary evidence dirty");
     assert.equal(after.state, "stale");
@@ -611,8 +613,8 @@ test("owner rename route dirties the renamed connection summary evidence", async
     });
 
     // Warm the read model so the rename seam's scoped marker has a row to flip.
-    await rebuildConnectorSummaryEvidence();
-    const before = await getConnectorSummaryEvidence(instanceId);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(before, "evidence row must exist after rebuild");
     assert.equal(before.dirty, false);
 
@@ -624,7 +626,7 @@ test("owner rename route dirties the renamed connection summary evidence", async
     });
     assert.equal(renamed.status, 200, "owner rename should succeed");
 
-    const after = await getConnectorSummaryEvidence(instanceId);
+    const after = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(after, "evidence row must exist after rename");
     assert.equal(after.dirty, true, "rename marks the connection summary evidence dirty");
     assert.equal(after.state, "stale");

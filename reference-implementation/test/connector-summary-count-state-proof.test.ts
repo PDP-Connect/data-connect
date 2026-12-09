@@ -36,7 +36,9 @@ import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-e
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { deleteRecord, ingestRecord } from "../server/records.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
-import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-08-08T00:00:00.000Z";
@@ -90,7 +92,7 @@ function storageTargetFor(connectorId: string, connectorInstanceId: string) {
 }
 
 async function streamEntryFor(connectorInstanceId: string, stream: string) {
-  const summaries = await listConnectorSummaries(null, { concurrency: 1 });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1 });
   const summary = summaries.find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, "the connection is visible");
   const entry = summary.stream_records.find((row) => row.stream === stream);
@@ -106,7 +108,7 @@ test("a declared stream that was never canonically observed reads unobserved, ne
     // No ingest of any kind: no records, and critically no `version_counter`
     // entry, so nothing has ever canonically observed this stream. This is
     // the live-fleet shape a first sync that never completed leaves behind.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const { entry, summary } = await streamEntryFor("cin_never_observed", "messages");
     assert.equal(
@@ -139,7 +141,7 @@ test("a stream whose only collection attempt failed reads unobserved, and the fa
          VALUES (?, ?, 3600, ?, ?)`
       )
       .run("cin_failed", connectorId, NOW, NOW);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const observedRow = getDb()
       .prepare("SELECT COUNT(*) AS n FROM version_counter WHERE connector_instance_id = ?")
@@ -182,7 +184,7 @@ test("a genuinely observed stream emptied by deletes still reads known_zero — 
       stream: "messages",
     });
     await deleteRecord(defaultOwnerScope, storageTargetFor(connectorId, "cin_proven_zero"), "messages", "msg_1");
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const { entry } = await streamEntryFor("cin_proven_zero", "messages");
     assert.equal(entry.record_count, 0, "fixture premise: no live canonical records remain");
@@ -207,7 +209,7 @@ test("a stream with live records still reads known, and a mixed connection does 
       key: "msg_1",
       stream: "messages",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const { entry: messages, summary } = await streamEntryFor("cin_mixed", "messages");
     assert.equal(messages.count_state, "known", "a collected stream reports its exact count");

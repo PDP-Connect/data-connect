@@ -40,7 +40,9 @@ import {
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
 } from "../server/ref-control.ts";
-import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 interface JsonRecord {
@@ -119,7 +121,7 @@ async function seedProvenZeroStream(connectorId: string, instanceId: string): Pr
 
 async function listBypassCache() {
   invalidateConnectorSummariesCache();
-  const summaries = await listConnectorSummaries(null, { concurrency: 1, includeRunSummaries: false });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1, includeRunSummaries: false });
   invalidateConnectorSummariesCache();
   return summaries;
 }
@@ -144,7 +146,7 @@ test("list surface: total_records_state reads 'known' for a genuinely current no
       key: "msg_1",
       stream: "messages",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const summary = summaryFor(await listBypassCache(), instanceId);
     assert.equal(summary.total_records, 1);
@@ -163,7 +165,7 @@ test("list + detail surfaces: a repair failure downgrades total_records_state to
       key: "msg_1",
       stream: "messages",
     });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const before = summaryFor(await listBypassCache(), instanceId);
     assert.equal(before.total_records, 1);
     assert.equal(before.total_records_state, "known");
@@ -193,10 +195,10 @@ test("list + detail surfaces: a repair failure downgrades total_records_state to
     // biome-ignore lint/suspicious/noImplicitAnyLet: value is assigned after backend initialization
     let detail;
     try {
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.failed, 1);
       listSummary = summaryFor(await listBypassCache(), instanceId);
-      detail = await getConnectorDetail(connectorId);
+      detail = await getConnectorDetail(connectorId, null, { scope: defaultOwnerScope });
     } finally {
       getDb().exec("DROP TRIGGER fault_trs_nonzero_repair");
     }
@@ -226,7 +228,7 @@ test("list surface: total_records_state reads 'known_zero' for a genuinely curre
     seedConnector(connectorId, manifestFor(connectorId));
     seedInstance(instanceId, connectorId);
     await seedProvenZeroStream(connectorId, instanceId);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const summary = summaryFor(await listBypassCache(), instanceId);
     assert.equal(summary.total_records, 0);
@@ -244,7 +246,7 @@ test("list + detail surfaces: a repair failure on a prior-ZERO snapshot downgrad
     seedConnector(connectorId, manifestFor(connectorId));
     seedInstance(instanceId, connectorId);
     await seedProvenZeroStream(connectorId, instanceId);
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const before = summaryFor(await listBypassCache(), instanceId);
     assert.equal(before.total_records, 0);
     assert.equal(before.total_records_state, "known_zero");
@@ -276,10 +278,10 @@ test("list + detail surfaces: a repair failure on a prior-ZERO snapshot downgrad
     // biome-ignore lint/suspicious/noEvolvingTypes: test fixture inference is intentionally widened
     let detail;
     try {
-      const result = await reconcileConnectorSummaryEvidence(null);
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
       assert.equal(result.failed, 1);
       listSummary = summaryFor(await listBypassCache(), instanceId);
-      detail = await getConnectorDetail(connectorId);
+      detail = await getConnectorDetail(connectorId, null, { scope: defaultOwnerScope });
     } finally {
       getDb().exec("DROP TRIGGER fault_trs_zero_repair");
     }
@@ -308,7 +310,7 @@ test("getConnectorDetail: an unresolved connector (zero connections) reports tot
     const connectorId = "https://test.pdpp.dev/connectors/total-records-state-unresolved";
     seedConnector(connectorId, manifestFor(connectorId));
 
-    const detail = await getConnectorDetail(connectorId);
+    const detail = await getConnectorDetail(connectorId, null, { scope: defaultOwnerScope });
     assert.equal(detail.connection_resolution, "unresolved");
     assert.equal(detail.total_records, null);
     assert.equal(detail.total_records_state, "unobserved");

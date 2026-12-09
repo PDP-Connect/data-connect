@@ -200,18 +200,18 @@ export interface MountRefConnectorsContext {
   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getConnectorDetail: (connectorId: string, options: { readonly ownerSubjectId: string }) => Promise<Record<string, unknown> | null>;
+  getConnectorDetail: (connectorId: string, options: { readonly scope: PersonScope }) => Promise<Record<string, unknown> | null>;
   getConnectorSummaryForRoute: (
     routeId: string,
-    options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
+    options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
   ) => Promise<unknown | null> | unknown | null;
-  getFleetHealthVerdict: (ownerSubjectId: string) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
+  getFleetHealthVerdict: (scope: PersonScope) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
   getSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<unknown> | unknown;
   handleError: (res: unknown, err: unknown) => void;
   invalidateConnectorSummariesCache?: () => void;
   listConnectorSummaryPage?: (
-    ownerSubjectId: string,
+    scope: PersonScope,
     request: ConnectorSummaryPageRequest
   ) =>
     | Promise<{
@@ -430,7 +430,7 @@ async function sendConnectionScopedConnectorSummary(
   ctx: MountRefConnectorsContext,
   req: RouteRequest,
   res: RouteResponse,
-  ownerSubjectId: string
+  scope: PersonScope
 ): Promise<boolean> {
   const connectionSelector = ctx.resolveSingleConnectorIdQueryValue(req.query.connection);
   if (!connectionSelector) {
@@ -455,11 +455,11 @@ async function sendConnectionScopedConnectorSummary(
     listConnectorSummaries: async () => {
       let summary: unknown;
       if (profile === "identity_inventory") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, profile });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope, profile });
       } else if (profile === "retained_count_summary") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, profile });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope, profile });
       } else {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { scope });
       }
       if (summary === null || summary === undefined) {
         return [];
@@ -485,7 +485,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const ownerSubjectId = ownDataOwner(req);
+        const scope = ownPersonScope(req);
         // No route-owned barrier call here (Sol P1.2): `listConnectorSummaries`/
         // `getConnectorSummaryForRoute` below always run their own barrier
         // internally via `loadConnectorSummaryProjectionDeps` — scoped to the
@@ -500,7 +500,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         // configured connection exactly as before. The scoped read goes through
         // the same per-connection projection (`ref-control.ts`), so a
         // single-connection summary cannot diverge from its entry in the list.
-        if (await sendConnectionScopedConnectorSummary(ctx, req, res, ownerSubjectId)) {
+        if (await sendConnectionScopedConnectorSummary(ctx, req, res, scope)) {
           return;
         }
         // Terminal-gate revision (2026-07-29): the unparameterized compat
@@ -532,7 +532,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         // `routes/rs-mutation.ts`).
         const pageRequest = parseConnectorSummaryPageRequest(
           req.query,
-          ownerSubjectId,
+          scope.personId,
           (id) => ctx.canonicalConnectorKey(id) ?? id
         ) as ConnectorSummaryPageRequest;
         const { listConnectorSummaryPage } = ctx;
@@ -553,7 +553,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
           getRuntimeStatus: ctx.getRuntimeStatus,
           listConnectorSummaries: () => [],
           listConnectorSummariesPage: () =>
-            listConnectorSummaryPage(ownerSubjectId, pageRequest) as unknown as RefConnectorsListPage,
+            listConnectorSummaryPage(scope, pageRequest) as unknown as RefConnectorsListPage,
         });
         res.json(envelope);
       } catch (err) {
@@ -594,7 +594,7 @@ export function mountRefFleetHealth(app: AppLike, ctx: MountRefConnectorsContext
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        res.json(await ctx.getFleetHealthVerdict(ownDataOwner(req)));
+        res.json(await ctx.getFleetHealthVerdict(ownPersonScope(req)));
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -624,7 +624,7 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
           {
             getConnectorDetail: async (id) => {
               try {
-                const detail = await ctx.getConnectorDetail(id, { ownerSubjectId: ownDataOwner(req) });
+                const detail = await ctx.getConnectorDetail(id, { scope: ownPersonScope(req) });
                 if (!detail) {
                   return null;
                 }

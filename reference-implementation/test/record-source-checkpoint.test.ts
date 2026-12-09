@@ -34,7 +34,9 @@ import {
   readPostgresCheckpoint,
 } from "../server/record-source-checkpoint.ts";
 import { deleteAllRecords, ingestRecord } from "../server/records.ts";
-import { defaultOwnerScope } from "./helpers/people/default-owner-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -173,14 +175,14 @@ test("reconciliation repairs malformed persisted checkpoint JSON instead of thro
   try {
     const connectorInstanceId = "cin_checkpoint_malformed_repair";
     seedInstanceSqlite({ connectorInstanceId });
-    const warm = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+    const warm = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
     assert.equal(warm.repaired, 1, "fixture: the missing evidence row is created");
 
     getDb()
       .prepare("UPDATE connector_summary_evidence SET record_checkpoint_json = ? WHERE connector_instance_id = ?")
       .run('{"reset_generation":"0","streams":[null]}', connectorInstanceId);
 
-    const repaired = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+    const repaired = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
     assert.equal(repaired.failed, 0);
     assert.equal(repaired.repaired, 1, "malformed durable checkpoint is classified as a mismatch");
     const row = getDb()

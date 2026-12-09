@@ -37,6 +37,8 @@ import { STREAM_FACTS_FOLD_LOGIC_VERSION } from "../server/connector-summary-rea
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const OWNER = "owner_local";
 const NOW = "2026-08-09T00:00:00.000Z";
 
@@ -138,7 +140,7 @@ function seedPersistedEvidenceRow({
 }
 
 async function streamEntryFor(connectorInstanceId: string, stream: string) {
-  const summaries = await listConnectorSummaries(null, { concurrency: 1 });
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, concurrency: 1 });
   const summary = summaries.find((row) => row.connector_instance_id === connectorInstanceId);
   assert.ok(summary, "the connection is visible");
   const entry = summary.stream_records.find((row) => row.stream === stream);
