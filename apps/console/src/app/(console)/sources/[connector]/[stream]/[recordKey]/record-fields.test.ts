@@ -51,3 +51,34 @@ test("machine enum values stay in technical details while free text and readable
   const properties = { body_source: { enum: ["text_plain", "text_html"] }, size: { enum: ["small", "large"] } };
   assert.deepEqual(recordFieldEntries(data, [], properties), [["size", "large"], ["comment", "text_plain"]]);
 });
+
+test("only page code is removed from readable text fields", () => {
+  const data = {
+    markup: "  <!doctype html><html><body>Imported page</body></html>",
+    script: "/* Imported script */\n(function () { return 1; })();",
+    minified: "window.pageData={ready:true};",
+    markdown: "<details>Imported rich text</details>",
+    prose: "See https://example.test/guide#start for the steps.",
+    url: "https://example.test/guide#start",
+    handle: "alex.rivera",
+  };
+  const properties = {
+    markdown: { type: "string", contentMediaType: "text/markdown" },
+    url: { title: "Link", type: ["string", "null"], format: "uri" },
+  };
+  assert.deepEqual(recordFieldEntries(data, [], properties), [
+    ["markdown", data.markdown], ["url", data.url], ["prose", data.prose], ["handle", data.handle],
+  ]);
+});
+
+test("a line comment must be followed by page code before the field is set aside", () => {
+  const data = {
+    code: "// Page loader\n// Generated source\nwindow.pageData={ready:true};",
+    prose: "// Note from the archive\nPlease bring a copy.",
+    path: "/guide/start",
+    address: "//example.test/guide",
+  };
+  assert.deepEqual(recordFieldEntries(data, []), [
+    ["prose", data.prose], ["path", data.path], ["address", data.address],
+  ]);
+});

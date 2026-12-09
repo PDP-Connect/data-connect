@@ -1,0 +1,17 @@
+# Files in sources that still break "page-spacing", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/sources/[connector]/[stream]/columns-menu.tsx 13
+apps/console/src/app/(console)/sources/[connector]/connection-configuration.tsx 34
+apps/console/src/app/(console)/sources/[connector]/connection-confirmation.tsx 44
+apps/console/src/app/(console)/sources/[connector]/connection-diagnostics.tsx 37
+apps/console/src/app/(console)/sources/[connector]/connector-install-prompt.tsx 6
+apps/console/src/app/(console)/sources/[connector]/device-steps.tsx 2
+apps/console/src/app/(console)/sources/[connector]/rename-connection.tsx 2
+apps/console/src/app/(console)/sources/[connector]/source-page.tsx 29
+apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx 6
+apps/console/src/app/(console)/sources/[connector]/stream-collection-facts.tsx 4
+apps/console/src/app/(console)/sources/[connector]/sync-now-button.tsx 3
+apps/console/src/app/(console)/sources/add/add-source-list.tsx 5
+apps/console/src/app/(console)/sources/add/connect-bodies.tsx 12
+apps/console/src/app/(console)/sources/add/connect-parts.tsx 5
+apps/console/src/app/(console)/sources/add/getting-ready.tsx 1
+apps/console/src/app/(console)/sources/add/program-connect.tsx 4

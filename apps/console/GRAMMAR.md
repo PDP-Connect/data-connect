@@ -32,7 +32,8 @@ space separate it. A Thing's head carries its mark (40px) left of the name.
   button (the row has one action), a switch.
 - 56px minimum height, hairline between rows, no hairline above the first or under the last, the whole
   row is the press target when it is a link.
-- Every list in the product uses it. Rows that today carry buttons underneath (Schedules: Change, Pause)
+- Every list of records, sources, apps, or other entities uses it. Prose bullets and instructions can use ordinary lists.
+  Mark an ordinary list of mapped sentences with `data-prose`. Rows that today carry buttons underneath (Schedules: Change, Pause)
   become: row links to the thing's schedule; "Pause" is the trailing button.
 - A group of rows has a label (13px/500, second text, sentence case) and 32px above it.
 
@@ -96,11 +97,18 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | `dialog` | Building a one-off dialog instead of using the shared dialog. | `reference-implementation/vendor/brand-react/src/dialog.tsx` | `apps/console/src/app/scan-rules/dialog.rule.ts` | pending |
 | `raw-controls` | Using raw controls where the console already has a shared control. | `apps/console/src/app/(console)/components/` | `apps/console/src/app/scan-rules/raw-controls.rule.ts` | pending |
 | `z-index` | Setting layer order outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/primitive.css` | `apps/console/src/app/scan-rules/z-index.rule.ts` | pending |
-| `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/semantic.css` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
+| `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/breakpoints.json` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
 | `vendor-tokens` | Writing app styling values that belong in the brand design-variable files. | `apps/console/src/styles/ink-carbon.css` | `apps/console/src/app/scan-rules/vendor-tokens.rule.ts` | pending |
 | `connector-names` | Branching on a connector name in app or display code. | the connector's manifest (no data file, no alias list) | `apps/console/src/app/scan-rules/connector-names.rule.ts` | pending |
 | `not-copied` | Writing a separate message for a copy that did not happen. | to be chosen | `apps/console/src/app/scan-rules/not-copied.rule.ts` | pending |
 | `singular-sender` | Choosing how to label a sender separately on different screens. | to be chosen | `apps/console/src/app/scan-rules/singular-sender.rule.ts` | pending |
+| `page-spacing` | Setting margins, padding, gaps or auto margins on a page instead of letting the page shapes space it. A layout list: it shrinks when an area move rewrites a file. | `apps/console/src/app/(console)/components/page-kinds.tsx` | `apps/console/src/app/scan-rules/page-spacing.rule.ts` | enforced |
+| `page-font-size` | Sizing type on a page (a size utility or a legacy type class) instead of using the page shapes' type. A layout list: it shrinks when an area move rewrites a file. | `apps/console/src/app/(console)/components/page-kinds.tsx` | `apps/console/src/app/scan-rules/page-font-size.rule.ts` | enforced |
+| `page-list-row` | Drawing a structured list without Row: a divided list, a table, or a raw entity list item. Prose lists are fine. A layout list: it shrinks when an area move rewrites a file. | `apps/console/src/app/(console)/components/row.tsx` | `apps/console/src/app/scan-rules/page-list-row.rule.ts` | enforced |
+| `page-fold` | Folding content in a native disclosure outside a technical page. A layout list: it shrinks when an area move rewrites a file. | `apps/console/src/app/(console)/components/technical-details-link.tsx` | `apps/console/src/app/scan-rules/page-fold.rule.ts` | enforced |
+| `page-filled-buttons` | Showing more than one filled button on the page or any popup (§5). Each screen's excess counts separately. A layout list: it shrinks when an area move rewrites a file. | `apps/console/src/app/(console)/components/page-kinds.tsx` | `apps/console/src/app/scan-rules/page-filled-buttons.rule.ts` | enforced |
+
+The five `page-*` rows are layout lists (`ratchet: "shrink-only"`). Their lists in `src/app/scan-allowlists/page-*` hold the files and pages that break them today, each with a count that can go down and never up; a new file or a new break in a listed file fails. Use the shared shapes when rewriting a listed file. `node apps/console/scripts/seed-scan-allowlists.ts --write` only lowers counts or removes entries. If a rewritten file still breaks a rule, its entry stays. These lists sit outside the close-out that every other list reaches empty.
 
 ## Wording rulings (2026-12-08)
 

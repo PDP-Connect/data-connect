@@ -5497,7 +5497,7 @@ function ClipboardSheet({
                 >
                   Copy browser selection
                 </Button>
-                <Button tone="filled"
+                <Button tone="outlined"
                   disabled={!(remoteClipboard && policy.canWriteLocalClipboard)}
                   onClick={copyToDevice}
                   type="button"
