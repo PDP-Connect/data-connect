@@ -158,15 +158,25 @@ export function manualStartRefused(source: Pick<RefConnectorSummary, "manual_sta
  * and an absent answer is unknown, which refuses nothing.
  */
 export function canStartSync(source: RefConnectorSummary): boolean {
+  return canActOnSource(source) && !manualStartRefused(source);
+}
+
+/**
+ * The structure half of `canStartSync`: the kind of source and its lifecycle, with no admission. An action that is not a
+ * sync (signing in again, entering the key again) needs only this: a refused manual sync never hides it.
+ */
+export function canActOnSource(source: RefConnectorSummary): boolean {
   return source.source_kind !== "local_device" &&
     source.source_kind !== "manual" &&
     !isConnectorNotInstalled(source) &&
     source.status !== "paused" &&
     source.status !== "revoked" &&
     source.source_visibility !== "setup_failed" &&
-    !source.revoked_at &&
-    !manualStartRefused(source);
+    !source.revoked_at;
 }
+
+/** Every kind of action that starts an ordinary manual sync: the server's refusal removes all of them, not only "Sync now". */
+const STARTS_ORDINARY_SYNC: ReadonlySet<SourceStatusAction["kind"]> = new Set(["sync_now", "retry_first_sync"]);
 
 /** The one rule for "the owner must do this": the status table marks a required action filled; an optional one (Sync now, View this device, Review result) is not. */
 export function actionIsRequired(action: SourceStatusAction | null): boolean {
@@ -638,9 +648,6 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return wordedStopAnswer(source, run, cause.stop, name, options);
   }
   if (failed && !cause.known) {
-    const schedule = source.schedule;
-    const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
-    const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > options.now.getTime();
     const needsOwner = source.source_work === "needs_owner";
     // The third failed scheduled check: the schedule is still armed, so the row says what happened
     // instead of promising another check. With no successful sync there is no time to name.
@@ -652,7 +659,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
       ? `${name} has not synced since ${formatLocalTime(lastSynced, { language: options.language ?? DEFAULT_LANGUAGE, now: options.now.getTime(), zone: options.zone ?? options.offset ?? 0 })}. The last 3 checks did not finish.`
       : thirdFailure
         ? `${name} has not synced yet. The last 3 checks did not finish.`
-        : `${cause.sentence}${scheduled ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
+        : `${cause.sentence}${armed ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""}`;
     return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
   }
   if (!(failed && any || cause.needsPerson || cause.unavailable)) {
@@ -665,7 +672,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
 function serviceNameOf(source: RefConnectorSummary): string {
@@ -718,7 +725,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   const words = known ? `${head} ${known.sentence}` : head;
   if (asksForPerson && known) {
     const savedKey = savedKeyRejected(source, options, known);
-    return { needsOwner: true, row: 16, words, tone: "attention", action: canStartSync(source) ? action("repair_sign_in", savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
+    return { needsOwner: true, row: 16, words, tone: "attention", action: canActOnSource(source) ? action("repair_sign_in", savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
   }
   if (automaticRetry(source)) {
     return retryingStatus(source, options, name, false, known?.sentence);
@@ -947,8 +954,8 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   const { needsOwner, stop, keepsOwnerStep, ...rest } = matched;
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it
-  // refuses no sync control is shown (a "Sync now" the server would turn down is worse than none).
-  const action = manualStartRefused(source) && rest.action?.kind === "sync_now" ? null : rest.action;
+  // refuses no control that starts a sync is shown (a "Sync now" or a first-sync retry the server would turn down is worse than none); a repair is not a sync and stays.
+  const action = manualStartRefused(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
   const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner, action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.

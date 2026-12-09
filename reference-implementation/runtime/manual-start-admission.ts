@@ -25,6 +25,7 @@ export const MANUAL_START_ADMITTED: ManualStartAdmission = { admitted: true };
 export const PROVIDER_PRESSURE_COOLDOWN_REFUSAL = "provider_pressure_cooldown";
 export const RUN_ALREADY_ACTIVE_REFUSAL = "run_already_active";
 export const CONNECTOR_NOT_INSTALLED_REFUSAL = "connector_not_installed";
+export const CONNECTOR_INSTALL_INVALID_REFUSAL = "connector_install_invalid";
 
 /**
  * The facts `runNow` reads, each present only once it is known. A fact not yet known cannot refuse, which is
@@ -33,16 +34,21 @@ export const CONNECTOR_NOT_INSTALLED_REFUSAL = "connector_not_installed";
 export interface ManualStartFacts {
   /** The connection is cooling off after provider pressure; `until` is when its next try is eligible. */
   readonly cooldown?: { readonly until: string | null } | null;
+  /** The code the implementation step refuses with (an install whose bytes no longer verify, a source that is invalid, an uninstalled connector). */
+  readonly implementationRefusal?: string | null;
   /** A run for this connection is live (in memory or stored, and not already finished). */
   readonly activeRun?: boolean;
   /** A runnable implementation resolves for the connector. */
   readonly runnable?: boolean;
 }
 
-/** The first refusal, in the order `runNow` checks: provider-pressure cooldown, an active run, no implementation. */
+/** The first refusal, in the order `runNow` checks: provider-pressure cooldown, an implementation that cannot be used, an active run, no implementation. */
 export function decideManualStart(facts: ManualStartFacts): ManualStartAdmission {
   if (facts.cooldown) {
     return { admitted: false, reason: PROVIDER_PRESSURE_COOLDOWN_REFUSAL, until: facts.cooldown.until };
+  }
+  if (facts.implementationRefusal) {
+    return { admitted: false, reason: facts.implementationRefusal, until: null };
   }
   if (facts.activeRun === true) {
     return { admitted: false, reason: RUN_ALREADY_ACTIVE_REFUSAL, until: null };

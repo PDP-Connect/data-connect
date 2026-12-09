@@ -51,6 +51,7 @@ import { describeRunConfigFailure, RunConfigBlockedError } from "../server/conne
 import {
   assertConnectorLifecycleAvailable,
   connectorLifecycleDataDir,
+  isConnectorLifecycleUninstalled,
   withConnectorLifecycleLock,
   withConnectorLifecycleLockAfterRelease,
 } from "../server/connector-lifecycle-lock.ts";
@@ -127,6 +128,7 @@ import {
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
 import {
+  CONNECTOR_INSTALL_INVALID_REFUSAL,
   CONNECTOR_NOT_INSTALLED_REFUSAL,
   decideManualStart,
   type ManualStartAdmission,
@@ -546,6 +548,9 @@ export interface BrowserSurfaceRunProjection extends BrowserSurfaceProjection {
  */
 export type ConnectorImplementationState =
   | "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable";
+
+/** How many connectors one batch answer verifies against their recorded bytes; the rest have no answer. */
+const MANUAL_START_VERIFY_LIMIT = 32;
 
 /** The states in which `runNow` finds code to run; every other state ends in `connector_not_installed`. */
 const RUNNABLE_IMPLEMENTATION_STATES: ReadonlySet<ConnectorImplementationState> = new Set(["built_in", "installed", "local_source"]);
@@ -4351,6 +4356,33 @@ export function createController(opts: ControllerOptions = {}): Controller {
     for (const run of storedRuns ?? []) {
       storedRunByInstanceId.set(run.connector_instance_id ?? run.connector_id, run);
     }
+    // What a run's implementation step would refuse with, read once per connector with the readers `runNow` uses: an
+    // uninstalled marker, and an install or developer-local source whose bytes no longer verify. Verifying hashes
+    // files, so only a bounded number of connectors are verified in one call; the rest have no answer (`undefined`).
+    let verifyBudget = MANUAL_START_VERIFY_LIMIT;
+    const implementationRefusals = new Map<string, Promise<string | null | undefined>>();
+    const implementationRefusalOf = (connectorId: string, state: ConnectorImplementationState): Promise<string | null | undefined> => {
+      const known = implementationRefusals.get(connectorId);
+      if (known) {
+        return known;
+      }
+      let read: Promise<string | null | undefined>;
+      if (isConnectorLifecycleUninstalled(connectorLifecycleDataDir(), canonicalConnectorKey(connectorId) ?? connectorId)) {
+        read = Promise.resolve(CONNECTOR_NOT_INSTALLED_REFUSAL);
+      } else if (state !== "installed" && state !== "local_source") {
+        read = Promise.resolve(null);
+      } else if (verifyBudget <= 0) {
+        read = Promise.resolve(undefined);
+      } else {
+        verifyBudget -= 1;
+        read = readActiveImplementation(connectorId).then(
+          () => null,
+          (err: unknown) => (err instanceof ControllerError ? err.code : undefined)
+        );
+      }
+      implementationRefusals.set(connectorId, read);
+      return read;
+    };
     await Promise.all(
       items.map(async ({ connectorId, connectorInstanceId }) => {
         try {
@@ -4364,14 +4396,18 @@ export function createController(opts: ControllerOptions = {}): Controller {
           }
           const state = implementations?.get(connectorId);
           const stored = storedRuns === null ? undefined : (storedRunByInstanceId.get(connectorInstanceId) ?? null);
-          if (state === undefined || stored === undefined) {
+          const implementationRefusal = state === undefined ? undefined : await implementationRefusalOf(connectorId, state);
+          if (state === undefined || stored === undefined || implementationRefusal === undefined) {
             answers.set(connectorInstanceId, null);
             return;
           }
           const activeRun =
             liveActiveRunId(runtimeKey(connectorId, connectorInstanceId), true) !== null ||
             (await liveDurableActiveRunId(connectorInstanceId, true, stored)) !== null;
-          answers.set(connectorInstanceId, decideManualStart({ activeRun, runnable: RUNNABLE_IMPLEMENTATION_STATES.has(state) }));
+          answers.set(
+            connectorInstanceId,
+            decideManualStart({ activeRun, implementationRefusal, runnable: RUNNABLE_IMPLEMENTATION_STATES.has(state) })
+          );
         } catch {
           answers.set(connectorInstanceId, null);
         }
@@ -4461,6 +4497,31 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   /**
+   * The chosen developer-local source or active install, verified against its recorded bytes. Throws what a run
+   * would refuse with: an uninstalled connector, or a source or install that no longer verifies
+   * (`connector_install_invalid`). `runNow` and the batch answer both read it, so they refuse the same way.
+   */
+  async function readActiveImplementation(connectorId: string) {
+    assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), canonicalConnectorKey(connectorId) ?? connectorId);
+    const activeLocalSource = await inspectActiveLocalConnectorSource(localSourceStore, connectorId);
+    if (activeLocalSource.status === "invalid") {
+      throw new ControllerError(
+        `Active developer-local connector source is invalid for ${connectorId}: ${activeLocalSource.reason}`,
+        CONNECTOR_INSTALL_INVALID_REFUSAL
+      );
+    }
+    const activeInstall =
+      activeLocalSource.status === "none" ? await inspectConnectionInstall(activeConnectorInstallStore, connectorId) : null;
+    if (activeInstall?.status === "invalid") {
+      throw new ControllerError(
+        `Active connector install is invalid for ${connectorId}: ${activeInstall.reason}`,
+        CONNECTOR_INSTALL_INVALID_REFUSAL
+      );
+    }
+    return { activeLocalSource, activeInstall };
+  }
+
+  /**
    * The code a run would start now, with its manifest. Both come from the same
    * inspection of the active install, so an update cannot hand a run one
    * version's manifest and another's entrypoint. An uninstalled connector has
@@ -4471,22 +4532,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     connectorId: string,
     options: RunNowOptions
   ): Promise<{ connectorPath: string | null; manifest?: ConnectorManifest; runSource?: ConnectorRunSource }> {
-    assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), canonicalConnectorKey(connectorId) ?? connectorId);
-    const activeLocalSource = await inspectActiveLocalConnectorSource(localSourceStore, connectorId);
-    if (activeLocalSource.status === "invalid") {
-      throw new ControllerError(
-        `Active developer-local connector source is invalid for ${connectorId}: ${activeLocalSource.reason}`,
-        "connector_install_invalid"
-      );
-    }
-    const activeInstall =
-      activeLocalSource.status === "none" ? await inspectConnectionInstall(activeConnectorInstallStore, connectorId) : null;
-    if (activeInstall?.status === "invalid") {
-      throw new ControllerError(
-        `Active connector install is invalid for ${connectorId}: ${activeInstall.reason}`,
-        "connector_install_invalid"
-      );
-    }
+    const { activeLocalSource, activeInstall } = await readActiveImplementation(connectorId);
     if (activeLocalSource.status === "active") {
       return {
         connectorPath: activeLocalSource.path,

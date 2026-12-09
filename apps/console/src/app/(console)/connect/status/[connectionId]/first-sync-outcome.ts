@@ -162,16 +162,27 @@ function repairLabel(status: ConnectionSetupStatus): string | null {
   return status.credential.credential_kind === "username_password" ? words.signInAgain : words.enterKeyAgain;
 }
 
+/** The server's answer refused a manual start: the one fact that removes a retry. Unknown (not read, or the read failed) removes none. */
+function manualStartRefusedOn(facts: Pick<FirstSyncFacts, "manualStart">): boolean {
+  return facts.manualStart?.admitted === false;
+}
+
 /** A failed copy uses the existing connection run action when its setup method can run again. */
-function retryAction(status: ConnectionSetupStatus, fallback: OutcomeLink, label: string = RETRY_AFTER_FAILURE_LABEL): PrimaryAction {
+function retryAction(
+  status: ConnectionSetupStatus,
+  fallback: OutcomeLink,
+  label: string = RETRY_AFTER_FAILURE_LABEL,
+  // The server refused a manual start: the retry (which starts one) is not offered; the person goes to the fallback.
+  refused = false
+): PrimaryAction {
   if (status.setup_kind === "manual_upload") {
     return { href: setupHref(status), label: words.importAgain };
   }
   if (status.setup_kind === "static_secret" && status.credential.present) {
-    return { action: "retry", label };
+    return refused ? fallback : { action: "retry", label };
   }
   if (status.setup_kind === "browser_session" && status.status === "active") {
-    return { action: "retry", label };
+    return refused ? fallback : { action: "retry", label };
   }
   if (status.setup_kind === "browser_session") {
     return { href: setupHref(status), label: words.startAgain };
@@ -334,7 +345,7 @@ function failurePresentation(
       title: wasCopying ? (stop?.head(name ?? "the service", false) ?? STOPPED_SYNC) : words.stoppedSetup,
       // What the person has: the stored count, or that none was confirmed. Never a guess.
       note: wasCopying ? (keptSentence(copiedCount) ?? words.noneConfirmedBeforeStop) : null,
-      primary: retryAction(status, view, words.startAgain),
+      primary: retryAction(status, view, words.startAgain, manualStartRefusedOn(facts)),
     };
   }
 
@@ -366,12 +377,12 @@ function failurePresentation(
   // The same fact the source page and the list read: the retry is shown unless the server refused a manual start, and
   // then the person goes to the source's page instead. A stop's recovery hint and an armed retry never decide it; a stop
   // with no button of its own keeps its preferred recovery on the source's page, one link away.
-  const refused = facts.manualStart?.admitted === false;
+  const refused = manualStartRefusedOn(facts);
   let primary: PrimaryAction = view;
   let secondary: OutcomeLink | undefined;
   if (repair) {
     primary = { href: setupHref(status, { repair: true }), label: repair };
-  } else if (!cause.slowDown && !refused) {
+  } else if (!refused) {
     primary = retryAction(status, view);
     secondary = cause.stop?.button === false ? view : undefined;
   }
@@ -565,7 +576,7 @@ export function firstSyncOutcome(
       kind: "empty",
       title: words.nothingCopied(name),
       note: words.empty(name),
-      primary: retryAction(status, view),
+      primary: retryAction(status, view, RETRY_AFTER_FAILURE_LABEL, manualStartRefusedOn(facts)),
       secondary: ADD_ANOTHER,
       technical,
     };
@@ -577,7 +588,7 @@ export function firstSyncOutcome(
     kind: "unverified",
     title: words.noneConfirmed(name),
     note: reportedZero ? words.unverifiedZero : words.unverifiedNoCount,
-    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }) : { href: checkHref, label: words.checkResult },
+    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }, RETRY_AFTER_FAILURE_LABEL, manualStartRefusedOn(facts)) : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,
     technical,
   };
