@@ -13,6 +13,8 @@ export interface ConnectorInstallLifecycle {
   readonly browserSetupUnavailable?: true;
   readonly catalog: ConnectorInstallCatalogEntry | null;
   readonly installed: ConnectorInstallStatus | null;
+  /** Set by Add data only when the status read failed, not when status confirms no package. */
+  readonly installedStateUnknown?: true;
 }
 
 export type ConnectorInstallActivationState = "active" | "not_installed" | "not_listed" | "update_available";

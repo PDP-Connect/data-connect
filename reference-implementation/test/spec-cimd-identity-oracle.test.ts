@@ -220,7 +220,7 @@ test("cimd oracle: an unregistered valid CIMD document is accepted as an identit
 
     const approved = await jsonPost(`${asUrl}/consent/approve`, {
       approval_review_revision: review.body.approval_review_revision,
-      request_uri: par.body.request_uri,
+      confirm_reviewed_decision: "1", request_uri: par.body.request_uri,
     });
     assert.equal(approved.status, 200, `consent approve: ${JSON.stringify(approved.body)}`);
 
@@ -291,7 +291,7 @@ test("cimd oracle: the trust signal the AS relied on is retained on the grant", 
     assert.equal(review.status, 200, `consent review: ${JSON.stringify(review.body)}`);
     const approved = await jsonPost(`${asUrl}/consent/approve`, {
       approval_review_revision: review.body.approval_review_revision,
-      request_uri: par.body.request_uri,
+      confirm_reviewed_decision: "1", request_uri: par.body.request_uri,
     });
     assert.equal(approved.status, 200, `consent approve: ${JSON.stringify(approved.body)}`);
 

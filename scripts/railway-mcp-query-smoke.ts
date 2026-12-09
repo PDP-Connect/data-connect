@@ -621,6 +621,8 @@ async function mintClientToken(origin: string, sessionCookie: string, log: LogFn
   }
   const approveBody: Record<string, string> = {
     approval_review_revision: review.revision,
+    // The review page's "This is what I want to share." tick.
+    confirm_reviewed_decision: "1",
     request_uri: review.requestUri,
   };
   if (consentCsrfField) {

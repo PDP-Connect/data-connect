@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
+import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
 import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
@@ -589,7 +590,8 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   }
 
   for (const step of scene.steps) {
-    if ("adminSignInName" in step) {
+    if (isPeopleStep(step)) await runPeopleStep(step, request, stack)
+    else if ("adminSignInName" in step) {
       await adminPost("/owner/people/first-invite", { signInName: step.adminSignInName }, "The check before a first invitation", "Every data source and record must belong to the admin")
       adminSignInName = step.adminSignInName
       // Signed out by the change? Sign in again with the new name, as the admin would.

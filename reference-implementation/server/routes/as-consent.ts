@@ -29,6 +29,7 @@ import type {
   AsConsentDecisionPendingRow,
 } from "../../operations/as-consent-decision/index.ts";
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
+import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
 import { isDamagedPendingRequestError, type PendingConsentAccessOptions } from "../auth.ts";
@@ -576,10 +577,6 @@ function hasBatchOnlyApproveSelection(selection: {
   return selection.approvedSourceIndexes !== undefined || selection.confirmedApproveAll === true;
 }
 
-function isReviewedDecisionConfirmed(value: unknown): boolean {
-  return value === true || value === "true" || value === "1" || value === "on";
-}
-
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
 export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
@@ -719,10 +716,6 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     }
     if (hasBatchApproveSelection(batchSelection)) {
       ctx.pdppError(res, 400, "invalid_request", "Reviewed batch approval must not submit source choices again");
-      return true;
-    }
-    if (!isReviewedDecisionConfirmed(req.body.confirm_reviewed_decision)) {
-      ctx.pdppError(res, 400, "invalid_request", "Reviewed batch approval requires confirmation");
       return true;
     }
     return false;
@@ -886,6 +879,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
+        // One request or a batch: nothing is approved without the person's confirmation.
+        if (!isApprovalConfirmed(req.body)) {
+          ctx.pdppError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
+          return;
+        }
         const batchSelection = parseBatchApproveSelection(req.body);
         const requestUri = requestUriFrom(req);
         if (rejectFinalApprovalFrozenFacts(req, res)) {

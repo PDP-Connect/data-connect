@@ -1258,7 +1258,7 @@ async function approveGrantRequest(asUrl: string, requestUri: string, subjectId:
   }
   const finalOptions: JsonRecord = { approval_review_revision: reviewRevision };
   return fetchJson(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ request_uri: canonicalRequestUri, ...finalOptions }),
+    body: JSON.stringify({ confirm_reviewed_decision: "1", request_uri: canonicalRequestUri, ...finalOptions }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -1721,7 +1721,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(consentResp.status, 404);
 
       const approveResp = await fetch(`${asUrl}/consent/approve`, {
-        body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: initiate.request_uri }),
+        body: JSON.stringify({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: initiate.request_uri }),
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
       });
@@ -3022,7 +3022,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.match(consentHtml, REGEXP_165);
 
         const approveResp = await fetch(`${asUrl}/consent/approve`, {
-          body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: initiate.body.request_uri }),
+          body: JSON.stringify({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: initiate.body.request_uri }),
           headers: { Accept: "application/json", "Content-Type": "application/json" },
           method: "POST",
         });

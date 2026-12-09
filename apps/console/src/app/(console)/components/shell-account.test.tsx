@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
 import { useOwnerPreferencesScope } from "./owner-account-context.ts";
 import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
+import { OWNER_ACCOUNT_RECHECK_EVENT } from "./owner-account-recheck.ts";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -418,6 +419,22 @@ test("a verified account keeps the mounted page while tab return and focus reche
   assert.equal(host?.querySelector("h1"), heading);
   await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
   assert.equal(host?.querySelector("h1"), heading);
+});
+
+test("a recheck asked for while a read is stalled still runs when that read times out", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const replies: Array<(response: Response) => void> = [];
+  const browser = mount(() => new Promise<Response>(resolve => replies.push(resolve)), undefined, undefined, mayaAnswer);
+  await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
+  act(() => browser.dispatchEvent(new browser.Event("focus")));
+  assert.equal(replies.length, 1, "set-up: a read is out and stalls");
+  // A page saves a new name and asks the menu to read the account again while that read is out.
+  act(() => browser.dispatchEvent(new browser.Event(OWNER_ACCOUNT_RECHECK_EVENT)));
+  assert.equal(replies.length, 1, "the recheck waits for the read that is out");
+  await act(async () => { t.mock.timers.tick(5_000); });
+  assert.equal(replies.length, 2, "when the stalled read times out, the recheck makes its own read");
+  await act(async () => replies[1]?.(Response.json({ ...mayaAnswer, name: "Maya Lee" })));
+  assert.match(host?.textContent ?? "", /Maya Lee/);
 });
 
 test("an unusable preference scope waits for retry instead of reloading", async () => {

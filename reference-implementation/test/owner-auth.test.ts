@@ -733,7 +733,7 @@ test("owner-auth placeholder: open local-dev HTML display defers subject-bound r
     const approved = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: reviewBody.approval_review_revision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: {
         Accept: "application/json",
@@ -782,7 +782,7 @@ test("owner-auth placeholder: enabled — unauthenticated /consent and /device r
 
     const approveRefererPath = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
     const approve = await fetch(`${asUrl}/consent/approve`, {
-      body: new URLSearchParams({ request_uri: requestUri }).toString(),
+      body: new URLSearchParams({ confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
       headers: {
         Accept: "text/html",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -1101,7 +1101,7 @@ test("owner-auth placeholder: authenticated /consent/approve issues a grant and 
     const approveResp = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: approvalReviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: {
         Accept: "application/json",
@@ -1198,7 +1198,7 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     const resp = await fetch(`${asUrl}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: approvalReviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }),
       headers: {
         Accept: "application/json",

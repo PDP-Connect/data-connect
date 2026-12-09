@@ -290,7 +290,7 @@ async function acceptHostedPicker(server: TestServer, picker: Awaited<ReturnType
 	}
 	if (!model.sources.length) return null;
 	const decision_digest = computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId: picker.clientId, grantExpiry: model.grantExpiry.defaultId, sources: model.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) });
-	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
+	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", confirm_reviewed_decision: true, grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
 	return response.status;
 }
 

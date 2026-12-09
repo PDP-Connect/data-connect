@@ -138,7 +138,7 @@ async function createPackage(asUrl: string): Promise<string> {
 	const approval = await fetchJson(
 		`${asUrl}/oauth/authorize/consent-challenges/${challenge}/accept`,
 		{
-			body: JSON.stringify({
+			body: JSON.stringify({ confirm_reviewed_decision: true,
 				access_mode: accessMode,
 				decision_digest: decisionDigest,
 				grant_expiry: model.grantExpiry.defaultId,

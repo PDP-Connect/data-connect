@@ -26,7 +26,7 @@ const cases = [
   ["console stylesheet plus docs", [consoleStyle, "docs/unrelated.md"], "full"],
   ["console stylesheet plus shared package", [consoleStyle, "packages/display/src/index.ts"], "full"],
   ["console lockfile", ["apps/console/pnpm-lock.yaml"], "full"],
-  ["root lockfile", ["package-lock.json"], "full"],
+  ["root lockfile", ["pnpm-lock.yaml"], "full"],
   ["reference workflow edit", [".github/workflows/reference-implementation.yml"], "full", true],
   ["CI sampler edit", ["scripts/ci-test-resource-sampler.mjs"], "full"],
   ["CI sampler test edit", ["scripts/ci-test-resource-sampler.test.mjs"], "full"],

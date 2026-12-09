@@ -494,6 +494,16 @@ async function captureHeldHome(
   }
 }
 
+/** Wait for finite animations and transitions (a dialog fading in) to end, at most three seconds. */
+async function settleAnimations(page: Page) {
+  await page.evaluate(() =>
+    Promise.race([
+      Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY).map(animation => animation.finished.catch(() => null))),
+      new Promise(resolve => setTimeout(resolve, 3_000)),
+    ])
+  )
+}
+
 async function capture(
   browser: Browser,
   owner: BrowserContext,
@@ -583,7 +593,7 @@ async function capture(
             const message = `${label} on ${shownPath} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
             failures.push({
               code,
-              hint: `Open it: npm --prefix e2e run scenes -- serve ${scene.id}`,
+              hint: `Open it: pnpm --dir e2e run scenes serve ${scene.id}`,
               message: consoleErrors.length ? `${message}. ${consoleErrors[0]}` : message,
               scene: scene.id,
             })
@@ -639,7 +649,7 @@ async function capture(
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             for (const action of scenePage.actions ?? []) {
-              if ("fill" in action) {
+              if ("text" in action) {
                 await page.getByLabel(action.fill, { exact: true }).first().fill(action.text.replace(/\{password\}/g, stack.password), { timeout: 8_000 })
                 continue
               }
@@ -647,9 +657,14 @@ async function capture(
                 await page.locator("details:not([open]) > summary", { hasText: action.open }).first().click({ timeout: 8_000 })
                 continue
               }
-              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" || action.role === "menuitem" }).first().click({ timeout: 8_000 })
+              const control = page.getByRole(action.role, { name: action.name, exact: action.role === "button" || action.role === "menuitem" }).first()
+              if (action.fill === undefined) await control.click({ timeout: 8_000 })
+              else await control.fill(action.fill, { timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
+              // A dialog the action opened fades in; the photograph waits for it to stop.
+              await settleAnimations(page)
             }
+            if (scenePage.reloadAfterActions) await page.reload({ timeout: 60_000, waitUntil })
             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
               for (const question of scenePage.ask) {
                 const box = page.getByPlaceholder("Message")
@@ -690,6 +705,7 @@ async function capture(
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
             await waitForSceneText(page, scenePage.expect)
+            if (scenePage.actions?.length) await settleAnimations(page)
           }
           if (await rejectCapture(page, errors, loading)) {
             for (const proxy of backendProxies) {
@@ -894,7 +910,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.changesWorld || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },
@@ -944,7 +960,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
               if (missing.length)
                 failures.push({
                   code: "expect_missing",
-                  hint: `Open it: npm --prefix e2e run scenes -- serve ${current.id}`,
+                  hint: `Open it: pnpm --dir e2e run scenes serve ${current.id}`,
                   message: missing[0].expect.problems?.[0]
                     ? `${missing[0].expect.problems[0]} on ${missing[0].url}`
                     : `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
@@ -971,7 +987,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
         const known = error instanceof SceneError
         failures.push({
           code: known ? error.code : "scene",
-          hint: known ? error.hint : `Run it alone: npm --prefix e2e run scenes -- shoot --scene ${current.id}`,
+          hint: known ? error.hint : `Run it alone: pnpm --dir e2e run scenes shoot --scene ${current.id}`,
           message: (error as Error).message.slice(0, 1200),
           scene: current.id,
         })

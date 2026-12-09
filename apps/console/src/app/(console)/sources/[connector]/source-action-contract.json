@@ -51,6 +51,6 @@
     "config-actions.ts": "f93843b2793571714bbbc04eac3b4ad645e8f224c16fa343ce5fbecf754ed2ff",
     "install-connector-action.ts": "5c259396eb666129f17c144360827b92d4ca0065b0048ba3fddfe1dbaefc0ab9",
     "../actions.ts": "d6f426fcf91a36cfc0aad196b1e8c00c3ed6829a923b144af670dec0d6f0660c",
-    "../add/connector-install-actions.ts": "74740e8bfa5809256ee7ae59a0b80db528309f6f0737f1de2fe25f0605e5d9fa"
+    "../add/connector-install-actions.ts": "db5c98c338f4a58e853e0bac8f3c0fb5765ea164056ca0d52be6d4980da0bb91"
   }
 }
