@@ -128,11 +128,11 @@ test("an optional capture is live while blank, then waits for its required boxes
   });
 });
 
-async function mountedOptionalSignIn(run: (c: HTMLElement) => Promise<void>) {
+async function mountedOptionalSignIn(run: (c: HTMLElement) => Promise<void>, savedEmail?: string) {
   const { createRoot } = await import("react-dom/client");
   const { OptionalSignIn } = await import("./credential-fields.tsx");
   const { SubmitButton } = await import("./submit-button.tsx");
-  const fields = [spec("email", "Email", true), spec("password", "Password", true, { secret: true, type: "password" })];
+  const fields = [spec("email", "Email", true, savedEmail ? { defaultValue: savedEmail } : {}), spec("password", "Password", true, { secret: true, type: "password" })];
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
   const root = createRoot(container);
@@ -169,4 +169,23 @@ test("the optional sign-in on Connect: live until one box is typed, then names t
     await type(c, "password", "synthetic-secret");
     assert.equal(submit(c).disabled, false);
   });
+});
+
+test("the optional sign-in with a saved box: ticking it greys the button at once and names the empty box", async () => {
+  await mountedOptionalSignIn(async (c) => {
+    assert.equal(submit(c).disabled, false, "unticked: nothing is sent");
+    await act(async () => c.querySelector<HTMLInputElement>('input[name="remember"]')!.click());
+    assert.equal(c.querySelector<HTMLInputElement>('input[name="email"]')!.value, "kept@example.test");
+    assert.equal(submit(c).disabled, true);
+    assert.equal(reasonOf(c), "Fill in Password first.");
+  }, "kept@example.test");
+});
+
+test("the Connect sign-in gate: always for a required capture, only while the save box is ticked for an optional one", async () => {
+  const { signInGate } = await import("./connect-bodies.tsx");
+  const fields = [spec("email", "Email", true)];
+  const capture = (required: boolean) => ({ checkboxName: "remember", fields, required }) as never;
+  assert.deepEqual(signInGate(capture(true)), { enforced: true, fields });
+  assert.deepEqual(signInGate(capture(false)), { enforced: false, fields, whenChecked: "remember" });
+  assert.equal(signInGate(null), undefined);
 });

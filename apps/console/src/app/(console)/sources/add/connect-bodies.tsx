@@ -58,7 +58,7 @@ export interface SignInCapture {
 }
 
 /** The boxes the sign-in form still waits for: a required capture always, an optional one only once the save box is ticked and one box filled. */
-function signInGate(capture: SignInCapture | null): SubmitGate | undefined {
+export function signInGate(capture: SignInCapture | null): SubmitGate | undefined {
   if (!capture) return undefined;
   return capture.required ? { enforced: true, fields: capture.fields } : { enforced: false, fields: capture.fields, whenChecked: capture.checkboxName };
 }

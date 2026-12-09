@@ -50,9 +50,12 @@ function GatedSubmit({ children, gate }: { children: ReactNode; gate: SubmitGate
     if (!form) return;
     const read = () => {
       const switchedOn = gate.whenChecked === undefined || checked(form, gate.whenChecked);
+      // A box switched on but not drawn yet (this runs before React draws it) holds only its saved value.
+      const saved = startingValue(gate.fields);
       const valueOf = (name: string) => {
+        if (!switchedOn) return "";
         const control = form.elements.namedItem(name);
-        return switchedOn && control instanceof HTMLInputElement ? control.value : "";
+        return control instanceof HTMLInputElement ? control.value : saved(name);
       };
       setWaitingFor(firstEmptyRequiredField(gate.fields, valueOf, gate.enforced));
     };
