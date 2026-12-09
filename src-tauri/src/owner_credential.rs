@@ -102,9 +102,9 @@ fn owner_session_reset_for(
 }
 
 /// The notice for a stack-restart request: "Turning on sign-in" for a first password, "Updating
-/// sign-in" for a change or a recovery. A first password may revoke sessions (an install from
-/// before the password gate may have a phone signed in), so the notice follows whether a password
-/// existed, never whether sessions were reset.
+/// sign-in" for a change or a recovery. Every request revokes sessions, a first password
+/// included (something may have signed in with the secret the app made for itself), so the notice
+/// follows whether a password existed, never whether sessions were reset.
 fn restart_notice_for(state: &OwnerPasswordRequestState) -> crate::unified::RestartNotice {
     if state.password_existed_before == Some(true) {
         crate::unified::RestartNotice::SignInChanged
@@ -2427,7 +2427,7 @@ mod tests {
     }
 
     /// The notice follows whether a password existed before the change, never whether sessions
-    /// were reset. A first password on an install with remote access on revokes sessions and still
+    /// were reset. A first password revokes sessions whatever the remote-access setting and still
     /// says "Turning on sign-in"; a change says "Updating sign-in" with or without a revocation.
     #[cfg(desktop)]
     #[test]
@@ -2443,7 +2443,7 @@ mod tests {
                 assert_eq!(restart_notice_for(&later), SignInChanged, "{posture:?} {purpose}: {later:?}");
             }
         }
-        // A first password that revokes sessions is still a first password.
+        // A first password revokes sessions and is still a first password.
         let revoking_first = first_password_restart_request(Some("public_url"));
         assert_eq!(revoking_first.revoke_sessions, Some(true));
         assert!(owner_session_reset_for(&revoking_first).is_some());

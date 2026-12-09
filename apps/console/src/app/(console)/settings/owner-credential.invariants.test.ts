@@ -122,7 +122,7 @@ test("the verified local proof gates a change before any request is written", as
 test("one prompt and one button ask for the password everywhere, and the native window says the same words", async () => {
   const html = (await readFile(`${ROOT}public/owner-password.html`, "utf8")).replace(/\s+/g, " ")
   assert.ok(html.includes(PASSWORD_PROMPT), "the native password window uses the same prompt")
-  assert.equal(PASSWORD_EFFECT, "Other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access.")
+  assert.equal(PASSWORD_EFFECT, "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access.")
   assert.ok(html.includes(`<p id="password-effect">${PASSWORD_EFFECT}</p>`), "the native password window says what choosing a password does, in the same words")
   assert.ok(html.includes(`<h1>${CHOOSE_PASSWORD}</h1>`))
   const dialog = await readFile(`${ROOT}public/passphrase/dialog.js`, "utf8")
