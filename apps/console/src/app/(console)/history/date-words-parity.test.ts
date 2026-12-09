@@ -70,7 +70,7 @@ for (const [zone, previousClock, previousTime, previousHeading, previousDay, bef
       };
       // Every export belongs to this matrix, the day-word cases below, or the explicit nonwriter list.
       assert.deepEqual(Object.keys(history).sort(), [
-        ...Object.keys(actual), "relativeDayWord",
+        ...Object.keys(actual), "relativeDayWord", "isTimeZoneName",
         "DAY_COOKIE", "TIME_ZONE_COOKIE", "DEFAULT_LANGUAGE", "personTimeZone", "personOffsetAt",
         "reportedPersonOffset", "reportedPersonClock", "personOffset", "personDay", "zoneOfClock",
         "zoneName", "historyQueryZone", "historyRange", "visibleDays", "historyDayCount", "historyHref",
