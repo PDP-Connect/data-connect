@@ -301,13 +301,13 @@ test("returning with a request loads its outcome and start again clears it", asy
       root.render(React.createElement(LiveProvider, providerProps, connect));
       await new Promise((resolve) => setImmediate(resolve));
     });
-    assert.match(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+    assert.match(dom.window.document.body.textContent ?? "", /You did not allow this app/);
     const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent === "Start again");
     assert.ok(link);
     assert.equal(link.getAttribute("href"), "/connect-an-app?app=chatgpt");
     link.addEventListener("click", (event) => event.preventDefault());
     await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
-    assert.doesNotMatch(dom.window.document.body.textContent!, /You did not allow Example/);
+    assert.doesNotMatch(dom.window.document.body.textContent!, /You did not allow this app/);
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
 
@@ -344,7 +344,7 @@ test("a waiting request refreshes its outcome after the existing status refresh"
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); await Promise.resolve(); });
     assert.ok(urls.includes("/api/connect-status?app=chatgpt&request=appr_0000000000000001"));
     assert.equal(outcomeReads, 2);
-    assert.match(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+    assert.match(dom.window.document.body.textContent ?? "", /You did not allow this app/);
   } finally {
     await act(async () => root.unmount());
     t.mock.timers.reset();
@@ -413,7 +413,7 @@ test("redirected or non-JSON outcome responses do not become terminal outcomes",
         root.render(React.createElement(LiveProvider, providerProps, connect));
         await Promise.resolve();
       });
-      assert.doesNotMatch(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+      assert.doesNotMatch(dom.window.document.body.textContent ?? "", /You did not allow this app/);
     } finally {
       await act(async () => root.unmount());
       dom.window.close();

@@ -23,7 +23,12 @@ async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<
     const visible = (element: Element) => element.getClientRects().length > 0
     const rows = [...document.querySelectorAll("[data-account-head], [data-hosted-mcp-source] > summary")].filter(visible)
     const found: string[] = []
-    const names = rows.map(row => new RegExp(`${prefix} (\\d+)`).exec(row.textContent ?? "")?.[1])
+    // The name sits in its own element; the row's whole text also holds the count that follows it ("Library 1" then "0 of 5").
+    const nameOf = (row: Element) => [...row.querySelectorAll("*")]
+      .filter(element => element.children.length === 0)
+      .map(element => new RegExp(`^${prefix} (\\d+)$`).exec((element.textContent ?? "").trim())?.[1])
+      .find(Boolean)
+    const names = rows.map(nameOf)
     const numbers = names.map(Number)
     if (names.some(name => name === undefined)) found.push(`A source row does not name "${prefix} N"`)
     else if (numbers.some((number, index) => number !== index + 1)) found.push(`Sources are not in numeric order: ${numbers.join(", ")}`)
