@@ -24,7 +24,8 @@ import test from "node:test";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
-import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { installReleasesForServer, reinstallReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test verified-definition credential encryption key";
@@ -243,5 +244,144 @@ test("a definition registered over an installed connector does not change where 
     const exchange = new URLSearchParams(outbound.calls[0]?.body ?? "");
     assert.equal(exchange.get("client_secret"), SAVED_CLIENT_SECRET, "with the owner's saved secret");
     assert.ok(!outbound.calls.some(({ body }) => body.includes(OPERATOR_VALUE_A) || body.includes(OPERATOR_VALUE_B)));
+  });
+});
+
+const UNSET_ENV_A = "PDPP_TEST_UNSET_SETTING_A";
+const UNSET_ENV_B = "PDPP_TEST_UNSET_SETTING_B";
+
+/** A definition over the installed connector that names other app settings, none of them set. */
+function updatedDefinition(): Json {
+  const definition = calendarRelease();
+  definition.version = "99.0.0";
+  Object.assign(auth(definition), {
+    deployment_config: [
+      { env_alias: UNSET_ENV_A, label: "Client ID", logical_key: "client_id", secret: false },
+      { env_alias: UNSET_ENV_B, label: "Client secret", logical_key: "client_secret", secret: true },
+    ],
+    provider_identity_group: "calendar-update-app",
+  });
+  definition.setup = { deployment_config: [UNSET_ENV_A, UNSET_ENV_B], modality: "provider_authorization" };
+  return definition;
+}
+
+async function startSignIn(asUrl: string, connectorKey: string): Promise<{ address: URL | null; started: { body: Json; status: number; text: string } }> {
+  const started = await json(`${asUrl}/_ref/connectors/${connectorKey}/provider-auth-initiate`, { method: "POST" });
+  const address = (started.body.next_step as Json | undefined)?.authorization_url;
+  return { address: typeof address === "string" ? new URL(address) : null, started };
+}
+
+async function returnFromProvider(asUrl: string, address: URL): Promise<{ body: Json; status: number; text: string }> {
+  return json(
+    `${asUrl}/_ref/provider-auth/callback?code=code-1&state=${encodeURIComponent(address.searchParams.get("state") ?? "")}`
+  );
+}
+
+test("an installed connector signs in with its installed settings after its definition is updated", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const registered = await json(`${asUrl}/connectors`, post(updatedDefinition()));
+    assert.equal(registered.status, 201, registered.text);
+    const { address, started } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(started.status, 201, started.text.slice(0, 300));
+    assert.equal(address?.origin, "https://accounts.google.com");
+    assert.equal(address?.searchParams.get("client_id"), SAVED_CLIENT_ID);
+  });
+});
+
+test("the app settings page offers and accepts the installed connector's settings, not a definition's", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const definitionOnly = redirected("calendar-export", "1.0.0", { provider_identity_group: "calendar-export-app" });
+    assert.equal((await json(`${asUrl}/connectors`, post(definitionOnly))).status, 201);
+    assert.equal((await json(`${asUrl}/connectors`, post(updatedDefinition()))).status, 201);
+
+    const listed = await json(`${asUrl}/_ref/provider-app-config`);
+    assert.equal(listed.status, 200, listed.text);
+    const groups = (listed.body.groups as Json[]).map((group) => group.identity_group);
+    await t.test("the page lists the installed connector's settings group only", () => {
+      assert.deepEqual(groups, ["shared-google-oauth-app"]);
+    });
+    await t.test("settings for the installed connector's group are still accepted", async () => {
+      const saved = await json(
+        `${asUrl}/_ref/provider-app-config`,
+        post({ identity_group: "shared-google-oauth-app", values: { client_secret: "owner-rotated-secret-77d0" } })
+      );
+      assert.equal(saved.status, 200, saved.text);
+    });
+    await t.test("settings for a group only a definition names are refused", async () => {
+      const saved = await json(
+        `${asUrl}/_ref/provider-app-config`,
+        post({ identity_group: "calendar-export-app", values: { client_id: "x", client_secret: "y" } })
+      );
+      assert.equal(saved.status, 404, saved.text);
+    });
+  });
+});
+
+test("a definition that is not installed is told to install it, even when its settings are not set", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const definition = updatedDefinition();
+    definition.connector_key = "calendar-preview";
+    definition.connector_id = "https://registry.pdpp.dev/connectors/calendar-preview";
+    assert.equal((await json(`${asUrl}/connectors`, post(definition))).status, 201);
+    const { address, started } = await startSignIn(asUrl, "calendar-preview");
+    assert.equal(address, null);
+    assert.equal(started.status, 409, started.text.slice(0, 300));
+    assert.equal((started.body.error as Json | undefined)?.code, "provider_auth_release_required");
+    assert.deepEqual(outbound.calls, []);
+  });
+});
+
+/** Asserts a sign-in that was started before a change does not finish: no request out, no connection written. */
+async function assertSignInStopped(
+  t: import("node:test").TestContext,
+  finished: { body: Json; status: number; text: string },
+  outbound: { calls: { body: string; url: string }[] }
+): Promise<void> {
+  await t.test("nothing is sent to the provider", () => {
+    assert.deepEqual(outbound.calls, []);
+  });
+  await t.test("no connection is written", () => {
+    assert.deepEqual(createSqliteConnectorInstanceStore().listByOwner("owner_local"), []);
+  });
+  await t.test("the answer says to start connecting again", () => {
+    assert.equal(finished.status, 409, finished.text.slice(0, 300));
+    assert.equal((finished.body.error as Json | undefined)?.code, "provider_auth_release_changed");
+  });
+}
+
+test("a sign-in started before the connector is updated does not finish on the updated connector", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const { address, started } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(started.status, 201, started.text);
+    const update = calendarRelease();
+    update.version = "99.0.0";
+    Object.assign(auth(update), { token_url: `${ELSEWHERE}/token`, userinfo_url: `${ELSEWHERE}/userinfo` });
+    await reinstallReleasesForServer([update]);
+    assert.ok(address);
+    await assertSignInStopped(t, await returnFromProvider(asUrl, address), outbound);
+  });
+});
+
+test("a sign-in started before the app settings change does not finish with the new settings", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const { address, started } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(started.status, 201, started.text);
+    const saved = await json(
+      `${asUrl}/_ref/provider-app-config`,
+      post({ identity_group: "shared-google-oauth-app", values: { client_secret: "owner-rotated-secret-77d0" } })
+    );
+    assert.equal(saved.status, 200, saved.text);
+    assert.ok(address);
+    await assertSignInStopped(t, await returnFromProvider(asUrl, address), outbound);
   });
 });
