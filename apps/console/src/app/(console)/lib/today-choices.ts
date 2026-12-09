@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your Today choices.";
+
 export interface HiddenTodayKind {
 	connectionId: string;
 	stream: string;

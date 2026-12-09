@@ -70,9 +70,6 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 /** The apps reads have not finished (or not started). */
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
-/** What Home says in place of the records when the person's Today choices could not be read. */
-export const TODAY_CHOICES_UNAVAILABLE = "Couldn't load your Today choices.";
-
 export type HomeSummaryRead =
   | { status: "not-read" }
   | { status: "failed" }

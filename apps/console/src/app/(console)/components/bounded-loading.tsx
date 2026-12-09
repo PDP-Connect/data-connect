@@ -24,6 +24,7 @@ export function BoundedLoading({ children, delayMs = STILL_LOADING_DELAY_MS, inl
 
 // This script arrives with the document. It starts the same clock for streamed HTML and
 // client navigation without waiting for hydration or opting out of reduced-motion rules.
+// A document reload keeps an invitation's fragment, before the invite reads and clears it.
 const loadingClock = `
 (() => {
   const selector = "[data-loading-deadline]";
@@ -46,7 +47,6 @@ const loadingClock = `
   }).observe(document.documentElement, { childList: true, subtree: true });
   document.documentElement.dataset.loadingClock = "";
 
-  // A document reload keeps an invitation's fragment, before the invite reads and clears it.
   document.addEventListener("click", (event) => {
     if (!location.hash || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;

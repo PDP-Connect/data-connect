@@ -6,6 +6,7 @@
 import { useState } from "react"
 import { Row } from "../../../components/row.tsx"
 import { Switch } from "../../../components/switch.tsx"
+import { TODAY_CHOICES_UNAVAILABLE } from "../../../lib/today-choices.ts"
 import { saveTodayKindVisibility } from "./today-preference-action.ts"
 
 /** `initialShow` is null when the saved choice could not be read; the switch then stays off until the page reloads. */
@@ -28,7 +29,7 @@ export function ShowOnTodaySetting({ connectionId, streamName, initialShow }: {
     setSaving(false)
   }
   const second = unknown
-    ? "Couldn't load your Today choices."
+    ? TODAY_CHOICES_UNAVAILABLE
     : failed
       ? "Could not save this choice. Try again."
       : "Apps can still read it if you allow them."
