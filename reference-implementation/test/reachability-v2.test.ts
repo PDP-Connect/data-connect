@@ -66,7 +66,8 @@ test("host rejects route approval at setup before any effect", () => {
 
 test("a saved 0.5.11 setup or route scope needs a fresh approval, not a guessed operational scope", () => {
   const current = action.consent!;
-  const { operationalScope: _discarded, ...oldScope } = current.scope;
+  const oldScope: Partial<typeof current.scope> = { ...current.scope };
+  delete oldScope.operationalScope;
   const legacyAction = { ...action, consent: { ...current, scope: oldScope } } as unknown as typeof action;
   const input = { kind: "setup", digest: action.digest, disclosureRevision: action.disclosure.revision, consentFactsDigest: current.consentFactsDigest };
   assert.deepEqual(requireSetupApproval(action, input), input, "the explicitly supplied current library scope is usable");

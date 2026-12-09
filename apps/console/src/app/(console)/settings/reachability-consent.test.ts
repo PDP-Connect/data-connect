@@ -246,9 +246,9 @@ type SetupConsent = NonNullable<SetupAction["consent"]>;
 
 function approvedActionFixture(action: SetupAction): SetupConsent["disclosures"]["action"] {
   // The approval covers the action without its words, its review and its consent.
-  const notApproved = new Set(["label", "help", "instructions", "valueLabel", "secretLabel", "valuePlaceholder", "obtainUrl", "person", "review", "consent", "step", "href"]);
+  const notApproved = ["label", "help", "instructions", "valueLabel", "secretLabel", "valuePlaceholder", "obtainUrl", "person", "review", "consent", "step", "href"] as const;
   const { step, href } = action;
-  const authority = Object.fromEntries(Object.entries(action).filter(([key]) => !notApproved.has(key))) as Omit<SetupAction, "label" | "step" | "href">;
+  const authority = Object.fromEntries(Object.entries(action).filter(([key]) => !(notApproved as readonly string[]).includes(key))) as Omit<SetupAction, (typeof notApproved)[number]>;
   const approvedStep = step ? {
     ...step, permission: { id: step.permission.id }, ...(step.options ? { options: step.options.map(({ value }) => ({ value })) } : {}),
   } : undefined;
