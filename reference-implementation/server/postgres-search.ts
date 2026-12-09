@@ -959,13 +959,17 @@ export async function postgresListSemanticConnectorInstanceIds({
   return result.rows.map((row) => row.connector_instance_id).filter(Boolean);
 }
 
-export async function postgresCountSemanticRecords({
-  connectorInstanceId,
-  stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
+export async function postgresCountSemanticRecords(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    stream,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>
+) {
+  const person = postgresPersonConnectionFilter(scope, 3, "$1::text");
   const result = await postgresQuery(
-    "SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE",
-    [connectorInstanceId, stream]
+    `SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND ${person.sql}`,
+    [connectorInstanceId, stream, person.param]
   );
   return Number(result.rows[0]?.n || 0);
 }
@@ -1058,28 +1062,33 @@ export async function postgresListExistingSemanticKeysForRecords({
   );
 }
 
-export async function postgresListExistingSemanticIdentitiesForRecords({
-  connectorId,
-  connectorInstanceId,
-  recordKeys,
-  scopeKeys,
-}: {
-  connectorId: string;
-  connectorInstanceId: string;
-  recordKeys: readonly string[];
-  scopeKeys: readonly string[];
-}): Promise<Map<string, string | null>> {
+export async function postgresListExistingSemanticIdentitiesForRecords(
+  scope: PersonScope,
+  {
+    connectorId,
+    connectorInstanceId,
+    recordKeys,
+    scopeKeys,
+  }: {
+    connectorId: string;
+    connectorInstanceId: string;
+    recordKeys: readonly string[];
+    scopeKeys: readonly string[];
+  }
+): Promise<Map<string, string | null>> {
   if (recordKeys.length === 0 || scopeKeys.length === 0) {
     return new Map();
   }
+  const person = postgresPersonConnectionFilter(scope, 5, "$2::text");
   const result = await postgresQuery(
     `SELECT scope_key, record_key, input_identity
        FROM semantic_search_blob
       WHERE connector_id = $1
         AND connector_instance_id = $2
         AND scope_key = ANY($3)
-        AND record_key = ANY($4)`,
-    [connectorId, connectorInstanceId, [...scopeKeys], [...recordKeys]]
+        AND record_key = ANY($4)
+        AND ${person.sql}`,
+    [connectorId, connectorInstanceId, [...scopeKeys], [...recordKeys], person.param]
   );
   return new Map(
     result.rows.map((row) => [
@@ -1355,12 +1364,16 @@ export async function postgresSemanticIndexDeleteWithClient(
  * transaction spans pages and the keyset cursor only advances past a page
  * that committed.
  */
-export async function postgresSemanticRecordsPage({
-  connectorInstanceId,
-  stream,
-  lastId,
-  limit,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { lastId: number; limit: number }) {
+export async function postgresSemanticRecordsPage(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    stream,
+    lastId,
+    limit,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { lastId: number; limit: number }
+) {
+  const person = postgresPersonConnectionFilter(scope, 5, "$1::text");
   const result = await postgresBulkQuery(
     `SELECT id, record_key, record_json, version
      FROM records
@@ -1368,22 +1381,27 @@ export async function postgresSemanticRecordsPage({
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
+       AND ${person.sql}
      ORDER BY id ASC
      LIMIT $4`,
-    [connectorInstanceId, stream, lastId, limit]
+    [connectorInstanceId, stream, lastId, limit, person.param]
   );
   return result.rows;
 }
 
-export async function postgresGetSemanticMeta({
-  connectorInstanceId,
-  stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
+export async function postgresGetSemanticMeta(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    stream,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>
+) {
+  const person = postgresPersonConnectionFilter(scope, 3, "$1::text");
   const result = await postgresQuery(
     `SELECT fields_fingerprint, model_id, dimensions, distance_metric
      FROM semantic_search_meta
-     WHERE connector_instance_id = $1 AND stream = $2`,
-    [connectorInstanceId, stream]
+     WHERE connector_instance_id = $1 AND stream = $2 AND ${person.sql}`,
+    [connectorInstanceId, stream, person.param]
   );
   return result.rows[0] || null;
 }
@@ -1466,15 +1484,19 @@ export async function postgresDeleteSemanticMeta({
   ]);
 }
 
-export async function postgresGetSemanticProgress({
-  connectorInstanceId,
-  stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
+export async function postgresGetSemanticProgress(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    stream,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>
+) {
+  const person = postgresPersonConnectionFilter(scope, 3, "$1::text");
   const result = await postgresQuery(
     `SELECT fields_fingerprint, model_id, dimensions, distance_metric
      FROM semantic_search_backfill_progress
-     WHERE connector_instance_id = $1 AND stream = $2`,
-    [connectorInstanceId, stream]
+     WHERE connector_instance_id = $1 AND stream = $2 AND ${person.sql}`,
+    [connectorInstanceId, stream, person.param]
   );
   return result.rows[0] || null;
 }

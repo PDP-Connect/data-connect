@@ -532,11 +532,10 @@ export async function hasSemanticIndexState(
   const escapedPrefix = scopePrefix.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
   const scopePattern = `${escapedPrefix}%`;
   if (isPostgresStorageBackend()) {
-    // The PostgreSQL meta and progress readers take no scope yet: another person's connection has no state to this person.
     if (!(await connectionVisibleToPerson(scope, connectorInstanceId))) return false;
     const metadataExists = Boolean(
-      (await postgresGetSemanticMeta({ connectorInstanceId, stream })) ||
-        (await postgresGetSemanticProgress({ connectorInstanceId, stream }))
+      (await postgresGetSemanticMeta(scope, { connectorInstanceId, stream })) ||
+        (await postgresGetSemanticProgress(scope, { connectorInstanceId, stream }))
     );
     if (metadataExists) return true;
     const personFilter = postgresPersonConnectionFilter(scope, 3);
@@ -2425,7 +2424,7 @@ export async function computeSemanticEntries(
     };
     let existing: Map<string, string | null>;
     if (isPostgresStorageBackend()) {
-      existing = await postgresListExistingSemanticIdentitiesForRecords(args);
+      existing = await postgresListExistingSemanticIdentitiesForRecords(scope, args);
     } else {
       await semanticRepairPhase("before-record-index-init", { connectorInstanceId, stream });
       // No await between this check and the lazy init: it can drop and recreate the vec0 table.
@@ -2999,7 +2998,7 @@ async function rebuildSemanticIndexForStream(
     // rebuild; holding the shared ingest admission slot across it is what
     // starved unrelated live ingest in the UAT startup-backfill incident.
     const rows: readonly SemanticDbRow[] = usePostgres
-      ? ((await postgresSemanticRecordsPage({
+      ? ((await postgresSemanticRecordsPage(scope, {
           connectorInstanceId,
           lastId,
           limit: PAGE,
@@ -3022,7 +3021,7 @@ async function rebuildSemanticIndexForStream(
       // normalized-input digest suppresses embedding. This caps every
       // lookup, compute and publication batch at 500 record/field pairs.
       const pageExistingIdentities = usePostgres
-        ? await postgresListExistingSemanticIdentitiesForRecords({
+        ? await postgresListExistingSemanticIdentitiesForRecords(scope, {
             connectorId,
             connectorInstanceId,
             recordKeys: pageRecordKeys,
@@ -3949,7 +3948,7 @@ async function semanticBackfillIndexIsInSync(scope: SemanticRepairScope): Promis
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
     const rows = scope.usePostgres
-      ? ((await postgresSemanticRecordsPage({
+      ? ((await postgresSemanticRecordsPage(scope.person, {
           connectorInstanceId: scope.connectorInstanceId,
           stream: scope.stream,
           lastId: afterId,
@@ -3969,7 +3968,7 @@ async function semanticBackfillIndexIsInSync(scope: SemanticRepairScope): Promis
         recordKeys: rows.map((row) => row.record_key),
       };
       const actual = scope.usePostgres
-        ? await postgresListExistingSemanticIdentitiesForRecords(args)
+        ? await postgresListExistingSemanticIdentitiesForRecords(scope.person, args)
         : (scope.vectorIndex?.inputIdentitiesFor?.(scope.person, args) ?? new Map<string, string | null>());
       for (const row of rows) {
         for (const field of fieldsBatch) {
@@ -4087,14 +4086,14 @@ async function inspectSemanticBackfillInstance({
 }): Promise<{ canResume: boolean; needsRebuild: boolean }> {
   const { connectorId, currentIdentity, currentMetric, currentModel, log, person, usePostgres, vectorIndex } = context;
   const metaRow = usePostgres
-    ? await postgresGetSemanticMeta({ connectorInstanceId, stream })
+    ? await postgresGetSemanticMeta(person, { connectorInstanceId, stream })
     : getOne(referenceQueries.searchSemanticMetaGetByStream, [connectorInstanceId, stream, person.personId]);
   const progressRow = usePostgres
-    ? await postgresGetSemanticProgress({ connectorInstanceId, stream })
+    ? await postgresGetSemanticProgress(person, { connectorInstanceId, stream })
     : getOne(referenceQueries.searchSemanticProgressGetByStream, [connectorInstanceId, stream, person.personId]);
   if (!metaRow && !progressRow) {
     const canonical = usePostgres
-      ? await postgresSemanticRecordsPage({
+      ? await postgresSemanticRecordsPage(person, {
           connectorInstanceId,
           stream,
           lastId: 0,
@@ -4259,7 +4258,7 @@ async function rebuildSemanticBackfillInstance({
     });
   }
   const recordsToScan = usePostgres
-    ? await postgresCountSemanticRecords({ connectorInstanceId, stream })
+    ? await postgresCountSemanticRecords(person, { connectorInstanceId, stream })
     : Number(
         getOne(referenceQueries.searchSemanticRecordsCountNonDeleted, [connectorInstanceId, stream, person.personId])
           ?.n || 0
