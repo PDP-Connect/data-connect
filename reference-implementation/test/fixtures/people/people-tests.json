@@ -372,6 +372,12 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"the-forgot-password-page-offers-each-way-only-when-it-can-work-for-someone-who-can-sign-in": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The Forgot password page offers the recovery code and the sign-in service only when they can set a new password for someone who can still sign in: not for a desktop or environment password, not for a service linked to nobody it could help, and not for a paused or removed person.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"a-replacement-is-not-written-when-the-proof-runs-out-while-the-write-reads-the-old-password": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "The fenced replacement rechecks the provider proof and the session's end after its own read of the old password: a server clock moved past the deadline during that read writes nothing (no password, no sign-out, no token revoked), and the same write inside the proof goes through.",

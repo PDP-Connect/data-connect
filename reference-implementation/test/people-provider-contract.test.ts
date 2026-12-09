@@ -94,7 +94,7 @@ interface World {
 
 async function withProviderWorld(
 	run: (world: World) => Promise<void>,
-	options: { readProviderLabel?: () => Promise<string | undefined> } = {},
+	options: { readProviderLabel?: () => Promise<string | undefined>; desktopPassword?: boolean } = {},
 ): Promise<void> {
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
@@ -103,6 +103,7 @@ async function withProviderWorld(
 	const app = buildAsApp({
 		asPublicUrl: origin, ownerAuthPassword: OWNER_PASSWORD, ownerAuthSubjectId: ownerSubject,
 		ownerPasswordVerifierStore: createOwnerPasswordVerifierStore(),
+		...(options.desktopPassword ? { ownerPasswordManagedByDesktop: true } : {}),
 		...(options.readProviderLabel ? { readProviderLabel: options.readProviderLabel } : {}),
 		...TEST_INTROSPECTION_SERVER_OPTS,
 	});
@@ -2140,6 +2141,57 @@ peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-devi
 	assert.match(html, /If you also sign in with Household, sign in with it, then open Settings, then My sign-in\. Choose Set a new password if it is there\./u);
 	assert.doesNotMatch(html, /and choose Set a new password\./u, "no promise the page cannot keep for whoever is reading");
 })));
+
+peopleTest("the-forgot-password-page-offers-each-way-only-when-it-can-work-for-someone-who-can-sign-in", async () => {
+	const ways = /Sign in with Household|Set a new password|Use your recovery code|action="\/owner\/recover"/u;
+	const forgotPage = async (world: World) => {
+		const page = await fetch(new URL("/owner/recover", world.origin), { headers: { Accept: "text/html" }, redirect: "manual" });
+		assert.equal(page.status, 200);
+		return await page.text();
+	};
+	// One person, the admin, whose password the desktop app supplies, with the service linked to them: neither the
+	// service nor a recovery code can set a new password, so the page sends them to the desktop app instead.
+	await onConfiguredStorage(() => withProviderWorld(async (world) => {
+		const active = await readOidcConfig("active");
+		assert.ok(active);
+		assert.equal(await isPersonLinkedToActiveOidc(active.revision, ownerSubject), true, "control: the admin's service account is linked");
+		const alone = await forgotPage(world);
+		assert.doesNotMatch(alone, ways);
+		assert.match(alone, /Open DataConnect on this computer, then go to Settings and choose My sign-in\./u);
+	}, { desktopPassword: true }));
+
+	await onConfiguredStorage(() => withProviderWorld(async (world) => {
+		const setState = (subjectId: string, paused: boolean, removed: boolean) => sqlOn(
+			"UPDATE people SET paused_at = ?, removed_at = ? WHERE subject_id = ? RETURNING subject_id",
+			[paused ? 1 : null, removed ? 1 : null, subjectId],
+		);
+		// Lee has a password DataConnect keeps but no service account; the service is linked only to the admin, whose
+		// password is the environment's. A recovery code can work for Lee; the service cannot work for anyone.
+		await world.people.createPerson({ isAdmin: false, name: "Lee", signInName: "lee", subjectId: "person_lee_ways", verifier: await createOwnerPasswordVerifier("lee has a long password") });
+		const codeOnly = await forgotPage(world);
+		assert.match(codeOnly, /Use your recovery code/u);
+		assert.doesNotMatch(codeOnly, /Sign in with Household|Set a new password/u, "a service linked to nobody it could help is not offered");
+
+		// Maya joins through the service and adds a password DataConnect keeps: now the service way can work for her.
+		const maya = await joinThroughProvider(world, "Maya", "maya");
+		const first = await world.authorize(await addPassword(world, maya), "maya");
+		assert.equal((await world.get(first.callback, `${maya}; ${first.browser}`)).status, 200);
+		const mayaSubject = (await readPerson(world, "Maya")).subjectId;
+		assert.match(await forgotPage(world), /Sign in with Household/u, "control: the service way shows while it can work for Maya");
+
+		// A paused or removed person cannot sign in, so no way is offered for their account.
+		for (const [state, paused, removed] of [["paused", true, false], ["removed", false, true]] as const) {
+			await setState(mayaSubject, paused, removed);
+			const withoutMaya = await forgotPage(world);
+			assert.doesNotMatch(withoutMaya, /Sign in with Household|Set a new password/u, `Maya is ${state}`);
+			assert.match(withoutMaya, /Use your recovery code/u, `Lee can still use a code while Maya is ${state}`);
+			await setState("person_lee_ways", paused, removed);
+			assert.doesNotMatch(await forgotPage(world), ways, `everyone DataConnect keeps a password for is ${state}`);
+			await setState("person_lee_ways", false, false);
+			await setState(mayaSubject, false, false);
+		}
+	}));
+});
 
 peopleTest("a-replacement-is-not-written-when-the-proof-runs-out-while-the-write-reads-the-old-password", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const maya = await mayaWithAPassword(world);

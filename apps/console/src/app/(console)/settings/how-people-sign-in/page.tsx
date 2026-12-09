@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import Link from "next/link";
 import type { Metadata } from "next";
 import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { TaskPage } from "../../components/page-kinds.tsx";
