@@ -474,3 +474,27 @@ test("the Newest search of one chosen connection keeps the same connection rule:
   assert.deepEqual(result.feed.map(entry => [entry.recordId, entry.connectionId, entry.connectionInferred === true]), [["game-a", "steam-a", false], ["game-none", "steam-a", true]]);
   assert.equal(oneChosenSourceShown(result.selectedConnectionIds, [...result.feed, ...result.upcoming]), false, "an unnamed hit may be the other account's: rows keep their source");
 });
+
+test("a source-list row keeps the record's own time; a declared date is said, labelled, only when it is another day", async () => {
+  const React = await import("react");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  // A thread placed by its first message (Dec 1) whose last message, the declared event time, is Dec 3.
+  const entry = {
+    connectionId: "fixture-connection", connectorId: "fixture-connector", connectionDisplayName: "Northwind Workspace",
+    displayAt: "2026-12-01T20:00:00Z", emittedAt: "2026-12-01T20:00:00Z", recordId: "entry-1", stream: "threads",
+    declaredListTitle: "Weekend plans", declaredListEventAt: "2026-12-03T20:00:00Z", declaredListSender: "Ada Lovelace",
+  } as ExplorerFeedEntry;
+  const row = exploreRecordRow(entry, NOW_ROW, 0, "en-US");
+  assert.equal(row.subtitle, "From Ada Lovelace · Dated Dec\u00a03");
+  assert.equal(exploreRecordRow({ ...entry, declaredListSender: undefined }, NOW_ROW, 0, "en-US").subtitle, "Dated Dec\u00a03");
+  const html = renderToStaticMarkup(React.createElement(RecordRow, { entry, language: "en-US", now: NOW_ROW, sourceList: true, zone: 0 }));
+  assert.match(html, /<time dateTime="[^"]*">[^<]*Dec[^<]*1/u, "the time cell still shows the placement day");
+  assert.match(html, /Dated Dec\u00a03/u);
+  // The same day: the time cell already says it, so the second line does not repeat it.
+  const sameDay = { ...entry, declaredListEventAt: "2026-12-01T22:00:00Z" };
+  assert.equal(exploreRecordRow(sameDay, NOW_ROW, 0, "en-US").subtitle, "From Ada Lovelace");
+  assert.equal(exploreRecordRow({ ...sameDay, declaredListSender: undefined }, NOW_ROW, 0, "en-US").subtitle, undefined);
+});
+
