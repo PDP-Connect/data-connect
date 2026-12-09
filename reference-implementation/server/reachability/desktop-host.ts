@@ -10,21 +10,13 @@ import { createRemoteAccessConfigStore } from "../remote-access-store.ts";
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
 import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
-import { createReachabilityService } from "./factory.ts";
-import type { StartedReachability } from "./host.ts";
+import { createRemoteAccessRoute } from "./factory.ts";
+import { CHOSEN_WAY_FILE, type StartedReachability } from "./host.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
 import { parseDesktopLanPauseReason } from "./lan-pause.ts";
 import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
-import type { RecoveryRetry } from "./service.ts";
-
-/**
- * The relay library's documented maximum session lifetime: 2147483647 ms, about 24.8 days, the longest delay Node
- * allows. It is not "no timer": a session still ends at that time, and it also ends when the controller process
- * (DataConnect) stops.
- */
-const MAX_SESSION_LIFETIME_MS = 2_147_483_647;
 
 function known<T>(value: T) {
   return { known: true as const, value };
@@ -135,8 +127,6 @@ export async function startDesktopReachability(input: {
   bindHost: string;
   owner: string;
   passwordConfigured: boolean;
-  /** Test seam; when omitted the service keeps its production recovery policy. */
-  recoveryRetry?: Partial<RecoveryRetry>;
 }): Promise<StartedReachability | undefined> {
   const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || input.bindHost !== "127.0.0.1" || !proofKey) return;
@@ -153,7 +143,6 @@ export async function startDesktopReachability(input: {
       service: null,
       unavailable: homeRefusal(error),
       passwordSet: passwordReady,
-      usage() { throw new ReachabilityError("host_runtime_unavailable"); },
     };
   }
   const { home, conflict } = settled;
@@ -195,38 +184,30 @@ export async function startDesktopReachability(input: {
     "privilege.elevate": known(false),
     "runtime.attached": known(true),
     "runtime.durable": known(false),
+    // A session lasts while DataConnect runs; the library renews it.
+    "runtime.session": known(true),
     "secrets.backend": known(isCredentialEncryptionConfigured()),
   };
   await fixStatePaths(home, dataDir).catch(() => undefined);
-  const service = await createReachabilityService({
+  const service = await createRemoteAccessRoute({
+    forwardHome: home,
     identity: { instanceId: createHash("sha256").update(dataDir).digest("hex"), bootId: randomUUID() },
     hostCapabilities,
     secretBackend: createHostSecretBackend(createSealedSecretBackend(join(home, "custody"))),
   }, {
-    hostSettings,
-    query: {
-      schemaVersion: 1, home, owner: input.owner,
-      requirements: { reach: "this-device", transport: "any", payloadAccess: "allow-provider", address: "any", setup: "allow", protocols: [] },
-      target: "",
-    },
-    ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
-    // The desktop keeps a carried way on across restarts; the choice is saved beside the operation journal.
-    stayOnStateDir: join(dataDir, "reachability-stay-on"),
-    ...desktopRoutePolicy({
+    gate: desktopRoutePolicy({
       passwordReady,
       posture: async () => (await config.load()).posture,
       observe,
       socketHomeUsable: () => requireUsableSocketHome(home),
     }),
-    acknowledgeDisconnect: async (acknowledged) => {
-      if (!acknowledged) throw new ReachabilityError("remote_disconnect_acknowledgment_required");
-    },
+    owner: input.owner,
+    wayFile: join(dataDir, "reachability", CHOSEN_WAY_FILE),
   });
-  // startDesktopReachability returns early unless input.bindHost is
-  // "127.0.0.1" (the gate above), so the loopback confinement the server
-  // host observes at host.ts:154 holds here too.
-  service.observeHostConfinement({ known: true, value: true });
   return {
+    hostCapabilities,
+    hostSettings,
+    hostSettingsDisconnect: true,
     service,
     statePaths: {
       inspect: async () => ({ ...await inspectStatePaths(home, dataDir), ...(conflict ? { conflict } : {}) }),
@@ -234,11 +215,5 @@ export async function startDesktopReachability(input: {
     },
     passwordSet: passwordReady,
     readPausedLanReason: async () => (await config.load()).lan_paused,
-    usage(kind) {
-      if (kind === "attached") return { kind };
-      // Not the one-hour end any more: the longest lifetime the library accepts, about 24.8 days, while DataConnect runs.
-      if (kind === "session") return { kind, lifetimeMs: MAX_SESSION_LIFETIME_MS };
-      throw new ReachabilityError("host_runtime_unavailable");
-    },
   };
 }
