@@ -330,7 +330,7 @@ export interface RefConnectorIdentitySummary {
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   membership_state: "complete" | "pending";
   /** "archived": records saved from a data source that was removed; never a connected account. */
-  source_visibility?: "active" | "archived" | "setup_failed" | undefined;
+  source_visibility?: "active" | "archived" | "hidden_from_sources" | "setup_failed" | null | undefined;
   streams: string[];
 }
 
