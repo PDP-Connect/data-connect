@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
+import { requestOwnerAccountRecheck } from "../../components/shell-account.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "../password-gate.ts";
@@ -117,6 +118,8 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
       if (outcome.ok) {
         adopt({ displayName: outcome.displayName, signInName: outcome.signInName ?? "" });
         setResult(resultOf(outcome));
+        // The name is saved: the account menu reads it again now, not at the next page load.
+        requestOwnerAccountRecheck();
       } else {
         setMessage(outcome.message);
       }
@@ -138,6 +141,8 @@ export function BeforeInviteCheck({ state, passwordSet }: { state: FirstInviteSt
       if (outcome.ok) {
         adopt({ displayName: outcome.displayName, signInName: outcome.signInName ?? "" });
         setResult(resultOf(outcome));
+        // The name is saved: the account menu reads it again now, not at the next page load.
+        requestOwnerAccountRecheck();
       } else if ("changed" in outcome && outcome.changed) {
         // Another page changed the names: show what the server holds, and check again before anything is assigned.
         setTyped(outcome.changed);

@@ -11,6 +11,15 @@ import styles from "./shell-account.module.css";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
+
+/**
+ * Ask the account menu to read who is signed in again, now. The menu reads the account when a page loads
+ * and when the window regains focus; a page that has just changed what the account shows (the admin's name)
+ * calls this so the menu does not keep the old one until a reload.
+ */
+export function requestOwnerAccountRecheck(): void {
+  window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+}
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
@@ -458,7 +467,7 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
         window.location.reload();
       } else {
         // Sign out only on a new click made against the newly confirmed view.
-        window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+        requestOwnerAccountRecheck();
         stop("refreshed");
       }
       return;
