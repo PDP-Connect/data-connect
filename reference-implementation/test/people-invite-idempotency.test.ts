@@ -180,6 +180,8 @@ test("a replay never answers with a link that is not the invitation's: another l
 	assert.ok(second && "token" in second, "under another link key it is a new invitation, with a link that works");
 	assert.notEqual(second.id, first.id);
 	assert.equal(await preview(second.token), 200);
+	// What deploy/server-identity.md promises after a deliberate identity change: the link already sent still works.
+	assert.equal(await preview(first.token), 200, "the link made under the earlier link key still works");
 	// A row that matches by key and name but holds the hash of another token: the recomputed link would not work.
 	const stored = "stored-0123456789abcdef0123456789abcdef";
 	const made = await (await post("/owner/people/invites", { idempotencyKey: stored, name: "Mona" })).json() as { id: string; link: string };

@@ -3,9 +3,9 @@
 Attached desktops trust the server's identity, a key kept in `instance-identity.json` inside the
 data folder (`PDPP_DATA_DIR`). The file is outside the database. If it is replaced, attached
 desktops stop trusting the server. Invitation links already sent keep working (the server checks a
-link against what it stored, not against the key), but an invitation made before the change can no
-longer be shown again by pressing "Make invite link" with the same name: the server refuses that
-retry, and the admin makes a new invitation instead.
+link against what it stored, not against the key). Only an invitation whose answer was lost before
+the change cannot be shown again: pressing "Make invite link" again with the same name makes a new
+invitation, and the earlier one, if it was saved, stays under Invitations until the admin cancels it.
 
 ## What the server checks
 

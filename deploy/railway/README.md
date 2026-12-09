@@ -141,9 +141,9 @@ as the supervisor's recorded start deadline, which grows with the database file.
 ### The separate reference image keeps the server's identity on a volume
 
 The `reference` image (`reference.Dockerfile`) keeps the server's identity file,
-`instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp` unless you set it). Invitation
-links and attached desktops depend on that file, so it must sit on a volume: in the container's
-own folder it is new after every redeploy. The Core image already keeps it on its own volume.
+`instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp` unless you set it). Attached
+desktops depend on that file, so it must sit on a volume: in the container's own folder it is lost
+on every redeploy, and the server then refuses to start (see `deploy/server-identity.md`). The Core image already keeps it on its own volume.
 
 A Railway service takes one volume, so that one volume holds the identity file and, with
 SQLite, the database:

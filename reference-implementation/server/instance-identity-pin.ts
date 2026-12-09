@@ -7,8 +7,8 @@ import { INSTANCE_IDENTITY_FILE, type InstanceIdentity } from "./instance-identi
 import { readInstanceIdentityPin, writeInstanceIdentityPin } from "./stores/people-store.ts";
 
 /**
- * The server's identity file lives in the data folder, outside the database, and everything made from
- * it (invitation links, the key a paired desktop trusts) is lost with it. A redeploy with no volume, or
+ * The server's identity file lives in the data folder, outside the database, and what depends on it
+ * (the key a paired desktop trusts, and repeating an invitation whose answer was lost) is lost with it. A redeploy with no volume, or
  * a second process with a folder of its own, would swap the identity without a word. So the database
  * remembers the public fingerprint of the identity it was first started with, and a start under any
  * other identity, or with no identity file at all, is refused.
