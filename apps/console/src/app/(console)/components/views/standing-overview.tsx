@@ -64,7 +64,8 @@ function ReadFailure({ href, message }: { href: string; message: string }) {
 
 export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "summaryShown" | "deploymentHref" | "reloadHref"> }) {
   return <>
-    {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
+    {/* A failed summary read says so once, in its own notice; the totals warning is only for a summary that did load. */}
+    {data.warning && !data.summaryError ? <PageWarning href={data.deploymentHref} /> : null}
     {data.summaryError ? <ReadFailure href={data.reloadHref} message={data.summaryShown ? HOME_SUMMARY_NOT_UPDATED : HOME_SUMMARY_NOT_LOADED} /> : null}
   </>;
 }

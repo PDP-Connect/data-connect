@@ -148,3 +148,16 @@ test("empty Home checks the address rather than guessing HTTP when the proxy lea
   protocol = null;
   assert.equal((await homeData({}, true)).serverChecksHeadline, "Checking DataConnect…");
 });
+
+test("a Home summary that never loaded says so once, without calling totals out of date", async () => {
+  const { HomeSummaryFeedback } = await import("./components/views/standing-overview.tsx");
+  const html = renderToStaticMarkup(React.createElement(HomeSummaryFeedback, {
+    data: { warning: true, summaryError: true, summaryShown: false, deploymentHref: "/deployment", reloadHref: "/" },
+  }));
+  assert.equal(html.match(/Couldn’t load the Home summary/gu)?.length, 1);
+  assert.doesNotMatch(html, /may be out of date/u);
+  const stale = renderToStaticMarkup(React.createElement(HomeSummaryFeedback, {
+    data: { warning: true, summaryError: false, summaryShown: true, deploymentHref: "/deployment", reloadHref: "/" },
+  }));
+  assert.match(stale, /may be out of date/u, "a loaded summary whose totals failed to refresh still warns");
+});
