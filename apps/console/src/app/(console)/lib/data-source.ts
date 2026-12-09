@@ -195,6 +195,11 @@ export interface DashboardDataSource {
     /** Page-1 head size for the bounded Upcoming set, independent of `limit`. */
     upcomingLimit?: number;
     /**
+     * The first cursor of the Upcoming trail the page-1 Upcoming head is shown with. The server refuses the page
+     * (`invalid_cursor`) when that trail was read in another order, so the head and the trail never mix two orders.
+     */
+    upcomingTrailHead?: string | null;
+    /**
      * Sort DIRECTION for the merged feed. "desc" (default) = newest-first;
      * "asc" = the `order=oldest` re-page (earliest record first, paging forward).
      */
