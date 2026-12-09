@@ -39,6 +39,31 @@ test("a finished sync does not offer the source's current retry", async () => {
   assert.doesNotMatch(html, /Try again/);
 });
 
+test("a finished sync uses its own recorded gap, not a newer run's sign-in sentence", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const base = oneSyncPractice("finished");
+  const model: Parameters<typeof OneSyncView>[0]["model"] = {
+    ...base, knownGaps: [{ kind: "detail_gap", reason: "fixture_needs_sign_in", stream: "messages",
+      recovery_hint: { action: "refresh_credentials", retryable: false } }],
+    currentSource: { id: "fixture-source", name: base.name, connector: base.connector, lastRunId: "newer-sync",
+      currentState: "Now: The newer sync is waiting for a security code.",
+      currentAnswer: { row: 8, tone: "attention", words: "Needs a code", needsYou: true, problem: true,
+        sentence: { slot: null, text: "The newer sync is waiting for a security code." },
+        action: { kind: "sync_now", label: "Try again", filled: true } } },
+  };
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
+  const { window } = new JSDOM(html);
+  try {
+    const state = window.document.querySelector("[data-testid=sync-state]");
+    assert.match(state?.textContent ?? "", /Needs you\./);
+    assert.doesNotMatch(html, /The newer sync is waiting|Try again/);
+    assert.match(html, /asked for a new sign-in/);
+  } finally {
+    window.close();
+  }
+});
+
 test("an unexpected sign-in page offers no credential fields or dead browser link", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");

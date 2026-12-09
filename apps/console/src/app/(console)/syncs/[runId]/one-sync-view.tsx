@@ -26,11 +26,13 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
   const m = model; const took = durationWords(m.started,m.completed,language);
   const heading = oneSyncHeading(m, zone, language, now);
   const runActive = m.outcome === "syncing" || m.outcome === "needs_you";
-  const sameRun = m.currentSource?.lastRunId === m.id;
-  // A different run's current answer is not evidence that this run is saving or needs an action.
-  const current = runActive && !sameRun ? undefined : m.currentSource;
-  const answer = current?.currentAnswer;
-  const waitingForSave = answer?.sentence.text === WAITING_FOR_SAVE;
+  const current = m.currentSource;
+  const sameRun = current?.lastRunId === m.id;
+  const sourceAnswer = current?.currentAnswer;
+  const sameRunAnswer = sameRun ? sourceAnswer : undefined;
+  // Only the exact run can say it is saving, ask for input, or supply a cut-off sync's next step.
+  const answer = runActive || m.outcome === "interrupted" ? sameRunAnswer : sourceAnswer;
+  const waitingForSave = m.outcome === "syncing" && sameRunAnswer?.sentence?.text === WAITING_FOR_SAVE;
   const running = m.outcome === "syncing"
     ? { sentence: syncingSentence(m.started, { now: new Date(now), offset, zone, language }, waitingForSave), waitingForSave }
     : undefined;
@@ -39,7 +41,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     : historySourceDetailHref(m.currentSource);
   const viewerIsRunOwner = m.viewerIsRunOwner ?? m.currentSource?.viewerIsRunOwner ?? false;
   const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner});
-  const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
+  const waiting = sameRunAnswer?.row === 8 ? sameRunAnswer.sentence?.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const unexpectedSignIn = m.outcome === "failed" && cause.signInPageUnexpected === true;
   const sections = oneSyncSections(m);
   const ownerGap = m.outcome === "finished" ? sections.needsYou[0] : undefined;
@@ -62,8 +64,10 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
   const storedCount = storedSourceCountSentence(m, language);
   // The cause the sentence above carries, as typed facts: what the current line need not say again.
   const said = m.outcome === "syncing" ? running?.sentence ?? null : m.outcome === "failed" ? cause.sentence : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE : m.outcome === "stopped" && !cause.stoppedByYou && sentenceFacts.cause.stopHead && sentenceFacts.cause.stopHead !== STOPPED_SYNC ? sentenceFacts.cause.stopHead : null;
-  // What the source says now, in its own words and without the history prefix; shown only when it adds to the sentence above.
-  const nowLine = current?.currentState?.replace(/^Now: /, "") ?? null;
+  // A source's distinct next step can still add context to a cut-off run. Another running sync's progress cannot.
+  const otherRunIsActive = !sameRun && sourceAnswer?.row === 11;
+  const showCurrentLine = sameRun || (!runActive && !(otherRunIsActive && (m.outcome === "interrupted" || m.outcome === "finished")));
+  const nowLine = showCurrentLine ? current?.currentState?.replace(/^Now: /, "") : undefined;
   const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, sameRun) : null;
   const copiedFact = runCountFact(m.outcome, m.total, language);
   // A failed sync's total is its own line unless the rows above already add up to it: the rows that copied and the rows that need the person.
