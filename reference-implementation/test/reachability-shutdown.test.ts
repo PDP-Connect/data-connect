@@ -85,7 +85,9 @@ const confirmed = (_call: CloseCall, route: Route): Promise<Route> =>
 test("shutdown closes the owned attached route once, journals a stop tombstone, and confirms cleanup", async () => {
   const f = await fixture([{ kind: "attached", ownership: "gozar-owned" }], confirmed);
   try {
+    assert.equal(f.service.mayCarryOutsideRequests(), true, "a published route may carry requests from outside");
     const outcome = await f.service.shutdown(2000, f.operations);
+    assert.equal(f.service.mayCarryOutsideRequests(), false, "a route whose cleanup is confirmed carries nothing");
     assert.deepEqual(f.calls, [{ handle: f.held[0]!.handle, mode: "remove" }]);
     assert.deepEqual(outcome, { confirmed: ["route-0"], unconfirmed: [] });
     const record = await f.operations.read(f.held[0]!.operationId!);
@@ -129,6 +131,7 @@ test("a close that returns unconfirmed is reported unconfirmed", async () => {
     const outcome = await f.service.shutdown(2000, f.operations);
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-0"] });
     assert.equal((await f.operations.read(f.held[0]!.operationId!)).stage, "unknown-possibly-live");
+    assert.equal(f.service.mayCarryOutsideRequests(), true, "a route not confirmed closed may still carry requests");
   } finally {
     await f.cleanup();
   }

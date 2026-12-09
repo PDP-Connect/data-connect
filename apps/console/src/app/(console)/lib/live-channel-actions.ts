@@ -5,7 +5,7 @@
 
 import { requireDashboardAccess } from "./dashboard-access.ts"
 import { describeErrorText } from "./describe-error.ts"
-import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts"
+import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts"
 
 /**
  * Mint a short-lived attach token for the owner live channel
@@ -19,7 +19,7 @@ export async function mintLiveChannelAction(): Promise<{ eventsPath: string }> {
   await requireDashboardAccess()
   let response: Response
   try {
-    response = await fetch(
+    response = await referenceFetch(
       `${getAsInternalUrl()}/_ref/owner-live/sessions`,
       await withOwnerSessionCookie({ cache: "no-store", method: "POST" })
     )

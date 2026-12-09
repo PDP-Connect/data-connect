@@ -21,6 +21,7 @@ const client = (async () => {
   mock.module("server-only", { exports: {} });
   mock.module("./owner-token.ts", {
     exports: {
+      referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
       ReferenceServerUnreachableError,
       ResourceServerHttpError,
       getOwnerToken: async () => "owner-token",

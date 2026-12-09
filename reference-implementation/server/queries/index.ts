@@ -400,6 +400,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // client id/secret) keyed generically by (identity_group, logical_key).
   readonly providerAppConfigDeleteByIdentityGroupAndLogicalKey: MutationQuery;
   readonly providerAppConfigGetByIdentityGroupAndLogicalKey: ReadOneQuery;
+  readonly providerAppConfigListByIdentityGroup: SmallEnumerationQuery;
   readonly providerAppConfigListConfiguredKeysByIdentityGroup: SmallEnumerationQuery;
   readonly providerAppConfigInsertIfAbsent: MutationQuery;
   readonly providerAppConfigUpsert: MutationQuery;
