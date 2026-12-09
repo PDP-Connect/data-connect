@@ -860,13 +860,15 @@ describe("release workflow", () => {
     const stepNames = [
       "Name the installed dependency cache",
       "Restore installed dependencies",
+      "Remove a partial restore",
       "Verify restored dependencies",
+      "Finish restored frontend dependencies",
       "Restore dependency download caches",
       "Install frontend dependencies",
-      "Finish restored frontend dependencies",
       "Install playwright-runner dependencies",
       "Install personal-server dependencies",
       "Install PDPP runtime dependencies",
+      "List installed files",
       "Save installed dependencies",
       "Build playwright-runner",
       "Test and build personal-server",
@@ -876,9 +878,11 @@ describe("release workflow", () => {
     )
     const at = (name: string) => workflow.indexOf(`      - name: ${name}\n`)
     const valid = "steps.installed-dependencies-verify.outputs.valid"
+    const ready = "steps.installed-dependencies-ready.outputs.ready"
 
-    // Order: restore and verify before any install; every install before the
-    // save; the save before anything builds or tests in those trees.
+    // Order: restore, verify and finish a restored tree before any install;
+    // every install before the save; the save before anything builds or tests
+    // in those trees.
     const order = stepNames.map(at)
     expect(order.every(index => index > -1)).toBe(true)
     expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -901,12 +905,21 @@ describe("release workflow", () => {
       "if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
     )
     expect(restore).not.toContain("restore-keys")
-    // A restore error falls back to a full install instead of failing the job.
+    // A restore error falls back to a full install instead of failing the job,
+    // and whatever it left is removed before any install can reuse it.
     expect(restore).toContain("continue-on-error: true")
+    const partial = steps["Remove a partial restore"]
+    expect(partial).toContain(
+      "if: steps.installed-dependencies.outcome != 'skipped' && steps.installed-dependencies.outputs.cache-hit != 'true'"
+    )
+    expect(partial).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs --discard"
+    )
+    expect(partial).not.toContain("continue-on-error")
     // The onnxruntime install switch changes which binaries npm ci fetches.
     expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
     expect(restore).toContain(
-      "installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
+      "installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
     )
     for (const input of [
       "package-lock.json",
@@ -927,7 +940,14 @@ describe("release workflow", () => {
     // Save: integration pushes only, on a miss, as installed.
     const save = steps["Save installed dependencies"]
     expect(save).toContain("uses: actions/cache/save@")
-    expect(save).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    const list = steps["List installed files"]
+    expect(list).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(list).toContain("continue-on-error: true")
+    expect(list).toContain(
+      "run: node scripts/verify-installed-dependencies.mjs --write-installed-files"
+    )
+    // A tree is saved only with its file list, which the verifier requires.
+    expect(save).toContain("if: steps.installed-files.outputs.written == 'true'")
     expect(save).toContain("key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}")
     expect(on.push.branches).toEqual(["integration"])
     expect(workflow).not.toMatch(/uses: actions\/cache@/)
@@ -971,13 +991,14 @@ describe("release workflow", () => {
       )
     }
 
-    // A miss, or a restore the verifier rejects, runs the same commands.
+    // A miss, a restore the verifier rejects, or a restored tree that fails to
+    // finish runs the same commands, with the npm downloads restored.
     for (const [name, command] of [
       ["Install frontend dependencies", "run: npm ci"],
       ["Install playwright-runner dependencies", "run: npm ci"],
       ["Install personal-server dependencies", "run: npm ci"],
     ] as const) {
-      expect(steps[name], name).toContain(`if: ${valid} != 'true'`)
+      expect(steps[name], name).toContain(`if: ${ready} != 'true'`)
       expect(steps[name], name).toContain(command)
     }
     expect(steps["Install playwright-runner dependencies"]).toContain(
@@ -986,11 +1007,17 @@ describe("release workflow", () => {
     expect(steps["Install personal-server dependencies"]).toContain(
       "working-directory: personal-server"
     )
-    // A hit still does what npm ci does besides unpacking.
+    expect(workflow).not.toContain(`${valid} != 'true'`)
+    // A hit still does what npm ci does besides unpacking. A failure there
+    // falls back to the installs instead of failing the job; `ready` is set
+    // only after every command succeeded.
     const finish = steps["Finish restored frontend dependencies"]
+    expect(finish).toContain("id: installed-dependencies-ready")
     expect(finish).toContain(`if: ${valid} == 'true'`)
-    expect(finish).toContain("npm run prepare --workspaces --if-present")
-    expect(finish).toContain("npm run postinstall")
+    expect(finish).toContain("continue-on-error: true")
+    expect(finish).toMatch(
+      /npm run prepare --workspaces --if-present\n\s+npm run postinstall\n\s+echo "ready=true" >> "\$GITHUB_OUTPUT"\n/
+    )
     // The PDPP runtime script checks its own stamp, so it runs every time.
     expect(steps["Install PDPP runtime dependencies"]).not.toContain("if:")
 
@@ -1002,18 +1029,18 @@ describe("release workflow", () => {
     expect(steps["Build playwright-runner"]).not.toContain("if:")
     expect(steps["Build playwright-runner"]).toContain("--require-browser")
 
-    // The download cache is skipped when a tree was restored, and replaced by
+    // The download cache is skipped when a restored tree is ready, and replaced by
     // the tree on macOS and Windows. Linux keeps saving it: the reference test
     // lanes read the same key. A run that restored a tree never saves it.
     expect(steps["Restore dependency download caches"]).toContain(
-      `npm-downloads: \${{ ${valid} != 'true' }}`
+      `npm-downloads: \${{ ${ready} != 'true' }}`
     )
     const saveDownloads = readWorkflowStep(
       workflow,
       "Save dependency download caches"
     )
     expect(saveDownloads).toContain(
-      `npm-downloads: \${{ matrix.os_family == 'linux' && ${valid} != 'true' }}`
+      `npm-downloads: \${{ matrix.os_family == 'linux' && ${ready} != 'true' }}`
     )
     const cacheAction = readFileSync(
       resolve(process.cwd(), ".github/actions/dependency-download-cache/action.yml"),
