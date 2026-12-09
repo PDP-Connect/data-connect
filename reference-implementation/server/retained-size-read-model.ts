@@ -24,8 +24,11 @@ import { getDb } from "./db.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
   type PersonScope,
+  postgresPersonConnectionFilter,
   requirePersonScope,
   requireStorageScope,
+  requireSystemScope,
+  sqlitePersonConnectionFilter,
   type StorageScope,
   type SystemScope,
 } from "./person-scope.ts";
@@ -518,32 +521,33 @@ function ownerConnectionsSql(binding: string): string {
 
 async function personalProjectionRows(
   table: "retained_size_connection" | "retained_size_stream",
-  subjectId: string,
+  scope: PersonScope,
   filters: readonly SqlFilter[] = []
 ): Promise<RetainedSizeRow[]> {
+  const { personId } = requirePersonScope(scope);
   const postgres = isPostgresStorageBackend();
   const owner = ownerConnectionsSql(postgres ? "$1" : "?");
   const where = filters.map(([column], index) => `AND ${column} = ${postgres ? `$${index + 2}` : "?"}`).join(" ");
   const sql = `SELECT * FROM ${table} WHERE connector_instance_id IN (${owner}) ${where}`;
-  const parameters = [subjectId, ...filterValues(filters)];
+  const parameters = [personId, ...filterValues(filters)];
   if (postgres) {
     return (await postgresQuery<RetainedSizeRow>(sql, parameters)).rows;
   }
   return getDb().prepare(sql).all(...parameters) as RetainedSizeRow[];
 }
 
-export async function listPersonalRetainedSizeConnections(subjectId: string, filters: ConnectionFilter = {}) {
+export async function listPersonalRetainedSizeConnections(scope: PersonScope, filters: ConnectionFilter = {}) {
   const conditions: SqlFilter[] = filters.connectorInstanceId ? [["connector_instance_id", filters.connectorInstanceId]] : [];
-  return (await personalProjectionRows("retained_size_connection", subjectId, conditions)).map(shapeConnectionRow);
+  return (await personalProjectionRows("retained_size_connection", scope, conditions)).map(shapeConnectionRow);
 }
 
-export async function listPersonalRetainedSizeStreams(subjectId: string, filters: StreamFilter = {}) {
+export async function listPersonalRetainedSizeStreams(scope: PersonScope, filters: StreamFilter = {}) {
   const conditions = collectOptionalFilters({ ...filters }, STREAM_FILTER_FIELDS);
-  return (await personalProjectionRows("retained_size_stream", subjectId, conditions)).map(shapeStreamRow);
+  return (await personalProjectionRows("retained_size_stream", scope, conditions)).map(shapeStreamRow);
 }
 
-export async function getPersonalRetainedSize(subjectId: string) {
-  const rows = await personalProjectionRows("retained_size_connection", subjectId);
+export async function getPersonalRetainedSize(scope: PersonScope) {
+  const rows = await personalProjectionRows("retained_size_connection", scope);
   const computedAt = rows.reduce<string | null>(
     (latest, row) => row.computed_at && (latest === null || row.computed_at > latest) ? row.computed_at : latest,
     null
@@ -560,13 +564,14 @@ export async function getPersonalRetainedSize(subjectId: string) {
   });
 }
 
-export async function rebuildPersonalRetainedSize(subjectId: string) {
+export async function rebuildPersonalRetainedSize(scope: PersonScope) {
+  const { personId: subjectId } = requirePersonScope(scope);
   if (isPostgresStorageBackend()) {
     await rebuildPostgres(subjectId);
   } else {
     rebuildSqlite(subjectId);
   }
-  return getPersonalRetainedSize(subjectId);
+  return getPersonalRetainedSize(scope);
 }
 
 function shapeTotalsRow(row: RetainedSizeRow) {
@@ -593,7 +598,8 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
 }
 
 /** Storage totals use the existing retained-size facts, grouped by connection owner. */
-export async function listPeopleRetainedBytes(): Promise<Map<string, number | null>> {
+export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
+  requireSystemScope(scope);
   const rows = await sqlAll<RetainedSizeRow & { subject_id: string }>(
     `SELECT c.owner_subject_id AS subject_id,
             SUM(r.current_record_json_bytes) AS current_record_json_bytes,
@@ -618,25 +624,28 @@ export async function listRetainedSizeConnections({ connectorInstanceId }: Conne
 }
 
 /** Page-scoped retained connection facts, keyed only by exact instance id. */
-export async function listRetainedSizeConnectionsByInstanceIds(connectorInstanceIds: readonly string[]) {
+export async function listRetainedSizeConnectionsByInstanceIds(scope: PersonScope, connectorInstanceIds: readonly string[]) {
+  requirePersonScope(scope);
   const ids = [...new Set(connectorInstanceIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (ids.length === 0) {
     return new Map<string, ReturnType<typeof shapeConnectionRow>>();
   }
   const rows: RetainedSizeRow[] = [];
   if (isPostgresStorageBackend()) {
+    const owner = postgresPersonConnectionFilter(scope, 2);
     const result = await postgresQuery<RetainedSizeRow>(
       `SELECT connector_instance_id, connector_id,
               current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
               record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
          FROM retained_size_connection
-        WHERE connector_instance_id = ANY($1::text[])
+        WHERE connector_instance_id = ANY($1::text[]) AND ${owner.sql}
         ORDER BY connector_instance_id ASC`,
-      [ids]
+      [ids, owner.param]
     );
     rows.push(...result.rows);
   } else {
+    const owner = sqlitePersonConnectionFilter(scope);
     for (let start = 0; start < ids.length; start += SQLITE_INSTANCE_ID_CHUNK_SIZE) {
       const chunk = ids.slice(start, start + SQLITE_INSTANCE_ID_CHUNK_SIZE);
       rows.push(
@@ -647,10 +656,10 @@ export async function listRetainedSizeConnectionsByInstanceIds(connectorInstance
                 record_rejection_payload_bytes,
                     record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
                FROM retained_size_connection
-              WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")})
+              WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")}) AND ${owner.sql}
               ORDER BY connector_instance_id ASC`
           )
-          .all(...chunk) as RetainedSizeRow[])
+          .all(...chunk, ...owner.binds) as RetainedSizeRow[])
       );
     }
   }
@@ -685,20 +694,22 @@ export async function listRetainedSizeStreams({ connectorInstanceId, connectorId
  * (same shape as listRetainedSizeConnectionsByInstanceIds's fetch, one
  * column wider). Callers own id dedup, the empty guard, and grouping.
  */
-async function fetchRetainedSizeStreamRowsByInstanceIds(ids: readonly string[]): Promise<RetainedSizeRow[]> {
+async function fetchRetainedSizeStreamRowsByInstanceIds(scope: PersonScope, ids: readonly string[]): Promise<RetainedSizeRow[]> {
   if (isPostgresStorageBackend()) {
+    const owner = postgresPersonConnectionFilter(scope, 2);
     const result = await postgresQuery<RetainedSizeRow>(
       `SELECT connector_instance_id, connector_id, stream,
               current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
               record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
          FROM retained_size_stream
-        WHERE connector_instance_id = ANY($1::text[])
+        WHERE connector_instance_id = ANY($1::text[]) AND ${owner.sql}
         ORDER BY connector_instance_id ASC, stream ASC`,
-      [ids]
+      [ids, owner.param]
     );
     return result.rows;
   }
+  const owner = sqlitePersonConnectionFilter(scope);
   const rows: RetainedSizeRow[] = [];
   for (let start = 0; start < ids.length; start += SQLITE_INSTANCE_ID_CHUNK_SIZE) {
     const chunk = ids.slice(start, start + SQLITE_INSTANCE_ID_CHUNK_SIZE);
@@ -710,22 +721,23 @@ async function fetchRetainedSizeStreamRowsByInstanceIds(ids: readonly string[]):
                 record_rejection_payload_bytes,
                   record_count, record_history_count, blob_count, record_rejection_count, dirty, computed_at
              FROM retained_size_stream
-            WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")})
+            WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")}) AND ${owner.sql}
             ORDER BY connector_instance_id ASC, stream ASC`
         )
-        .all(...chunk) as RetainedSizeRow[])
+        .all(...chunk, ...owner.binds) as RetainedSizeRow[])
     );
   }
   return rows;
 }
 
 /** Page-scoped retained stream facts, grouped by exact instance id. */
-export async function listRetainedSizeStreamsByInstanceIds(connectorInstanceIds: readonly string[]) {
+export async function listRetainedSizeStreamsByInstanceIds(scope: PersonScope, connectorInstanceIds: readonly string[]) {
+  requirePersonScope(scope);
   const ids = [...new Set(connectorInstanceIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (ids.length === 0) {
     return new Map<string, ReturnType<typeof shapeStreamRow>[]>();
   }
-  const rows = await fetchRetainedSizeStreamRowsByInstanceIds(ids);
+  const rows = await fetchRetainedSizeStreamRowsByInstanceIds(scope, ids);
   const result = new Map<string, ReturnType<typeof shapeStreamRow>[]>();
   for (const row of rows) {
     const shaped = shapeStreamRow(row);
@@ -810,7 +822,8 @@ export async function listRetainedSizeTop({ scope, measure, limit }: TopFilter =
   return (rows as RetainedSizeRow[]).map(shapeTopRow);
 }
 
-export async function listPersonalRetainedSizeTop(subjectId: string, { scope, measure, limit }: TopFilter) {
+export async function listPersonalRetainedSizeTop(person: PersonScope, { scope, measure, limit }: TopFilter) {
+  const { personId } = requirePersonScope(person);
   if (!(isValidTopScope(scope) && isValidTopMeasure(measure))) {
     throw Object.assign(new Error("Unsupported retained-size scope or measure"), { code: "invalid_request" });
   }
@@ -864,8 +877,8 @@ export async function listPersonalRetainedSizeTop(subjectId: string, { scope, me
      LIMIT ${postgres ? "$2" : "?"}`;
   const take = clampTopLimit(limit);
   const rows = postgres
-    ? (await postgresQuery<RetainedSizeRow>(sql, [subjectId, take])).rows
-    : getDb().prepare(sql).all(subjectId, take) as RetainedSizeRow[];
+    ? (await postgresQuery<RetainedSizeRow>(sql, [personId, take])).rows
+    : getDb().prepare(sql).all(personId, take) as RetainedSizeRow[];
   return rows.map((row, index) => shapeTopRow({
     ...row,
     grain_key: [row.connector_instance_id, row.stream, row.record_key, row.blob_id].filter(Boolean).join("\n"),
@@ -2877,10 +2890,9 @@ async function seedColdConnections(
 
 /** One person's stored figures, as the dataset summary reads them: no record is read. */
 export async function listPersonalStoredFigures(scope: PersonScope) {
-  const { personId } = requirePersonScope(scope);
   const [streams, connections, cold] = await Promise.all([
-    personalProjectionRows("retained_size_stream", personId),
-    personalProjectionRows("retained_size_connection", personId),
+    personalProjectionRows("retained_size_stream", scope),
+    personalProjectionRows("retained_size_connection", scope),
     listColdConnectionIds(scope),
   ]);
   return { cold: cold.length > 0, connections, streams };

@@ -496,7 +496,6 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const scope = ownPersonScope(req);
-        const ownerSubjectId = scope.personId;
         // No route-owned barrier call here (Sol P1.2): `listConnectorSummaries`/
         // `getConnectorSummaryForRoute` below always run their own barrier
         // internally via `loadConnectorSummaryProjectionDeps` — scoped to the
@@ -543,7 +542,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         // `routes/rs-mutation.ts`).
         const pageRequest = parseConnectorSummaryPageRequest(
           req.query,
-          ownerSubjectId,
+          scope.personId,
           (id) => ctx.canonicalConnectorKey(id) ?? id
         ) as ConnectorSummaryPageRequest;
         const { listConnectorSummaryPage } = ctx;
