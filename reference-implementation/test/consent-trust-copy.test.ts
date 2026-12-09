@@ -94,6 +94,21 @@ test("a client ID URL does not stand in for an unknown callback", () => {
 });
 
 
+test("a return place that cannot be read: the identity says DataConnect can't tell, and the text as sent is only under Technical details", () => {
+  const client = { ...operatorClient, client_id: "https://unverified.example/client" };
+  const raw = "exa mple.com";
+  const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } }, returnHost: raw };
+  const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui, undefined, true);
+  const identity = html.slice(html.indexOf("hosted-ui-consent-identity"), html.indexOf("</section>", html.indexOf("hosted-ui-consent-identity")));
+  assert.match(identity, /class="hosted-ui-client-trust"><bdi>DataConnect can&#39;t tell where you go after you approve\.<\/bdi>/);
+  assert.ok(!identity.includes(raw), "the text as sent is not in the Who is asking lines");
+  assert.doesNotMatch(identity, /No address given/, "an unreadable place is not told as no place");
+  const technical = html.slice(html.indexOf("Technical details"));
+  assert.match(technical, /<dt>Return host as sent<\/dt><dd>exa mple\.com<\/dd>/, "under Technical details, as plain text");
+  assert.equal(html.split(raw).length - 1, 1, "and nowhere else");
+  assert.doesNotMatch(html, /href="[^"]*exa mple/, "never a link");
+});
+
 test("the hosted approval names the selected return host, including loopback, and distinguishes server setup", async () => {
   const caps = { listRegisteredConnectorIds: async () => [], listActiveBindingsForGrant: async () => [] } as never;
   const redirects = ["https://unused.example/callback", "https://chosen.example/callback", "http://127.0.0.1:9000/callback"];

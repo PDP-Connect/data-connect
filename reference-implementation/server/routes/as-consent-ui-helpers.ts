@@ -21,6 +21,7 @@ import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
+  unreadableReturnPlace,
   approvalAppName,
   approvalBreadth,
   approvalConfirmation,
@@ -2041,6 +2042,12 @@ function displayList(values: string[] | null | undefined): string {
   return values && values.length > 0 ? values.join(", ") : "None";
 }
 
+/** Under Technical details only: the place a request named, as sent, when the page cannot say where it leads. */
+function unreadableReturnFacts(returnHost: string | null | undefined): Array<{ label: string; value: string }> {
+  const raw = unreadableReturnPlace(returnHost);
+  return raw ? [{ label: "Return host as sent", value: raw }] : [];
+}
+
 function buildReviewedClientFacts(client: ApprovalReviewClient): Array<{ label: string; value: string }> {
   return [
     { label: "Client ID", value: client.client_id },
@@ -2638,6 +2645,7 @@ function renderReviewedBatchConsentHtml(
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
         ...buildReviewedClientFacts(review.client),
+        ...unreadableReturnFacts(pending.returnHost),
         { label: "Subject ID", value: review.subject.id },
         { label: "Access mode", value: displayOptional(review.access_mode) },
         { label: "Grant expiry", value: displayOptional(review.expires_at) },
@@ -2994,6 +3002,7 @@ function renderReviewedSingleConsentHtml(
           "Reviewed client and subject",
           ui.renderKeyValueList([
             ...buildReviewedClientFacts(review.client),
+            ...unreadableReturnFacts(pending.returnHost),
             { label: "Subject ID", value: review.subject.id },
           ]),
           ui
@@ -3113,7 +3122,7 @@ export function renderPendingGrantConsentHtml(
 
   // CLIENT: the client's own claims about itself — its self-described app name
   // and the free-text purpose it stated. Rendered as claims, never as facts.
-  const clientFactsRaw: Array<{ label: string; value?: unknown; html?: string }> = [...clientDisplay.clientFacts];
+  const clientFactsRaw: Array<{ label: string; value?: unknown; html?: string }> = [...clientDisplay.clientFacts, ...unreadableReturnFacts(pending.returnHost)];
   const clientPurpose = selection.purpose_description || selection.purpose_code;
   if (clientPurpose) {
     clientFactsRaw.push({ label: "Stated purpose", value: clientPurpose });

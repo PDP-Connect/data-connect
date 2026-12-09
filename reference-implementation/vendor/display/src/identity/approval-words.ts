@@ -239,8 +239,15 @@ export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
 /** What a request says when its own app details could not be read just now. */
 export const couldNotCheckWhoIsAsking = "Could not check who is asking.";
-/** A return address the request names but that cannot be read as an address; it is not shown as given. */
-export const unreadableAppAddress = "Its return address could not be read.";
+/**
+ * Where a request says to send the person after approving, when that place cannot be read as an address (the design
+ * lead's words). The text as sent appears only under Technical details, as plain text: {@link unreadableReturnPlace}.
+ */
+export const unreadableAppAddress = "DataConnect can't tell where you go after you approve.";
+/** The place a request names, as sent, when no sentence can say where it leads; null when a sentence can. */
+export function unreadableReturnPlace(returnHost: string | null | undefined): string | null {
+  return returnHost && returnHost !== "this computer" && !approvalPlace(returnHost) ? returnHost : null;
+}
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
 
