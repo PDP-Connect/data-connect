@@ -18,7 +18,7 @@ import { recordTimeValue } from "../../explore/record-calendar-day.ts";
 import { readPersonLanguage, readPersonOffset, readPersonZone } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
-import { sourceRecordCount } from "../../lib/source-record-count.ts";
+import { sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
@@ -907,10 +907,9 @@ export function ConnectorPageView({
   const hasBrowseableRecords = (recordTotal.count ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
   // A count waiting for its recount keeps its last number and is worded by the same writer the lists use.
-  const keptStaleTotal = recordTotal.count === null && recordTotal.state === "stale" && Number.isFinite(source.total_records) ? source.total_records : null;
   const visibleTotal = recordTotal.count !== null
     ? countWords(recordTotal.count, { one: "record", other: "records" }, language)
-    : keptStaleTotal === null ? undefined : formatTotalRecordsLabel(keptStaleTotal, "stale", keptStaleTotal === 1 ? "record" : "records");
+    : sourceStaleRecordCountLabel(source);
 
   const recoveryAction = interruptedExportHref !== null || pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;

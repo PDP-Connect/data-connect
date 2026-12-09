@@ -22,8 +22,9 @@ function seedOwner(connections: readonly string[]) {
       source_kind,source_binding_key,created_at,updated_at) VALUES(?,?,'source','Source','account',?,?,?)`)
       .run(id, person.personId, id, stamp, stamp);
   }
-  const insert = db.prepare(`INSERT INTO records(connector_id,connector_instance_id,stream,record_key,record_json,emitted_at)
-    VALUES('source',?,'plain',?,'{"a":1}',?)`);
+  // first_copied_at as a copy made today writes it: these rows declare no event time.
+  const insert = db.prepare(`INSERT INTO records(connector_id,connector_instance_id,stream,record_key,record_json,emitted_at,first_copied_at)
+    SELECT 'source',?,'plain',?,'{"a":1}',copied.at,copied.at FROM (SELECT ? AS at) AS copied`);
   return { person, add(connection: string, count: number, from = 0) {
     db.exec("BEGIN");
     for (let i = 0; i < count; i++) insert.run(connection, `k${from + i}`, stamp);
@@ -107,8 +108,8 @@ test("Postgres: the count is capped, and concurrent lookups of one connection sh
       `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at)
        VALUES ('owner-connection', $1, 'source', 'Source', 'account', 'owner', $2, $2)`, [person.personId, stamp]);
     await postgresQuery(
-      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
-       SELECT 'source', 'owner-connection', 'plain', 'k' || n, '{"a":1}'::jsonb, $1, 'k' || n FROM generate_series(1, 1001) AS n`, [stamp]);
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, first_copied_at, primary_key_text)
+       SELECT 'source', 'owner-connection', 'plain', 'k' || n, '{"a":1}'::jsonb, $1, $1, 'k' || n FROM generate_series(1, 1001) AS n`, [stamp]);
     const deps = buildPostgresExploreTimelineDeps(person, true);
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 1001);
     // Two sibling streams of one connection read their declaration at once: one statement, not two.

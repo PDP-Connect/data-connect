@@ -30,6 +30,34 @@ const HREFS = {
 const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 100 days ago<\/span>/;
 
 Object.assign(globalThis, { React });
+
+for (const identity of [
+  { name: "Atlas Mortgage", verified: null, local: false, shown: "Says it is Atlas Mortgage." },
+  { name: "Acme Notes", verified: "acme.example", local: false, shown: "Acme Notes · verified at acme.example" },
+  { name: "Local Journal", verified: null, local: true, shown: "Local Journal · set up on this server" },
+]) {
+  test(`Home names ${identity.name} in the request and Review link`, () => {
+    const inputs = buildDemoInputs("decide", HREFS);
+    const [approval] = inputs.approvals;
+    assert.ok(approval);
+    const data = buildHomeViewModel({
+      ...inputs,
+      approvals: [{ ...approval, client: {
+        display_name: identity.name,
+        registered_at: null,
+        return_host: "callback.example",
+        verified_domain: identity.verified,
+        set_up_on_server: identity.local,
+      } }],
+      language: "en-US",
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+    assert.ok(html.includes(`${identity.name} is asking to read your data`));
+    assert.ok(html.includes(`aria-label="Review ${identity.name}"`));
+    assert.ok(html.includes(identity.shown));
+  });
+}
+
 // First-answer brief Part C: name the group and show the sources an app can read.
 test("Home shows three app names and reading times, then links to the remaining apps", () => {
   const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });

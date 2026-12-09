@@ -12,7 +12,7 @@ import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appOriginLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { appIdentityLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
 import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
@@ -80,7 +80,7 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, lang
         key={hrefId}
         label="app"
         name={app.name}
-        second={appSecondLine(app, [appOriginLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
+        second={appSecondLine(app, [appIdentityLine(app), since ? `since ${personDate(since, offset, language)}` : ""].filter(Boolean).join(" · "))}
       />
     );
   };

@@ -25,24 +25,25 @@ test("stopped rows do not promise present access", () => {
   assert.match(html, /Removed/); assert.doesNotMatch(html, /Can read|Last read/);
 });
 
-test("a verified app says where it connected through, with no badge and no 'verified' word", () => {
+test("a verified app says where it connected through and that it was verified", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...app, verified: true, verifiedHost: "chatgpt.com" }] }));
-  assert.match(html, /Connected through chatgpt\.com/);
-  assert.doesNotMatch(html, /verified|couldn.t confirm/i);
+  assert.match(html, /Connected through chatgpt\.com · verified/);
+  assert.doesNotMatch(html, /couldn.t confirm/i);
 });
 
-test("only a row with nothing verifiable carries the warning, never the whole list", () => {
+test("an app without a known address says so without a generic warning", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const apps = [
     { ...app, hrefId: "good", name: "ChatGPT", verified: true, verifiedHost: "chatgpt.com" },
-    { ...app, hrefId: "bad", name: "ChatGPT", verified: false, verifiedHost: null },
+    { ...app, hrefId: "bad", name: "ChatGPT", verified: false, verifiedHost: null, place: "no address given" },
   ];
   const rows = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps })).split(/(?=<a )/).filter(row => row.includes("/apps/"));
   assert.equal(rows.length, 2);
   const [good, bad] = rows as [string, string];
   assert.doesNotMatch(good, /not confirmed/);
-  assert.match(bad, /not confirmed/);
+  assert.match(bad, /No address given/);
+  assert.doesNotMatch(bad, /not confirmed/);
   assert.doesNotMatch(bad, /Not verified|Connected through/);
   const stopped = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...apps[1]!, state: "stopped" as const, stoppedReason: "removed" as const }], stopped: true }));
   assert.doesNotMatch(stopped, /not confirmed/);
