@@ -71,6 +71,7 @@ export default async function StaticSecretConnectPage({
         service={{
           accounts: context.accounts,
           connectorKey: setup.connector_id,
+          definition: context.definition,
           icon: context.icon,
           name: context.displayName,
           tier: context.tier,

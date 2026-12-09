@@ -138,7 +138,7 @@ test("a switch the server could not change stays where it was and says so", asyn
 test("a time the server sends that is not a time reads as no date line, never an error", () => {
   const read = (row: Record<string, unknown>) => parseConnectorAutoUpdate({ data: { connectors: { amazon: row }, enabled: true }, object: "connector_auto_update" })?.connectors.get("amazon");
   const good = "2026-12-05T09:00:00Z";
-  for (const bad of ["", "not a time", "2026-13-45", "2026-02-30T09:00:00Z", "2026-12-05T24:00:00Z"]) {
+  for (const bad of [null, "", "not a time", "2026-13-45", "2026-02-30T09:00:00Z", "2026-12-05T24:00:00Z"]) {
     const row = read({
       install_failed: { at: bad, digest: NEW_DIGEST, version: "1.3.0" },
       may_be_cause: { affects_you: true, at: bad },
@@ -146,15 +146,36 @@ test("a time the server sends that is not a time reads as no date line, never an
       skipped_digests: [{ digest: NEW_DIGEST }],
       updated_at: bad,
     });
-    assert.equal(row?.installFailed, null, `install_failed at "${bad}"`);
-    assert.equal(row?.mayBeCause, null);
-    assert.equal(row?.skipped, null);
+    assert.deepEqual(row?.installFailed, { at: null, digest: NEW_DIGEST, version: "1.3.0" }, `install_failed at "${bad}"`);
+    assert.deepEqual(row?.mayBeCause, { affectsYou: true, at: null });
+    assert.deepEqual(row?.skipped, { affectsYou: true, at: null, cause: "stopped_sync", digest: NEW_DIGEST, version: "1.3.0" });
     assert.equal(row?.updatedAt, null);
     assert.deepEqual(row?.skippedDigests, [NEW_DIGEST], "the skipped release is still never offered");
   }
   const row = read({ install_failed: { at: good, digest: NEW_DIGEST, version: null }, updated_at: good });
   assert.equal(row?.installFailed?.at, good);
   assert.equal(row?.updatedAt, good);
+});
+
+test("undated update warnings survive the decoder and both package models", async () => {
+  const { buildPackageDetails } = await components;
+  const read = (row: Record<string, unknown>) => parseConnectorAutoUpdate({
+    data: { connectors: { amazon: row }, enabled: true },
+    object: "connector_auto_update",
+  });
+  const failed = read({ install_failed: { at: null, digest: NEW_DIGEST, version: "1.3.0" } });
+  assert.equal(rowsFor(failed).rows[0]?.failedLine, "Couldn't install the update.");
+  const details = { connectorId: "amazon", formatDate: date, installed: [], sourceName: "Amazon" };
+  const cause = read({ may_be_cause: { affects_you: true, at: null } });
+  assert.equal(buildPackageDetails({ ...details, autoUpdate: cause }).sentence, "An update to Amazon may be the cause.");
+  const outside = read({ may_be_cause: { affects_you: false, at: null } });
+  assert.equal(buildPackageDetails({ ...details, autoUpdate: outside }).sentence, null);
+  const skipped = read({ skipped: { affects_you: true, at: null, cause: "two_tries", digest: NEW_DIGEST, version: "1.3.0" } });
+  assert.equal(rowsFor(skipped).rows[0]?.canUpdate, false);
+  assert.equal(rowsFor(skipped).count, 0);
+  const twoTries = "Skipped an update: the sync did not work after two tries.";
+  assert.equal(rowsFor(skipped).rows[0]?.skippedLine, twoTries);
+  assert.equal(buildPackageDetails({ ...details, autoUpdate: skipped }).sentence, twoTries);
 });
 
 test("unreadable held and blocked times do not erase the reason an update waits", () => {

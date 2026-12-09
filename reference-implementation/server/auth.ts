@@ -51,6 +51,11 @@ import {
   resolveManifestSensitivity,
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
+import {
+  lockConnectorDefinitionOwnership,
+  recordDefinitionOriginPostgres,
+  recordDefinitionOriginSqlite,
+} from "./connector-definition-store.ts";
 import { lockConnectorManifestPublication } from "./connector-manifest-write-fence.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
@@ -4065,7 +4070,7 @@ async function persistManifestAndAdvanceGenerations(
   const identityOptions = { verifiedSourceDeclaration: options.verifiedSourceDeclaration === true };
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
-      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+      await lockConnectorDefinitionOwnership(client);
       await lockConnectorManifestPublication(client, connectorId);
       const activation = await client.query<{ state: string; canonical_manifest_json: string }>(
         "SELECT state, canonical_manifest_json FROM connector_activations WHERE connector_id=$1 FOR SHARE",
@@ -4086,6 +4091,7 @@ async function persistManifestAndAdvanceGenerations(
         previous &&
         canonicalManifestJson(JSON.stringify(previous)) === canonicalManifestJson(persistedManifestJson)
       ) {
+        if (options.replaceAcceptedDigest) await recordDefinitionOriginPostgres(client, connectorId, "shipped");
         return false;
       }
       if (identityMove) {
@@ -4118,6 +4124,9 @@ async function persistManifestAndAdvanceGenerations(
          RETURNING connector_id`,
         [connectorId, persistedManifestJson, nowIso()]
       );
+      if (options.replaceAcceptedDigest || (changed.rowCount ?? 0) > 0) {
+        await recordDefinitionOriginPostgres(client, connectorId, options.replaceAcceptedDigest ? "shipped" : "added_on_server");
+      }
       if (options.queueDerivedRepair) {
         const planFor = derivedRepairPlanner(previous, persistedManifestJson);
         const instances = await client.query<{ connector_instance_id: string }>(
@@ -4200,6 +4209,7 @@ async function persistManifestAndAdvanceGenerations(
       existing?.manifest &&
       canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)
     ) {
+      if (options.replaceAcceptedDigest) recordDefinitionOriginSqlite(connectorId, "shipped");
       return false;
     }
     if (identityMove) {
@@ -4265,6 +4275,7 @@ async function persistManifestAndAdvanceGenerations(
       );
     }
     if (existing?.manifest && canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)) {
+      if (options.replaceAcceptedDigest) recordDefinitionOriginSqlite(connectorId, "shipped");
       return false;
     }
     execDynamicSqlAcknowledged(
@@ -4272,6 +4283,7 @@ async function persistManifestAndAdvanceGenerations(
        ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest`,
       [connectorId, persistedManifestJson, nowIso()]
     );
+    recordDefinitionOriginSqlite(connectorId, options.replaceAcceptedDigest ? "shipped" : "added_on_server");
     execDynamicSqlAcknowledged(
       "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = ?",
       [connectorId]

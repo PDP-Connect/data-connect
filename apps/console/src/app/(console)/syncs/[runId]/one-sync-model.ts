@@ -58,11 +58,18 @@ function startedBy(trigger: string | null, viewerIsRunOwner: boolean): string | 
   return null;
 }
 
-/** Who asked for a sync that never started, in words that do not call it started; null when the run does not say. */
-function askedBy(trigger: string | null, viewerIsRunOwner: boolean): string | null {
-  if (trigger === "manual") return viewerIsRunOwner ? "You asked for this sync" : "This sync was asked for by hand";
-  if (trigger === "scheduled") return "DataConnect scheduled this sync";
-  if (trigger === "retry") return "DataConnect tried this sync again after a failure";
+/**
+ * Who asked for a sync that never started, in words that do not call it started; null when the run does not say. `but`
+ * is the same fact with the failure joined to it, for when no cause sentence says that DataConnect could not start it.
+ */
+function askedBy(trigger: string | null, viewerIsRunOwner: boolean): { alone: string; but: string } | null {
+  if (trigger === "manual") {
+    return viewerIsRunOwner
+      ? { alone: "You asked for this sync.", but: "You asked for this sync, but DataConnect could not start it." }
+      : { alone: "This sync was asked for by hand.", but: "This sync was asked for by hand, but DataConnect could not start it." };
+  }
+  if (trigger === "scheduled") return { alone: "DataConnect scheduled this sync.", but: "This sync was scheduled, but DataConnect could not start it." };
+  if (trigger === "retry") return { alone: "DataConnect tried this sync again after a failure.", but: "DataConnect tried this sync again after a failure, but could not start it." };
   return null;
 }
 
@@ -99,7 +106,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
   const then = (ending: string) => (starter ? `${starter}. ${ending}` : ending);
   switch (f.outcome) {
     case "finished":
-      if (f.rejectionWarning) return then(f.rejectionWarning);
+      if (f.rejectionWarning) return `${starter ? `${starter} and it finished` : `${it} finished`}. ${f.rejectionWarning}`;
       return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
       // With a starter the time rides in its sentence ("You started this sync 3 minutes ago."), so "started" is said once.
@@ -108,8 +115,11 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
     case "needs_you":
       return then(f.waiting ?? `${needsYouOf(it)} to finish signing in.`);
     case "could_not_start": {
+      // "Could not start" is said once: by the cause when its own ruled sentence says it, otherwise by the starter's sentence.
       const asked = askedBy(f.trigger, f.viewerIsRunOwner);
-      return asked ? `${asked}. ${COULD_NOT_START_SYNC}` : COULD_NOT_START_SYNC;
+      const causeSaysIt = f.cause.known && /could not start/.test(f.cause.sentence);
+      if (causeSaysIt) return asked ? `${asked.alone} ${f.cause.sentence}` : f.cause.sentence;
+      return `${asked ? asked.but : COULD_NOT_START_SYNC} ${f.cause.known ? f.cause.sentence : "DataConnect doesn’t know why."}`;
     }
     case "interrupted":
       return then(CUT_OFF_BY_CLOSE);

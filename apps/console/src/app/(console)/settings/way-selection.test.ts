@@ -18,7 +18,7 @@ import { knownFalseConditions } from "./known-false-conditions.ts";
 import { ConsentDisclosures, ConsentFacts } from "./reachability-consent.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
-import { projectCatalogFixture } from "./real-gozar-shapes.fixture.ts";
+import { projectCatalogFixture, libraryWayFacts } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -50,6 +50,7 @@ const available = { reason: "admitted", state: "available" };
 const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt: "x", remedy: null, state, version: state === "present" ? { known: true, value: "1.80.0" } : { known: false, reason: "n" } });
 const way = (providerId: string, over: Record<string, unknown> = {}) => ({
   providerId,
+  ...libraryWayFacts(providerId),
   label: `Label ${providerId}`,
   reach: providerId === "lan" ? "lan" : "internet",
   transport: "https",
@@ -257,7 +258,7 @@ test("a selected way whose provider has left the catalog stays selected and bloc
     await settle();
     assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
-    assert.ok(alerts.some((alert) => /Tailscale · public address can't be used now\.\s*This computer no longer offers it\./.test(alert)), alerts.join(" | "));
+    assert.ok(alerts.some((alert) => /The way you chose can't be used now\.\s*This computer no longer offers it\./.test(alert)), alerts.join(" | "));
     assert.equal(container.querySelectorAll("[aria-label='Choose a way'] input:checked").length, 0, "the row is gone, so nothing else is checked for the person");
   }, /Tailscale · public address/);
 });
@@ -802,8 +803,44 @@ test("for an assistant on the internet the page selects a ready way that keeps i
     assert.ok(other, "an Other ways fold");
     const rows = [...other.querySelectorAll("label")].map((node) => node.textContent ?? "");
     assert.match(rows.at(-1) ?? "", /Temporary address/);
-    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes, and you then have to add a new one to ChatGPT\./);
+    assert.match(rows.at(-1) ?? "", /For a quick test only: the address can stop working within minutes\. You then have to add the new address to ChatGPT\./);
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+// One rendered test for each thing the library can say about whether a way's address stays the same.
+const cloudflareRow = async (declaration: Record<string, unknown>) => {
+  const catalog = { ...noTailscale, providers: [way("cloudflare-named", declaration)] };
+  let seen: { checked: string | null; text: string } = { checked: null, text: "" };
+  await withScreen(host(() => projectCatalogFixture(catalog)), async ({ container, settle }) => {
+    await settle();
+    seen = { checked: checkedWay(container), text: container.textContent ?? "" };
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+  return seen;
+};
+const CHANGES_NOTE = /You then have to add the new address to ChatGPT\./;
+const UNKNOWN_NOTE = /DataConnect can't tell if this address will stay the same\. If it changes, give the assistant the new address\./;
+
+test("for an assistant on the internet, a way that says its address stays the same is selected with no note about the address", async () => {
+  const seen = await cloudflareRow({ addressStability: { known: true, value: "stable" } });
+  assert.match(seen.checked ?? "", /Cloudflare/);
+  assert.doesNotMatch(seen.text, CHANGES_NOTE);
+  assert.doesNotMatch(seen.text, UNKNOWN_NOTE);
+});
+
+test("for an assistant on the internet, a way that says its address changes is not selected and says the new address must be added", async () => {
+  const seen = await cloudflareRow({ addressStability: { known: true, value: "ephemeral" } });
+  assert.equal(seen.checked, null);
+  assert.match(seen.text, CHANGES_NOTE);
+  assert.doesNotMatch(seen.text, UNKNOWN_NOTE);
+});
+
+test("for an assistant on the internet, a way whose address the library cannot judge is offered and selected, says so, and is not called temporary", async () => {
+  const seen = await cloudflareRow({ addressStability: { known: false, reason: "not-observed" } });
+  assert.match(seen.checked ?? "", /Cloudflare/);
+  assert.match(seen.text, UNKNOWN_NOTE);
+  assert.doesNotMatch(seen.text, CHANGES_NOTE);
+  assert.doesNotMatch(seen.text, /temporary|can stop working within minutes/i);
+  assert.doesNotMatch(seen.text, /needs an address that stays the same/);
 });
 
 test("for an assistant on the internet with no ready way that keeps its address, the page says so and selects nothing", async () => {
@@ -818,9 +855,23 @@ test("for an assistant on the internet with no ready way that keeps its address,
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
 });
 
+test("with no lasting way able to run, the page says what a lasting address needs before it offers the temporary one", async () => {
+  const needsAccount = { needsAccount: { known: true, value: true }, accountFree: { known: true, value: true } };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("tailscale-funnel", { ...stable, ...needsAccount, prerequisites: [prerequisite("local-setup", "missing")] })] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    const sentence = [...container.querySelectorAll("p[role=status]")].find((node) => /needs an address that stays the same/.test(node.textContent ?? ""));
+    assert.equal(sentence?.textContent, "ChatGPT needs an address that stays the same. One way to get one: Tailscale, with a free account.");
+    const list = container.querySelector("fieldset[aria-label='Choose a way']")!;
+    assert.ok(sentence!.compareDocumentPosition(list) & 4, "the sentence comes before the ways");
+    assert.ok([...list.querySelectorAll("label")].some((node) => /Temporary address/.test(node.textContent ?? "")), "the temporary address is still offered");
+    assert.equal(checkedWay(container), null, "it is offered, never recommended");
+  }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
 test("the way the sentence names is the first one in this computer's list that keeps its address and is not ready", async () => {
   const notReady = { prerequisites: [prerequisite("domain", "missing")] };
-  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("ngrok-https-edge", notReady), way("cloudflare-named", notReady)] };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named", notReady), way("ngrok-https-edge", notReady)] };
   await withScreen(host(() => catalog), async ({ container, settle }) => {
     await settle();
     assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare\./);
@@ -868,9 +919,9 @@ test("an inventory without new facts renders the integration way list", async ()
     // The captions, order, selection and fold from the integration list for this catalog.
     assert.deepEqual(rows, [
       ["Your own address", "Needs a web address you already use.", true, false],
-      ["Cloudflare", "Needs a domain you own.", false, false],
-      ["ngrok", "Free. Needs an ngrok account.", false, false],
-      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Example Assistant.", false, false],
+      ["Cloudflare", "Needs a domain you own, set up with Cloudflare.", false, false],
+      ["ngrok", "Needs an ngrok account. Check your plan for cost. ngrok shows its own warning page before your sign-in page.", false, false],
+      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes. You then have to add the new address to Example Assistant.", false, false],
     ]);
     assert.equal(choices.querySelector("summary")?.textContent, "Other ways");
     assert.equal(choices.querySelector("details label input")?.getAttribute("aria-label"), "Temporary address");

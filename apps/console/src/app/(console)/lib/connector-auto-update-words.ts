@@ -21,22 +21,22 @@ export const UPDATE_NEEDS_REVIEW = "This update couldn’t finish automatically.
 export const updatedOn = (date: string): string => `Updated ${date}`;
 
 /** Settings row for a release that stopped a sync and was rolled back (the older version synced fine). */
-const SKIPPED_STOPPED_SYNC = (date: string): string => `Skipped an update from ${date}: it stopped the sync.`;
+const SKIPPED_STOPPED_SYNC = (date: string | null): string => `Skipped an update${date === null ? "" : ` from ${date}`}: it stopped the sync.`;
 /** Settings row for a release skipped after two tries where the older version also failed between them. */
-const SKIPPED_TWO_TRIES = (date: string): string => `Skipped an update from ${date}: the sync did not work after two tries.`;
-export const skippedUpdateRow = (date: string, cause: "stopped_sync" | "two_tries" = "stopped_sync"): string =>
+const SKIPPED_TWO_TRIES = (date: string | null): string => `Skipped an update${date === null ? "" : ` from ${date}`}: the sync did not work after two tries.`;
+export const skippedUpdateRow = (date: string | null, cause: "stopped_sync" | "two_tries" = "stopped_sync"): string =>
   cause === "two_tries" ? SKIPPED_TWO_TRIES(date) : SKIPPED_STOPPED_SYNC(date);
 
 /** Settings row: the automatic install of that release failed. It stays until an install of that version or a newer one works. */
-export const couldntInstallUpdate = (date: string): string => `Couldn't install the update from ${date}.`;
+export const couldntInstallUpdate = (date: string | null): string => `Couldn't install the update${date === null ? "" : ` from ${date}`}.`;
 
 /** Technical details: the update stopped the sync, DataConnect went back, and the older version syncs. */
-export const rolledBackDetails = (source: string, date: string): string =>
-  `An update to ${source} on ${date} stopped its sync, so DataConnect went back to the version that worked. ${recordsKept(WORDS_LANGUAGE)}`;
+export const rolledBackDetails = (source: string, date: string | null): string =>
+  `An update to ${source}${date === null ? "" : ` on ${date}`} stopped its sync, so DataConnect went back to the version that worked. ${recordsKept(WORDS_LANGUAGE)}`;
 
 /** Technical details: the sync failed after an update and DataConnect could not go back. */
-export const mayBeCauseDetails = (source: string, date: string): string =>
-  `An update to ${source} on ${date} may be the cause.`;
+export const mayBeCauseDetails = (source: string, date: string | null): string =>
+  `An update to ${source}${date === null ? "" : ` on ${date}`} may be the cause.`;
 
 const WORDS_LANGUAGE = "en";
 
