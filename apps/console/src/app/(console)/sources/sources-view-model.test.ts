@@ -1132,6 +1132,44 @@ test("toSourcesView keeps the account label assigned before a page was filtered"
   assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Work · Account 2");
 });
 
+test("an archived row is its service, then its account: never a date or a number, and it numbers no live account", () => {
+  const steam = { connector_id: "steam", connector_display_name: "Steam" };
+  const views = toSourcesView([
+    summary({ ...steam, connection_id: "cin_live", display_name: "Steam", connection_added_at: "2026-01-01T00:00:00Z" }),
+    summary({ ...steam, connection_id: "cin_removed", display_name: "steam", connection_added_at: "2026-12-09T00:00:00Z", source_visibility: "archived" }),
+    summary({ connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github", connection_account_identity: "scene-account", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "steam", display_name: "Steam" }, { connector_id: "github", display_name: "GitHub" }] as never });
+  assert.deepEqual(views.map(view => view.displayName), ["Steam · added Jan 1", "Steam", "GitHub · scene-account"]);
+});
+
+test("an archived row is listed by its name, with its line under it: what it saved and over which days", () => {
+  const views = toSourcesView([
+    summary({
+      archive: { record_count: 1204, saved_from: "2025-03-03T10:00:00Z", saved_until: "2025-06-09T08:00:00Z" },
+      connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github",
+      connection_account_identity: "scene-account", source_visibility: "archived",
+    }),
+    summary({ archive: { record_count: 1, saved_from: null, saved_until: null }, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_steam", display_name: "steam", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "github", display_name: "GitHub" }, { connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset: 0 });
+  assert.deepEqual(views.map(view => [view.rowTitle, view.rowLabel, view.archiveLine]), [
+    ["GitHub · scene-account", null, "Saved from a data source that was removed. 1,204 records, saved Mar 3, 2025 to Jun 9, 2025."],
+    ["Steam", null, "Saved from a data source that was removed. 1 record."],
+  ]);
+});
+
+test("an archived row's days are the viewer's own, in their named zone, even across a daylight-saving change", () => {
+  // Saved Mar 2 20:00 UTC (standard time in Chicago) to Jul 9 05:30 UTC (daylight time there). In December,
+  // Chicago is six hours behind UTC; in July it was five, so the last save was still July 9 there, just after midnight.
+  const archive = { record_count: 3, saved_from: "2025-03-02T20:00:00Z", saved_until: "2025-07-09T05:30:00Z" };
+  const line = (zone: string, offset: number) => toSourcesView([
+    summary({ archive, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_steam", display_name: "steam", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset, zone })[0]?.archiveLine;
+  const sentence = "Saved from a data source that was removed. 3 records, saved";
+  assert.equal(line("Asia/Tokyo", 540), `${sentence} Mar 3, 2025 to Jul 9, 2025.`, "east of UTC, the first save is already March 3");
+  assert.equal(line("America/Chicago", -360), `${sentence} Mar 2, 2025 to Jul 9, 2025.`, "west of UTC, July 9 stays July 9 though December's offset is an hour more");
+  assert.equal(line("UTC", 0), `${sentence} Mar 2, 2025 to Jul 9, 2025.`);
+});
+
 test("toSourcesView renders a pure recovered historical fragment as an archived row", () => {
   const views = toSourcesView([
     summary({

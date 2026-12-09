@@ -83,8 +83,9 @@ export function SourceAppsList({ apps, archived = false, connectionId, lastReads
 }
 
 /**
- * Apps approved for an archived entry still read it. A new app cannot be connected to it,
- * so an empty archived list offers no app.
+ * `archived`: the page of an archived entry. Apps approved for it before its data source was removed still read it and
+ * are listed. With none, it says "No app can read this." and offers to connect an app: the approval chooser offers an
+ * archived entry that holds records.
  */
 export function SourceAppRows({ allowed, archived, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; archived: boolean; connectionId: string; offset: number; language: string }) {
   const renderApp = ({ app, hrefId, since }: SourceAppRow) => {
@@ -108,7 +109,7 @@ export function SourceAppRows({ allowed, archived, connectionId, offset, languag
           ) : null}
         </>
       ) : archived ? (
-        <EmptyRows note={NO_APP_CAN_READ} />
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ} />
       ) : (
         <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
       )}

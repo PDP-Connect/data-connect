@@ -491,7 +491,10 @@ function SourceRow({
   // row would hide the very stream text that matched the query.
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   const expanded = isOpen || Boolean(searchQuery);
-  const rowLabel = grouped ? shownAccount || "Account" : source.name;
+  // An archived entry is always named by its service and the account it had ("GitHub · scene-account"), even among
+  // its service's accounts, with its line beside it: what it saved and when. Its checkbox names both.
+  const rowLabel = source.archived ? source.name : grouped ? shownAccount || "Account" : source.name;
+  const archiveLine = source.archived ? shownAccount : "";
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
@@ -513,7 +516,7 @@ function SourceRow({
             }}
           >
             <input
-              aria-label={rowLabel}
+              aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
               checked={allSelected}
               disabled={!source.streams.some(stream => !stream.inventoryOnly)}
               onChange={(e) => onToggleSource(e.target.checked)}
@@ -525,6 +528,7 @@ function SourceRow({
               type="checkbox"
             />
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
+            {archiveLine ? <span className={styles.sourceAccount}><bdi>{archiveLine}</bdi></span> : null}
             <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} types{limited ? " · some limited" : ""}</span>
           </label>
         </span>
@@ -583,7 +587,7 @@ function ReviewSourceRow({
   const [isOpen, setIsOpen] = useState(!collapsible);
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
-  const label = grouped ? shownAccount || "Account" : source.name;
+  const label = source.archived ? source.name : grouped ? shownAccount || "Account" : source.name;
   // One type of data needs no count: the ticked one below it is the whole list.
   const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} types of data${limited ? " · some limited" : ""}`;
   return (
@@ -595,7 +599,7 @@ function ReviewSourceRow({
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
-            {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
