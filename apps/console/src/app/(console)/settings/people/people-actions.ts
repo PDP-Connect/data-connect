@@ -7,8 +7,8 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
 import { toReferencePublicUrl } from "../../lib/owner-token.ts";
-import { HELP_LINK_FAILED } from "../sign-in-help/sign-in-help-words.ts";
-import { peopleInviteTarget, type ReachableLinkTarget, requestPeople } from "./people-data.ts";
+import { HELP_LINK_ADDRESS_GONE, HELP_LINK_FAILED } from "../sign-in-help/sign-in-help-words.ts";
+import { helpLinkAddresses, peopleInviteTarget, type ReachableLinkTarget, requestPeople } from "./people-data.ts";
 import {
   type CheckFirstInviteResult,
   type CreateInvitationResult,
@@ -129,7 +129,14 @@ export async function helpSignIn(id: string): Promise<HelpSignInResult> {
       message: "Set up an address another device can open in Remote access before making a link.",
     };
   }
-  const response = await postPeople(`/owner/people/${encodeURIComponent(id)}/sign-in-help`, {});
+  // The server makes the link on the address the person's browser used, and only if it still answers there.
+  const response = await postPeople(`/owner/people/${encodeURIComponent(id)}/sign-in-help`, { answersAt: await helpLinkAddresses() });
+  if (response.status === 409) {
+    const body = (await response.clone().json().catch(() => null)) as { error?: { code?: unknown } } | null;
+    if (body?.error?.code === "sign_in_help_address_gone") {
+      return { ok: false, message: HELP_LINK_ADDRESS_GONE };
+    }
+  }
   if (response.status !== 201) {
     return failure(response, HELP_LINK_FAILED);
   }
@@ -137,7 +144,8 @@ export async function helpSignIn(id: string): Promise<HelpSignInResult> {
   if (!made.success) {
     return { ok: false, message: "Could not show the link. Try again." };
   }
-  return { ok: true, link: await shareableLink(target, made.data.link), expiresAt: made.data.expiresAt };
+  const link = made.data.onPersonsAddress ? made.data.link : await shareableLink(target, made.data.link);
+  return { ok: true, link, expiresAt: made.data.expiresAt, onPersonsAddress: made.data.onPersonsAddress };
 }
 
 export async function createInvite(name: string, idempotencyKey: string): Promise<CreateInvitationResult> {

@@ -185,6 +185,8 @@ export type CheckFirstInviteResult =
 export const signInHelpLink = z.object({
   link: z.url(),
   expiresAt: z.number().int().nonnegative(),
+  /** The link is on the address the person's browser used: it is passed on as made. */
+  onPersonsAddress: z.boolean(),
 });
 export type HelpSignInResult = ({ ok: true } & z.infer<typeof signInHelpLink>) | { ok: false; message: string };
 

@@ -151,7 +151,7 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
     // this also preserves the link to the install's adoption record.
     record(
       `UPDATE people SET name = '', sign_in_name = NULL, verifier_json = NULL, recovery_code_hash = NULL,
-                         sign_in_help_on = 0, sign_in_help_notice_link_id = NULL, sign_in_help_device_hash = NULL,
+                         sign_in_help_on = 0, sign_in_help_notice_link_id = NULL, sign_in_help_device_hash = NULL, sign_in_help_origin = NULL,
                          last_signed_in_at = NULL, is_admin = 0, purged_at = ?
        WHERE subject_id = ?`,
       [now, subject]

@@ -1289,7 +1289,9 @@
 		],
 		"console page /sign-in-help": [
 			"AS GET /owner/login",
+			"AS GET /owner/recover",
 			"AS POST /owner/login",
+			"AS POST /owner/recover",
 			"AS POST /owner/sign-in-help/preview",
 			"AS POST /owner/sign-in-help/use"
 		],

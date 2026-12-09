@@ -38,8 +38,6 @@ export default async function TokensPage({
     process.env.NODE_ENV !== "production" && params.demo
       ? buildTokenPractice(params.demo)
       : null
-  const flow =
-    !practice && params.flow ? await takeOwnerBootstrapFlow(params.flow) : null
   let groups: TokenGroup[]
   let inventoryFailed = false
   if (practice)
@@ -52,6 +50,9 @@ export default async function TokensPage({
   // the error page, never a guess either way.
   const showTechnical =
     practice !== null || !(await readIsInvitedPerson("/server-checks/access-for-scripts-and-tools"))
+  // A new token is shown once: taking it is the last read, so a read that fails above leaves it for a retry.
+  const flow =
+    !practice && params.flow ? await takeOwnerBootstrapFlow(params.flow) : null
   const created = practice?.created ?? flow?.token
   return (
     <RecordroomShellWithPalette>

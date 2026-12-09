@@ -13,6 +13,9 @@ export const SIGN_IN_HELP_PATH = "/settings/password-and-sign-in";
 /** A change that did not save, here and on the People page. */
 export const CHANGE_NOT_SAVED = "That change couldn’t be saved. Try again.";
 export const HELP_LINK_FAILED = "Could not make a link for this person. Try again.";
+/** The person's browser was set up at an address this server no longer answers at, so a link could not work. */
+export const HELP_LINK_ADDRESS_GONE =
+  "This person turned on admin help at an address this DataConnect no longer uses, so a link would not work. They can use their recovery code instead.";
 
 /** The recovery-code step while joining. */
 export function joinHelpLabel(admin: string): string {
@@ -48,7 +51,8 @@ export const LINK_UNAVAILABLE = "This link can’t be used any more. Ask for a n
 export const LINK_SIGNED_IN = "Sign out first. This link is for someone signing in again.";
 /** The admin holds the link too, so it works only where the person turned help on. */
 export const LINK_OTHER_BROWSER = "Open this link in the browser where you turned on admin help.";
-export const LINK_OTHER_BROWSER_DETAIL = "The person who sent it can’t use it for you.";
+export const LINK_OTHER_BROWSER_DETAIL = "The person who sent it can’t use it for you. Without that browser, use your recovery code.";
+export const LINK_USE_RECOVERY_CODE = "Use your recovery code";
 export const LINK_ENDS_SESSIONS = "This signs you out on every device and ends access for your scripts and tools.";
 
 export const signInHelpState = z.object({
