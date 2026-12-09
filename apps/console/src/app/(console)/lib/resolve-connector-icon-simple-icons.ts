@@ -10,9 +10,8 @@ import { sanitizeSvg } from "@pdpp/brand-react/sanitize-svg";
 /**
  * The `generic` layer of `pickDisplayMark` (resolve-manifest-display-mark.ts):
  * an offline lookup into the installed simple-icons npm package (CC0-licensed
- * SVG markup, ~3,400 brand icons), used only when neither the manifest nor
- * the bundled corpus supplies a mark. This exists for connectors added AFTER
- * the bundled corpus was generated.
+ * SVG markup), used only for explicitly approved shipped connector keys when
+ * neither the manifest nor the bundled corpus supplies a mark.
  *
  * Offline/build-time only: this reads a file the npm package already
  * installed on disk. It never fetches from a network at render time and
@@ -71,35 +70,51 @@ function loadKnownSlugs(packageRoot: string): Set<string> {
   return slugs;
 }
 
-/**
- * Normalize a connector key to the slug shape simple-icons uses: lowercase,
- * digits and letters only. Matches simple-icons' own slug algorithm (a
- * lowercased title with non-alphanumeric characters stripped), so this is a
- * direct lookup rather than a fuzzy guess. Separators are dropped, so
- * `foo-bar` and `foobar` name the same slug: a connector whose key only
- * coincides with another brand's slug would show that brand's mark.
- */
-function slugFromConnectorKey(connectorKey: string): string {
-  return connectorKey.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
+/** Exact shipped connector keys and reviewed package slugs. See connector-icons/PROVENANCE.md. */
+const SIMPLE_ICON_SLUG_BY_CONNECTOR_KEY = new Map<string, string>([
+  ["anthropic", "anthropic"],
+  ["chase", "chase"],
+  ["claude-code", "claudecode"],
+  ["doordash", "doordash"],
+  ["facebook", "facebook"],
+  ["fitbit", "fitbit"],
+  ["github", "github"],
+  ["gmail", "gmail"],
+  ["google-calendar", "googlecalendar"],
+  ["google-maps", "googlemaps"],
+  ["google-messages", "googlemessages"],
+  ["groupme", "groupme"],
+  ["imessage", "imessage"],
+  ["instagram", "instagram"],
+  ["jellyfin", "jellyfin"],
+  ["loom", "loom"],
+  ["notion", "notion"],
+  ["perplexity", "perplexity"],
+  ["reddit", "reddit"],
+  ["shopify", "shopify"],
+  ["signal", "signal"],
+  ["spotify", "spotify"],
+  ["steam", "steam"],
+  ["strava", "strava"],
+  ["tiktok", "tiktok"],
+  ["uber", "uber"],
+  ["venmo", "venmo"],
+  ["whatsapp", "whatsapp"],
+  ["youtube", "youtube"],
+]);
 
 /**
- * Resolve a connector's icon from the vendored simple-icons corpus by
- * connector key (e.g. "claude-code" -> slug "claudecode"). Returns null
- * (never throws) when simple-icons is not installed, the key has no known
- * slug match, the icon file is missing, or its content fails sanitizeSvg —
- * any of which falls through to the deterministic Monogram.
+ * Resolve a shipped connector's explicitly approved icon from the installed
+ * simple-icons package. No key normalization or guessed slug: an unlisted
+ * key, missing package/icon, or rejected SVG leaves the deterministic monogram.
  */
 export async function resolveConnectorIconFromSimpleIcons(connectorKey: string): Promise<ConnectorIconLike | null> {
-  if (typeof connectorKey !== "string" || connectorKey.trim().length === 0) {
+  const slug = SIMPLE_ICON_SLUG_BY_CONNECTOR_KEY.get(connectorKey);
+  if (!slug) {
     return null;
   }
   const packageRoot = resolvePackageRoot();
-  if (!packageRoot) {
-    return null;
-  }
-  const slug = slugFromConnectorKey(connectorKey);
-  if (!(slug && loadKnownSlugs(packageRoot).has(slug))) {
+  if (!(packageRoot && loadKnownSlugs(packageRoot).has(slug))) {
     return null;
   }
   let raw: string;

@@ -3,7 +3,7 @@
 
 /**
  * Shared SVG allowlist sanitizer for brand glyphs read from disk (shipped
- * manifest icons and, when available, vendored simple-icons marks). This is
+ * manifest icons and, when available, installed simple-icons marks). This is
  * the sole XSS defense before content reaches dangerouslySetInnerHTML in
  * @pdpp/brand-react's ConnectorIcon — see that component's doc comment.
  *

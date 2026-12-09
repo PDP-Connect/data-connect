@@ -8,20 +8,27 @@ import { join } from "node:path";
 import test from "node:test";
 import { resolveConnectorIconFromSimpleIcons } from "./resolve-connector-icon-simple-icons.ts";
 
-const FIGMA_TITLE = /<title>Figma<\/title>/;
+const GITHUB_TITLE = /<title>GitHub<\/title>/;
 
-test("resolves a known brand by connector key (exact slug match)", async () => {
+test("resolves an approved connector key", async () => {
   const icon = await resolveConnectorIconFromSimpleIcons("github");
   assert.ok(icon);
   assert.equal(icon.kind, "inline_svg");
   assert.match(icon.svg ?? "", /^<svg[^>]*role="img"/);
-  assert.match(icon.svg ?? "", /<title>GitHub<\/title>/);
+  assert.match(icon.svg ?? "", GITHUB_TITLE);
 });
 
-test("resolves a hyphenated connector key to its collapsed slug", async () => {
+test("resolves an explicitly mapped hyphenated connector key", async () => {
   const icon = await resolveConnectorIconFromSimpleIcons("claude-code");
   assert.ok(icon);
   assert.match(icon.svg ?? "", /<title>Claude Code<\/title>/);
+});
+
+test("unlisted connector keys cannot borrow an existing brand icon", async () => {
+  assert.ok(await resolveConnectorIconFromSimpleIcons("github"), "the approved key has an icon");
+  assert.equal(await resolveConnectorIconFromSimpleIcons("git-hub"), null);
+  assert.equal(await resolveConnectorIconFromSimpleIcons("GITHUB"), null);
+  assert.equal(await resolveConnectorIconFromSimpleIcons("figma"), null);
 });
 
 test("returns null for a connector key with no matching slug", async () => {
@@ -46,12 +53,12 @@ test("resolves from a standalone-style layout that ships no package.json", async
     mkdirSync(join(pkg, "data"), { recursive: true });
     mkdirSync(join(pkg, "icons"), { recursive: true });
     cpSync(join(source, "data", "simple-icons.json"), join(pkg, "data", "simple-icons.json"));
-    cpSync(join(source, "icons", "figma.svg"), join(pkg, "icons", "figma.svg"));
+    cpSync(join(source, "icons", "github.svg"), join(pkg, "icons", "github.svg"));
     mkdirSync(join(root, "apps", "console"), { recursive: true });
     process.chdir(join(root, "apps", "console"));
-    const icon = await resolveConnectorIconFromSimpleIcons("figma");
+    const icon = await resolveConnectorIconFromSimpleIcons("github");
     assert.ok(icon, "a traced standalone package must still resolve");
-    assert.match(icon.svg ?? "", FIGMA_TITLE);
+    assert.match(icon.svg ?? "", GITHUB_TITLE);
   } finally {
     process.chdir(previous);
     rmSync(root, { force: true, recursive: true });
