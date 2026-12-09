@@ -137,8 +137,6 @@ export type RegisteredQuery =
  */
 export interface ReferenceQueryRegistry extends Readonly<Record<string, RegisteredQuery>> {
   // Approvals — `/_ref/approvals` projection.
-  readonly approvalsListPendingConsents: SmallEnumerationQuery;
-  readonly approvalsListPendingOwnerDevices: SmallEnumerationQuery;
   readonly authAgentConnectAttemptsCountByStatus: ReadOneQuery;
   readonly authAgentConnectAttemptsDeleteById: MutationQuery;
   readonly authAgentConnectAttemptsDeleteExpiredById: MutationQuery;
@@ -877,8 +875,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "blobsGetSizeById",
     "blobsListBindingsById",
     // Approvals — `/_ref/approvals` projection.
-    "approvalsListPendingConsents",
-    "approvalsListPendingOwnerDevices",
     // Records — per-connector stream aggregate for `/_ref/connectors`.
     "recordsAggregateStreamsByConnectorInstance",
     // Records — ingest path.
