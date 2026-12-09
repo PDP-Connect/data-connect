@@ -108,10 +108,23 @@
 }
 
 /* Light or dark, by the visitor's own hand. The glyph shown is the theme a press leads to. */
-.site-page .site-bar__theme {
+.site-bar__theme {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: var(--site-cta-height-small);
-  min-height: var(--site-cta-height-small);
-  padding: 0;
+  height: var(--site-cta-height-small);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.site-bar__theme:hover {
+  background: var(--muted);
+  color: var(--foreground);
 }
 
 .site-theme__glyph {
@@ -555,17 +568,21 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
 .site-proof__row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: start;
   gap: var(--scale-10);
   padding-block: var(--scale-8);
   border-top: var(--site-frame-border);
   font-size: var(--site-small);
 }
 
+/* The rows are the proof of the sentence above them, so a narrow card gives a row a second line before it cuts. */
 .site-proof__text {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  text-wrap: pretty;
 }
 
 .site-proof__when {
@@ -1360,11 +1377,23 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   font-size: var(--text-small);
 }
 
-.site-page .site-terminal__copy {
+.site-terminal__copy {
   min-width: var(--scale-72);
-  min-height: var(--site-cta-height-small);
+  min-height: var(--scale-32);
   padding-inline: var(--scale-12);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--foreground);
+  font: inherit;
   font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.site-terminal__copy:hover {
+  background: var(--muted);
 }
 
 .site-terminal__code {

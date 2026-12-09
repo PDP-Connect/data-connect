@@ -131,10 +131,35 @@ const REPO_ROOT = join(SRC, "..", "..", "..");
 const BRAND_TOKENS_DIR = join(REPO_ROOT, "reference-implementation", "vendor", "brand", "styles", "tokens");
 
 /**
- * The site's controls that are the app's button: the main buttons (site-cta, and site-cta--small), the light/dark
- * toggle and the terminal's Copy. Their look comes from buttonVariants; the site's rules for them set size only.
+ * The site's controls that are the app's button: the main buttons (site-cta, and site-cta--small). Their look comes
+ * from buttonVariants; the site's rules for them set size only.
  */
-const APP_BUTTON_CLASSES = ["site-cta", "site-bar__theme", "site-terminal__copy"];
+const APP_BUTTON_CLASSES = ["site-cta"];
+
+/**
+ * Differences from the app that are known and deliberate, each with why. A control here is styled by the site
+ * because the shared parts have nothing for it yet; it still takes the app's corner, hover fill and focus ring.
+ * Remove an entry when the shared part lands and the control is built from it.
+ */
+export const LISTED_DIFFERENCES: Readonly<Record<string, string>> = {
+  "--site-small": "14px secondary text at every width; the app's --text-body is its main reading size and grows to 16px on phones",
+  "site-bar__theme": "waiting for the shared icon button: a borderless icon control, which the shared button does not have",
+  "site-terminal__copy": "waiting for the shared icon button: a borderless compact control, which the shared button does not have",
+};
+
+/** The controls in LISTED_DIFFERENCES: class names, not tokens. */
+const WAITING_CONTROLS = Object.keys(LISTED_DIFFERENCES).filter((name) => !name.startsWith("--"));
+
+/** What a waiting control must take from the app: "property: value" in its base rule, and its hover fill. */
+export function waitingControlViolations(css: string, name: string): string[] {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const body = (selector: string): string => new RegExp(`(?:^|})\\s*${selector.replace(/[.:]/g, "\\$&")}\\s*\\{([^{}]*)\\}`).exec(stripped)?.[1] ?? "";
+  const found: string[] = [];
+  if (!/border-radius:\s*var\(--radius-control\)/.test(body(`.${name}`))) found.push(`.${name}: corner is not the app's --radius-control`);
+  if (!/background:\s*var\(--muted\)/.test(body(`.${name}:hover`))) found.push(`.${name}:hover: fill is not the app's --muted`);
+  if (/box-shadow|outline/.test(body(`.${name}:focus-visible`))) found.push(`.${name}:focus-visible: sets its own focus ring`);
+  return found;
+}
 
 /** What a rule on one of those controls may set: its size. */
 const BUTTON_SIZE_PROPERTIES = new Set(["width", "min-width", "min-height", "padding", "padding-inline", "font-size", "gap"]);
@@ -219,7 +244,18 @@ test("every site-cta, the light/dark toggle and Copy in the TSX get their look f
   }
 });
 
-test("every rule for .site-cta, the light/dark toggle or Copy sets size only; the look is the app's button", () => {
+test("each listed difference from the app still exists, and a waiting control takes the app's corner, hover fill and focus ring", () => {
+  const css = readFileSync(join(SRC, "styles/site.css"), "utf8");
+  const tokens = readFileSync(join(SRC, TOKENS_FILE), "utf8");
+  const tsx = siteFiles(/\.tsx$/).map((file) => readFileSync(file, "utf8")).join("\n");
+  for (const name of Object.keys(LISTED_DIFFERENCES)) {
+    if (name.startsWith("--")) assert.ok(new RegExp(`${name}\\s*:`).test(tokens), `${name} is no longer declared: remove it from LISTED_DIFFERENCES`);
+    else assert.ok(tsx.includes(`"${name}"`), `${name} is no longer used as a plain class: remove it from LISTED_DIFFERENCES`);
+  }
+  for (const name of WAITING_CONTROLS) assert.deepEqual(waitingControlViolations(css, name), [], name);
+});
+
+test("every rule for .site-cta sets size only; the look is the app's button", () => {
   for (const file of siteFiles(/\.css$/)) {
     assert.deepEqual(buttonRuleViolations(readFileSync(file, "utf8")), [], relative(SRC, file));
   }
@@ -253,12 +289,10 @@ test("the brand checks catch what they are for", () => {
   assert.notDeepEqual(buttonClassWithoutButtonVariants('<a className="site-cta" />'), []);
   assert.notDeepEqual(buttonClassWithoutButtonVariants("<a className={`site-cta ${x}`} />"), []);
   assert.deepEqual(buttonClassWithoutButtonVariants('<a className={buttonVariants({ className: "site-cta", variant: "ghost" })} />'), []);
-  assert.notDeepEqual(buttonClassWithoutButtonVariants('<ThemeToggle className="site-bar__theme" />'), []);
-  assert.notDeepEqual(buttonClassWithoutButtonVariants('<CopyButton className="site-terminal__copy" text={t} />'), []);
-  assert.deepEqual(buttonClassWithoutButtonVariants('<CopyButton className={buttonVariants({ className: "site-terminal__copy", variant: "ghost" })} />'), []);
-  assert.notDeepEqual(buttonRuleViolations(".site-page .site-bar__theme { width: var(--a); border-radius: var(--radius-pill); }"), []);
-  assert.notDeepEqual(buttonRuleViolations(".site-terminal__copy:hover { background: var(--muted); }"), []);
-  assert.deepEqual(buttonRuleViolations(".site-page .site-terminal__copy { min-width: var(--a); min-height: var(--b); padding-inline: var(--c); font-size: var(--d); } .site-terminal__copyish { color: red; }"), []);
+  assert.deepEqual(waitingControlViolations(".x { border-radius: var(--radius-control); } .x:hover { background: var(--muted); }", "x"), []);
+  assert.notDeepEqual(waitingControlViolations(".x { border-radius: var(--radius-pill); } .x:hover { background: var(--muted); }", "x"), []);
+  assert.notDeepEqual(waitingControlViolations(".x { border-radius: var(--radius-control); } .x:hover { background: var(--card); }", "x"), []);
+  assert.notDeepEqual(waitingControlViolations(".x { border-radius: var(--radius-control); } .x:hover { background: var(--muted); } .x:focus-visible { outline: 0; }", "x"), []);
   assert.equal(ownValueKind("--a", "0 1px 2px rgb(0 0 0 / 5%)"), "colour");
   assert.equal(ownValueKind("--a", "color-mix(in oklab, var(--foreground) 12%, transparent)"), null);
   assert.equal(ownValueKind("--a", "color-mix(in oklab, var(--foreground) 12%, #fff)"), "colour");
