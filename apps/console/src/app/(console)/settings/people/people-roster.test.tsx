@@ -336,7 +336,7 @@ test("the list shows space in units a person reads, through the one rule People 
   assert.deepEqual(cells, [
     "Nothing stored yet",
     "Space used: Less than 1 MB",
-    "Space used: 1.0 MB",
+    "Space used: 1 MB",
     "Space used: 1.3 GB",
     "",
   ]);

@@ -6,13 +6,15 @@ export const WORKING_OUT_THE_SIZE = "Working out the size";
 
 const MEGABYTE = 1_000_000;
 const GIGABYTE = 1_000_000_000;
-const oneDecimal = (unit: "megabyte" | "gigabyte") =>
-  new Intl.NumberFormat("en", { maximumFractionDigits: 1, minimumFractionDigits: 1, style: "unit", unit, unitDisplay: "short" });
-const IN_MEGABYTES = oneDecimal("megabyte");
-const IN_GIGABYTES = oneDecimal("gigabyte");
+const TERABYTE = 1_000_000_000_000;
+const decimalUnit = (unit: "megabyte" | "gigabyte" | "terabyte") =>
+  new Intl.NumberFormat("en", { maximumFractionDigits: 1, style: "unit", unit, unitDisplay: "short" });
+const IN_MEGABYTES = decimalUnit("megabyte");
+const IN_GIGABYTES = decimalUnit("gigabyte");
+const IN_TERABYTES = decimalUnit("terabyte");
 
 /**
- * A known amount of space in units a person reads: nothing, less than a megabyte, then MB or GB with one decimal.
+ * A known amount of space: nothing, less than a megabyte, then MB, GB or TB with one decimal only below ten.
  * Decimal units, as file managers and the overview's "Retained" figure use. The one rule for People and Storage.
  */
 export function spaceWords(bytes: number): string {
@@ -22,9 +24,17 @@ export function spaceWords(bytes: number): string {
   if (bytes < MEGABYTE) {
     return "Less than 1 MB";
   }
-  // Round first, so 999.96 MB reads "1.0 GB", not "1,000.0 MB".
-  const megabytes = Math.round(bytes / (MEGABYTE / 10)) / 10;
-  return megabytes < 1000 ? IN_MEGABYTES.format(megabytes) : IN_GIGABYTES.format(bytes / GIGABYTE);
+  // At 999.5 of a unit, rounding whole would display 1,000: switch to the larger unit.
+  const [unitBytes, words]: readonly [number, Intl.NumberFormat] =
+    bytes < 999.5 * MEGABYTE
+      ? [MEGABYTE, IN_MEGABYTES]
+      : bytes < 999.5 * GIGABYTE
+        ? [GIGABYTE, IN_GIGABYTES]
+        : [TERABYTE, IN_TERABYTES];
+  // At 9.95, rounding to tenths would reach ten. Compare integer byte thresholds before dividing.
+  const stepsPerUnit = bytes < (unitBytes / 100) * 995 ? 10 : 1;
+  const rounded = Math.round(bytes / (unitBytes / stepsPerUnit)) / stepsPerUnit;
+  return words.format(rounded);
 }
 
 /** Space used, as Storage says it: the size, or that it is still being worked out. Never a dash. */

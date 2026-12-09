@@ -53,7 +53,7 @@ const SAID = {
   "Jordan Okafor": { method: `Signs in with Pocket ID ${WAITING}`, mark: WAITING, space: "Space used: 1.2 GB" },
   "Kit Rivera": { method: "Signs in with a password", mark: null, space: "Nothing stored yet" },
   "Ada Lee": {
-    method: "Signs in with a password (Pocket ID waiting for their next sign-in)", mark: "(Pocket ID waiting for their next sign-in)", space: "Space used: 350.0 MB",
+    method: "Signs in with a password (Pocket ID waiting for their next sign-in)", mark: "(Pocket ID waiting for their next sign-in)", space: "Space used: 350 MB",
   },
 } as const
 
