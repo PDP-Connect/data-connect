@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { type FeedStream, streamFeedRole } from "@pdpp/connector-protocol";
+import { formattedRecordText, isPageCode } from "@pdpp/display";
 import { fieldPolicyOf, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type {
 	ExpandCapability,
@@ -60,7 +61,7 @@ export function presentRecordParts(
 			capability?.usable === true && isFieldGranted(capability)
 				? expanded?.[capability.name] : undefined;
 		const read = value ? ("id" in value ? [value] : value.data) : [];
-		// Each child is drawn from its own stream's permissions; when they cannot be read, no child is drawn.
+		// A linked record's dates, previews and text all read the same scrubbed body.
 		const policy = fieldPolicyOf(metadata[link.stream]);
 		const records = policy
 			? read.map((record) => ({ ...record, data: omitWithheldFields(record.data, policy) ?? {} }))
@@ -73,13 +74,16 @@ export function presentRecordParts(
 				metadata[link.stream]?.field_capabilities ?? {},
 			).flatMap(([name, field]) => {
 				const value = record.data[name];
-				return capability?.cardinality === "has_one" &&
+				const schema = properties?.[name] ?? field.schema;
+				return isFieldGranted(field) &&
+					capability?.cardinality === "has_one" &&
 					field.role === "primary-title" &&
 					typeof value === "string" &&
-					value.trim() !== ""
+					value.trim() !== "" &&
+					!isPageCode(value, schema)
 					? [{
 							text: value.replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
-							...(properties?.[name]?.contentMediaType === "text/markdown" ? { markdown: true as const } : {}),
+							...(formattedRecordText(value, schema?.contentMediaType) ? { markdown: true as const } : {}),
 						}]
 					: [];
 			});

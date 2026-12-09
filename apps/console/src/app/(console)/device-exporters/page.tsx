@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SupportCopy } from "../components/support-copy.tsx";
+import { COULD_NOT_BE_LOADED } from "../components/load-failure-words.ts";
 import { formatConnectorKeyForDisplay } from "@pdpp/display"
 import type { ReactNode } from "react"
 import { ListPage } from "../components/page-kinds.tsx"
@@ -22,10 +23,14 @@ import {
 } from "../lib/owner-token.ts"
 import { listDeviceExporterDiagnostics } from "../lib/ref-client.ts"
 import { listConnectorManifests } from "../lib/rs-client.ts"
+import type { CollectorRuntimeRequirements } from "../lib/collector-setup-requirements.ts"
 import { CollectorSetup } from "./collector-setup.tsx"
 import { revokeUnusedDeviceExportersAction } from "./actions.ts"
 import { CollectorList } from "./collector-list.tsx"
 import { buildCollectorPractice } from "./collector-model.ts"
+
+// Both the server markup and the client read device ages against this request’s clock.
+const requestTime = () => Date.now()
 
 export const metadata = {
   title: "Collectors on your devices",
@@ -50,7 +55,7 @@ export default async function DeviceExportersPage({
     return (
       <RecordroomShellWithPalette>
         <CollectorPage>
-          <CollectorList add={<CollectorSetup collectorConnectorIds={["sample"]} referenceBaseUrl="https://maple.example.test" practice />} devices={practice} practice />
+          <CollectorList add={<CollectorSetup collectorConnectorIds={["sample"]} referenceBaseUrl="https://maple.example.test" practice />} devices={practice} now={requestTime()} practice />
         </CollectorPage>
       </RecordroomShellWithPalette>
     )
@@ -87,7 +92,7 @@ export default async function DeviceExportersPage({
         <RecordroomShellWithPalette>
           <CollectorPage>
             <p>
-              This could not be loaded.{" "}
+              {COULD_NOT_BE_LOADED}{" "}
               <a href="/device-exporters">Try again</a>.
             </p>
             <SupportCopy kind="load_failed" />
@@ -107,6 +112,12 @@ export default async function DeviceExportersPage({
         : []),
     ])
   )
+  const runtimeRequirementsByKey: Record<string, CollectorRuntimeRequirements> = Object.fromEntries(
+    connectorManifests.flatMap(manifest => {
+      const key = resolveLocalCollectorEnrollmentKey(collectorTemplates, manifest.connector_id)
+      return key && manifest.runtime_requirements ? [[key, manifest.runtime_requirements] as const] : []
+    })
+  )
   const devices = diagnostics.data
 
   return (
@@ -124,11 +135,13 @@ export default async function DeviceExportersPage({
             <CollectorSetup
               collectorConnectorIds={collectorConnectorIds}
               defaultConnectorId={defaultConnectorId}
+              runtimeRequirementsByKey={runtimeRequirementsByKey}
               referenceBaseUrl={referenceBaseUrl}
             />
           }
           collectorConnectorIds={collectorConnectorIds}
           devices={devices}
+          now={requestTime()}
           referenceBaseUrl={referenceBaseUrl}
           removeUnusedAction={revokeUnusedDeviceExportersAction}
         />

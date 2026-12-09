@@ -14,6 +14,8 @@ import {
   reconcileDirtyConnectorSummaryEvidence,
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 type ConnectorSummaryEvidence = Awaited<ReturnType<typeof getConnectorSummaryEvidence>>;
 
@@ -185,7 +187,7 @@ function requireStreamFact(facts: StreamFactsByStream | null, stream: string): S
 test("fold: an unresolved newer attempt does not regress an already-durably-proven stream; a never-proven stream still always advances", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     // Run 1 (full scope): messages committed, labels committed, threads never proven (not_staged).
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
@@ -207,8 +209,8 @@ test("fold: an unresolved newer attempt does not regress an already-durably-prov
         { checkpoint: "not_committed", collected: 0, stream: "threads" },
       ],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const evidence = await getConnectorSummaryEvidence("cin_a");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     const facts = factsFor(evidence);
     assert.ok(facts, "fold stores a per-stream fact map");
     assert.ok(facts.messages, "messages stream fact is present");
@@ -238,7 +240,7 @@ test("fold: evidence never crosses connections; instance-scoped reads exclude un
   await withTempDb(async () => {
     seedInstance("cin_one", "amazon");
     seedInstance("cin_two", "amazon");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_one",
       occurredAt: "2026-06-17T10:00:00.000Z",
@@ -253,11 +255,11 @@ test("fold: evidence never crosses connections; instance-scoped reads exclude un
       runId: "run_legacy",
       streams: [{ checkpoint: "committed", collected: 99, stream: "orders" }],
     });
-    const summary = await foldConnectorSummaryStreamFacts();
+    const summary = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     assert.equal(summary.eventsRead, 1, "only the attributable connection event is read");
     assert.equal(summary.refused, 0, "an event excluded by scope is not falsely reported as processed and refused");
-    const one = factsFor(await getConnectorSummaryEvidence("cin_one"));
-    const two = factsFor(await getConnectorSummaryEvidence("cin_two"));
+    const one = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_one"));
+    const two = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_two"));
     assert.ok(one, "cin_one has folded evidence");
     assert.ok(one.orders, "orders stream fact is present");
     assert.equal(one.orders.fact.collected, 5, "attributed evidence folds into its own connection");
@@ -269,9 +271,9 @@ test("fold: evidence never crosses connections; instance-scoped reads exclude un
 test("fold: checkpointed delta — a terminal event landing after a clean reconcile still folds without a dirty flag", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
-    await reconcileDirtyConnectorSummaryEvidence();
-    const before = await getConnectorSummaryEvidence("cin_a");
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const before = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     assert.ok(before, "evidence row exists before the late terminal event");
     assert.equal(before.dirty, false, "premise: row is clean before the late terminal event");
     // Terminal event lands with NO dirty marking (the race the sequence
@@ -283,8 +285,8 @@ test("fold: checkpointed delta — a terminal event landing after a clean reconc
       runId: "run_late",
       streams: [{ checkpoint: "committed", collected: 2, stream: "messages" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const after = await getConnectorSummaryEvidence("cin_a");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const after = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     const facts = factsFor(after);
     assert.ok(facts, "facts are present after the late terminal event folds");
     assert.ok(facts.messages, "messages stream fact is present");
@@ -307,8 +309,8 @@ test("fold: pre-change rows (NULL checkpoint) self-heal by folding full history 
       streams: [{ checkpoint: "committed", collected: 100, stream: "messages" }],
     });
     // Rebuild inserts the evidence row and immediately folds history.
-    await rebuildConnectorSummaryEvidence();
-    const evidence = await getConnectorSummaryEvidence("cin_a");
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     const facts = factsFor(evidence);
     assert.ok(facts, "facts are present after backfill");
     assert.ok(facts.messages, "messages stream fact is present");
@@ -325,15 +327,15 @@ test("fold: pre-change rows (NULL checkpoint) self-heal by folding full history 
 test("fold failure: rows stay visibly non-fresh and the failed pass reconciles nothing", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
-    await reconcileDirtyConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     // Inject a fold read failure: the fold's terminal-event reads hit
     // spine_events; renaming it makes readMaxTerminalEventSeq throw.
     getDb().exec("ALTER TABLE spine_events RENAME TO spine_events_hidden");
     try {
-      const result = await reconcileDirtyConnectorSummaryEvidence();
+      const result = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       assert.equal(result.reconciled, 0, "a failed fold must not run the normal dirty-row refresh");
-      const failedEvidence = await getConnectorSummaryEvidence("cin_a");
+      const failedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
       assert.ok(failedEvidence, "evidence row exists after the failed fold");
       assert.equal(failedEvidence.dirty, true, "the failure marks the row dirty");
       assert.equal(failedEvidence.state, "stale", "the failure is visible as a non-fresh state");
@@ -342,9 +344,9 @@ test("fold failure: rows stay visibly non-fresh and the failed pass reconciles n
       getDb().exec("ALTER TABLE spine_events_hidden RENAME TO spine_events");
     }
     // Once the fold can read again, the next pass repairs the rows.
-    const repaired = await reconcileDirtyConnectorSummaryEvidence();
+    const repaired = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.ok(repaired.reconciled >= 1, "the next pass repairs the previously failed rows");
-    const healedEvidence = await getConnectorSummaryEvidence("cin_a");
+    const healedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     assert.ok(healedEvidence, "evidence row exists after the repair pass");
     assert.equal(healedEvidence.state, "fresh");
     assert.equal(healedEvidence.last_error, null);
@@ -367,7 +369,7 @@ test("fold failure: rows stay visibly non-fresh and the failed pass reconciles n
 test("fold: a recovery-only terminal event with no collection_facts leaves stored evidence (value AND provenance) completely untouched", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "amazon");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     // Prior full-scope run: orders and order_items both measured complete.
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
@@ -388,8 +390,8 @@ test("fold: a recovery-only terminal event with no collection_facts leaves store
       recoveryOnly: true,
       runId: "run_2",
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const orders = requireStreamFact(facts, "orders");
     const orderItems = requireStreamFact(facts, "order_items");
     assert.equal(orders.fact.checkpoint, "committed", "untouched stream keeps prior evidence");
@@ -409,7 +411,7 @@ test("fold: a recovery-only terminal event with no collection_facts leaves store
 test("fold: a genuine full-scope run after a recovery-only run still replaces evidence normally (unchanged prior behavior)", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "amazon");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       occurredAt: "2026-06-17T10:00:00.000Z",
@@ -431,8 +433,8 @@ test("fold: a genuine full-scope run after a recovery-only run still replaces ev
       runId: "run_3",
       streams: [{ checkpoint: "committed", collected: 20, considered: 22, stream: "order_items" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const orderItems = requireStreamFact(facts, "order_items");
     assert.equal(orderItems.fact.collected, 20, "the genuine newer measurement replaces the stored fact");
     assert.equal(orderItems.run_id, "run_3", "provenance correctly advances to the run that actually measured it");
@@ -450,7 +452,7 @@ test("fold: a genuine full-scope run after a recovery-only run still replaces ev
 test("acceptance: Amazon-shaped recovery-only run (15 gaps recovered) leaves stored evidence for both streams untouched", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a8ec003e6d441205d646f178", "amazon");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a8ec003e6d441205d646f178",
       occurredAt: "2026-07-10T00:00:00.000Z",
@@ -467,8 +469,8 @@ test("acceptance: Amazon-shaped recovery-only run (15 gaps recovered) leaves sto
       recoveryOnly: true,
       runId: "run_1784155457650",
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a8ec003e6d441205d646f178"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a8ec003e6d441205d646f178"));
     const orders = requireStreamFact(facts, "orders");
     const orderItems = requireStreamFact(facts, "order_items");
     assert.equal(orders.fact.checkpoint, "committed", "orders keeps prior evidence");
@@ -494,7 +496,7 @@ test("acceptance: Amazon-shaped recovery-only run (15 gaps recovered) leaves sto
 test("monotonic guard: a later committed success followed by a cancelled/not_committed run keeps the committed proof", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       eventType: "run.completed",
@@ -511,8 +513,8 @@ test("monotonic guard: a later committed success followed by a cancelled/not_com
       runId: "run_cancelled",
       streams: [{ checkpoint: "not_committed", collected: 20, stream: "messages" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const messages = requireStreamFact(facts, "messages");
     assert.equal(messages.fact.checkpoint, "committed", "the cancelled run must not regress the committed proof");
     assert.equal(messages.run_id, "run_success", "provenance stays with the run that actually proved it");
@@ -523,7 +525,7 @@ test("monotonic guard: a later committed success followed by a cancelled/not_com
 test("monotonic guard: a later committed success followed by a failed/not_staged run keeps the committed proof", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       eventType: "run.completed",
@@ -538,8 +540,8 @@ test("monotonic guard: a later committed success followed by a failed/not_staged
       runId: "run_failed",
       streams: [{ checkpoint: "not_staged", collected: 0, stream: "threads" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const threads = requireStreamFact(facts, "threads");
     assert.equal(threads.fact.checkpoint, "committed", "the failed run must not regress the committed proof");
     assert.equal(threads.run_id, "run_success");
@@ -550,7 +552,7 @@ test("monotonic guard: a later committed success followed by a failed/not_staged
 test("monotonic guard: repeated failure-only attempts on a never-proven stream stay honestly unresolved (never silently promoted)", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       eventType: "run.failed",
@@ -565,8 +567,8 @@ test("monotonic guard: repeated failure-only attempts on a never-proven stream s
       runId: "run_2",
       streams: [{ checkpoint: "not_committed", collected: 0, stream: "attachments" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const attachments = requireStreamFact(facts, "attachments");
     assert.notEqual(attachments.fact.checkpoint, "committed", "no attempt here ever proved coverage");
     assert.notEqual(attachments.fact.checkpoint, "disabled");
@@ -578,7 +580,7 @@ test("monotonic guard: repeated failure-only attempts on a never-proven stream s
 test("monotonic guard: a later committed success still advances past a prior committed proof (forward progress unaffected)", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       eventType: "run.completed",
@@ -593,8 +595,8 @@ test("monotonic guard: a later committed success still advances past a prior com
       runId: "run_2",
       streams: [{ checkpoint: "committed", collected: 5, stream: "labels" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const labels = requireStreamFact(facts, "labels");
     assert.equal(labels.fact.collected, 5, "a newer genuine proof still replaces an older one");
     assert.equal(labels.run_id, "run_2");
@@ -605,7 +607,7 @@ test("monotonic guard: a later committed success still advances past a prior com
 test("monotonic guard: a legitimate skipped/accepted-absence fact with a proving checkpoint still counts as durable proof (not blocked)", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     // A stream whose parent state_stream was disabled (persistState: false)
     // reads checkpoint "disabled" even though the run also emits a skip —
     // that is a legitimate accepted-absence proof, not an unresolved attempt.
@@ -631,8 +633,8 @@ test("monotonic guard: a legitimate skipped/accepted-absence fact with a proving
       runId: "run_2",
       streams: [{ checkpoint: "not_committed", collected: 0, stream: "message_bodies" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const messageBodies = requireStreamFact(facts, "message_bodies");
     assert.equal(messageBodies.fact.checkpoint, "disabled", "the accepted-absence proof is not regressed");
     assert.equal(messageBodies.run_id, "run_1");
@@ -648,7 +650,7 @@ test("monotonic guard: a legitimate skipped/accepted-absence fact with a proving
 test("recovery-only interaction: genuine success -> N recovery-only successes -> interleaved cancelled attempt -> stored fact still reads the original committed proof", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       eventType: "run.completed",
@@ -680,8 +682,8 @@ test("recovery-only interaction: genuine success -> N recovery-only successes ->
         { checkpoint: "not_committed", collected: 15, stream: "threads" },
       ],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const facts = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const facts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const messages = requireStreamFact(facts, "messages");
     const threads = requireStreamFact(facts, "threads");
     assert.equal(messages.fact.checkpoint, "committed", "stored fact still reads the original committed proof");
@@ -696,7 +698,7 @@ test("recovery-only interaction: genuine success -> N recovery-only successes ->
 test("recompute/self-heal: a full rebuild from existing event history reproduces the SAME monotonic result as the incremental fold", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       eventType: "run.completed",
@@ -711,16 +713,16 @@ test("recompute/self-heal: a full rebuild from existing event history reproduces
       runId: "run_cancelled",
       streams: [{ checkpoint: "not_committed", collected: 20, stream: "messages" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const incremental = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const incremental = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const incrementalMessages = requireStreamFact(incremental, "messages");
     assert.equal(incrementalMessages.fact.checkpoint, "committed");
 
     // Force a from-scratch rebuild: re-derives stream_latest_facts_json by
     // replaying the full terminal history from event_seq 0, exactly what a
     // recompute/self-heal pass does for a pre-change (NULL-checkpoint) row.
-    await rebuildConnectorSummaryEvidence();
-    const recomputed = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const recomputed = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const recomputedMessages = requireStreamFact(recomputed, "messages");
     assert.equal(
       recomputedMessages.fact.checkpoint,
@@ -754,7 +756,7 @@ test("recompute/self-heal: a full rebuild from existing event history reproduces
 test("existing-row self-heal: a row pre-seeded in the EXACT pre-fix corrupted shape (checkpoint already parked past the corrupting event) heals via an ordinary reconcile call, with no Gmail-specific mutation", async () => {
   await withTempDb(async () => {
     seedInstance("cin_gmail_shaped", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // The full terminal history exists exactly as it would in production:
     // a genuine committed success followed by an owner-cancelled attempt
@@ -851,7 +853,7 @@ test("existing-row self-heal: a row pre-seeded in the EXACT pre-fix corrupted sh
     // The healing action is an ORDINARY reconcile call — the same call every
     // `/_ref/connectors` read already makes and the server already runs at
     // startup. No connector-specific branch, no manual repair script.
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const healedRow = getDb()
       .prepare("SELECT stream_facts_fold_version FROM connector_summary_evidence WHERE connector_instance_id = ?")
@@ -861,7 +863,7 @@ test("existing-row self-heal: a row pre-seeded in the EXACT pre-fix corrupted sh
       healedRow.stream_facts_fold_version >= 2,
       "the row is stamped current under the new fold-logic version after healing"
     );
-    const healedFacts = factsFor(await getConnectorSummaryEvidence("cin_gmail_shaped"));
+    const healedFacts = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_gmail_shaped"));
     const healedMessages = requireStreamFact(healedFacts, "messages");
     const healedThreads = requireStreamFact(healedFacts, "threads");
     assert.equal(
@@ -891,7 +893,7 @@ test("existing-row self-heal: a row pre-seeded in the EXACT pre-fix corrupted sh
 test("terminal CAS: a pass with a stale baseline cannot regress an already-current checkpoint", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const seq1 = seedTerminalEvent({
       connectorInstanceId: "cin_a",
       occurredAt: "2026-06-17T13:00:00.000Z",
@@ -908,9 +910,9 @@ test("terminal CAS: a pass with a stale baseline cannot regress an already-curre
 
     // A first fold pass observes both events and commits through seq2 —
     // this is the "newer" pass in the race, landing first.
-    const firstPass = await foldConnectorSummaryStreamFacts();
+    const firstPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     assert.equal(firstPass.folded, 2, "both terminal events merged: seq1 then superseded by seq2");
-    const afterFirstPass = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    const afterFirstPass = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const afterFirstPassMessages = requireStreamFact(afterFirstPass, "messages");
     assert.equal(afterFirstPassMessages.fact.collected, 20, "the first pass folded through the latest event");
     const afterFirstCheckpoint = getDb()
@@ -934,9 +936,9 @@ test("terminal CAS: a pass with a stale baseline cannot regress an already-curre
       .prepare("UPDATE connector_summary_evidence SET stream_facts_event_seq = ? WHERE connector_instance_id = ?")
       .run(seq1, "cin_a");
 
-    const secondPass = await foldConnectorSummaryStreamFacts();
+    const secondPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     assert.equal(secondPass.folded, 1, "the rewound row participates again (its checkpoint looks stale)");
-    const afterSecondPass = factsFor(await getConnectorSummaryEvidence("cin_a"));
+    const afterSecondPass = factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a"));
     const afterSecondPassMessages = requireStreamFact(afterSecondPass, "messages");
     assert.equal(
       afterSecondPassMessages.fact.collected,
@@ -982,7 +984,7 @@ test("fold: a zero-checkpoint historical row recovers when a genuinely new corre
     getDb()
       .prepare("UPDATE connector_instances SET manifest_generation = 1 WHERE connector_instance_id = ?")
       .run("cin_recovers");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const evidenceGeneration = getDb()
       .prepare("SELECT manifest_generation FROM connector_summary_evidence WHERE connector_instance_id = ?")
       .get<{ manifest_generation: number }>("cin_recovers");
@@ -1026,7 +1028,7 @@ test("fold: a zero-checkpoint historical row recovers when a genuinely new corre
         "cin_recovers"
       );
 
-    const firstPass = await foldConnectorSummaryStreamFacts(["cin_recovers"]);
+    const firstPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_recovers"]);
     assert.equal(firstPass.participants, 1, "the row participates on its first pass after the generation bump");
     assert.equal(firstPass.refused, 1, "the generation-mismatched event is refused, not folded as proof");
 
@@ -1045,7 +1047,7 @@ test("fold: a zero-checkpoint historical row recovers when a genuinely new corre
 
     // Property (b): a repeat pass with NOTHING new must not re-participate
     // (the starvation guard `rowNeedsFoldParticipation` exists for).
-    const repeatPass = await foldConnectorSummaryStreamFacts(["cin_recovers"]);
+    const repeatPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_recovers"]);
     assert.equal(
       repeatPass.participants,
       0,
@@ -1061,7 +1063,7 @@ test("fold: a zero-checkpoint historical row recovers when a genuinely new corre
       runId: "run_current_generation",
       streams: [{ checkpoint: "committed", collected: 7, stream: "messages" }],
     });
-    const recoveryPass = await foldConnectorSummaryStreamFacts(["cin_recovers"]);
+    const recoveryPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_recovers"]);
     assert.equal(
       recoveryPass.participants,
       1,
@@ -1081,7 +1083,7 @@ test("fold: a zero-checkpoint historical row recovers when a genuinely new corre
     assert.ok(recovered, "evidence row exists after recovery");
     assert.equal(recovered.terminal_facts_state, "current", "the row recovers to current, not stuck historical");
     assert.equal(recovered.terminal_facts_reason_code, null);
-    const recoveredFacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_recovers")), "messages");
+    const recoveredFacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_recovers")), "messages");
     assert.equal(recoveredFacts.run_id, "run_current_generation", "the new event's fact is what folded in");
     assert.equal(recoveredFacts.fact.collected, 7);
   });
@@ -1121,7 +1123,7 @@ test("fold: an ALREADY-STRANDED checkpoint-0 historical row (production shape) r
     // same shared page-wide `maxSeq` the real sweep computes across the
     // whole fleet.
     seedInstance("cin_unrelated_busy", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     for (let i = 0; i < 25; i += 1) {
       seedTerminalEvent({
         connectorInstanceId: "cin_unrelated_busy",
@@ -1130,7 +1132,7 @@ test("fold: an ALREADY-STRANDED checkpoint-0 historical row (production shape) r
         streams: [{ checkpoint: "committed", collected: i, stream: "messages" }],
       });
     }
-    await foldConnectorSummaryStreamFacts(["cin_unrelated_busy"]);
+    await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_unrelated_busy"]);
     const unrelatedHighWater = getDb()
       .prepare("SELECT MAX(event_seq) AS max_seq FROM spine_events")
       .get<{ max_seq: number }>();
@@ -1170,7 +1172,7 @@ test("fold: an ALREADY-STRANDED checkpoint-0 historical row (production shape) r
     // Confirm the stranded row is genuinely excluded while clean -- the
     // documented starvation guard must still hold before any recovery
     // signal arrives.
-    const beforeDirty = await foldConnectorSummaryStreamFacts(["cin_stranded_active"]);
+    const beforeDirty = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_stranded_active"]);
     assert.equal(beforeDirty.participants, 0, "a clean stranded row must not participate (starvation guard)");
     const stillStranded = getDb()
       .prepare("SELECT stream_facts_event_seq FROM connector_summary_evidence WHERE connector_instance_id = ?")
@@ -1185,7 +1187,7 @@ test("fold: an ALREADY-STRANDED checkpoint-0 historical row (production shape) r
       .prepare("UPDATE connector_summary_evidence SET dirty = 1 WHERE connector_instance_id = ?")
       .run("cin_stranded_active");
 
-    const recoveryPass = await foldConnectorSummaryStreamFacts(["cin_stranded_active"]);
+    const recoveryPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_stranded_active"]);
     assert.equal(recoveryPass.participants, 1, "a DIRTY stranded row must re-enter the fold exactly once");
 
     const afterRecovery = getDb()
@@ -1208,7 +1210,7 @@ test("fold: an ALREADY-STRANDED checkpoint-0 historical row (production shape) r
     // row. This is the property that distinguishes the fix from the old
     // unconditional-participation starvation bug: recovery costs ONE pass,
     // not every pass forever.
-    const quietPass = await foldConnectorSummaryStreamFacts(["cin_stranded_active"]);
+    const quietPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_stranded_active"]);
     assert.equal(
       quietPass.participants,
       0,
@@ -1221,7 +1223,7 @@ test("fold: an ALREADY-STRANDED checkpoint-0 historical row (production shape) r
     getDb()
       .prepare("UPDATE connector_summary_evidence SET dirty = 1 WHERE connector_instance_id = ?")
       .run("cin_stranded_active");
-    const secondDirtyPass = await foldConnectorSummaryStreamFacts(["cin_stranded_active"]);
+    const secondDirtyPass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_stranded_active"]);
     assert.equal(
       secondDirtyPass.participants,
       0,
@@ -1251,7 +1253,7 @@ test("fold: a checkpoint-0 participant does not drag the shared read floor back 
   await withTempDb(async () => {
     seedInstance("cin_advanced", "gmail");
     seedInstance("cin_no_position", "imessage");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // Give the advanced row a real, far-along position in the log.
     for (let i = 0; i < 12; i += 1) {
@@ -1262,7 +1264,7 @@ test("fold: a checkpoint-0 participant does not drag the shared read floor back 
         streams: [{ checkpoint: "committed", collected: i, stream: "messages" }],
       });
     }
-    await foldConnectorSummaryStreamFacts(["cin_advanced"]);
+    await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_advanced"]);
     const advanced = getDb()
       .prepare("SELECT stream_facts_event_seq FROM connector_summary_evidence WHERE connector_instance_id = ?")
       .get<{ stream_facts_event_seq: number | null }>("cin_advanced");
@@ -1297,7 +1299,7 @@ test("fold: a checkpoint-0 participant does not drag the shared read floor back 
       streams: [{ checkpoint: "committed", collected: 99, stream: "messages" }],
     });
 
-    const pass = await foldConnectorSummaryStreamFacts(["cin_advanced", "cin_no_position"]);
+    const pass = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_advanced", "cin_no_position"]);
     assert.equal(pass.participants, 2, "premise: both rows participate in the same pass");
     assert.equal(
       pass.minimumCheckpointBefore,
@@ -1334,7 +1336,7 @@ test("fold: a checkpoint-0 participant does not drag the shared read floor back 
 test("measured-boundary guard: an incremental committed run carrying no coverage keys must not erase a measured proof", async () => {
   await withTempDb(async () => {
     seedInstance("cin_ac", "apple_contacts");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     // A genuine full_refresh run: a real enumeration boundary, 1 contact.
     seedTerminalEvent({
       connectorInstanceId: "cin_ac",
@@ -1352,8 +1354,8 @@ test("measured-boundary guard: an incremental committed run carrying no coverage
       runId: "run_incremental",
       streams: [{ checkpoint: "committed", collected: 0, stream: "contacts" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_ac")), "contacts");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_ac")), "contacts");
     // Assert the REASON the proof survived, not merely that some fact exists:
     // the surviving fact must be the measured one, from the run that measured
     // it, carrying both coverage keys intact.
@@ -1371,7 +1373,7 @@ test("measured-boundary guard: an incremental committed run carrying no coverage
 test("measured-boundary guard: a genuine measured zero still replaces a larger prior proof (a truthful zero stays expressible)", async () => {
   await withTempDb(async () => {
     seedInstance("cin_ac", "apple_contacts");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_ac",
       eventType: "run.completed",
@@ -1389,8 +1391,8 @@ test("measured-boundary guard: a genuine measured zero still replaces a larger p
       runId: "run_now_empty",
       streams: [{ checkpoint: "committed", collected: 0, considered: 0, covered: 0, stream: "contacts" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_ac")), "contacts");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_ac")), "contacts");
     assert.equal(contacts.fact.considered, 0, "a measured zero denominator must replace the stale larger one");
     assert.equal(contacts.fact.covered, 0, "a measured zero numerator must replace the stale larger one");
     assert.equal(contacts.run_id, "run_now_empty", "the newest MEASURING run owns the fact, regardless of magnitude");
@@ -1400,7 +1402,7 @@ test("measured-boundary guard: a genuine measured zero still replaces a larger p
 test("measured-boundary guard: a later smaller measurement replaces a larger one (newest measurement wins, not the maximum)", async () => {
   await withTempDb(async () => {
     seedInstance("cin_ac", "apple_contacts");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_ac",
       eventType: "run.completed",
@@ -1415,8 +1417,8 @@ test("measured-boundary guard: a later smaller measurement replaces a larger one
       runId: "run_three",
       streams: [{ checkpoint: "committed", collected: 3, considered: 3, covered: 3, stream: "contacts" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_ac")), "contacts");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_ac")), "contacts");
     assert.equal(contacts.fact.considered, 3, "the fold keeps the NEWEST measurement, never the largest");
     assert.equal(contacts.run_id, "run_three");
   });
@@ -1425,7 +1427,7 @@ test("measured-boundary guard: a later smaller measurement replaces a larger one
 test("measured-boundary guard: a stream never measured still tracks its newest attempt (absence of proof is never masked)", async () => {
   await withTempDb(async () => {
     seedInstance("cin_ac", "apple_contacts");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     // No run here ever measured a boundary; the guard must not freeze the
     // first non-measuring fact in place and hide later attempts.
     seedTerminalEvent({
@@ -1442,8 +1444,8 @@ test("measured-boundary guard: a stream never measured still tracks its newest a
       runId: "run_b",
       streams: [{ checkpoint: "committed", collected: 2, stream: "contacts" }],
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_ac")), "contacts");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const contacts = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_ac")), "contacts");
     assert.equal(contacts.fact.collected, 2, "a never-measured stream still advances to its newest attempt");
     assert.equal(contacts.run_id, "run_b");
     assert.equal(contacts.fact.considered, undefined, "and it is still honestly unmeasured, not synthesized");
@@ -1453,7 +1455,7 @@ test("measured-boundary guard: a stream never measured still tracks its newest a
 test("existing-row self-heal: a row already folded under v5 with its proof ERASED recovers the measured proof from retained history", async () => {
   await withTempDb(async () => {
     seedInstance("cin_ac_stale", "apple_contacts");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // The real production history: a full enumeration that measured 1/1,
     // then an incremental change-feed pass that committed its checkpoint
@@ -1508,9 +1510,9 @@ test("existing-row self-heal: a row already folded under v5 with its proof ERASE
     assert.equal(preFix.fact.considered, undefined, "precondition: the stored row really is in the erased shape");
 
     // An ordinary reconcile — no connector-specific mutation, no manual repair.
-    await reconcileDirtyConnectorSummaryEvidence();
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
-    const healed = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_ac_stale")), "contacts");
+    const healed = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_ac_stale")), "contacts");
     assert.equal(healed.fact.considered, 1, "the measured denominator is recovered from retained event history");
     assert.equal(healed.fact.covered, 1, "the measured numerator is recovered too");
     assert.equal(healed.run_id, "run_1787343668906", "provenance points back at the run that actually measured");
@@ -1520,7 +1522,7 @@ test("existing-row self-heal: a row already folded under v5 with its proof ERASE
 test("recovery run closing 2 of 2 gaps moves owner-visible coverage 3/5 -> 5/5", async () => {
   await withTempDb(async () => {
     seedInstance("cin_recovery_2_of_2", "usaa");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_recovery_2_of_2",
       occurredAt: "2026-08-22T00:00:00.000Z",
@@ -1542,8 +1544,8 @@ test("recovery run closing 2 of 2 gaps moves owner-visible coverage 3/5 -> 5/5",
       recoveryOnly: true,
       runId: "run_recovery_2_of_2",
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_recovery_2_of_2")), "transactions");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_recovery_2_of_2")), "transactions");
     assert.equal(fact.fact.covered, 5);
     assert.equal(fact.fact.considered, 5);
     assert.equal(fact.run_id, "run_recovery_2_of_2");
@@ -1553,7 +1555,7 @@ test("recovery run closing 2 of 2 gaps moves owner-visible coverage 3/5 -> 5/5",
 test("recovery run closing NOTHING does not advance coverage", async () => {
   await withTempDb(async () => {
     seedInstance("cin_recovery_nothing", "usaa");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_recovery_nothing",
       occurredAt: "2026-08-22T00:00:00.000Z",
@@ -1571,8 +1573,8 @@ test("recovery run closing NOTHING does not advance coverage", async () => {
       recoveryOnly: true,
       runId: "run_recovery_nothing",
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_recovery_nothing")), "transactions");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_recovery_nothing")), "transactions");
     assert.equal(fact.fact.covered, 3);
     assert.equal(fact.fact.considered, 5);
     assert.equal(fact.run_id, "run_prior_3_of_5");
@@ -1582,7 +1584,7 @@ test("recovery run closing NOTHING does not advance coverage", async () => {
 test("partial recovery advances coverage by exactly the number of gaps closed", async () => {
   await withTempDb(async () => {
     seedInstance("cin_recovery_partial", "usaa");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_recovery_partial",
       occurredAt: "2026-08-22T00:00:00.000Z",
@@ -1601,8 +1603,8 @@ test("partial recovery advances coverage by exactly the number of gaps closed", 
       recoveryOnly: true,
       runId: "run_recovery_partial",
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_recovery_partial")), "transactions");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_recovery_partial")), "transactions");
     assert.equal(fact.fact.covered, 4);
     assert.equal(fact.fact.considered, 5);
   });
@@ -1611,7 +1613,7 @@ test("partial recovery advances coverage by exactly the number of gaps closed", 
 test("same gap counted twice does not double-advance coverage", async () => {
   await withTempDb(async () => {
     seedInstance("cin_recovery_dedupe", "usaa");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_recovery_dedupe",
       occurredAt: "2026-08-22T00:00:00.000Z",
@@ -1633,8 +1635,8 @@ test("same gap counted twice does not double-advance coverage", async () => {
       recoveryOnly: true,
       runId: "run_recovery_dedupe",
     });
-    await reconcileDirtyConnectorSummaryEvidence();
-    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence("cin_recovery_dedupe")), "transactions");
+    await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const fact = requireStreamFact(factsFor(await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_recovery_dedupe")), "transactions");
     assert.equal(fact.fact.covered, 4);
     assert.equal(fact.fact.considered, 5);
   });

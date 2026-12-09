@@ -18,6 +18,7 @@ import { knownFalseConditions } from "./known-false-conditions.ts";
 import { ConsentDisclosures, ConsentFacts } from "./reachability-consent.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { projectCatalogFixture } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -43,6 +44,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const stable = { addressStability: { known: true, value: "stable" } };
 const available = { reason: "admitted", state: "available" };
 // "present" here is a prerequisite the host observed with a version: positive evidence. The real catalog shape is in real-gozar-shapes.fixture.ts.
 const prerequisite = (id: string, state: string) => ({ id, label: id, observedAt: "x", remedy: null, state, version: state === "present" ? { known: true, value: "1.80.0" } : { known: false, reason: "n" } });
@@ -808,10 +810,81 @@ test("for an assistant on the internet with no ready way that keeps its address,
   const catalog = { ...noTailscale, providers: noTailscale.providers.filter((item) => item.providerId === "localhost-run" || item.providerId === "tailscale-funnel") };
   await withScreen(host(() => catalog), async ({ calls, container, settle }) => {
     await settle();
-    assert.match(container.textContent ?? "", /ChatGPT needs an address that stays the same\. Tailscale gives you one with a free account\./);
+    // No way's data says it needs a free account, so the sentence does not claim one.
+    assert.match(container.textContent ?? "", /ChatGPT needs an address that stays the same\. One way to get one: Tailscale\./);
+    assert.doesNotMatch(container.textContent ?? "", /free account\./);
     assert.equal(checkedWay(container), null);
     assert.ok(!calls.some((call) => call.url === "/drafts"), "nothing is prepared until the person chooses");
   }, undefined, { assistantReach: "internet", assistantName: "ChatGPT" });
+});
+
+test("the way the sentence names is the first one in this computer's list that keeps its address and is not ready", async () => {
+  const notReady = { prerequisites: [prerequisite("domain", "missing")] };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("ngrok-https-edge", notReady), way("cloudflare-named", notReady)] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare\./);
+    assert.doesNotMatch(container.textContent ?? "", /Tailscale|One way to get one: ngrok/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("with no way in the list that keeps its address, only the first sentence shows", async () => {
+  const catalog = { ...noTailscale, providers: [way("localhost-run")] };
+  await withScreen(host(() => catalog), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\./);
+    assert.doesNotMatch(container.textContent ?? "", /One way to get one/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("beside a way whose address has a port, the way's own note shows; beside the others, none", async () => {
+  const note = "Made-up note the way wrote about its port.";
+  const catalog = { ...noTailscale, providers: [
+    way("localhost-run"),
+    way("cloudflare-named", { portInAddress: { known: true, value: true }, portNote: note }),
+    way("ngrok-https-edge", { portInAddress: { known: false, reason: "decided-at-start" }, portNote: note }),
+  ] };
+  await withScreen(host(() => projectCatalogFixture(catalog)), async ({ container, settle }) => {
+    await settle();
+    const rows = [...container.querySelectorAll("label")].map((node) => node.textContent ?? "");
+    assert.equal(rows.filter((row) => row.includes(note)).length, 1);
+    assert.match(rows.find((row) => row.includes(note)) ?? "", /Cloudflare/);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
+});
+
+test("an inventory without new facts renders the integration way list", async () => {
+  const inventory = projectCatalogFixture({
+    ...noTailscale,
+    providers: [way("localhost-run"), way("own-address"), way("cloudflare-named"), way("ngrok-https-edge")],
+  });
+  await withScreen(host(() => inventory), async ({ container, settle }) => {
+    await settle();
+    const choices = container.querySelector('fieldset[aria-label="Choose a way"]');
+    assert.ok(choices);
+    const rows = [...choices.querySelectorAll("label")].map((label) => {
+      const radio = label.querySelector("input")!;
+      return [radio.getAttribute("aria-label"), label.querySelector(".pdpp-caption")?.textContent, radio.checked, radio.disabled];
+    });
+    // The captions, order, selection and fold from the integration list for this catalog.
+    assert.deepEqual(rows, [
+      ["Your own address", "Needs a web address you already use.", true, false],
+      ["Cloudflare", "Needs a domain you own.", false, false],
+      ["ngrok", "Free. Needs an ngrok account.", false, false],
+      ["Temporary address", "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Example Assistant.", false, false],
+    ]);
+    assert.equal(choices.querySelector("summary")?.textContent, "Other ways");
+    assert.equal(choices.querySelector("details label input")?.getAttribute("aria-label"), "Temporary address");
+    assert.doesNotMatch(container.textContent ?? "", /needs an address that stays the same|with a free account/);
+  }, undefined, { assistantReach: "internet", assistantName: "Example Assistant" });
+});
+
+test("the assistant step adds \", with a free account\" when the named way's data says its account is free", async () => {
+  const notReady = { ...stable, prerequisites: [prerequisite("domain", "missing")] };
+  const catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named", { ...notReady, needsAccount: { known: true, value: true }, accountFree: { known: true, value: true } })] };
+  await withScreen(host(() => projectCatalogFixture(catalog)), async ({ container, settle }) => {
+    await settle();
+    assert.match(container.textContent ?? "", /Made-up Assistant needs an address that stays the same\. One way to get one: Cloudflare, with a free account\./);
+  }, undefined, { assistantReach: "internet", assistantName: "Made-up Assistant" });
 });
 
 test("in Settings, with no assistant, the temporary address keeps its place and gets the short line", async () => {

@@ -3,7 +3,11 @@
 // Pure display mapping for one live route card. It reads only fields the server
 // already reports; it never creates publication, proof or cleanup claims.
 
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { formatLocalTime, type LocalTimeOptions as TimeOptions } from "./plain-text.ts";
+import { type AddressStability, addressPortNote, wayAddressStability } from "./way-text.ts";
 type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
 export type RouteDisplayInput = {
@@ -15,10 +19,15 @@ export type RouteDisplayInput = {
   /** The server's own end time for this route, when it reports one. */
   expiresAt?: Known<string>;
   handle?: { kind?: string };
+  /** The way this address runs through, from the host's start record. Null when the host does not know it. */
+  providerId?: string | null;
+  addressStability?: Known<AddressStability>;
   /** What the relay library says is wrong. Only its id is read here; its text never reaches a person. */
   binding?: { remedy?: { id?: string } | null };
   /** True when the owner asked for a stop that settled. False when the host holds no such stop. Absent when it was not asked. */
   stopRequested?: boolean;
+  /** What the way says about this route's address once it is on. Optional in older server responses. */
+  properties?: { address?: { portInAddress?: boolean | null; portNote?: string | null } };
 };
 
 /** A route can be offered only while published and verified. */
@@ -31,7 +40,7 @@ export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verificatio
 /** Why a route needs the owner, when the server's state alone would show On or Off. */
 export type Attention = "lost" | "expired" | "recheck-failed" | "cleanup-unconfirmed";
 
-// The four words the owner sees: Off, Turning on, On, Needs your action
+// The four words the owner sees: Off, Turning on, On, Needs you
 // (plus Turning off while a stop is under way).
 const phaseStatus: Record<string, string> = {
   verified: "On",
@@ -73,15 +82,15 @@ export function routeHeadline(
   proofRefreshUnsupported: boolean,
   attention: Attention | null = null
 ): string {
-  if (proofRefreshUnsupported || attention) return "Needs your action";
+  if (proofRefreshUnsupported || attention) return NEEDS_YOU;
   if (route.state === "released" && route.cleanup.state === "confirmed") return "Off";
-  if (lifecyclePhase !== "stopping" && endedWithUnconfirmedCleanup(route, lifecyclePhase)) return "Needs your action";
+  if (lifecyclePhase !== "stopping" && endedWithUnconfirmedCleanup(route, lifecyclePhase)) return NEEDS_YOU;
   if (firstCheckRunning(route, lifecyclePhase)) return "Turning on";
   const shown = route.presentation
-    ? route.presentation.label === "Verified" ? "On" : "Needs your action"
-    : phaseStatus[lifecyclePhase ?? route.routeState] ?? "Needs your action";
+    ? route.presentation.label === "Verified" ? "On" : NEEDS_YOU
+    : phaseStatus[lifecyclePhase ?? route.routeState] ?? NEEDS_YOU;
   // An address the host has closed and confirmed closed leaves the person nothing to do.
-  return shown === "Needs your action" && route.cleanup.state === "confirmed" ? "Off" : shown;
+  return shown === NEEDS_YOU && route.cleanup.state === "confirmed" ? "Off" : shown;
 }
 
 // One sentence under the status, only where the status alone would not say it.
@@ -140,17 +149,16 @@ export function expiryLine(route: RouteDisplayInput, options: TimeOptions): stri
   return route.handle?.kind === "session" ? "Temporary address; it may turn off or change" : null;
 }
 
-/** "just now", "5 min ago", "2 hr ago", "3 days ago". */
-export function relativeAge(value: string | null, now: number): string | null {
-  const then = value ? Date.parse(value) : Number.NaN;
-  if (!Number.isFinite(then)) return null;
-  const minutes = Math.floor(Math.max(0, now - then) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "1 day ago" : `${days} days ago`;
+/** The phrase for how long ago a check ran ("just now", "5 minutes ago"), or null when no check time is reported. The person's language and zone are always passed in. */
+export function relativeAge(value: string | null, now: number, person: Pick<TimeOptions, "language" | "zone">): string | null {
+  if (!value) return null;
+  const phrase = relativeTime(value, { now, language: person.language, zone: person.zone });
+  return phrase === TIME_NOT_AVAILABLE ? null : phrase;
+}
+
+/** Where a verified address works from: the first part of the proof line, with no time in it. */
+export function proofWhere(route: RouteDisplayInput): string {
+  return route.verification.vantage === "public" ? "Works from the internet" : "Works on your devices";
 }
 
 // "verified" is the last observed result. The app re-checks before its window
@@ -158,12 +166,12 @@ export function relativeAge(value: string | null, now: number): string | null {
 export function proofLine(
   route: RouteDisplayInput,
   now: number,
-  options: { synthetic?: boolean } = {}
+  options: { synthetic?: boolean } & Pick<TimeOptions, "language" | "zone">
 ): string {
-  const { status, vantage, observedAt } = route.verification;
-  const age = relativeAge(observedAt, now);
+  const { status, observedAt } = route.verification;
+  const age = relativeAge(observedAt, now, options);
   const when = age ? `checked ${age}` : "check time unknown";
-  const where = vantage === "public" ? "Works from the internet" : "Works on your devices";
+  const where = proofWhere(route);
   const verified = route.presentation ? route.presentation.label === "Verified" : status === "verified";
   const base = verified ? `${where} · ${when}` : `Not confirmed yet · ${when}`;
   return `${options.synthetic ? "Test data: " : ""}${base}`;
@@ -175,11 +183,20 @@ export function proofLine(
 export function routeCardProofLine(
   route: RouteDisplayInput,
   now: number,
-  options: { synthetic?: boolean } = {}
+  options: { synthetic?: boolean } & Pick<TimeOptions, "language" | "zone">
 ): string | null {
   if (route.state === "released" && route.cleanup.state === "confirmed") return null;
   const verified = route.presentation ? route.presentation.label === "Verified" : route.verification.status === "verified";
   return verified ? proofLine(route, now, options) : null;
+}
+
+/**
+ * The route's own data about a port in its address: the way's note when the address has a port, null when
+ * it has none or the way wrote no note, and undefined when the route says nothing.
+ */
+export function routePortNote(route: RouteDisplayInput): string | null | undefined {
+  const address = route.properties?.address;
+  return addressPortNote(address?.portInAddress ?? undefined, address?.portNote);
 }
 
 /** Under "Turning on" while the first check of a new address runs. */
@@ -190,29 +207,25 @@ export const STOPPED_SENTENCE = "This address stopped working. Turn it on again.
 export const TEMPORARY_STOPPED_SENTENCE =
   "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.";
 
-/** The relay library's remedy ids that mean a temporary address stopped. Its text is never shown. */
-const TEMPORARY_STOPPED_REMEDIES: ReadonlySet<string> = new Set(["verify-trial", "reconnect-trial"]);
-
-/** True when the library says this route is a temporary address that stopped. */
+/** True when the stopped address came from a way whose address can change. */
 export function isTemporaryStopped(route: RouteDisplayInput): boolean {
-  const id = route.binding?.remedy?.id;
-  return id !== undefined && TEMPORARY_STOPPED_REMEDIES.has(id);
+  return wayAddressStability(route) === "ephemeral";
 }
 
-/** One sentence from the closed list: the cause when we know it, otherwise the plain one. */
+/** The stopped-address sentence for this way. */
 export function stoppedSentence(route: RouteDisplayInput): string {
   return isTemporaryStopped(route) ? TEMPORARY_STOPPED_SENTENCE : STOPPED_SENTENCE;
 }
 
 /**
- * The sentence under "Needs your action" when nothing else on the card says what to do: the
+ * The sentence under "Needs you" when nothing else on the card says what to do: the
  * address is live but did not pass its check. The main button, Turn on again, does what it says.
  */
 export function needsActionSentence(
   route: RouteDisplayInput,
   context: { headline: string; attention: Attention | null; proofRefreshUnsupported: boolean }
 ): string | null {
-  if (context.headline !== "Needs your action" || context.attention || context.proofRefreshUnsupported) return null;
+  if (context.headline !== NEEDS_YOU || context.attention || context.proofRefreshUnsupported) return null;
   if (route.cleanup.state === "unconfirmed") return null;
   return stoppedSentence(route);
 }
@@ -283,7 +296,7 @@ export function routeAttention(
     return null;
   }
   // The server stops calling the proof verified at the end time, so a browser
-  // clock that runs ahead cannot flip a working address to Needs your action.
+  // clock that runs ahead cannot flip a working address to Needs you.
   const end = expiryTime(route);
   if (end !== null && end <= context.now && route.verification.status !== "verified") return "expired";
   if (context.recheckFailed) return "recheck-failed";

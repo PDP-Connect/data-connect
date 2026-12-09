@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Server-only helper for the reference-designated `_ref` read surfaces on
  * the PDPP authorization server. These are inspection endpoints, not part
@@ -385,6 +388,8 @@ export interface RefConnectorRunSummary {
   status: string;
   /** What started the run: manual, scheduled, retry or webhook. */
   trigger_kind?: string;
+  /** Present while a running sync waits for DataConnect to finish saving; the sync carries on by itself. */
+  waiting_for_save?: { since: string };
   yield_counts_present?: boolean;
 }
 
@@ -766,6 +771,12 @@ export interface RefConnectorSummary {
   scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   scheduled_failure_streak_since?: string | null;
+  /** Which automatic try the newest run was (0: a person or the schedule started it), while it stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
+  saving_resume_tries?: number | null;
+  /** The newest run ended a chain of saving stops (the last automatic try failed or was cut short): nothing resumes it again. */
+  saving_chain_spent?: boolean;
+  /** How long a save may stall before a sync stops, in effect now (ms); sent with `saving_resume_tries`. */
+  saving_stalled_after_ms?: number | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted
@@ -1874,6 +1885,11 @@ export async function listExploreTimeline(
     /** Page-1 head size for the bounded Upcoming set, independent of `limit`. */
     upcomingLimit?: number;
     /**
+     * The first cursor of the Upcoming trail the page-1 Upcoming head is shown with. The server refuses the page
+     * (`invalid_cursor`) when that trail was read in another order, so the head and the trail never mix two orders.
+     */
+    upcomingTrailHead?: string | null;
+    /**
      * Sort DIRECTION for the merged feed. "desc" (default) = newest-first browse;
      * "asc" = the `order=oldest` re-page (earliest record first). Sent as
      * `direction=asc` only when non-default so the newest-first URL stays clean.
@@ -1901,6 +1917,7 @@ export async function listExploreTimeline(
     rewind: opts.rewindToFirstPage ? 1 : undefined,
     stream: stream || undefined,
     upcoming_limit: opts.upcomingLimit,
+    upcoming_trail_head: opts.upcomingTrailHead ?? undefined,
     xconnection: xconnection || undefined,
     xstream: xstream || undefined,
   }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
@@ -3124,6 +3141,8 @@ export interface PendingApprovalClient {
   return_host: string | null;
   /** Set only when this server verified the app's domain. */
   verified_domain: string | null;
+  /** Set only for an app configured on this server. */
+  set_up_on_server?: boolean;
 }
 
 export interface PendingConsentApproval {
@@ -3730,11 +3749,11 @@ function parseGrantPackageRevokeResult(bodyText: string): GrantPackageRevokeResu
 }
 
 function formatGrantPackageRevokePartialFailure(result: GrantPackageRevokeResult): string {
-  const failed = result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`).join(", ");
+  const failed = joinList(result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`), DEFAULT_LANGUAGE);
   const failedSummary = failed || "unknown source authorization";
-  return `Partial revoke: ${result.revoked_child_count} source authorization${
-    result.revoked_child_count === 1 ? "" : "s"
-  } revoked; ${result.not_revoked_child_count} not revoked: ${failedSummary}. Access remains active.`;
+  const revoked = countWords(result.revoked_child_count, { one: "source authorization", other: "source authorizations" }, DEFAULT_LANGUAGE);
+  const remaining = formatCount(result.not_revoked_child_count, DEFAULT_LANGUAGE);
+  return `Partial revoke: ${revoked} revoked; ${remaining} not revoked: ${failedSummary}. Access remains active.`;
 }
 
 export async function listGrantPackages(): Promise<ListResponse<GrantPackageSummary>> {

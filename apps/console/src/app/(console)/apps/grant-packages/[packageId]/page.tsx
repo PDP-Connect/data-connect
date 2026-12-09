@@ -15,9 +15,13 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
+import { APP_ACCESS_REMOVAL_FAILED } from "../../app-action-words.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
-import { approvalAppName, formatRelative } from "@pdpp/display";
+import { approvalAppName } from "@pdpp/display";
+import { countWords } from "@pdpp/display/plain-words";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { readPersonDateSettings } from "../../../history/server-day.ts";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
@@ -44,6 +48,7 @@ import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../a
 import { loadSourceNames } from "../../load-source-names.ts";
 import { RemovePackageAccess, TechnicalRemovePackage } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "../../packages/[packageId]/revoke-action.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 
 export const dynamic = "force-dynamic";
@@ -98,9 +103,10 @@ export default async function GrantPackageDetailPage({
   // looking for them in its first page misses them once the client holds many.
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   // The reads are capped, and one that fails leaves the page standing: only the name and Last read depend on them.
-  const [childGrantRead, namesRead] = await Promise.all([
+  const [childGrantRead, namesRead, { language, zone }] = await Promise.all([
     readChildGrants([...childIds], (grantId) => listGrants({ grant_id: grantId, limit: 1 })),
     readServerData(optionalServerData(loadSourceNames())),
+    readPersonDateSettings(),
   ]);
   const childGrants = childGrantRead.grants;
   const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
@@ -137,11 +143,7 @@ export default async function GrantPackageDetailPage({
   const childCount = pkg.children.length;
   const activeChildCount = activeChildren.length;
   const subscriptionsHref = "/webhooks";
-  const relative = (value: string | null) => {
-    if (!value) return "Not available";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "Not available" : formatRelative(date, now);
-  };
+  const relative = (value: string | null) => relativeTime(value, { language, zone, now });
 
   return (
     <RecordroomShellWithPalette>
@@ -150,7 +152,7 @@ export default async function GrantPackageDetailPage({
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
       {sp.revoke_error ? (
-        <p className="rr-g-text-small mb-4 text-destructive">Access could not be removed. Try again.</p>
+        <p className="rr-g-text-small mb-4 text-destructive">{APP_ACCESS_REMOVAL_FAILED}</p>
       ) : null}
 
       {pkg.status === "revoked" ? (
@@ -230,7 +232,7 @@ export default async function GrantPackageDetailPage({
       </Section>
 
       <Section
-        description={activeChildCount === 1 ? "1 active access." : `${activeChildCount} active accesses.`}
+        description={`${countWords(activeChildCount, { one: "active access", other: "active accesses" }, language)}.`}
         title="Children"
       >
         {childCount === 0 ? (
@@ -246,7 +248,7 @@ export default async function GrantPackageDetailPage({
         )}
       </Section>
 
-      {!lineageRead.available ? <p role="alert">Could not load linked package access. Reload this page to try again.</p> : null}
+      {!lineageRead.available ? <p role="alert">Could not load linked package access. <TryAgain /></p> : null}
       {hasLineage && cumulative ? (
         <Section
           description={`Reference-experimental. This client holds ${cumulative.active_child_count} active child grant(s) across ${cumulative.package_count} linked package(s). Each child grant remains independently revocable; the link carries no source authority.`}
@@ -268,7 +270,7 @@ export default async function GrantPackageDetailPage({
                     <div className="flex items-center gap-2">
                       <StatusBadge status={member.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
                       <span className="pdpp-caption text-muted-foreground">
-                        {member.member_count === 1 ? "1 child" : `${member.member_count} children`}
+                        {countWords(member.member_count, { one: "child", other: "children" }, language)}
                       </span>
                     </div>
                   </div>

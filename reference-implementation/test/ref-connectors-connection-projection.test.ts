@@ -11,6 +11,7 @@ import { CONNECTION_CONDITION_REASONS } from "../runtime/connection-health.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { rebuildConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
   type CollectionReportEntry,
   type ConnectorRunSummary,
@@ -28,6 +29,9 @@ import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/c
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-records";
 const STATIC_SECRET_CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-static-secret";
@@ -542,7 +546,7 @@ test(
     assert.ok(historyRows, "premise: run_history query returns a count row");
     assert.equal(historyRows.n, 0, "premise: the manual run left no scheduler_managed run_history row");
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const listWork = summaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -620,9 +624,9 @@ test(
     // run's terminal collection_facts into `terminal_facts`. Simulate the
     // full sweep barrier having already run before this read, same as
     // production between sweeps.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const work = summaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -673,9 +677,9 @@ test(
     // (repair + terminal-facts fold both), so required-stream coverage
     // evidence is authoritative — matches production between sweeps, not an
     // inline-reconcile-on-read that no longer exists.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const work = summaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -735,9 +739,9 @@ test(
     // (repair + terminal-facts fold both), so required-stream coverage
     // evidence is authoritative — matches production between sweeps, not an
     // inline-reconcile-on-read that no longer exists.
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const summary = summaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -814,7 +818,7 @@ test(
       ],
     });
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const summary = summaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -965,7 +969,7 @@ async function seedUnfillableProofRun(connectorInstanceId: string, runId: string
 
 async function listFilesEntry(connectorInstanceId: string): Promise<CollectionReportEntry> {
   invalidateConnectorSummariesCache();
-  const summaries = await listConnectorSummaries();
+  const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
   const summary = summaries.find(
     (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === connectorInstanceId
   );
@@ -1162,9 +1166,9 @@ test(
     // `stream_count` reads from the reconciled evidence row (streams with
     // real records) instead of falling back to the manifest's declared
     // stream count.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const rows = summaries.filter((row) => row.connector_id === CONNECTOR_ID);
     assert.equal(rows.length, 2);
 
@@ -1239,9 +1243,9 @@ test(
     // `stream_count` reads from the reconciled evidence row (streams with
     // real records) instead of falling back to the manifest's declared
     // stream count.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const work = summaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -1285,7 +1289,7 @@ test(
       waitReason: "capacity_full",
     });
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const work = summaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -1316,7 +1320,7 @@ test(
       waitReason: "surface_unhealthy",
     });
 
-    const shallowSummaries = await listConnectorSummaries(null, { includeRunSummaries: false });
+    const shallowSummaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, includeRunSummaries: false });
     const shallowWork = shallowSummaries.find(
       (row) => row.connector_id === CONNECTOR_ID && row.connector_instance_id === WORK_INSTANCE_ID
     );
@@ -1351,7 +1355,7 @@ test(
       waitReason: "surface_unhealthy",
     });
 
-    const singleton = await listConnectorSummaries(null, { includeRunSummaries: "singleton-active" });
+    const singleton = await listConnectorSummaries(null, { scope: defaultOwnerScope, includeRunSummaries: "singleton-active" });
     const singletonWork = singleton.find((row) => row.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(singletonWork);
     assert.equal(
@@ -1368,7 +1372,7 @@ test(
       sourceKind: "browser_collector",
     });
     invalidateConnectorSummariesCache();
-    const ambiguous = await listConnectorSummaries(null, { includeRunSummaries: "singleton-active" });
+    const ambiguous = await listConnectorSummaries(null, { scope: defaultOwnerScope, includeRunSummaries: "singleton-active" });
     const ambiguousWork = ambiguous.find((row) => row.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(ambiguousWork);
     assert.equal(
@@ -1397,7 +1401,7 @@ test(
       startedAt: "2026-05-20T12:03:00.000Z",
     });
 
-    const summaries = await listConnectorSummaries(null, { includeRunSummaries: "singleton-active" });
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope, includeRunSummaries: "singleton-active" });
     const work = summaries.find((row) => row.connector_instance_id === WORK_INSTANCE_ID);
     const personal = summaries.find((row) => row.connector_instance_id === PERSONAL_INSTANCE_ID);
 
@@ -1437,7 +1441,7 @@ test(
       updatedAt: REVOKED_AT,
     });
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const revoked = summaries.find((row) => row.connector_instance_id === REVOKED_INSTANCE_ID);
     assert.ok(revoked, "revoked connection remains in the owner connector summary list");
     assert.equal(revoked.status, "revoked");
@@ -1473,7 +1477,7 @@ test(
       updatedAt: REVOKED_AT,
     });
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     assert.equal(
       summaries.some((row) => row.connector_instance_id === REVOKED_INSTANCE_ID),
       false,
@@ -1537,7 +1541,7 @@ test(
     assert.equal(scoped.connection_id, WORK_INSTANCE_ID);
     assert.equal(scoped.total_records, 1);
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const listEntry = summaries.find((row) => row.connector_instance_id === WORK_INSTANCE_ID);
     assert.deepEqual(
       withoutObservedAt(scoped),
@@ -1576,7 +1580,7 @@ test(
     // runs inline on a read — only the maintenance sweep (startup + periodic)
     // reconciles `connector_summary_evidence`. Simulate the sweep having
     // already run before this read, exactly as it would have in production.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const scoped = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
 
@@ -1630,7 +1634,7 @@ test(
     // Terminal-gate revision (2026-07-29): simulate the maintenance sweep
     // having already reconciled this connection's canonical snapshot before
     // this read (the barrier no longer runs inline during GET).
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const scoped = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
 
@@ -1677,7 +1681,7 @@ test(
     // before this read, so `known_zero` is exact truth here.
     seedObservedStream({ connectorInstanceId: WORK_INSTANCE_ID, stream: "files" });
     seedObservedStream({ connectorInstanceId: WORK_INSTANCE_ID, stream: "messages" });
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
     const scoped = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
 
@@ -1810,7 +1814,7 @@ test(
     assert.ok(offReason, "upsertPendingGap returns the created gap");
     await gapStore.markGapStatus(offReason.gap_id, "recovered", { runId: "run_recovery" });
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const work = summaries.find((row) => row.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(work, "work connection projects a summary");
 
@@ -1858,7 +1862,7 @@ test(
       sourceKind: "account",
     });
 
-    const summaries = await listConnectorSummaries();
+    const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
     const work = summaries.find((row) => row.connector_instance_id === STATIC_SECRET_INSTANCE_ID);
     assert.ok(work, "static-secret connection projects a summary");
 
@@ -2308,7 +2312,7 @@ test(
         rejectedAt: "2026-05-20T12:05:00.000Z",
       });
 
-      const summaries = await listConnectorSummaries();
+      const summaries = await listConnectorSummaries(null, { scope: defaultOwnerScope });
       const work = summaries.find((row) => row.connector_instance_id === STATIC_SECRET_INSTANCE_ID);
       assert.ok(work, "static-secret connection projects a summary");
 
@@ -2355,7 +2359,7 @@ test(
     const originalToISOString = Date.prototype.toISOString;
     Date.prototype.toISOString = () => NOW;
     try {
-      const before = await listConnectorSummaries(directController);
+      const before = await listConnectorSummaries(directController, { scope: defaultOwnerScope });
       assert.equal(directCalls.getSchedule, 2, "before: one direct schedule read per connection");
 
       const batchedCalls = { getSchedule: 0, listSchedulesForConnections: 0 };
@@ -2376,7 +2380,7 @@ test(
         },
       };
 
-      const after = await listConnectorSummaries(batchedController);
+      const after = await listConnectorSummaries(batchedController, { scope: defaultOwnerScope });
 
       assert.deepEqual(after, before, "the batched schedule snapshot preserves every summary byte-for-byte");
       assert.deepEqual(
@@ -2418,7 +2422,7 @@ test(
       sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(
@@ -2444,7 +2448,7 @@ test(
       sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(row.display_name, "workstation Connection First Records");
@@ -2462,7 +2466,7 @@ test(
       sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(row.display_name, "workstation connection-first-records");
@@ -2483,7 +2487,7 @@ test(
       sourceBindingKey: "work",
       sourceKind: "manual",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(row.display_name, "Work laptop");
@@ -2501,7 +2505,7 @@ test(
       sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(row.display_name, "Connection First Records", "never renders a bare or doubled connector name");
@@ -2530,7 +2534,7 @@ test(
       sourceBindingKey: "identity_b",
       sourceKind: "account",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const a = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     const b = rows.find((r) => r.connector_instance_id === PERSONAL_INSTANCE_ID);
     assert.ok(a);
@@ -2552,7 +2556,7 @@ test(
       sourceBindingKey: "identity_a",
       sourceKind: "account",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(row.display_name, "Shopping - jane.doe@example.com", "the owner's own name is preserved, not replaced");
@@ -2570,7 +2574,7 @@ test(
       sourceBindingKey: "identity_a",
       sourceKind: "account",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(row.display_name, "Amazon jane.doe@example.com");
@@ -2593,7 +2597,7 @@ test(
       sourceBindingKey: "identity_a",
       sourceKind: "account",
     });
-    const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
+    const rows = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
     assert.equal(row.display_name, "Connection First Records");
@@ -2646,7 +2650,7 @@ test(
     });
 
     for (const [view, summary] of [
-      ["list", (await listConnectorSummaries()).find((row) => row.connector_instance_id === WORK_INSTANCE_ID)],
+      ["list", (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find((row) => row.connector_instance_id === WORK_INSTANCE_ID)],
       ["detail", await getConnectorSummaryForRoute(WORK_INSTANCE_ID)],
     ] as const) {
       assert.ok(summary, `the ${view} view projects a summary`);
@@ -2709,7 +2713,7 @@ test("source summaries project the scheduler failure streak", withTmpDb(async ()
     const at = `2026-05-20T12:00:0${i}.000Z`;
     insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, `scheduled-${i}`, "failed", at, at, 1);
   }
-  const rows = await listConnectorSummaries();
+  const rows = await listConnectorSummaries(null, { scope: defaultOwnerScope });
   const work = rows.find(row => row.connection_id === WORK_INSTANCE_ID);
   assert.equal(work?.scheduled_failure_streak, 3);
   assert.equal(work?.scheduled_failure_streak_since, "2026-05-20T12:00:00.000Z");
@@ -2724,7 +2728,7 @@ test("a failure streak dates the need only while it is the streak behind it", wi
   await seedInstances({ sourceKind: "account" });
   const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
   const run = (id: string, status: string, at: string, scheduled: number) => insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, status, at, at, scheduled);
-  const since = async () => (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID)?.scheduled_failure_streak_since;
+  const since = async () => (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID)?.scheduled_failure_streak_since;
   // An old scheduled failure streak, newest settled run: the streak's own last failure.
   run("scheduled-1", "failed", "2026-05-20T12:00:00.000Z", 1);
   run("scheduled-2", "failed", "2026-05-20T13:00:00.000Z", 1);
@@ -2734,12 +2738,100 @@ test("a failure streak dates the need only while it is the streak behind it", wi
   assert.equal(await since(), null);
   // A separate manual failure today is its own need: the old streak must not date it.
   run("manual-fail", "failed", "2026-06-10T12:00:00.000Z", 0);
-  const work = (await listConnectorSummaries()).find(row => row.connection_id === WORK_INSTANCE_ID);
+  const work = (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID);
   assert.equal(work?.scheduled_failure_streak, 2, "the count still says what the scheduled history holds");
   assert.equal(work?.scheduled_failure_streak_since, null, "but it is not the streak behind the failure shown");
   // A later scheduled failure starts a streak that is behind the state again: dated by its own first failure.
   run("scheduled-3", "failed", "2026-06-11T12:00:00.000Z", 1);
   assert.equal(await since(), "2026-05-20T12:00:00.000Z", "scheduled failures after the last scheduled success are one streak");
+}));
+
+test("a source whose newest run stopped because DataConnect could not save projects which automatic try it was and the limit in effect, and none once a run did anything else", withTmpDb(async () => {
+  seedConnector();
+  await createPeopleStore().adoptInstallOwner("owner_local");
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
+  // The run history table is what the page reads; the spine is what the scheduler reads the ordinal from. Both record every run.
+  const run = async (id: string, at: string, reason: string | null, resumeTry?: number) => {
+    insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, reason ? "failed" : "succeeded", reason, at, at, 0);
+    const base = { object_id: id, object_type: "run", run_id: id, source_id: CONNECTOR_ID, source_kind: "connector" };
+    await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
+    await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(reason ? { reason } : {}), ...(resumeTry ? { saving_resume_try: resumeTry } : {}) }, event_type: reason ? "run.failed" : "run.succeeded", occurred_at: at, status: reason ? "failed" : "succeeded" });
+  };
+  const summary = async () => (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID);
+  await run("save-1", "2026-06-10T12:00:00.000Z", "ingest_storage_stalled");
+  assert.equal((await summary())?.saving_resume_tries, 0, "a stop no automatic try started");
+  assert.equal((await summary())?.saving_stalled_after_ms, 1_200_000, "the limit in effect: 20 minutes by default");
+  await run("save-2", "2026-06-10T12:05:00.000Z", "ingest_retries_exhausted", 1);
+  assert.equal((await summary())?.saving_resume_tries, 1, "different saving reasons are one chain");
+  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID))?.saving_resume_tries, 1, "the source's own page reads the same try");
+  await run("save-3", "2026-06-10T12:20:00.000Z", "session_expired");
+  assert.equal((await summary())?.saving_resume_tries ?? null, null, "a run that did anything else ends the chain");
+  assert.equal((await summary())?.saving_stalled_after_ms ?? null, null, "and the limit is sent only with a saving stop");
+  await run("save-4", "2026-06-10T13:00:00.000Z", "ingest_storage_stalled");
+  assert.equal((await summary())?.saving_resume_tries, 0, "a new stop starts a new chain");
+}));
+
+test("a restart that cuts short the last automatic try reads end to end as saving stopped and needing the person", withTmpDb(async () => {
+  seedConnector();
+  await createPeopleStore().adoptInstallOwner("owner_local");
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
+  // One run: the history row the page reads and the spine events the scheduler reads the ordinal from.
+  const run = async (id: string, at: string, end: { status: "failed" | "abandoned"; reason?: string }, resumeTry?: number) => {
+    insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, id, end.status, end.reason ?? null, at, at, 0);
+    const base = { object_id: id, object_type: "run", run_id: id, source_id: CONNECTOR_ID, source_kind: "connector" };
+    await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1, ...(resumeTry ? { saving_resume_try: resumeTry } : {}) }, event_type: "run.started", occurred_at: at, status: "started" });
+    await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(end.reason ? { reason: end.reason } : {}) }, event_type: end.status === "abandoned" ? "run.abandoned" : "run.failed", occurred_at: at, status: end.status });
+  };
+  const summary = async () => (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID);
+  const consoleLib = new URL("../../apps/console/src/app/(console)/lib/", import.meta.url);
+  const wordsPath: string = new URL("source-status-words.ts", consoleLib).href;
+  const { sourceAnswer } = await import(wordsPath) as { sourceAnswer: (source: unknown, options: { now: Date; viewerIsRunOwner?: boolean }) => { words: string; needsYou: boolean; action: { kind?: string } | null; problem: boolean } };
+  const words = async () => sourceAnswer(await summary(), { now: new Date("2026-06-11T00:00:00.000Z"), viewerIsRunOwner: true });
+
+  await run("chain-1", "2026-06-10T12:00:00.000Z", { status: "failed", reason: "ingest_storage_stalled" });
+  await run("chain-2", "2026-06-10T12:10:00.000Z", { status: "failed", reason: "ingest_retries_exhausted" }, 1);
+  await run("chain-3", "2026-06-10T12:20:00.000Z", { status: "abandoned" }, 2);
+  assert.equal((await summary())?.saving_chain_spent, false, "an interrupted second try leaves a third to come");
+  assert.equal((await summary())?.saving_resume_tries, 2);
+
+  await run("chain-4", "2026-06-10T12:40:00.000Z", { status: "abandoned" }, 3);
+  const spent = await summary();
+  assert.equal(spent?.saving_resume_tries, 3, "the ordinal the scheduler stamped on the interrupted run");
+  assert.equal(spent?.saving_chain_spent, true, "the third try was the last, and nothing resumes it");
+  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID))?.saving_chain_spent, true, "the source's own page reads the same fact");
+  const answer = await words();
+  assert.match(answer.words, /could not save/);
+  assert.match(answer.words, /tried again 3 times and still could not save/);
+  assert.doesNotMatch(answer.words, /closed while this sync was running/);
+  assert.equal(answer.needsYou, true, "the tries are spent: the next step is the person's");
+  assert.equal(answer.problem, true, "the last try is a fault for Home to count");
+  assert.equal(answer.action?.kind, "sync_now", "only the person can start the next sync");
+
+  // A person's sync after it starts a fresh chain: the fact ends with the chain it belonged to.
+  await run("chain-5", "2026-06-10T13:00:00.000Z", { status: "failed", reason: "session_expired" });
+  assert.notEqual((await summary())?.saving_chain_spent, true);
+}));
+
+test("the limit in effect follows the storage hold limit when it is shorter than the saving wait", withTmpDb(async () => {
+  seedConnector();
+  await createPeopleStore().adoptInstallOwner("owner_local");
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, failure_reason, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?)");
+  const at = "2026-06-10T12:00:00.000Z";
+  insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, "save-1", "failed", "ingest_storage_stalled", at, at, 0);
+  const base = { object_id: "save-1", object_type: "run", run_id: "save-1", source_id: CONNECTOR_ID, source_kind: "connector" };
+  await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1 }, event_type: "run.started", occurred_at: at, status: "started" });
+  await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, reason: "ingest_storage_stalled" }, event_type: "run.failed", occurred_at: at, status: "failed" });
+  const before = process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS;
+  process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = "600000";
+  try {
+    assert.equal((await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID)?.saving_stalled_after_ms, 600_000);
+  } finally {
+    if (before === undefined) delete process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS;
+    else process.env.PDPP_INGEST_WRITE_HOLD_LIMIT_MS = before;
+  }
 }));
 
 test("unknown failure source work follows scheduled checks", () => {

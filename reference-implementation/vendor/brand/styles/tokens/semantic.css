@@ -142,12 +142,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
 
-  --color-primary-emphasis: var(--primary-emphasis);
   --color-primary-on-wash: var(--primary-on-wash);
-  --color-on-primary-emphasis: var(--on-primary-emphasis);
-  --color-on-primary-emphasis-soft: var(--on-primary-emphasis-soft);
-  --color-on-primary-emphasis-label: var(--on-primary-emphasis-label);
-  --color-on-primary-emphasis-wash: var(--on-primary-emphasis-wash);
   --color-border-subtle: var(--border-subtle);
   --color-border-strong: var(--border-strong);
 
@@ -179,8 +174,6 @@
   --color-status-danger-fg: var(--status-danger-fg);
   --color-status-neutral-bg: var(--status-neutral-bg);
   --color-status-neutral-fg: var(--status-neutral-fg);
-  --color-status-disabled-bg: var(--status-disabled-bg);
-  --color-status-disabled-fg: var(--status-disabled-fg);
 
   --color-authorship-protocol-fg: var(--authorship-protocol-fg);
   --color-authorship-protocol-accent: var(--authorship-protocol-accent);

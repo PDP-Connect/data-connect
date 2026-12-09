@@ -11,11 +11,12 @@ mock.module("../../lib/ref-client.ts",{exports:{getRunStatus:async()=>status,get
 mock.module("server-only",{namedExports:{}});
 import * as navigation from "next/navigation";
 mock.module("next/navigation",{namedExports:{...navigation,useRouter:()=>({refresh(){},replace(){}})}});
-mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonOffset:async()=>120}});
+mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonClock: async () => ({ offset: 120, timeZone: "Europe/Helsinki" })}});
 mock.module("../../history/load-sources.ts",{exports:{loadHistorySources:async()=>[{id:"mail-account",connector:"gmail",name:"Gmail (work)",interruptedRunId}],sourceName:()=>"Gmail (work)"}});
 test("an old sync remains readable without retained events and does not invent kinds or a trigger",async()=>{
   const {loadOneSync}=await import("./load-one-sync.ts");
-  const {model,offset}=await loadOneSync("old-sync",{});
+  const {model,offset,zone}=await loadOneSync("old-sync",{});
+  assert.equal(zone, "Europe/Helsinki");
   assert.equal(offset,120); assert.equal(model?.outcome,"finished"); assert.equal(model?.total,14);
   assert.equal(model?.kinds,null); assert.equal(model?.trigger,null); assert.equal(model?.connection,"mail-account");
 });
@@ -49,12 +50,76 @@ test("a gap the run recorded still counts when the persisted missing list is pre
   };
   status = { ...base, known_gaps: [setAside] } as unknown as RunStatusEnvelope;
   const empty = await text("gap-sync");
-  assert.match(empty.text, /Finished with gaps\./, "an empty persisted list does not hide the run's own gap");
+  assert.match(empty.text, /Finished\. Some records weren(?:&#x27;|')t copied\./, "an empty persisted list does not hide the run's own gap");
   assert.match(empty.text, /set it aside/);
   status = { ...base, known_gaps: [{ ...setAside, stream: undefined }] } as unknown as RunStatusEnvelope;
   const noStream = await text("gap-sync");
-  assert.match(noStream.text, /Finished with gaps\./, "a gap with no stream counts");
-  assert.ok(noStream.model.missing.some((item) => item.name === "records"));
+  assert.match(noStream.text, /Finished\. Some records weren(?:&#x27;|')t copied\./, "a gap with no stream counts");
+  assert.match(noStream.text, /Not copied this time/);
   status = { ...base, known_gaps: [] } as unknown as RunStatusEnvelope;
-  assert.doesNotMatch((await text("gap-sync")).text, /with gaps|set it aside/);
+  assert.doesNotMatch((await text("gap-sync")).text, /Some records weren|set it aside/);
+});
+
+test("finished sync fixtures place a kind exactly once and say only what its schedule can do", async () => {
+  const { oneSyncSections, oneSyncPractice } = await import("./one-sync-model.ts");
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const pending = { kind: "detail_gap", reason: "rate_limited", stream: "messages", recovery_hint: { retryable: true } };
+  const setAside = { ...pending, reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false } };
+  const base = { ...oneSyncPractice("finished"), kindNames: { messages: "Messages" } };
+  const html = (model: typeof base) => renderToStaticMarkup(React.createElement(OneSyncView, { model, language: "en-US", offset: 0, practice: true }));
+  const thirteen = { ...base, kinds: [{ kind: "messages", count: 13 }], knownGaps: [pending], missing: [{ name: "Messages", stream: "messages", canRetry: true }] };
+  const armed = html({ ...thirteen, retryArmed: true });
+  assert.match(armed, /copied 13 records/);
+  assert.match(armed, /More is still being copied\./);
+  assert.doesNotMatch(armed, /Still to come|Not copied this time|with gaps/);
+  assert.match(html({ ...thirteen, retryArmed: false }), /There is more to copy\. Sync again to get it\./);
+  const none = { ...thirteen, kinds: [], total: 0 };
+  assert.match(html({ ...none, retryArmed: true }), /DataConnect will keep trying on its own\./);
+  assert.match(html({ ...none, retryArmed: false }), /Sync again to get it\./);
+  const terminal = { ...thirteen, knownGaps: [setAside], kinds: [{ kind: "messages", count: 1 }] };
+  const ended = html(terminal);
+  assert.match(ended, /copied 1 record(?:<|\s)/);
+  assert.match(ended, /Finished\. Some records weren(?:&#x27;|')t copied\./);
+  assert.match(ended, /set it aside/);
+  const { SYNC_DETAIL_STATES } = await import("../../history/practice.ts");
+  const fixtures = SYNC_DETAIL_STATES.map(state => oneSyncPractice(state));
+  for (const model of [...fixtures, thirteen, none, terminal]) {
+    const sections = oneSyncSections(model);
+    const kinds = [sections.needsYou, sections.brought, sections.stillToCome, sections.notCopied].flat().map(item => item.kind);
+    assert.equal(kinds.length, new Set(kinds).size);
+  }
+});
+
+test("each finished-run place and both finished headlines read in the ruled words", async () => {
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const base = { ...oneSyncPractice("finished"), kindNames: { messages: "Messages", attachments: "Attachments" } };
+  const text = (model: typeof base) => renderToStaticMarkup(React.createElement(OneSyncView, { model, language: "en-US", offset: 0, practice: true })).replace(/&#x27;/g, "'");
+  const clean = text(base);
+  assert.match(clean, /Finished\. It took /);
+  assert.match(clean, /What it brought/);
+  assert.doesNotMatch(clean, /weren't copied|Still to come|Not copied this time|Needs you/);
+  const needsYou = text({ ...base, missing: [{ name: "Messages", stream: "messages", canRetry: false }],
+    currentSource: { id: "practice-source-4", connector: "northwind", name: "Northwind", lastRunId: base.id, latestGapClasses: [{ stream: "messages", kind: "needs_person" }] } });
+  assert.match(needsYou, /Needs you/);
+  assert.doesNotMatch(needsYou, /Finished\./, "a kind that needs the person keeps the needs-you headline");
+  const partial = text({ ...base, kinds: [{ kind: "messages", count: 13 }], knownGaps: [{ kind: "detail_gap", reason: "upstream_error", stream: "messages", recovery_hint: { action: "not_retriable", retryable: false } }] });
+  assert.match(partial, /What it brought/);
+  assert.match(partial, /Some could not be copied\./);
+  assert.match(partial, /Finished\. Some records weren't copied\./);
+  const pendingNone = text({ ...base, kinds: [], total: 0, retryArmed: true, knownGaps: [{ kind: "detail_gap", reason: "rate_limited", stream: "messages", recovery_hint: { retryable: true } }] });
+  assert.match(pendingNone, /Still to come/);
+  assert.match(pendingNone, /Finished\. It took /, "a kind still to come does not make the run incomplete");
+  assert.doesNotMatch(pendingNone, /Nothing to copy/, "a run with a kind still to come does not say there was nothing to copy");
+  const notCopied = text({ ...base, kinds: [], total: 0, knownGaps: [{ kind: "stream_gap", reason: "upstream_error", stream: "attachments", recovery_hint: { retryable: true } }] });
+  assert.match(notCopied, /Not copied this time/);
+  assert.match(notCopied, />Try again</);
+  assert.doesNotMatch(notCopied, /Nothing to copy/, "a run with a kind not copied does not say there was nothing to copy");
+  for (const page of [clean, needsYou, partial, pendingNone, notCopied]) assert.doesNotMatch(page, /with gaps|Didn.t come|the next sync/i);
 });

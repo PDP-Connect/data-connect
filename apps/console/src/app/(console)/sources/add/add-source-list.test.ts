@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { amazon, chase, claudeCode, installed } from "./add-flow-fixtures.ts";
+import { setDeveloperMode } from "../../lib/source-setup-development.ts";
+import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
@@ -21,6 +23,74 @@ const model = buildAddSourceList({
   existingAccountsUnavailable: false,
   existingConnectionIds: { chase: ["first", "second"] },
   lifecycleFor: (entry) => installed(entry.connectorKey),
+});
+
+test("Add labels only the same-way variants a person can see", async (t) => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/data-sources/add" });
+  const globals = { self: dom.window, window: dom.window, document: dom.window.document, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.body;
+  const root = createRoot(container);
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    setDeveloperMode(false);
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  });
+  const catalogNames = [
+    { first: "Acme", second: "Acme", firstExtra: "acme-alpha", secondExtra: "acme-beta" },
+    { first: "Acme", second: "Acme", firstExtra: "acme-alpha", secondExtra: "acme (browser sign-in)", secondKey: "acme (browser sign-in)" },
+  ];
+  for (const query of ["", "Acme", "Public Acme"]) {
+    for (const developerMode of [false, true]) {
+      for (const blocked of [false, true]) {
+        for (const names of catalogNames) {
+          const secondKey = names.secondKey ?? "acme-beta";
+          const variant = { ...chase, connectorKey: secondKey, displayName: names.second, publicTier: "development" as const };
+          const picker = buildAddSourceList({
+            catalog: [
+              { ...chase, connectorKey: "acme-alpha", displayName: names.first, serviceName: "Public Acme" },
+              blocked ? { ...variant, readiness: { action: "configure", browserBound: true, connectorKey: variant.connectorKey, detail: null, reason: "host_requirement_unmet" } } : variant,
+            ],
+            catalogTransientlyUnavailable: false,
+            existingAccountsUnavailable: false,
+            existingConnectionIds: { "acme-alpha": ["acme-saved"] },
+            lifecycleFor: (entry) => installed(entry.connectorKey),
+          });
+          const secondShown = developerMode && query !== "Public Acme" && (!blocked || Boolean(query));
+          const label = JSON.stringify({ query, developerMode, blocked, names });
+          const row = (key: string) => container.querySelector(`[data-testid="add-source-row-${key}"]`);
+          const copy = (extra: string | undefined) => `Acme, from your signed-in browser${extra ? `, ${extra}` : ""}`;
+          dom.window.history.replaceState(null, "", `?source_q=${query}`);
+          // biome-ignore lint/performance/noAwaitInLoops: Each case uses the same mounted picker and developer-mode store.
+          await React.act(async () => {
+            setDeveloperMode(developerMode);
+            root.render(React.createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
+              React.createElement(AddSourceList, { key: label, model: picker, query })));
+          });
+          const first = row("acme-alpha");
+          assert.equal(first?.getAttribute("aria-label"), copy(secondShown ? names.firstExtra : undefined), label);
+          assert.equal(Boolean(row(secondKey)), secondShown, label);
+          if (secondShown) {
+            const second = row(secondKey);
+            assert.equal((blocked ? second : second?.querySelector("a"))?.getAttribute("aria-label"), copy(names.secondExtra), label);
+            for (const [element, extra] of [[first, names.firstExtra], [second, names.secondExtra]] as const) {
+              assert.ok([...element?.querySelectorAll("span") ?? []].some((span) => span.textContent === extra), label);
+            }
+          } else {
+            assert.ok(![...first?.querySelectorAll("span") ?? []].some((span) => span.textContent === names.firstExtra && names.firstExtra !== "Acme"), label);
+          }
+        }
+      }
+    }
+  }
 });
 
 test("a matching active search still offers Clear search", () => {
@@ -219,4 +289,24 @@ test("a service with two unavailable ways stays grouped under Unavailable here",
   assert.match(html, /Browser not available/);
   assert.match(html, /Export not available/);
   assert.doesNotMatch(html, /How do you want to copy|add-source-row-archive/);
+});
+
+test("flat same-name rows expose different way descriptions and accessible link names", () => {
+  const collision = buildAddSourceList({
+    catalog: [
+      { ...ynab, connectorKey: "fixture-token", displayName: "Example" },
+      { ...chase, connectorKey: "fixture-browser", displayName: "Example" },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: entry => installed(entry.connectorKey),
+  });
+  assert.deepEqual(collision.rows.map(row => row.connectorKey), ["fixture-browser", "fixture-token"]);
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: collision, query: "example" }));
+  assert.match(html, /aria-label="Example, from your signed-in browser"/);
+  assert.match(html, /aria-label="Example, with an access token"/);
+  assert.match(html, />From your signed-in browser</);
+  assert.match(html, />With an access token</);
+  assert.doesNotMatch(html, />Example \(Browser Sign-In\)</);
 });

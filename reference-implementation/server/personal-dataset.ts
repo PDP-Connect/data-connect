@@ -5,6 +5,7 @@ import type { RefDatasetSummaryProjection } from "../operations/ref-dataset-summ
 import type { RefDatasetSummaryStreamRow } from "../operations/ref-dataset-summary-streams/index.ts";
 import {
   buildRecordVersionStatsEnvelope,
+  listPersonRecordVersionGroundTruthForKeys,
   listRecordVersionGroundTruthStreams,
 } from "./record-version-stats.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
@@ -47,6 +48,10 @@ function yieldToEventLoop(): Promise<void> {
 
 async function runRefresh(scope: PersonScope, options: ReconcileOptions): Promise<ReconcileResult> {
   const total: ReconcileResult = { connections: 0, streams: 0 };
+  if (options.limit !== undefined) {
+    // One bounded step of the stated size: the caller sees how much work is left and asks again.
+    return await reconcilePersonalRetainedSize(scope, options);
+  }
   const budget = options.budget ?? workBudget({ milliseconds: REFRESH_RUN_MILLISECONDS, units: REFRESH_RUN_UNITS });
   await yieldToEventLoop();
   for (;;) {
@@ -59,7 +64,7 @@ async function runRefresh(scope: PersonScope, options: ReconcileOptions): Promis
     }
     // Work is left, but this run is over: its budget is spent, or no step published anything because a write
     // keeps getting there first. The page stays stale and the next request starts the job again.
-    if (budget.exhausted() || step.streams === 0) {
+    if (budget.exhausted() || (step.streams === 0 && step.connections === 0)) {
       return { ...total, residual: 1 };
     }
     // biome-ignore lint/performance/noAwaitInLoops: The pause is between steps.
@@ -119,11 +124,11 @@ export function personalDatasetReads(
   deps: Pick<RefDatasetReads, "createRequestAbortSignal" | "createRequestConnectorInstanceStore">
 ): PersonalDatasetReads {
   const { personId: subjectId } = requirePersonScope(scope);
-  const retained = () => getPersonalRetainedSize(subjectId);
+  const retained = () => getPersonalRetainedSize(scope);
   const listConnections = (filters: Parameters<typeof listPersonalRetainedSizeConnections>[1]) =>
-    listPersonalRetainedSizeConnections(subjectId, filters);
+    listPersonalRetainedSizeConnections(scope, filters);
   const listStreams = (filters: Parameters<typeof listPersonalRetainedSizeStreams>[1]) =>
-    listPersonalRetainedSizeStreams(subjectId, filters);
+    listPersonalRetainedSizeStreams(scope, filters);
 
   function refreshStoredFigures(options: ReconcileOptions = {}): Promise<ReconcileResult> {
     const running = refreshing.get(subjectId);
@@ -149,10 +154,9 @@ export function personalDatasetReads(
     const figures = await listPersonalStoredFigures(scope);
     const computedAt = latest(figures.connections.map((row) => text(row.computed_at)));
     const streams = mergeStreams(figures.streams, computedAt);
-    const behind =
-      figures.cold ||
-      figures.connections.some((row) => flagged(row.dirty)) ||
-      figures.streams.some((row) => flagged(row.dirty) || flagged(row.bounds_dirty));
+    // The same test the refresh pass uses to pick its rows, so whatever it would visit makes the page stale and
+    // starts the automatic refresh; the stored size stays on screen until the pass publishes a new one.
+    const behind = figures.cold || figures.pending;
     return { behind, computedAt, connections: figures.connections, streams };
   }
 
@@ -204,6 +208,7 @@ export function personalDatasetReads(
     buildRecordVersionStatsEnvelope: (params, context) => buildRecordVersionStatsEnvelope(params, {
       ...context,
       getProjection: retained,
+      listGroundTruthForKeys: (params) => listPersonRecordVersionGroundTruthForKeys(scope, params),
       listGroundTruthStreams: (filters) => listRecordVersionGroundTruthStreams(scope, filters),
       listStreams,
     }),
@@ -212,18 +217,20 @@ export function personalDatasetReads(
     isPostgresStorageBackend,
     listRetainedSizeConnections: listConnections,
     listRetainedSizeStreams: listStreams,
-    listRetainedSizeTop: (filters) => listPersonalRetainedSizeTop(subjectId, filters),
+    listRetainedSizeTop: (filters) => listPersonalRetainedSizeTop(scope, filters),
     listStreamProjections: async ({ connectorId }) =>
       (await stored()).streams.filter((row) => !connectorId || row.connector_id === connectorId),
     rebuildRetainedSize: async () => {
-      const total = await rebuildPersonalRetainedSize(subjectId);
+      const total = await rebuildPersonalRetainedSize(scope);
       // The rebuild recounts; the time bounds are then brought up to date by the same job as any other refresh.
       await refreshStoredFigures();
       return total;
     },
     reconcileDirtyDatasetSummaryRecordTimeBounds: async () => {
-      // One bounded step: the caller sees how much work is left and asks again.
-      const result = await reconcilePersonalRetainedSize(scope, { limit: 256 });
+      // The same per-person job as every other refresh: a second pass beside it could publish old sums. A call that
+      // arrives while an automatic run is going joins that run instead of starting its own bounded step, so it waits
+      // for the run's own bound (REFRESH_RUN_MILLISECONDS and REFRESH_RUN_UNITS) and reports that run's counts.
+      const result = await refreshStoredFigures({ limit: 256 });
       return { deferred: 0, reconciled: result.streams, residual: result.residual ?? 0 };
     },
     reconcileDirtyRetainedSize: async () => ({ ...(await refreshStoredFigures()) }),

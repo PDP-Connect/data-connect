@@ -189,7 +189,7 @@ export interface ConnectorManifest {
    * the backend owner-agent intent route reads), so the manifest type must carry
    * it through the typed `listConnectorManifests()` path.
    */
-  runtime_requirements?: { bindings?: Record<string, unknown> | null } | null;
+  runtime_requirements?: (import("./collector-setup-requirements.ts").CollectorRuntimeRequirements & { bindings?: Record<string, unknown> | null }) | null;
   /**
    * Owner setup metadata. The Sources surface reads only the manual/upload
    * shape to decide whether an existing source can import another owner file.
@@ -207,8 +207,8 @@ export interface ConnectorManifest {
     } | null;
     modality?: string | null;
   } | null;
-  source?: { id?: string } | null;
-  streams?: Array<{ name: string; [k: string]: unknown }>;
+  source?: { id?: string; display?: { name?: string | null } | null } | null;
+  streams?: Array<{ name: string; coverage_policy?: string; [k: string]: unknown }>;
 }
 
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;

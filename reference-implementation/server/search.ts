@@ -50,6 +50,7 @@ import {
   parseSearchLexicalParams,
   SearchLexicalRequestError,
 } from "../operations/rs-search-lexical/index.ts";
+import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
   listActiveOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
@@ -105,6 +106,7 @@ import { mapSearchFanout } from "./search-fanout.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { countDirtySearchIndexScopes } from "./stores/search-index-dirty-store.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 type JsonObject = Record<string, unknown>;
 const FTS_TERM_SEPARATOR = /\s+/;
@@ -480,7 +482,7 @@ async function withLexicalBackfillWrite(
       }
     },
     undefined,
-    { phase: "lexical-backfill" }
+    { background: true, phase: "lexical-backfill" }
   );
 }
 
@@ -638,15 +640,15 @@ const postgresSearchIndexStore: LexicalSearchStore = {
   }): Promise<void> {
     await postgresQuery(
       `
-      INSERT INTO lexical_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
-      VALUES ($1, $2, $3, $4::jsonb)
+      INSERT INTO lexical_search_snapshots(snapshot_id, query_digest, plan_hash, results_json, created_at)
+      VALUES ($1, $2, $3, $4::jsonb, $5)
       ON CONFLICT(snapshot_id) DO UPDATE SET
         query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
-        created_at = (now() AT TIME ZONE 'utc')::text
+        created_at = excluded.created_at
       `,
-      [snapshotId, query, planHash, resultsJson]
+      [snapshotId, query, planHash, resultsJson, nowIso()]
     );
   },
   recordsCountNonDeleted: ({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) =>
@@ -713,7 +715,7 @@ const sqliteSearchIndexStore: LexicalSearchStore = {
     planHash: string;
     resultsJson: string;
   }) => {
-    exec(referenceQueries.searchSnapshotsInsert, [snapshotId, query, planHash, resultsJson]);
+    exec(referenceQueries.searchSnapshotsInsert, [snapshotId, query, planHash, resultsJson, nowIso()]);
   },
   recordsCountNonDeleted: ({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) => {
     const row = getOne(referenceQueries.searchRecordsCountNonDeleted, [connectorInstanceId, stream]);
@@ -2203,7 +2205,7 @@ function createLexicalSearchNativeDependencies({
     buildSearchPlanForGrant: ({ manifest, grant, streamsFilter, filter, filteredStream, connectorId }) => {
       const typedManifest = manifest as LexicalManifest;
       const typedGrant = grant as LexicalGrant;
-      const effectiveConnectorId = connectorId || typedManifest.connector_id;
+      const effectiveConnectorId = resolveClientBindingConnectorId({ connectorId, manifest: typedManifest });
       const connectorInstanceId = effectiveConnectorId
         ? resolveLexicalConnectorInstanceId(
             effectiveConnectorId,
@@ -2255,14 +2257,15 @@ function createLexicalSearchNativeDependencies({
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as LexicalManifest;
-      const connectorId = (baseManifest.storage_binding?.connector_id || baseManifest.connector_id) as string;
+      // The grant's connector, by the same rule each binding is planned with.
+      const connectorId = resolveClientBindingConnectorId({ manifest: baseManifest });
       const ownerSubjectIdForGrant =
         tokenInfo.grant?.subject?.id || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
       const grantStreams = clientActor?.grant?.streams || [];
       const authorizedInstanceIds = [...new Set(grantStreams.flatMap((stream) => stream.instance_ids || []))];
       const resolveLexicalFanInBindings = resolveFanInBindings as unknown as (args: {
         authorizedInstanceIds: string[];
-        connectorId: string;
+        connectorId: string | null;
         connectorInstanceIdHint: string | null;
         ownerSubjectId: string;
         requestConnectionId: string | null;
@@ -2280,7 +2283,7 @@ function createLexicalSearchNativeDependencies({
           ...baseManifest,
           storage_binding: {
             ...(baseManifest.storage_binding || {}),
-            connector_id: b.connectorId || connectorId,
+            connector_id: b.connectorId || connectorId || undefined,
             connector_instance_id: b.connectorInstanceId,
           },
         },
@@ -3622,7 +3625,7 @@ function materializeSnapshot(row: LexicalSnapshotRow | null): SearchLexicalSnaps
   if (!row) {
     return null;
   }
-  const createdAt = new Date(`${row.created_at}Z`).getTime();
+  const createdAt = Date.parse(zoneStoredUtcTimestamp(row.created_at));
   if (Number.isFinite(createdAt) && Date.now() - createdAt > SNAPSHOT_TTL_MS) {
     return null;
   }

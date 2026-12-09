@@ -1,9 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { personDate, type PersonZone } from "../../history/day-cut.ts";
+import { Input } from "@pdpp/operator-ui/ui/input";
+import { Select } from "@/components/ui/select.tsx";
+import { Textarea } from "@/components/ui/textarea.tsx";
+import { type PersonZone } from "../../history/day-cut.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
-import { formatRelative } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { relativeTime } from "@pdpp/display/relative-time";
 import React from "react";
 import {
   type boundaryClaimGaps,
@@ -40,11 +44,8 @@ interface Props {
 function formatValue(value: string | null | undefined, zone: PersonZone, language: string): string {
   if (!value?.trim()) return "Not supplied";
   if (!/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value)) return formatChoice(value);
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Date unavailable";
-  const now = Date.now();
-  if (Math.abs(now - date.getTime()) < 7 * 24 * 60 * 60 * 1000) return formatRelative(date, now);
-  return personDate(value, zone, language, now);
+  const words = relativeTime(value, { now: Date.now(), language, zone });
+  return words === TIME_NOT_AVAILABLE ? "Date unavailable" : words;
 }
 
 function formatInputDate(value: string | null | undefined): string {
@@ -114,7 +115,7 @@ function HorizonForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Basis
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.basis ?? ""}
             name="basis"
@@ -128,11 +129,11 @@ function HorizonForm({
                 {formatChoice(basis)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Reason
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.reason ?? ""}
             name="reason"
@@ -146,12 +147,12 @@ function HorizonForm({
                 {formatChoice(reason)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Earliest available (optional)
-        <input
+        <Input
           className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           defaultValue={formatInputDate(candidate.earliestAvailable)}
           name="earliest_available"
@@ -160,7 +161,7 @@ function HorizonForm({
       </label>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Note (optional)
-        <textarea
+        <Textarea
           className="min-h-16 rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           defaultValue={candidate.note ?? ""}
           name="note"
@@ -213,7 +214,7 @@ function LossForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Cause
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.cause ?? ""}
             name="cause"
@@ -227,11 +228,11 @@ function LossForm({
                 {formatChoice(cause)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
           Scope
-          <select
+          <Select
             className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
             defaultValue={candidate.scope ?? ""}
             name="scope"
@@ -245,12 +246,12 @@ function LossForm({
                 {formatChoice(scope)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Your name
-        <input
+        <Input
           className="rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           name="acknowledged_by"
           required
@@ -259,7 +260,7 @@ function LossForm({
       </label>
       <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
         Note (optional)
-        <textarea
+        <Textarea
           className="min-h-16 rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
           defaultValue={candidate.note ?? ""}
           name="note"

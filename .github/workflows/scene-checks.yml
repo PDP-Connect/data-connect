@@ -9,10 +9,10 @@ name: scene-checks
 # `match` until it is /./ and every scene runs.
 #
 # Shape mirrors reference-implementation.yml: `classify` decides from the changed files whether the
-# scenes can have changed, the job runs only then, and `scene checks gate` always reports. The gate
-# is the one context to make a required check: unlike a workflow-level `paths:` filter, it still
-# reports on a pull request that touches none of the paths, so a required context never waits
-# for a run that will not come.
+# scenes can have changed, the job runs only then, and `scene-checks passed` always reports. That
+# job is the required check (.github/required-checks.json): unlike a workflow-level `paths:`
+# filter, it still reports on a pull request that touches none of the paths, so a required check
+# never waits for a run that will not come.
 
 env:
   # onnxruntime-node's install script downloads CUDA binaries on linux/x64 even on CPU-only
@@ -44,10 +44,8 @@ on:
         default: "light,dark"
 
 concurrency:
-  # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
-  # A manual run is its own group: it neither cancels nor is cancelled by a CI run or another manual run.
-  group: ${{ github.event_name == 'workflow_dispatch' && format('scene-checks-manual-{0}', github.run_id) || format('scene-checks-{0}', github.ref == 'refs/heads/integration' && github.sha || github.ref) }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('scene-checks-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('scene-checks-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -285,33 +283,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  gate:
-    name: scene checks gate
-    needs: [classify, scenes]
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: scene-checks passed
+    needs:
+      - classify
+      - scenes
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Aggregate required sub-job results
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-
-          fail=0
-          for job_result in \
-            "classify:${{ needs.classify.result }}" \
-            "scenes:${{ needs.scenes.result }}"
-          do
-            name="${job_result%%:*}"
-            result="${job_result##*:}"
-            if [[ "${result}" != "success" && "${result}" != "skipped" ]]; then
-              echo "::error::${name} reported ${result}"
-              fail=1
-            fi
-          done
-
-          if [[ "${{ needs.classify.result }}" != "success" ]]; then
-            echo "::error::classify reported ${{ needs.classify.result }}"
-            fail=1
-          fi
-
-          exit "${fail}"
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

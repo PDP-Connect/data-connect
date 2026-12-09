@@ -24,7 +24,7 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 
 const at = (n: number) => new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString();
 const streams = [
-  { name: "threads", primary_key: ["id"], schema: { properties: { id: { type: "string" }, topic: { type: "string", x_pdpp_role: "primary-title" } } } },
+  { name: "threads", display: { singular_label: "Conversation" }, primary_key: ["id"], schema: { properties: { id: { type: "string" }, topic: { type: "string", x_pdpp_role: "primary-title" } } } },
   {
     cursor_field: "written_at",
     name: "notes",
@@ -107,9 +107,9 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   },
 });
 
-async function render(stream: string, recordKey: string) {
+async function render(stream: string, recordKey: string, searchParams: Record<string, string> = {}) {
   const { default: Page } = await import("./page.tsx");
-  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve({}) });
+  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve(searchParams) });
   return renderToStaticMarkup(element as React.ReactElement);
 }
 
@@ -155,4 +155,13 @@ test("messages read in order on a record show no field hidden on the messages", 
 
   policies.notes = null;
   assert.ok(!(await render("threads", "t-1")).includes("SECRET-note-body"), "nor when the notes' permissions cannot be read");
+});
+
+test("a parent never exposes a hidden child foreign key in its related record links", async () => {
+  resetPolicies();
+  assert.ok((await render("accounts", "a-1", { technical: "1" })).includes("account_id"), "a granted key still links to the filtered child list");
+  policies.entries = { ...granted(["id", "memo", "posted"]), account_id: { granted: false }, label: { granted: true, role: "primary-title" } };
+  assert.ok(!(await render("accounts", "a-1", { technical: "1" })).includes("account_id"), "a hidden child key is not included in a relation URL");
+  policies.entries = null;
+  assert.ok(!(await render("accounts", "a-1", { technical: "1" })).includes("account_id"), "a missing child policy is not permission to show the key");
 });

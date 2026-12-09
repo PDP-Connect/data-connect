@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
 import { approvalBarPinned, approvalDurationWords } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
@@ -42,14 +43,57 @@ test("a clean page has no findings", async () => {
   assert.deepEqual([...(await rules(CLEAN))], [])
 })
 
+// The account menu's own stylesheet and the app's touch-size rule, read from the files the app ships, in a touch window.
+// Markup is the account menu's: a summary holding the person's name, with the arrow the stylesheet draws after it.
+const accountMenuCss = ["../../apps/console/src/app/globals.css", "../../apps/console/src/app/(console)/components/shell-account.module.css"]
+  .map(file => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n")
+
+async function accountMenuBoxes(name: string, width: number) {
+  const context = await browser.newContext({ hasTouch: true, viewport: { height: 844, width } })
+  const page = await context.newPage()
+  await page.route("https://scene.example/**", route => route.fulfill({ contentType: "text/html", body: `<html><body style="font:600 15px sans-serif;margin:0">
+    <style>${accountMenuCss}</style>
+    <div style="display:flex;justify-content:space-between;align-items:center;height:56px;padding:0 16px"><span>DataConnect</span>
+    <div style="display:flex;flex-shrink:0;gap:8px;align-items:center;margin-left:auto"><div style="min-width:0;flex:0 1 auto">
+    <details class="account headerAccount"><summary class="summary headerSummary"><span class="name">${name}</span></summary></details></div></div></div></body></html>` }))
+  await page.goto("https://scene.example/")
+  await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+  try {
+    const facts = await page.evaluate(pageChecks, true)
+    const names = await page.evaluate(`(() => { const n = document.querySelector(".name"); return { clipped: n.scrollWidth > n.clientWidth, nameRight: n.getBoundingClientRect().right, summaryRight: document.querySelector("summary").getBoundingClientRect().right, ellipsis: getComputedStyle(n).textOverflow } })()`) as { clipped: boolean; ellipsis: string; nameRight: number; summaryRight: number }
+    return { findings: facts.findings.filter(f => f.rule === "mark-over-text"), ...names }
+  } finally {
+    await context.close()
+  }
+}
+
+test("the account menu's arrow sits after a short name and after a long one that is cut with an ellipsis", async () => {
+  const short = await accountMenuBoxes("Admin", 390)
+  assert.deepEqual(short.findings, [], "the arrow is not on the name")
+  assert.equal(short.clipped, false)
+  const long = await accountMenuBoxes("Alexandria Konstantinopoulos Featherston", 390)
+  assert.deepEqual(long.findings, [], "the arrow is not on a long name")
+  assert.equal(long.clipped, true, "a long name is cut")
+  assert.equal(long.ellipsis, "ellipsis")
+  assert.ok(long.summaryRight - long.nameRight >= 8, `the arrow and the gap are after the cut name (${long.summaryRight - long.nameRight}px)`)
+})
+
+test("a drawn mark on top of a control's words is found", async () => {
+  assert.ok((await rules(`<main><button style="position:relative;font:600 16px sans-serif;border:0;background:none"><span>Admin</span><style>button::after{content:"";position:absolute;top:50%;left:50%;width:6px;height:6px;border-right:2px solid #000;border-bottom:2px solid #000}</style></button></main>`)).has("mark-over-text"))
+  assert.ok(!(await rules(`<main><button style="position:relative;font:600 16px sans-serif;border:0;background:none;min-height:44px"><span>Admin</span><style>button::after{content:"";position:absolute;top:50%;left:50%;width:44px;height:44px;transform:translate(-50%,-50%)}</style></button></main>`)).has("mark-over-text"), "an invisible hit area is not a drawn mark")
+})
+
 test("approval order finds the keep sentence with the real app name in the middle", async () => {
   const page = await browser.newPage()
   try {
     await page.setContent(`
       <main>
-        <div data-account-head>Steam</div>
+        <h2>Who is asking</h2>
         <h2>For how long</h2>
+        <h2>After you allow</h2>
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+        <h2>What it can read</h2>
+        <div data-account-head>Steam</div>
         <div><button>Allow</button><button>Don't allow</button></div>
       </main>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
@@ -373,6 +417,23 @@ test("capture rejects a loading-only screen but allows explicit loading shots an
     assert.equal(await capturePageFailure(page, false), "loading_only")
     assert.equal(await capturePageFailure(page, true), null)
     await page.setContent(`<main><h1>Steam</h1>${skeleton}</main>`)
+    assert.equal(await capturePageFailure(page, false), null)
+  } finally {
+    await page.close()
+  }
+})
+
+test("capture rejects a route still showing Reload after the loading deadline", async () => {
+  const page = await browser.newPage()
+  try {
+    const recovery = '<div data-loading-expired><div class="rr-g-bounded-loading__expired"><p>This page didn’t finish loading.</p><a href="">Reload</a></div></div>'
+    await page.setContent(`<nav>Apps</nav><main>${recovery}</main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><section id="home-pending"><h1>Today</h1>${recovery}</section></main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><h1>Today</h1><p>9 records</p>${recovery}</main>`)
     assert.equal(await capturePageFailure(page, false), null)
   } finally {
     await page.close()

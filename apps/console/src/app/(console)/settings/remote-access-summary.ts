@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The one line Settings shows for Remote access. It uses the card's own words
 // (routeHeadline, proofLine) on the routes the card would list; it adds none.
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
-import { listedRoutes, proofLine, routeAttention, routeHeadline, type RouteDisplayInput } from "./route-display.ts";
+import { listedRoutes, proofWhere, routeAttention, routeHeadline, type RouteDisplayInput } from "./route-display.ts";
 
 type SummaryRoute = RouteDisplayInput & { handle: { id: string; kind?: string }; stopRequested?: boolean };
 export type RemoteAccessSummaryState = {
@@ -33,7 +34,7 @@ export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.no
   if (!route) return "Off";
   const headline = headlineOf(route);
   if (headline !== "On") return headline;
-  return `On · ${proofLine(route, now).split(" · ")[0]}`;
+  return `On · ${proofWhere(route)}`;
 }
 
 // The row's words for one read of the card's route. A failure the card names (for example the background
@@ -46,6 +47,6 @@ export function remoteAccessRowWords(result: { ok: true; data: unknown } | { ok:
 
 /** The row carries the warning mark when the card says the owner must act, or names a failure. */
 export function remoteAccessRowNeedsAttention(result: { ok: true; data: unknown } | { ok: false; code: string; message: string }): boolean {
-  if (result.ok) return remoteAccessWords(result.data as RemoteAccessSummaryState) === "Needs your action";
+  if (result.ok) return remoteAccessWords(result.data as RemoteAccessSummaryState) === NEEDS_YOU;
   return Object.hasOwn(ERROR_MESSAGES, result.code) && ERROR_MESSAGES[result.code] !== GENERIC_ERROR;
 }

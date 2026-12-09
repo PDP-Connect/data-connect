@@ -53,15 +53,11 @@ export const pageScenes = [
       { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
-        also: [
-          { in: "Needs you", text: "Checking what needs your attention…" },
-          { in: "New in your data", text: "Checking recent records…" },
-          { in: "Data sources", text: "Checking data sources…" },
-          { in: "Apps that can read your data", text: "Checking app access…" },
-        ],
+        also: ["Reload"],
+        beforeRecovery: "Checking today’s overview…",
         captureFault: "loading-after-eight-seconds",
         delayRead: "^/_ref/(?:approvals|connectors)(?:\\?|$)",
-        expect: "Checking today’s overview…",
+        expect: "This page didn’t finish loading.",
         heading: "Today",
         name: "home-heading-first",
         path: "/",
@@ -220,7 +216,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Venmo", name: "fresh", path: "/data-sources/add" },
-      { expect: "Installing support for Venmo", holdFirstAction: true, name: "installing", path: "/data-sources/add/venmo" },
+      { expect: "Adding Venmo", holdFirstAction: true, name: "installing", path: "/data-sources/add/venmo", press: "Add Venmo" },
       {
         actions: [{ name: "Venmo", role: "link" }],
         expect: "Connect Venmo",
@@ -261,7 +257,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Import a file", name: "picker", path: "/data-sources/add?source_q=Strava" },
-      { expect: "Installing", holdFirstAction: true, name: "installing", path: "/data-sources/add/strava" },
+      { expect: "Adding Strava", holdFirstAction: true, name: "installing", path: "/data-sources/add/strava", press: "Add Strava" },
       {
         actions: [{ name: "Strava Import a file", role: "link" }],
         expect: "DataConnect does not sign in to Strava.",

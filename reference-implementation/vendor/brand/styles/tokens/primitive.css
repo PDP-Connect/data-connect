@@ -23,12 +23,7 @@
   --popover-foreground: oklch(0.13 0 0);
   --primary: oklch(0.58 0.172 253.7);
   --primary-foreground: oklch(0.99 0 0);
-  --primary-emphasis: oklch(0.48 0.172 253.7);
   --primary-on-wash: oklch(0.48 0.172 253.7);
-  --on-primary-emphasis: oklch(0.99 0 0);
-  --on-primary-emphasis-soft: oklch(0.88 0.02 253.7);
-  --on-primary-emphasis-label: oklch(0.72 0.08 253.7);
-  --on-primary-emphasis-wash: var(--primary-wash);
   /* Brand accent alias — same runtime value as primary; keep a distinct name
      for chrome utilities (border-shadow-brand) that mean "brand", not "CTA". */
   --brand: var(--primary);
@@ -75,6 +70,40 @@
     0 0 0 2px var(--background),
     0 0 0 4px color-mix(in oklab, var(--ring) 45%, transparent);
 
+  /* ─── Stacking layers ─────────────────────────────────────────────────────
+     One name per layer, each equal to the number the code used before the
+     names existed. Several layers share a number today (50 is a dialog, a
+     menu, a tooltip and a sheet); the names keep them apart so a later change
+     can move one without the others. Use `z-index: var(--z-menu)` in CSS and
+     `z-(--z-menu)` in Tailwind classes. Not theme-dependent. */
+  --z-lift: 1;
+  --z-pinned: 2;
+  --z-media-overlay: 5;
+  --z-sticky: 10;
+  --z-focus-lift: 10;
+  --z-stream-controls: 10;
+  --z-toast: 10;
+  --z-toast-confirm: 11;
+  --z-cover: 20;
+  --z-popover: 20;
+  --z-popover-panel: 40;
+  --z-dialog-backdrop: 50;
+  --z-dialog: 50;
+  --z-sheet: 50;
+  --z-scrim: 50;
+  --z-fullscreen-cover: 50;
+  --z-menu: 50;
+  --z-tooltip: 50;
+  --z-popover-body: 50;
+  --z-select: 60;
+  --z-typeahead: 60;
+  --z-drawer-backdrop: 70;
+  --z-drawer: 71;
+  --z-account-menu: 80;
+  --z-filter-backdrop: 80;
+  --z-filter-sheet: 81;
+  --z-filter-popover: 90;
+
   /* ─── Feedback ──────────────────────────────────────────────────────────── */
   --success: oklch(0.52 0.15 150);
   --warning: oklch(0.62 0.15 70);
@@ -109,8 +138,6 @@
   --status-neutral-bg: oklch(0.94 0 0);
   --status-neutral-fg: oklch(0.42 0 0);
   --status-neutral-ring: transparent;
-  --status-disabled-bg: oklch(0.96 0 0);
-  --status-disabled-fg: oklch(0.58 0 0);
 
   /* Callouts */
   --callout-info-bg: oklch(0.58 0.172 253.7 / 0.06);
@@ -154,12 +181,7 @@
 
   --primary: oklch(0.72 0.16 253.7);
   --primary-foreground: oklch(0.14 0.01 260);
-  --primary-emphasis: oklch(0.62 0.16 253.7);
   --primary-on-wash: oklch(0.82 0.14 253.7);
-  --on-primary-emphasis: oklch(0.96 0.005 260);
-  --on-primary-emphasis-soft: oklch(0.78 0.02 260);
-  --on-primary-emphasis-label: oklch(0.62 0.04 260);
-  --on-primary-emphasis-wash: var(--primary-wash);
   --secondary: oklch(0.26 0.006 260);
   --secondary-foreground: oklch(0.96 0.005 260);
   --muted: oklch(0.24 0.006 260);
@@ -205,8 +227,6 @@
   --status-neutral-bg: oklch(0.24 0.006 260);
   --status-neutral-fg: oklch(0.72 0.01 260);
   --status-neutral-ring: var(--border-strong);
-  --status-disabled-bg: oklch(0.22 0.005 260);
-  --status-disabled-fg: oklch(0.55 0.008 260);
   --callout-info-bg: oklch(0.72 0.16 253.7 / 0.1);
   --callout-info-fg: oklch(0.82 0.14 253.7);
   --callout-info-border: oklch(0.72 0.16 253.7 / 0.28);

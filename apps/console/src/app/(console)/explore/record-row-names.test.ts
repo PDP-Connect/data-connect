@@ -103,9 +103,9 @@ test("a thread with no subject is named from its first message through the decla
 test("without the declared relationship a thread stays unnamed, and a failed lookup never fails the list", async () => {
   const unnamed = [record("gmail", "threads", "t1", { id: "t1", subject: null }, "2026-12-05T10:00:00Z")];
   const shipped = await presentTimelineRecords(unnamed, [], { listConnectorManifests: async () => [manifestOf("gmail")], queryRecords: async () => { throw new Error("must not be asked"); } } as never);
-  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
+  assert.equal(exploreRecordRow(shipped[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
   const failing = await presentTimelineRecords(unnamed, [gmailSource], { listConnectorManifests: async () => [gmailWithThreadRelation()], queryRecords: async () => { throw new Error("offline"); } } as never);
-  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
+  assert.equal(exploreRecordRow(failing[0]!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
 });
 
 test("a title is borrowed only from the record's own connection, never from another account of the same source", async () => {
@@ -115,7 +115,7 @@ test("a title is borrowed only from the record's own connection, never from anot
   // The record names a connection the page does not know; the first summary of the same source is another account.
   const unmatched = record("gmail", "threads", "t1", { id: "t1", subject: null });
   const [entry] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-gone" }], [other], dataSource);
-  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Thread from Dec 5");
+  assert.equal(exploreRecordRow(entry!, NOW_ROW, 0, "en-US").title, "Your conversation from Dec 5");
   assert.deepEqual(asked, []);
   // Matched exactly, with two accounts present, the right one is asked.
   const [known] = await presentTimelineRecords([{ ...unmatched, connector_instance_id: "gmail-2" }], [gmailSource, other], dataSource);
@@ -144,7 +144,7 @@ test("an indexed forward relationship trusts the server child line and never add
   ], [gmailSource], dataSource);
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title), [
     "Indexed first message",
-    "Thread from Dec 5",
+    "Your conversation from Dec 5",
   ]);
   assert.deepEqual(asked, []);
 });

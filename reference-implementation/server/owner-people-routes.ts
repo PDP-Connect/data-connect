@@ -14,6 +14,7 @@
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
  */
 
+import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
@@ -35,9 +36,11 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
+import { fenceGaveUp } from "./people-fence-retry.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
-import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
+import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { listPeopleRetainedBytes, listPersonRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
@@ -48,6 +51,7 @@ import {
 	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
+	personDisplayName,
 	previewPeopleInvite,
 	redeemPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
@@ -100,6 +104,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
+	readonly readOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -126,6 +131,29 @@ function error(res: Res, status: number, code: string, message: string): void {
 		.status(status)
 		.setHeader("Content-Type", "application/json")
 		.json({ error: { code, message } });
+}
+
+/** What each action that waits on the people fence tells the person when the fence could not finish in time. */
+const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
+const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
+
+/**
+ * Run `action`; if the people fence could not finish before its deadline, answer 503 with
+ * `Retry-After` and the action's own "try again" words, and return null. A "busy" answer means the
+ * COMMIT never started; "outcome unknown" (a COMMIT that got no answer) says the same words, because
+ * repeating the action is safe, and a program can tell them apart by the code.
+ */
+async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Promise<T | null> {
+	try {
+		return await action();
+	} catch (cause) {
+		const gaveUp = fenceGaveUp(cause);
+		if (!gaveUp) throw cause;
+		res.setHeader("Retry-After", gaveUp.retryAfter);
+		// The words are the same when the outcome is unknown; the code tells a program which it was.
+		error(res, 503, gaveUp.code, words);
+		return null;
+	}
 }
 
 /**
@@ -340,13 +368,25 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		showNewCode(req, res, code);
 	});
 
-	const requireAdmin = readAuthorityMiddleware<R, S>(
-		{ people: deps.people, readSession: (req) => deps.readSession(req as R) },
-		{ purpose: "server_page", refuse: (res, refusal) => {
-			if (refusal.code === "not_admin") res.sendNotFound();
-			else error(res, refusal.status, refusal.code, refusal.message);
-		} },
-	);
+	const adminGuard = (
+		readSession: (req: R) => Promise<{ readonly sub: string } | null>,
+		recheckOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>,
+	) =>
+		readAuthorityMiddleware<R, S>(
+			{
+				people: deps.people,
+				readSession: (req) => readSession(req as R),
+				...(recheckOpenAdministrator ? { recheckOpenAdministrator } : {}),
+			},
+			{ purpose: "server_page", refuse: (res, refusal) => {
+				if (refusal.code === "not_admin") res.sendNotFound();
+				else error(res, refusal.status, refusal.code, refusal.message);
+			} },
+		);
+	const requireAdmin = adminGuard(deps.readSession);
+	const requirePageAdmin = deps.readOpenAdministrator
+		? adminGuard(deps.readOpenAdministrator, deps.readOpenAdministrator)
+		: requireAdmin;
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -354,17 +394,23 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people", requireAdmin, async (req, res) => {
+	get("/owner/people", requirePageAdmin, async (req, res) => {
+		const subjectId = adminSubject(req);
+		const rosterScope = deps.enabled
+			? systemScope("signed-in administrator's People roster")
+			: personScopeFromCheckedSubject(subjectId, "read_authority");
 		const [people, totals, invites, activeProvider] = await Promise.all([
-			deps.people.list(),
-			listPeopleRetainedBytes(),
-			listPeopleInvites(),
+			rosterScope.kind === "system"
+				? deps.people.list()
+				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
+			rosterScope.kind === "system" ? listPeopleRetainedBytes(rosterScope) : listPersonRetainedBytes(rosterScope),
+			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 		]);
-		const providerSubjects = new Set(
-			activeProvider ? await listActiveOidcSubjects(activeProvider.revision) : [],
-		);
-		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const providerContacts = activeProvider
+			? await listActiveOidcSubjects(activeProvider.revision, rosterScope)
+			: new Map<string, string | null>();
+		const actor = people.find((person) => person.subjectId === subjectId);
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
@@ -372,16 +418,18 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
-			name: person.name,
+			name: personDisplayName(person) ?? UNNAMED_ACCOUNT_LABEL,
 			signInName: person.signInName,
+			// The service's email (else username): the line under the name for a person who signs in through it.
+			signInContact: providerContacts.get(person.subjectId) ?? null,
 			signInMethod: [
 				deps.credentialSourceFor(person) === "disabled" ? null : "Password",
-				providerSubjects.has(person.subjectId) ? activeProvider?.label ?? null : null,
+				providerContacts.has(person.subjectId) ? activeProvider?.label ?? null : null,
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
-			storageBytes: totals.has(person.subjectId) ? totals.get(person.subjectId) : 0,
+			storageBytes: totals.get(person.subjectId) ?? null,
 		}));
 		res.setHeader("Cache-Control", "no-store");
 		if (!wantsHtml(req)) {
@@ -391,6 +439,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					...(management ? { id: person.id, current: person.current, canRestore: person.canRestore } : {}),
 					name: person.name,
 					signInName: person.signInName,
+					signInContact: person.signInContact,
 					signInMethod: person.signInMethod,
 					role: person.isAdmin ? "admin" : "person",
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
@@ -437,6 +486,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				<h2>${escapeHtml(person.name)}${person.isAdmin ? " · Admin" : ""}${status}</h2>
 				<dl>
 					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
+					${person.signInContact ? `<dt>${person.signInContact.includes("@") ? "Email" : "Username"}</dt><dd>${escapeHtml(person.signInContact)}</dd>` : ""}
 					<dt>Sign-in method</dt><dd>${person.signInMethod}</dd>
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>
@@ -464,7 +514,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_role", "Choose whether this person can manage the server.");
 			return;
 		}
-		const result = await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin");
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
+			setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin"),
+		);
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "not_admin", "Only an admin can change roles.");
@@ -487,7 +540,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		res: S,
 		input: Parameters<typeof changePersonAccess>[0],
 	): Promise<void> {
-		const result = await changePersonAccess(input);
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () => changePersonAccess(input));
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "access_change_forbidden", "This sign-in cannot change the person's access.");
@@ -501,6 +555,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			case "invalid_state":
 				error(res, 409, "invalid_person_state", "This action is unavailable for this person.");
 				return;
+			// "already": a repeat of a change whose answer was lost. Its follow-up runs again; that is safe.
+			case "already":
 			case "changed":
 				deps.onPersonAccessChanged?.(result.subjectId, input.action);
 				if (input.action !== "restore") await deps.onPersonAdminAccessLost?.(result.subjectId);
@@ -533,7 +589,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
-	get("/owner/people/first-invite", requireAdmin, async (req, res: S) => {
+	get("/owner/people/first-invite", requirePageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)
@@ -558,7 +614,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
+		const outcome = await orBusy(res, INVITATIONS_BUSY_MESSAGE, () =>
+			runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName),
+		);
+		if (!outcome) return;
 		if (outcome.kind === "name_taken") {
 			error(
 				res,

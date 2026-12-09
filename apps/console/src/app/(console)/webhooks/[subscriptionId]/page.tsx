@@ -3,7 +3,6 @@
 import { developersTrail } from "../../settings/settings-trail.ts";
 import { readServerData } from "../../lib/server-read.ts"
 import { ThingPage } from "../../components/page-kinds.tsx"
-import { StateMark } from "../../components/state-mark.tsx"
 import { notFound, unstable_rethrow } from "next/navigation"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import {
@@ -13,6 +12,7 @@ import {
 } from "../../lib/ref-client.ts"
 import { appNamesByClientId } from "../../apps/app-access.ts"
 import { WebhookDetail } from "../../event-subscriptions/webhook-view.tsx"
+import { WebhookReadNotice } from "../../event-subscriptions/webhook-read-notice.tsx"
 export const dynamic = "force-dynamic"
 export default async function WebhookPage({
   params,
@@ -24,7 +24,7 @@ export default async function WebhookPage({
   const { subscriptionId } = await params
   const query = await searchParams
   const subscriptionRead = await readServerData(getClientEventSubscription(subscriptionId))
-  if (!subscriptionRead.available) return <RecordroomShellWithPalette><ThingPage title="Webhook" trail={developersTrail({ href: "/webhooks", label: "Webhooks" }, { label: "Webhook" })}><p role="alert"><StateMark tone="attention">Could not load this webhook. <a href={`/webhooks/${encodeURIComponent(subscriptionId)}`}>Try again</a>.</StateMark></p></ThingPage></RecordroomShellWithPalette>
+  if (!subscriptionRead.available) return <RecordroomShellWithPalette><ThingPage title="Webhook" trail={developersTrail({ href: "/webhooks", label: "Webhooks" }, { label: "Webhook" })}><WebhookReadNotice kind="detail" retryHref={`/webhooks/${encodeURIComponent(subscriptionId)}`} /></ThingPage></RecordroomShellWithPalette>
   const subscription = subscriptionRead.data
   if (!subscription) notFound()
   const [grants, clients] = await Promise.all([
@@ -40,7 +40,7 @@ export default async function WebhookPage({
         title="Webhook"
         trail={developersTrail({ href: "/webhooks", label: "Webhooks" }, { label: "Webhook" })}
       >
-        {grants === null || clients === null ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
+        {grants === null || clients === null ? <WebhookReadNotice kind="names" /> : null}
         <WebhookDetail
           row={subscription}
           name={name}

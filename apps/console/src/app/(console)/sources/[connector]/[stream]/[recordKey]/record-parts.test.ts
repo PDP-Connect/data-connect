@@ -282,3 +282,15 @@ test("record-detail parts render the same text literally or as declared Markdown
   assert.ok(render(schema("text/plain")).includes(text));
   assert.match(render(schema("text/markdown")), /<em>important<\/em>/);
 });
+
+test("expanded rows keep their readable fields and fail closed when the target policy is missing", () => {
+	const link = [{ stream: "attachments", relation: "files", href: "/a" }];
+	const files = { data: [{ ...body, stream: "attachments", data: { label: "Readable file", protected_caption: "Hidden caption" } }], has_more: false };
+	const readable = presentRecordParts(link, capabilities, { files }, {
+		attachments: { name: "attachments", field_capabilities: { label: { granted: true }, protected_caption: { granted: false } } },
+	})[0];
+	assert.deepEqual(readable?.rows.map((row) => row.data), [{ label: "Readable file" }]);
+	const missing = presentRecordParts(link, capabilities, { files }, {})[0];
+	assert.deepEqual(missing?.rows, []);
+	assert.equal(missing?.fallback, true, "the ordinary child-list link is still available");
+});

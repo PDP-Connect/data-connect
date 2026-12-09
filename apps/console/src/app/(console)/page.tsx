@@ -1,3 +1,6 @@
+import { productPageNames } from "@pdpp/display/product-words";
+import { BoundedLoading } from "./components/bounded-loading.tsx";
+import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Suspense, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
@@ -13,19 +16,21 @@ import { historySourcesOf } from "./history/source-names.ts";
 import { loadApps } from "./apps/load-apps.ts";
 import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
-import { readPersonLanguage } from "./history/server-day.ts";
-import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
+import { readPersonDateSettings, readPersonLanguage } from "./history/server-day.ts";
+import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock, type PersonZone } from "./history/day-cut.ts";
+import type { PersonDateSettings } from "./history/person-date-context.tsx";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
+import { COULD_NOT_LOAD_PAGE, parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
+  TODAY_CHOICES_UNAVAILABLE,
   homeHasVisibleSource,
   homeActivityApps,
   homeSummaryFeedback,
@@ -36,6 +41,7 @@ import {
   type HomeReads,
 } from "./components/views/standing-view-model.ts";
 import { rethrowControlFlow } from "./lib/control-flow.ts";
+import { readIsInvitedPerson } from "./settings/admin-page-guard.ts";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
@@ -152,7 +158,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
         loadHomeSourcePages(pageState, (opts) =>
           ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
-      { kind: "error" as const, message: "Could not load this page." },
+      { kind: "error" as const, message: COULD_NOT_LOAD_PAGE },
     ),
   ]);
 
@@ -224,8 +230,8 @@ function HomeRecentRecords({ read, sources, language, now, timezoneOffset, timeZ
 }
 
 /** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
-async function HomeApps({ apps, inputs, language, offset, clock }: { apps: Promise<HomeAppsReads>; inputs: HomeInputs; language: string; offset: number | null; clock: ReturnType<typeof reportedPersonClock> }) {
-  return <AppsBlock data={buildHomeViewModel({ ...inputs, apps: { status: "read", reads: await apps }, language, offset, clock })} />;
+async function HomeApps({ apps, inputs, language, zone, offset, clock }: { apps: Promise<HomeAppsReads>; inputs: HomeInputs; language: string; zone: PersonZone; offset: number | null; clock: ReturnType<typeof reportedPersonClock> }) {
+  return <AppsBlock data={buildHomeViewModel({ ...inputs, apps: { status: "read", reads: await apps }, language, zone, offset, clock })} />;
 }
 
 async function HomeOfferedSources() {
@@ -252,28 +258,31 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
 }
 
 function HomePending() {
-  return <ListPage title="Today" summary={<span aria-busy="true" className="rr-g-second">Checking today’s overview…</span>}>
-    <div className="rr-g-split">
-      <div className="rr-g-split__lead">
-        <RowGroup label="Needs you"><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
-        <RowGroup label="New in your data"><p aria-busy="true" className="rr-g-group__note">Checking recent records…</p></RowGroup>
+  return <ListPage id="home-pending" title={productPageNames.today}>
+    <BoundedLoading>
+      <p className="rr-g-second" role="status">Checking today’s overview…</p>
+      <div className="rr-g-split">
+        <div className="rr-g-split__lead">
+          <RowGroup label={NEEDS_YOU}><p aria-busy="true" className="rr-g-group__note">Checking what needs your attention…</p></RowGroup>
+          <RowGroup label="New in your data"><p aria-busy="true" className="rr-g-group__note">Checking recent records…</p></RowGroup>
+        </div>
+        <div className="rr-g-split__aside">
+          <RowGroup label="Apps that can read your data"><p aria-busy="true" className="rr-g-group__note">Checking app access…</p></RowGroup>
+        </div>
+        <div className="rr-g-split__rest">
+          <RowGroup label="Data sources"><p aria-busy="true" className="rr-g-group__note">Checking data sources…</p></RowGroup>
+        </div>
       </div>
-      <div className="rr-g-split__aside">
-        <RowGroup label="Apps that can read your data"><p aria-busy="true" className="rr-g-group__note">Checking app access…</p></RowGroup>
-      </div>
-      <div className="rr-g-split__rest">
-        <RowGroup label="Data sources"><p aria-busy="true" className="rr-g-group__note">Checking data sources…</p></RowGroup>
-      </div>
-    </div>
+    </BoundedLoading>
   </ListPage>;
 }
 
 function RecordsPending({ rows }: { rows: number }) {
-  return <div aria-busy="true" className={rows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": rows } as CSSProperties}>
+  return <BoundedLoading><div aria-busy="true" className={rows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": rows } as CSSProperties}>
     <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
-      {rows === 0 ? <p className="rr-g-second">Loading recent records…</p> : null}
+      {rows === 0 ? <p className="rr-g-second" role="status">Loading recent records…</p> : null}
     </RowGroup>
-  </div>;
+  </div></BoundedLoading>;
 }
 
 async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZone }: {
@@ -285,7 +294,7 @@ async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZo
 }) {
   const [read, language] = await Promise.all([records, readPersonLanguage()]);
   if (read.kind === "choices-unavailable") {
-    return <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup>;
+    return <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup>;
   }
   return <HomeRecentRecords read={read} sources={sources} language={language} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
@@ -295,20 +304,21 @@ async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZo
  * heading, so it streams in after them and never holds the first paint. Until then the counts stand in, and any
  * read that failed leaves them.
  */
-async function HomeActivityLine({ apps, records, counts, now, offset, clock }: {
+async function HomeActivityLine({ apps, records, counts, now, offset, clock, person }: {
   apps: Promise<HomeAppsReads> | null;
   records: Promise<HomeRecordsRead> | null;
   counts: string | null;
   now: number;
   offset: number | null;
   clock: ReturnType<typeof reportedPersonClock>;
+  person: PersonDateSettings;
 }) {
   const [appsRead, recordsRead] = await Promise.all([apps?.catch(() => null) ?? null, records?.catch(() => null) ?? null]);
   const appGroups = appsRead === null ? null : homeActivityApps(appsRead, now);
   const today = recordsRead?.kind === "ready" && !recordsRead.failed
     ? homeTodayRecords(recordsRead.entries, { offset, timeZone: clock?.timeZone, hiddenKinds: recordsRead.hiddenKinds, hasMore: recordsRead.hasMore, now })
     : null;
-  return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock })}</>;
+  return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock, person })}</>;
 }
 
 async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
@@ -319,23 +329,25 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   skipped: boolean;
 }) {
   const { inputs: standingInputs, notice, apps: appsRead, summaryRead } = await contextRead;
-  const language = await readPersonLanguage();
+  const { language, zone } = await readPersonDateSettings();
   const clock = reportedPersonClock(day, timeZone);
   const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
   const timezoneOffset = offset === null ? null : -offset;
   let inputs = standingInputs;
-  let data = buildHomeViewModel({ ...inputs, language, offset, clock });
+  let data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
   // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
   const appsAfterPaint = appsRead !== null && !data.needsApps;
   if (appsRead !== null && !appsAfterPaint) {
     inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
-    data = buildHomeViewModel({ ...inputs, language, offset, clock });
+    data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
   }
   // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,
   });
+  // Setup words the first step for someone invited to a server another person runs. Unknown reads as not invited.
+  const invited = setup && await readIsInvitedPerson("/").catch((error: unknown) => { rethrowControlFlow(error); return false; });
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
   const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;
@@ -348,13 +360,13 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     </div>
   );
   const activitySlot = setup || notice ? undefined : (
-    <Suspense fallback={<span aria-busy="true">{data.subtitle ?? "Checking recent activity…"}</span>}>
-      <HomeActivityLine apps={appsRead} records={recordsRead} counts={data.subtitle} now={inputs.now.getTime()} offset={offset} clock={clock} />
+    <Suspense fallback={data.subtitle ?? <BoundedLoading inline><span aria-busy="true">Checking recent activity…</span></BoundedLoading>}>
+      <HomeActivityLine apps={appsRead} records={recordsRead} counts={data.subtitle} now={inputs.now.getTime()} offset={offset} clock={clock} person={{ language, zone }} />
     </Suspense>
   );
   return <>
     <DayCut />
-    {setup ? <HomeSetup data={data} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
   </>;
 }
 

@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { NAV_DESTINATIONS, NAV_GROUPS } from "@pdpp/brand-react/navigation";
 import { LEGACY_SEGMENTS } from "@pdpp/operator-ui/components/command-registry";
 import { CONSOLE_SEGMENTS } from "@pdpp/operator-ui/components/views/routes";
 import { listDashboardCommands, matchDashboardCommands } from "../lib/actions.ts";
@@ -62,7 +63,7 @@ const CONSOLE_REEXPORTS_UNIFIED_RE =
   /export \{[\s\S]*CommandPalette[\s\S]*\} from "@pdpp\/operator-ui\/components\/command-palette"/;
 const PROVIDER_SHORTCUT_RE = /\(e\.metaKey \|\| e\.ctrlKey\) && e\.key\.toLowerCase\(\) === "k"/;
 const SHELL_HAS_SHORTCUT_RE = /metaKey[\s\S]{0,40}ctrlKey[\s\S]{0,80}"k"/;
-const PALETTE_IMPORTS_DIALOG_RE = /import \{[^}]*\bDialog\b[^}]*\} from "\.\.\/ui\/dialog\.tsx"/;
+const PALETTE_IMPORTS_DIALOG_RE = /import \{[^}]*\bIcDialog as Dialog\b[^}]*\} from "@pdpp\/brand-react\/dialog"/;
 const PALETTE_DIALOG_ONOPENCHANGE_RE = /<Dialog[\s\S]*onOpenChange=\{[\s\S]*palette\.close\(\)/;
 const PALETTE_INITIAL_FOCUS_RE = /initialFocus=\{inputRef\}/;
 const PALETTE_NO_MICROTASK_RE = /queueMicrotask/;
@@ -87,7 +88,6 @@ const CLEAN_SANDBOX_SEGMENT_LEAK_RE = /\/(apps|sources|syncs|activity)(\b|\/|\?|
 const NAV_HREF_RE = (href: string) => new RegExp(`href:\\s*["']${href.replaceAll("/", "\\/")}["']`);
 
 const BANNED_VISIBLE_COMMAND_WORDS_RE = /\b(?:trace|grant|run|connector|manifest|cursor|projection)\b/i;
-const APPS_NAV_LINK_RE = /label:\s*["']Apps["'],\s*href:\s*["']\/apps["']/;
 const SHELL_JUMP_BUTTON_RE = /<span>Search or jump to…<\/span>/;
 const SHELL_JUMP_KEY_LABEL_RE = /<span className="rr-kbd">\{label\}<\/span>/;
 const SECTION_CHILDREN_RE = /item\.children && item\.section === section/;
@@ -239,27 +239,27 @@ test("the jump list keeps one entry for Explore and Data sources, using their me
 
 test("live shell menu uses the requested five destinations and section children", async () => {
   const src = await readFile(RECORDROOM_SHELL_FILE, "utf8");
-  const nav = await readFile(fileURLToPath(new URL("../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url)), "utf8");
-  const menu = nav.slice(nav.indexOf("export const NAV_GROUPS"), nav.indexOf("export const NAV_ITEMS"));
+  const primary = NAV_GROUPS.flatMap((group) => group.items);
   // DIRECTION.md "The frame and the menu": five primary destinations with named children.
-  for (const label of ["Home", "Data sources", "Explore", "Apps", "Settings"]) {
-    assert.match(nav, new RegExp(`label:\\s*["']${label}["']`));
-  }
-  // DIRECTION.md "The frame and the menu": each of the five primary items has a line icon.
-  assert.equal((menu.match(/icon:\s*["'](?:home|database|compass|apps|settings)["']/g) ?? []).length, 5);
-  for (const label of [
+  assert.deepEqual(primary.map(({ label, icon }) => [label, icon]), [
+    ["Home", "home"],
+    ["Data sources", "database"],
+    ["Explore", "compass"],
+    ["Apps", "apps"],
+    ["Settings", "settings"],
+  ]);
+  assert.deepEqual(primary.flatMap((item) => item.children?.map(({ label }) => label) ?? []), [
     "Sync history",
     "Schedules",
     "Connect an app",
     "Activity",
     "Notifications",
-    "Server checks",
-    "Collectors on your devices",
-    "Webhooks",
-  ]) {
-    assert.match(nav, new RegExp(`label(?::|Before:)\\s*["']${label}["']`));
+  ]);
+  const destinationLabels = NAV_DESTINATIONS.map(({ label }) => label);
+  for (const label of ["Server checks", "Collectors on your devices", "Webhooks"]) {
+    assert.ok(destinationLabels.includes(label), `${label} remains a destination`);
   }
-  assert.match(nav, APPS_NAV_LINK_RE);
+  assert.equal(primary.find(({ label }) => label === "Apps")?.href, "/apps");
   assert.match(src, SHELL_JUMP_BUTTON_RE);
   assert.match(src, SHELL_JUMP_KEY_LABEL_RE);
   assert.match(src, SECTION_CHILDREN_RE);

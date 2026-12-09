@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { StreamHealth } from "../../../../lib/rs-client.ts";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }) } });
 mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });

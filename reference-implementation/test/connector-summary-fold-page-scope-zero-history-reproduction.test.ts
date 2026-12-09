@@ -50,6 +50,8 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -172,7 +174,7 @@ if (POSTGRES_URL) {
         // with a `maxDurationMs` option drives the same bounded/deadline path
         // (`observeConnectorSummaryEvidence`'s `overallDeadline !== null`
         // branch) that the periodic page walk uses.
-        await reconcileDirtyConnectorSummaryEvidence([VICTIM_INSTANCE_ID, POLLUTER_INSTANCE_ID], {
+        await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [VICTIM_INSTANCE_ID, POLLUTER_INSTANCE_ID], {
           maxDurationMs: 5000,
         });
 
@@ -206,7 +208,7 @@ if (POSTGRES_URL) {
         );
 
         // First pass to create the victim's evidence row at all.
-        await reconcileDirtyConnectorSummaryEvidence([VICTIM_INSTANCE_ID, POLLUTER_INSTANCE_ID], {
+        await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [VICTIM_INSTANCE_ID, POLLUTER_INSTANCE_ID], {
           maxDurationMs: 5000,
         });
         const afterFirstPass = await readTerminalFacts(VICTIM_INSTANCE_ID);
@@ -255,7 +257,7 @@ if (POSTGRES_URL) {
           ]
         );
 
-        await reconcileDirtyConnectorSummaryEvidence([VICTIM_INSTANCE_ID, POLLUTER_INSTANCE_ID], {
+        await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [VICTIM_INSTANCE_ID, POLLUTER_INSTANCE_ID], {
           maxDurationMs: 5000,
         });
 

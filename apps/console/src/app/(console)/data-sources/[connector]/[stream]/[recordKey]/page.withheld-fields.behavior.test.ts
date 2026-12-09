@@ -92,19 +92,19 @@ async function render(searchParams: Record<string, string> = {}) {
   return renderToStaticMarkup(element as React.ReactElement);
 }
 
-function assertNoWithheldValue(text: string, where: string) {
-  for (const value of ["SECRET-case", "SECRET-diagnosis", "2019", "Mar 4"]) {
-    assert.ok(!text.includes(value), `${where} carries the withheld value ${value}`);
+function assertNoWithheldField(text: string, where: string) {
+  for (const value of ["case_ref", "diagnosed_at", "diagnosis", "SECRET-case", "SECRET-diagnosis", "2019", "Mar 4"]) {
+    assert.ok(!text.includes(value), `${where} carries a withheld name or value ${value}`);
   }
 }
 
-test("the technical page hands the inspector no withheld value: not in its body, its fields, its source time or its links", async () => {
+test("the technical page hands the inspector no withheld name or value, including metadata and links", async () => {
   fieldPolicyReadable = true;
   inspectorProps = null;
   await render({ technical: "1" });
   assert.ok(inspectorProps, "the technical page draws the inspector");
   const sent = JSON.stringify(inspectorProps);
-  assertNoWithheldValue(sent, "the inspector's props");
+  assertNoWithheldField(sent, "the inspector's props");
   assert.ok(sent.includes("Checkup"), "a readable field still reaches the inspector");
   assert.equal((inspectorProps as { record: { semanticTimestamp: unknown } }).record.semanticTimestamp, null);
 });
@@ -112,7 +112,7 @@ test("the technical page hands the inspector no withheld value: not in its body,
 test("the record page shows no withheld value, and dates the record by when it was saved", async () => {
   fieldPolicyReadable = true;
   const html = await render();
-  assertNoWithheldValue(html, "the record page");
+  assertNoWithheldField(html, "the record page");
   assert.match(html, /<h1 class="rr-g-page__title">Checkup<\/h1>/);
   assert.ok(html.includes("Dec 1"), "the header falls back to the saved time");
 });

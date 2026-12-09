@@ -58,8 +58,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: mutation-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('mutation-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('mutation-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -199,7 +199,23 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
+      # A base commit that predates the cache action (an integration merge into
+      # a main that has not received it yet) has nothing to load. The candidate's
+      # own copy is never used instead: the action comes from the base so that a
+      # pull request cannot change what runs with the cache. Without the action
+      # the job installs from the network, which is slower and nothing else.
+      - name: Check that the base has the cache action
+        id: cache-action
+        run: |
+          if [[ -f .mutation-base/.github/actions/dependency-download-cache/action.yml ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The base commit has no dependency-download-cache action; skipping the cache restore."
+          fi
+
       - name: Restore npm downloads and connector release archives
+        if: steps.cache-action.outputs.present == 'true'
         # hashFiles in this action still resolves from the candidate workspace.
         uses: ./.mutation-base/.github/actions/dependency-download-cache
 

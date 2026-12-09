@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { knownRedirectHost } from "../lib/app-access.ts";
 import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
@@ -119,6 +120,7 @@ import {
   type TrustSignal,
   type TrustSignalMethod,
 } from "./trust-signal.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 // ─── Domain types ─────────────────────────────────────────────────────────────
 
@@ -202,6 +204,7 @@ interface GrantSelection {
 }
 
 interface PendingRequestClient {
+  set_up_on_server?: true;
   client_display?: ClientDisplay | null;
   client_id: string;
   registration_mode?: string;
@@ -699,6 +702,8 @@ interface PendingConsentStore {
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
+  /** Delete requests no person has taken up (no subject) that expired before `before`. */
+  deleteExpiredUnowned: (input: { before: string }) => MaybePromise<StoreWriteResult>;
   updateLastPolled: (input: { deviceCode: string; polledAt: string }) => MaybePromise<StoreWriteResult>;
 }
 
@@ -929,12 +934,63 @@ function generateId(prefix = "id"): string {
   return `${prefix}_${randomBytes(8).toString("hex")}`;
 }
 
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
 function expiresInIso(seconds: number): string {
   return new Date(Date.now() + seconds * 1000).toISOString();
+}
+
+/**
+ * Short code a person types or compares when approving a request (RFC 8628 section 6.1). Six hex digits; a typed
+ * guess is limited per request and per owner (OWNER_DEVICE_MAX_WRONG_CODES, OWNER_DEVICE_CODE_GUESS_MAX), and
+ * pending-consent codes are never looked up by code at all, so the space does not need to be wider.
+ */
+let userCodeSource: () => string = () => randomBytes(3).toString("hex").toUpperCase();
+
+/** Replace the user-code generator so a test can force two requests onto one code; null restores it. */
+export function __setUserCodeSourceForTest(source: (() => string) | null): void {
+  userCodeSource = source ?? (() => randomBytes(3).toString("hex").toUpperCase());
+}
+
+/** Attempts to find an unused user code before the request fails. Three collisions in a row is not chance. */
+const USER_CODE_INSERT_ATTEMPTS = 5;
+
+/** Rows past their expiry stay this long, so a late poll still sees "expired" instead of "unknown". */
+const EXPIRED_APPROVAL_REQUEST_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+function expiredApprovalRequestCutoffIso(): string {
+  return new Date(Date.now() - EXPIRED_APPROVAL_REQUEST_RETENTION_MS).toISOString();
+}
+
+/** True for a unique-constraint failure on a `user_code` column, in the SQLite and PostgreSQL error shapes. */
+function isUserCodeCollision(err: unknown): boolean {
+  const { code, constraint, message } = (err ?? {}) as { code?: unknown; constraint?: unknown; message?: unknown };
+  const unique =
+    code === "23505" ||
+    code === "SQLITE_CONSTRAINT_UNIQUE" ||
+    (typeof message === "string" &&
+      (message.includes("UNIQUE constraint failed") || message.includes("duplicate key value violates unique constraint")));
+  if (!unique) {
+    return false;
+  }
+  const target = typeof constraint === "string" ? constraint : typeof message === "string" ? message : "";
+  return target.includes("user_code");
+}
+
+/** Insert a row under a fresh user code, drawing a new one when the code is already taken. Returns the code used. */
+async function insertWithFreshUserCode(insert: (userCode: string) => unknown): Promise<string> {
+  let lastCollision: unknown;
+  for (let attempt = 0; attempt < USER_CODE_INSERT_ATTEMPTS; attempt += 1) {
+    const userCode = userCodeSource();
+    try {
+      await insert(userCode);
+      return userCode;
+    } catch (err: unknown) {
+      if (!isUserCodeCollision(err)) {
+        throw err;
+      }
+      lastCollision = err;
+    }
+  }
+  throw lastCollision;
 }
 
 const OAUTH_REFRESH_ACCESS_TOKEN_LIFETIME_SECONDS = 10 * 60;
@@ -1022,7 +1078,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "storage_binding",
   "trace_context",
 ]);
-const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode"]);
+const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode", "set_up_on_server"]);
 const SUPPORTED_PENDING_SELECTION_FIELDS = new Set([
   "grant_version",
   "access_mode",
@@ -1664,6 +1720,12 @@ function applyRegisteredClientToPendingRequestClient(
     client_id: registeredClient.client_id,
     registration_mode: registeredClient.registration_mode || "pre_registered_public",
   });
+  // This is server-owned display evidence. Re-resolving a client replaces it.
+  if (registeredClient.trust_signal?.method === "same_origin_document") {
+    request.client.set_up_on_server = true;
+  } else {
+    delete request.client.set_up_on_server;
+  }
 }
 
 function normalizeStreamSelection(stream: RawStreamSelection): RawStreamSelection {
@@ -2232,6 +2294,9 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   );
   if (unsupportedClientFields.length) {
     throw bindingError("invalid_request", `Unsupported pending client fields: ${unsupportedClientFields.join(", ")}`);
+  }
+  if (request.client.set_up_on_server !== undefined && request.client.set_up_on_server !== true) {
+    throw bindingError("invalid_request", "Invalid server setup evidence on the pending client");
   }
   if (!isNonEmptyString(request.client.client_id)) {
     throw bindingError("invalid_request", "client.client_id is required");
@@ -2845,6 +2910,11 @@ const postgresPendingConsentStore: PendingConsentStore = {
     pgExec("UPDATE pending_consents SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
+  deleteExpiredUnowned: ({ before }) =>
+    pgExec(
+      "DELETE FROM pending_consents WHERE status IN ('pending', 'expired') AND subject_id IS NULL AND expires_at < $1",
+      [before]
+    ),
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE pending_consents SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
@@ -2899,6 +2969,7 @@ const sqlitePendingConsentStore: PendingConsentStore = {
       return result;
     }),
   markExpired: ({ deviceCode }) => exec(referenceQueries.authPendingConsentsMarkExpired, [deviceCode]),
+  deleteExpiredUnowned: ({ before }) => exec(referenceQueries.authPendingConsentsDeleteExpiredUnowned, [before]),
   updateLastPolled: ({ deviceCode, polledAt }) => {
     const query = requireMutationQuery(
       referenceQueries.authPendingConsentsUpdateLastPolled,
@@ -3123,9 +3194,9 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await input.faultHook?.("before_token_insert");
         await client.query(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
-           VALUES($1, NULL, $2, $3, 'owner', $4, $5)`,
-          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash]
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, created_at)
+           VALUES($1, NULL, $2, $3, 'owner', $4, $5, $6)`,
+          [input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, nowIso()]
         );
         await input.faultHook?.("after_token_insert");
       }
@@ -3464,9 +3535,9 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         input.faultHook?.("before_token_insert");
         getDb().prepare(
-          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash)
-           VALUES(?, NULL, ?, ?, 'owner', ?, ?)`
-        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash);
+          `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, owner_session_id_hash, created_at)
+           VALUES(?, NULL, ?, ?, 'owner', ?, ?, ?)`
+        ).run(input.tokenId, input.subjectId, input.clientId, expiresAt, input.ownerSessionIdHash, nowIso());
         input.faultHook?.("after_token_insert");
       }
       emitRawSpineEvent(consentApprovedEventFor(input.consentApprovedEvent, reusedTokenId) as SpineEventInput, getDb());
@@ -3740,10 +3811,10 @@ const postgresConnectorCatalogStore: ConnectorCatalogStore = {
     ).rows,
   upsert: ({ connectorId, manifestJson }) =>
     pgExec(
-      `INSERT INTO connectors(connector_id, manifest)
-       VALUES($1, $2::jsonb)
+      `INSERT INTO connectors(connector_id, manifest, created_at)
+       VALUES($1, $2::jsonb, $3)
        ON CONFLICT (connector_id) DO UPDATE SET manifest = EXCLUDED.manifest`,
-      [connectorId, manifestJson]
+      [connectorId, manifestJson, nowIso()]
     ),
 };
 
@@ -3761,7 +3832,7 @@ const sqliteConnectorCatalogStore: ConnectorCatalogStore = {
       .all<DbRow>(sourceId),
   // REVIEWED-BOUNDED: connectors table is O(registered providers); whole-table scan is acceptable.
   listIds: () => allowUnboundedReadAcknowledged(referenceQueries.authConnectorsListIds),
-  upsert: ({ connectorId, manifestJson }) => exec(referenceQueries.authConnectorsUpsert, [connectorId, manifestJson]),
+  upsert: ({ connectorId, manifestJson }) => exec(referenceQueries.authConnectorsUpsert, [connectorId, manifestJson, nowIso()]),
 };
 
 /**
@@ -4035,12 +4106,12 @@ async function persistManifestAndAdvanceGenerations(
         );
       }
       const changed = await client.query(
-        `INSERT INTO connectors(connector_id, manifest)
-         VALUES($1, $2::jsonb)
+        `INSERT INTO connectors(connector_id, manifest, created_at)
+         VALUES($1, $2::jsonb, $3)
          ON CONFLICT (connector_id) DO UPDATE SET manifest = EXCLUDED.manifest
            WHERE connectors.manifest IS DISTINCT FROM EXCLUDED.manifest
          RETURNING connector_id`,
-        [connectorId, persistedManifestJson]
+        [connectorId, persistedManifestJson, nowIso()]
       );
       if (options.queueDerivedRepair) {
         const planFor = derivedRepairPlanner(previous, persistedManifestJson);
@@ -4192,9 +4263,9 @@ async function persistManifestAndAdvanceGenerations(
       return false;
     }
     execDynamicSqlAcknowledged(
-      `INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)
+      `INSERT INTO connectors(connector_id, manifest, created_at) VALUES(?, ?, ?)
        ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest`,
-      [connectorId, persistedManifestJson]
+      [connectorId, persistedManifestJson, nowIso()]
     );
     execDynamicSqlAcknowledged(
       "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = ?",
@@ -4238,12 +4309,12 @@ function serializePendingConsentParams(params: PendingRequest | StagedBatchReque
   return JSON.stringify(cloneJson(params));
 }
 
+/** Stage a pending consent under a fresh user code and return that code. Also drops long-expired requests. */
 async function createPendingConsent(
   deviceCode: string,
-  userCode: string,
   params: PendingRequest | StagedBatchRequest,
   expiresAt: string
-): Promise<void> {
+): Promise<string> {
   const createdAt = nowIso();
   const traceContext = getRequestTraceContext(params);
   // approval_id is the non-redeemable opaque public id for `_ref/approvals`
@@ -4251,15 +4322,18 @@ async function createPendingConsent(
   // has a stable id without exposing the live device_code.
   const approvalId = generateId("appr");
   const paramsJson = serializePendingConsentParams(params);
-  await getPendingConsentStore().insert({
-    approvalId,
-    createdAt,
-    deviceCode,
-    expiresAt,
-    paramsJson,
-    traceContext,
-    userCode,
-  });
+  await getPendingConsentStore().deleteExpiredUnowned({ before: expiredApprovalRequestCutoffIso() });
+  return await insertWithFreshUserCode((userCode) =>
+    getPendingConsentStore().insert({
+      approvalId,
+      createdAt,
+      deviceCode,
+      expiresAt,
+      paramsJson,
+      traceContext,
+      userCode,
+    })
+  );
 }
 
 export async function getPendingConsentRowByApprovalId(approvalId: unknown): Promise<PendingConsentRow | null> {
@@ -4583,9 +4657,14 @@ function normalizeApprovalReviewClientClaims(raw: unknown): { commitments: strin
   return commitments.length > 0 ? { commitments } : null;
 }
 
+/** Approval digests bind the client terms, without server-owned display evidence. */
+function approvalReviewClient({ client_display, client_id, registration_mode }: PendingRequestClient) {
+  return { client_display, client_id, registration_mode };
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
-  client: unknown;
+  client: PendingRequestClient;
   expiresAt: string | null;
   request: PendingRequest;
   resolvedStreams: ResolvedGrantStream[] | StreamSelection[];
@@ -4597,7 +4676,7 @@ function buildApprovalReviewArtifact(input: {
   const artifact = {
     access_mode: selection.access_mode,
     ai_training_consented: input.aiTrainingConsented,
-    client: input.client,
+    client: approvalReviewClient(input.client),
     client_claims: normalizeApprovalReviewClientClaims(selection.client_claims),
     expires_at: input.expiresAt,
     purpose_code: selection.purpose_code,
@@ -4671,7 +4750,7 @@ function buildApprovalReviewSourceDeclaration(snapshot: SourceDeclarationSnapsho
 
 function buildBatchApprovalReviewArtifact(input: {
   approvedIndexes: number[];
-  client: unknown;
+  client: PendingRequestClient;
   entries: {
     index: number;
     request: PendingRequest;
@@ -4686,7 +4765,7 @@ function buildBatchApprovalReviewArtifact(input: {
   const artifact = {
     access_mode: firstEntry ? firstEntry.request.selection.access_mode : null,
     approved_source_indexes: input.approvedIndexes,
-    client: input.client,
+    client: approvalReviewClient(input.client),
     expires_at: input.expiresAt,
     parent_package_id: input.parentPackageId,
     source_narrowing: input.sourceNarrowing,
@@ -5381,9 +5460,9 @@ async function getOwnerDeviceAuthRowByUserCode(userCode: unknown): Promise<Owner
   return await getOwnerDeviceAuthStore().getByUserCode(userCode);
 }
 
+/** Stage an owner-device request under a fresh user code and return that code. */
 async function createOwnerDeviceAuth({
   deviceCode,
-  userCode,
   clientId,
   intervalSeconds,
   expiresAt,
@@ -5393,7 +5472,6 @@ async function createOwnerDeviceAuth({
   subjectId = null,
 }: {
   deviceCode: string;
-  userCode: string;
   clientId: string;
   intervalSeconds: number;
   expiresAt: string;
@@ -5401,23 +5479,25 @@ async function createOwnerDeviceAuth({
   traceId?: string | null;
   scenarioId?: string | null;
   subjectId?: string | null;
-}): Promise<void> {
+}): Promise<string> {
   // approval_id mirrors `pending_consents.approval_id` — see
   // createPendingConsent for rationale.
   const approvalId = generateId("appr");
-  await getOwnerDeviceAuthStore().insert({
-    approvalId,
-    clientId,
-    createdAt: nowIso(),
-    deviceCode,
-    expiresAt,
-    intervalSeconds,
-    requestId,
-    scenarioId,
-    subjectId,
-    traceId,
-    userCode,
-  });
+  return await insertWithFreshUserCode((userCode) =>
+    getOwnerDeviceAuthStore().insert({
+      approvalId,
+      clientId,
+      createdAt: nowIso(),
+      deviceCode,
+      expiresAt,
+      intervalSeconds,
+      requestId,
+      scenarioId,
+      subjectId,
+      traceId,
+      userCode,
+    })
+  );
 }
 
 export async function getOwnerDeviceAuthRowByApprovalId(approvalId: unknown): Promise<OwnerDeviceAuthRow | null> {
@@ -5867,7 +5947,7 @@ function projectOwnerClientTokenRow(row: DbRow): {
     throw bindingError("grant_invalid", "Stored owner token is missing token_id");
   }
   return {
-    created_at: row.created_at,
+    created_at: zoneStoredUtcTimestamp(row.created_at),
     expires_at: row.expires_at ?? null,
     object: "owner_client_token",
     token_id_public: deriveOwnerTokenPublicId(row.token_id),
@@ -7395,14 +7475,13 @@ export async function initiateGrant(
     resolvePendingRequestAgainstSnapshot(normalized);
 
     const deviceCode = generateId("dc");
-    const userCode = randomBytes(3).toString("hex").toUpperCase();
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresAt = expiresInIso(300);
 
     if (preparedOpts.deviceAuthorization === true) {
       normalized.device_authorization = "issued";
     }
-    await createPendingConsent(deviceCode, userCode, normalized, expiresAt);
+    const userCode = await createPendingConsent(deviceCode, normalized, expiresAt);
     const requestEventData = {
       access_mode: normalized.selection.access_mode || null,
       purpose_code: normalized.selection.purpose_code || null,
@@ -7530,14 +7609,13 @@ async function initiateStagedGrantBatch(
     });
 
     const deviceCode = generateId("dc");
-    const userCode = randomBytes(3).toString("hex").toUpperCase();
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresAt = expiresInIso(300);
 
     if (opts.deviceAuthorization === true) {
       batch.device_authorization = "issued";
     }
-    await createPendingConsent(deviceCode, userCode, batch, expiresAt);
+    const userCode = await createPendingConsent(deviceCode, batch, expiresAt);
     await emitSpineEvent({
       actor_id: batch.client.client_id,
       actor_type: "client",
@@ -8643,9 +8721,9 @@ async function persistApprovedBatchRowsAtomically(input: {
       await postgresEmitSpineEventInTransaction(client, input.consentApprovedEvent as SpineEventInput);
       const packageToken = generateToken();
       await client.query(
-        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
-         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL)`,
-        [packageToken, input.packageId, input.subjectId, input.clientId]
+        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
+         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
+        [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
       await postgresEmitSpineEventInTransaction(client, input.grantPackageIssuedEvent(packageToken) as SpineEventInput);
       const finalApproval = await client.query(
@@ -8789,6 +8867,7 @@ async function persistApprovedBatchRowsAtomically(input: {
       input.subjectId,
       input.clientId,
       null,
+      nowIso(),
     ]);
     emitRawSpineEvent(input.grantPackageIssuedEvent(packageToken) as SpineEventInput, db);
     const finalApproval = db
@@ -9614,9 +9693,9 @@ const postgresGrantPackageStore: GrantPackageStore = {
     ),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
     pgExec(
-      `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
-       VALUES($1, NULL, $2, $3, $4, 'mcp_package', $5)`,
-      [tokenId, packageId, subjectId, clientId, expiresAt]
+      `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
+       VALUES($1, NULL, $2, $3, $4, 'mcp_package', $5, $6)`,
+      [tokenId, packageId, subjectId, clientId, expiresAt, nowIso()]
     ),
   listActiveMembers: async (packageId) =>
     (
@@ -9810,7 +9889,7 @@ const sqliteGrantPackageStore: GrantPackageStore = {
       approvedAt,
     ]),
   insertPackageToken: ({ tokenId, packageId, subjectId, clientId, expiresAt }) =>
-    exec(referenceQueries.authTokensInsertMcpPackage, [tokenId, packageId, subjectId, clientId, expiresAt]),
+    exec(referenceQueries.authTokensInsertMcpPackage, [tokenId, packageId, subjectId, clientId, expiresAt, nowIso()]),
   listActiveMembers: (packageId) =>
     readAllMemberPages(referenceQueries.authGrantPackageMembersListActiveByPackage, packageId),
   listAllMembers: (packageId) =>
@@ -10072,9 +10151,9 @@ const postgresTokenStore: TokenStore = {
     ),
   insertOwner: ({ tokenId, subjectId, clientId, expiresAt }) =>
     pgExec(
-      `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-       VALUES($1, NULL, $2, $3, 'owner', $4)`,
-      [tokenId, subjectId, clientId, expiresAt]
+      `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, created_at)
+       VALUES($1, NULL, $2, $3, 'owner', $4, $5)`,
+      [tokenId, subjectId, clientId, expiresAt, nowIso()]
     ),
   // REVIEWED-BOUNDED: live bearers per operator client are operator-scale
   // (small). The mirrored SQLite query's @max_rows=256 caps pathological growth.
@@ -10084,7 +10163,7 @@ const postgresTokenStore: TokenStore = {
         `SELECT token_id, token_kind, created_at, expires_at
        FROM tokens
        WHERE client_id = $1 AND subject_id = $2 AND revoked = FALSE
-       ORDER BY created_at DESC`,
+       ORDER BY created_at::timestamp DESC`,
         [clientId, subjectId]
       )
     ).rows,
@@ -10106,7 +10185,7 @@ const postgresTokenStore: TokenStore = {
 const sqliteTokenStore: TokenStore = {
   getIntrospection: (token) => getOne<TokenIntrospectionRow>(referenceQueries.authTokensGetIntrospection, [token]),
   insertOwner: ({ tokenId, subjectId, clientId, expiresAt }) =>
-    exec(referenceQueries.authTokensInsertOwner, [tokenId, subjectId, clientId, expiresAt]),
+    exec(referenceQueries.authTokensInsertOwner, [tokenId, subjectId, clientId, expiresAt, nowIso()]),
   listActiveByClientId: (clientId, subjectId) =>
     allowUnboundedReadAcknowledged(referenceQueries.authTokensListActiveByClientId, [clientId, subjectId]),
   revokeByClientId: (clientId) => exec(referenceQueries.authTokensRevokeByClientId, [clientId]),
@@ -10542,9 +10621,9 @@ async function persistHostedPackageAtomically(input: {
       });
       const packageToken = generateToken();
       await client.query(
-        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
-         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL)`,
-        [packageToken, input.packageId, input.subjectId, input.clientId]
+        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
+         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
+        [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
       );
       await forEachSequential(input.packageEvents(packageToken), async (event) => {
         await postgresEmitSpineEventInTransaction(client, event as SpineEventInput);
@@ -10574,6 +10653,7 @@ async function persistHostedPackageAtomically(input: {
       input.subjectId,
       input.clientId,
       null,
+      nowIso(),
     ]);
     for (const event of input.packageEvents(packageToken)) {
       emitRawSpineEvent(event as SpineEventInput, db);
@@ -11505,6 +11585,13 @@ function recoverIssuedOAuthAuthorizationCode(
   return authorizationCodeDelivery(row);
 }
 
+/** The recorded callback, if this consent was opened through OAuth authorize. */
+export async function pendingOAuthReturnHost(deviceCode: string, clientId: string): Promise<string | null> {
+  const row = await getOAuthCodeStore().getByDeviceCode(deviceCode);
+  if (row?.client_id !== clientId || row.status !== "pending" || isExpired(row)) return null;
+  return knownRedirectHost([row.redirect_uri]);
+}
+
 async function issueOrRecoverOAuthAuthorizationCode(
   deviceCode: unknown,
   binding: OAuthAuthorizationCodeBinding
@@ -12204,9 +12291,9 @@ async function issuePostgresRefreshGrantAccessToken(
   const persistedGrant = requirePersistedGrantState(grantRow).grant;
   await client.query(
     `INSERT INTO tokens(
-       token_id, grant_id, refresh_family_id, subject_id, client_id, token_kind, expires_at
-     ) VALUES($1, $2, $3, $4, $5, 'client', $6)`,
-    [tokenId, grantId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt]
+       token_id, grant_id, refresh_family_id, subject_id, client_id, token_kind, expires_at, created_at
+     ) VALUES($1, $2, $3, $4, $5, 'client', $6, $7)`,
+    [tokenId, grantId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
   await postgresEmitSpineEventInTransaction(
     client,
@@ -12297,9 +12384,9 @@ async function issuePostgresRefreshPackageAccessToken(
   }
   await client.query(
     `INSERT INTO tokens(
-       token_id, grant_id, package_id, refresh_family_id, subject_id, client_id, token_kind, expires_at
-     ) VALUES($1, NULL, $2, $3, $4, $5, 'mcp_package', $6)`,
-    [tokenId, packageId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt]
+       token_id, grant_id, package_id, refresh_family_id, subject_id, client_id, token_kind, expires_at, created_at
+     ) VALUES($1, NULL, $2, $3, $4, $5, 'mcp_package', $6, $7)`,
+    [tokenId, packageId, row.family_id, row.subject_id, row.client_id, accessTokenExpiresAt, nowIso()]
   );
   await postgresEmitSpineEventInTransaction(
     client,
@@ -12351,6 +12438,7 @@ function issueSqliteRefreshGrantAccessToken(
     row.subject_id,
     row.client_id,
     accessTokenExpiresAt,
+    nowIso(),
   ]);
   emitRawSpineEvent(
     refreshTokenIssuedEvent({
@@ -12393,6 +12481,7 @@ function issueSqliteRefreshPackageAccessToken(
     row.subject_id,
     row.client_id,
     accessTokenExpiresAt,
+    nowIso(),
   ]);
   emitRawSpineEvent(
     refreshTokenIssuedEvent({
@@ -13169,13 +13258,12 @@ export async function initiateOwnerDeviceAuthorization(
     const clientOwner = registeredClient.metadata.issuer_subject_id || null;
     const subjectId = clientOwner ?? opts.subjectId ?? null;
     const deviceCode = generateId("dc_owner");
-    const userCode = randomBytes(3).toString("hex").toUpperCase();
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresIn = opts.expiresIn || 300;
     const interval = opts.interval || 1;
     const expiresAt = expiresInIso(expiresIn);
 
-    await createOwnerDeviceAuth({
+    const userCode = await createOwnerDeviceAuth({
       clientId,
       deviceCode,
       expiresAt,
@@ -13184,7 +13272,6 @@ export async function initiateOwnerDeviceAuthorization(
       scenarioId: traceContext.scenario_id,
       subjectId,
       traceId: traceContext.trace_id,
-      userCode,
     });
 
     await emitSpineEvent({
@@ -13375,7 +13462,7 @@ export async function issueFirstPartyOwnerBearer(
     subject_id: null,
     token_id: null,
     trace_id: traceContext.trace_id,
-    user_code: randomBytes(3).toString("hex").toUpperCase(),
+    user_code: userCodeSource(),
   };
   return await approveOwnerDevicePending(pending, scope, opts, true);
 }
@@ -13803,9 +13890,9 @@ async function insertPostgresGrantToken(
   }
   const tokenId = generateToken();
   await client.query(
-    `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-     VALUES($1, $2, $3, $4, 'client', $5)`,
-    [tokenId, grantId, subjectId, clientId, expiresAt]
+    `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, created_at)
+     VALUES($1, $2, $3, $4, 'client', $5, $6)`,
+    [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]
   );
   return {
     grantRow: row,
@@ -13848,7 +13935,7 @@ function insertSqliteGrantTokenInCurrentTransaction({
     exec(referenceQueries.authGrantsMarkConsumed, [grantId]);
   }
   const tokenId = generateToken();
-  exec(referenceQueries.authTokensInsertClient, [tokenId, grantId, subjectId, clientId, expiresAt]);
+  exec(referenceQueries.authTokensInsertClient, [tokenId, grantId, subjectId, clientId, expiresAt, nowIso()]);
   return { grantRow, persistedGrant, tokenId };
 }
 

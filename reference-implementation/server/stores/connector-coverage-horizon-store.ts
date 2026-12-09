@@ -19,22 +19,30 @@
  * and `connector-detail-gap-store.ts` are.
  */
 
-import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransaction } from "../../lib/db.ts";
 import type {
   ConnectionCoverageHorizon,
   CoverageHorizonBasis,
   CoverageHorizonReason,
 } from "../../runtime/coverage-horizon.ts";
-import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
+import {
+  getStorageBackendKind,
+  isPostgresStorageBackend,
+  postgresQuery,
+  withPostgresTransaction,
+} from "../postgres-storage.ts";
+import { nowIso } from "../utc-timestamp.ts";
 
 const CONNECTION_WIDE_STREAM = "*";
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
 }
 
 export interface ConfirmCoverageHorizonInput {
@@ -87,7 +95,7 @@ export interface ConnectorCoverageHorizonStore {
    * `superseded_at`/`superseded_by_horizon_id` columns are set — so
    * provenance survives a later contradiction exactly as the plan requires.
    */
-  confirmCoverageHorizon: (input: ConfirmCoverageHorizonInput) => Promise<ConnectionCoverageHorizon>;
+  confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) => Promise<ConnectionCoverageHorizon>;
   /** Every CURRENT (non-superseded) horizon for a connection, across all streams. */
   getCurrentCoverageHorizons: (connectorInstanceId: string) => Promise<readonly ConnectionCoverageHorizon[]>;
   /**
@@ -126,7 +134,11 @@ function groupHorizonsByInstance(
 export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHorizonStore {
   return {
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared store contract.
-    async confirmCoverageHorizon(input: ConfirmCoverageHorizonInput): Promise<ConnectionCoverageHorizon> {
+    async confirmCoverageHorizon(
+      scope: PersonScope,
+      input: ConfirmCoverageHorizonInput,
+    ): Promise<ConnectionCoverageHorizon> {
+      requirePersonScope(scope);
       const connectorInstanceId = nonEmptyString(input.connectorInstanceId);
       const confirmedBy = nonEmptyString(input.confirmedBy);
       if (!connectorInstanceId) {
@@ -144,28 +156,38 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
       // Supersede the prior current row for this (connection, stream) FIRST,
       // then insert — never the reverse, so the partial unique index
       // (superseded_at IS NULL) can never see two current rows at once.
-      execDynamicSqlAcknowledged(
-        `UPDATE connector_coverage_horizons
-            SET superseded_at = ?, superseded_by_horizon_id = ?
-          WHERE connector_instance_id = ? AND stream = ? AND superseded_at IS NULL`,
-        [confirmedAt, horizonId, connectorInstanceId, stream]
-      );
-      execDynamicSqlAcknowledged(
-        `INSERT INTO connector_coverage_horizons
-           (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          horizonId,
-          connectorInstanceId,
-          stream,
-          earliestAvailable,
-          confirmedAt,
-          input.basis,
-          input.reason,
-          confirmedBy,
-          note,
-        ]
-      );
+      writeTransaction(() => {
+        const current = sqlitePersonConnectionFilter(scope);
+        const target = sqlitePersonConnectionFilter(scope, "?");
+        execDynamicSqlAcknowledged(
+          `UPDATE connector_coverage_horizons
+              SET superseded_at = ?, superseded_by_horizon_id = ?
+            WHERE connector_instance_id = ? AND stream = ? AND superseded_at IS NULL AND ${current.sql}`,
+          [confirmedAt, horizonId, connectorInstanceId, stream, ...current.binds]
+        );
+        const inserted = execDynamicSqlAcknowledged(
+          `INSERT INTO connector_coverage_horizons
+             (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, created_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${target.sql}`,
+          [
+            horizonId,
+            connectorInstanceId,
+            stream,
+            earliestAvailable,
+            confirmedAt,
+            input.basis,
+            input.reason,
+            confirmedBy,
+            note,
+            nowIso(),
+            connectorInstanceId,
+            ...target.binds,
+          ],
+        );
+        if (inserted.changes === 0) {
+          throw new Error("coverage-horizon connection is outside the person's scope");
+        }
+      });
       return {
         basis: input.basis,
         confirmedAt,
@@ -224,7 +246,11 @@ export function createSqliteConnectorCoverageHorizonStore(): ConnectorCoverageHo
 
 export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverageHorizonStore {
   return {
-    async confirmCoverageHorizon(input: ConfirmCoverageHorizonInput): Promise<ConnectionCoverageHorizon> {
+    async confirmCoverageHorizon(
+      scope: PersonScope,
+      input: ConfirmCoverageHorizonInput,
+    ): Promise<ConnectionCoverageHorizon> {
+      requirePersonScope(scope);
       const connectorInstanceId = nonEmptyString(input.connectorInstanceId);
       const confirmedBy = nonEmptyString(input.confirmedBy);
       if (!connectorInstanceId) {
@@ -239,28 +265,37 @@ export function createPostgresConnectorCoverageHorizonStore(): ConnectorCoverage
       const earliestAvailable = nonEmptyString(input.earliestAvailable);
       const note = nonEmptyString(input.note);
 
-      await postgresQuery(
-        `UPDATE connector_coverage_horizons
-            SET superseded_at = $1, superseded_by_horizon_id = $2
-          WHERE connector_instance_id = $3 AND stream = $4 AND superseded_at IS NULL`,
-        [confirmedAt, horizonId, connectorInstanceId, stream]
-      );
-      await postgresQuery(
-        `INSERT INTO connector_coverage_horizons
-           (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          horizonId,
-          connectorInstanceId,
-          stream,
-          earliestAvailable,
-          confirmedAt,
-          input.basis,
-          input.reason,
-          confirmedBy,
-          note,
-        ]
-      );
+      await withPostgresTransaction(async (client) => {
+        const current = postgresPersonConnectionFilter(scope, 5);
+        const target = postgresPersonConnectionFilter(scope, 11, "$2");
+        await client.query(
+          `UPDATE connector_coverage_horizons
+              SET superseded_at = $1, superseded_by_horizon_id = $2
+            WHERE connector_instance_id = $3 AND stream = $4 AND superseded_at IS NULL AND ${current.sql}`,
+          [confirmedAt, horizonId, connectorInstanceId, stream, current.param],
+        );
+        const inserted = await client.query(
+          `INSERT INTO connector_coverage_horizons
+             (horizon_id, connector_instance_id, stream, earliest_available, confirmed_at, basis, reason, confirmed_by, note, created_at)
+           SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 WHERE ${target.sql}`,
+          [
+            horizonId,
+            connectorInstanceId,
+            stream,
+            earliestAvailable,
+            confirmedAt,
+            input.basis,
+            input.reason,
+            confirmedBy,
+            note,
+            nowIso(),
+            target.param,
+          ],
+        );
+        if (inserted.rowCount === 0) {
+          throw new Error("coverage-horizon connection is outside the person's scope");
+        }
+      });
       return {
         basis: input.basis,
         confirmedAt,
