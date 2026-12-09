@@ -6,7 +6,6 @@ import { COULD_NOT_BE_LOADED } from "../components/load-failure-words.ts";
 
 import { ListPage } from "../components/page-kinds.tsx"
 import { developersTrail } from "../settings/settings-trail.ts"
-import Link from "next/link"
 import { unstable_rethrow } from "next/navigation"
 import { readServerData } from "../lib/server-read.ts"
 import { Select } from "../../../components/ui/select.tsx"

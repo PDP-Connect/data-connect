@@ -177,7 +177,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		let status: ModelStatus;
 		try {
 			if (await host.isDownloaded(entry.engineModel)) {
-				const record = store.verified(entry.id);
+				store.verified(entry.id);
 				status = {
 					kind: "on-device",
 					verified: !!entry.sha256 && hasMatchingRecord(entry),

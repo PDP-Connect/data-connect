@@ -263,6 +263,9 @@ function ResetSourceForm({
 
 type RemoveChoice = "keep" | "erase";
 
+/** Shown under the greyed delete button: the one thing that turns it on. */
+export const removeConfirmReason = (name: string) => `Type ${name} above to turn this on.`;
+
 function KeepRecordsConsequence({ appNames, language, name }: { appNames: Promise<readonly string[] | null>; language: string; name: string }) {
 	return sourceRemovalCopy.disconnect(name, use(appNames), language);
 }
@@ -293,6 +296,7 @@ function RemoveForm({
 }) {
 	const [open, setOpen] = useState(initialOpen);
 	const [typed, setTyped] = useState("");
+	const whyNotYetId = useId();
 	const [removalError, setRemovalError] = useState<string | null>(null);
 	async function remove(formData: FormData) {
 		setRemovalError(null);
@@ -363,7 +367,8 @@ function RemoveForm({
 									value={typed}
 								/>
 							</Field>}
-							<QuestionButtons onCancel={close}><PendingButton tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+							<QuestionButtons onCancel={close}><PendingButton aria-describedby={confirmed ? undefined : whyNotYetId} tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+							{confirmed ? null : <p className="rr-g-second" id={whyNotYetId}>{removeConfirmReason(displayName)}</p>}
 						</form>
 					) : (
 						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>

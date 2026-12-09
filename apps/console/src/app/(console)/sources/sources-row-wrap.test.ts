@@ -24,7 +24,7 @@ test("the row menu is top-aligned on desktop and the phone layout adds no offset
   const desktop = css.match(/\n\.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
   assert.ok(desktop, "desktop menu rule");
   assert.match(desktop, /align-self:\s*start/);
-  const phone = css.match(/\n  \.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
+  const phone = css.match(/\n {2}\.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
   assert.ok(phone, "phone menu rule");
   assert.match(phone, /margin-top:\s*0/);
 });
@@ -34,6 +34,14 @@ test("the filter field sets no height of its own, so the shared 44 px touch rule
   const rule = /\.rr-s-filter__input \{([^}]*)\}/.exec(css)?.[1];
   assert.ok(rule);
   assert.doesNotMatch(rule, /(?:min-)?height/);
+});
+
+test("a wrapped Needs you row starts its mark and centers the phone menu beside it", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const rule = css.split("/* The row's source-only status and menu. */")[1] ?? "";
+  const phone = mediaBlock(rule, "(max-width: 600px)");
+  assert.match(phone, /\.rr-g-need-row\[data-menu\] \.rr-g-row__mark\s*\{[^}]*align-self:\s*start/);
+  assert.match(phone, /\.rr-g-need-row > \.rr-s-menu-trigger\s*\{[^}]*top:\s*calc\(var\(--row-pad\) \+ var\(--row-mark\) \/ 2\)[^}]*translate:\s*0 -50%/);
 });
 
 test("phone source rows keep words whole and record titles use two lines", async () => {
