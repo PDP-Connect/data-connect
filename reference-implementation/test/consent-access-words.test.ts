@@ -33,7 +33,7 @@ test("the console review, console picker and server pages use the shared approva
     "approvalReviewNote",
     "approvalSummaryLine",
     "approvalBarPinned",
-    "unverifiedAppWarning",
+    "approvalIdentity",
   ];
   const sharedText = [
     shared.approvalLabels.identity,

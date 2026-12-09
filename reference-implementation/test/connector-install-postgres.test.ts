@@ -11,6 +11,7 @@
  * record, one transaction per record. Every later install failed as busy.
  */
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -681,7 +682,7 @@ test(
 
         // The next eligible sweep round (past the failure backoff) resumes from the cursor.
         const later = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
-        const round = await runRecordDerivedRepairRound({ maxDurationMs: 60_000, nowIso: later });
+        const round = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { maxDurationMs: 60_000, nowIso: later });
         assert.equal(round.failed, 0);
         assert.equal(await staleCursors(), 0);
         const left = await postgresQuery<{ n: string }>(
@@ -744,12 +745,12 @@ test(
             await resume.promise;
           }
         });
-        const roundA = runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, nowIso: later });
+        const roundA = runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, nowIso: later });
         await paused.promise;
 
         // Round B finishes job 1. A reinstall then queues job 2 for the same
         // stream from the start, over records whose columns are stale again.
-        await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, nowIso: later });
+        await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, nowIso: later });
         await postgresQuery("UPDATE records SET cursor_value = NULL WHERE connector_id = $1 AND stream = 'messages'", [
           CONNECTOR_ID,
         ]);
@@ -764,7 +765,7 @@ test(
         resume.resolve();
         await roundA;
         // Whatever round A did, job 2 is either finished or still queued.
-        await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, nowIso: later });
+        await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, nowIso: later });
         assert.equal(await staleCursors(), 0, "no record before the old cursor was skipped");
       });
     } finally {
@@ -814,7 +815,7 @@ test(
       try {
         await lockHeld.promise;
         // Session A: the repair reads its page, then waits for the lock B holds.
-        const round = runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+        const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID });
         await waitForAdvisoryLockWaiter(connectorInstanceAdvisoryLockKey(instance), "the column repair");
         repairWaits.resolve();
         await ingestion;
@@ -880,7 +881,7 @@ test(
         if (point === "before-page") pages.push(scope.stream);
       });
       try {
-        const round = runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID, signal: controller.signal });
+        const round = runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID, signal: controller.signal });
         await within(admitted.promise, 10_000, "the repair's write admission");
         // The install's bound passes while the repair waits: the next install may start now.
         controller.abort(new Error("repair stopped at its bound"));
@@ -934,7 +935,7 @@ test(
         await lockHeld.promise;
         const startedAt = Date.now();
         const result = await within(
-          runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID }),
+          runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID }),
           20_000,
           "column repair round over a locked row"
         );
@@ -1203,7 +1204,7 @@ for (const failOldJob of [false, true]) {
         if (failOldJob) throw new Error("gap old job failed after replacement");
       });
       try {
-        const round = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+        const round = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID });
         assert.ok(replacement, "the final-page seam must have been reached");
         assert.deepEqual(await read(), replacement, "old completion/failure cannot mutate a newer job");
         assert.equal(replacement.after_record_key, null);
@@ -1212,7 +1213,7 @@ for (const failOldJob of [false, true]) {
         assert.equal(replacement.last_error, null);
         assert.equal(round.failed, failOldJob ? 1 : 0);
         if (!failOldJob) assert.equal(round.incomplete, true);
-        const retry = await runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID });
+        const retry = await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: CONNECTOR_ID });
         assert.equal(retry.completed, 1);
         assert.equal(retry.failed, 0);
         assert.equal(await read(), undefined);

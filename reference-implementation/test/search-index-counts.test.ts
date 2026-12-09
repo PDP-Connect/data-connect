@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { type BindValue, iterateDynamicSqlAcknowledged } from "../lib/db.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { type CountRow, sqliteCountIndexableTextValues } from "../server/search-index-counts.ts";
 
 afterEach(() => {
@@ -75,6 +76,7 @@ test("sqlite grouped indexable field count preserves per-field loop semantics", 
 
   assert.equal(
     sqliteCountIndexableTextValues({
+      scope: personScopeFromCheckedSubject("person_counts", "owner_session"),
       connectorInstanceId,
       declaredFields: ["title", "body", "missing", "title"],
       iterateDynamicSql,

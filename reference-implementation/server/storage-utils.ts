@@ -25,6 +25,7 @@
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+import { nowIso } from "./utc-timestamp.ts";
 
 /**
  * A storage target: a bare connector-id string, or an object carrying the
@@ -41,7 +42,29 @@ type StorageTarget =
   | null
   | undefined;
 
-export { nowIso } from "./utc-timestamp.ts";
+export { nowIso };
+
+let firstCopyClockForTest: ((emittedAt: string) => string) | null = null;
+
+/**
+ * `records.first_copied_at` for a record this server is copying for the first time: this server's clock, never the
+ * envelope's `emitted_at`, which the source supplies and may place far in the past.
+ */
+export function firstCopiedAtNow(emittedAt: string): string {
+  return firstCopyClockForTest ? firstCopyClockForTest(emittedAt) : nowIso();
+}
+
+/**
+ * A test that places records by `emitted_at` (a fixture of past dates) sets this once; `null` restores the clock.
+ * Refused outside Node's test runner (which sets NODE_TEST_CONTEXT) and in production, so a running service cannot
+ * take its first-copy time from a source-supplied value.
+ */
+export function __setFirstCopyClockForTest(clock: ((emittedAt: string) => string) | null): void {
+  if (clock !== null && (!process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === "production")) {
+    throw new Error("__setFirstCopyClockForTest is for tests run by the Node test runner only");
+  }
+  firstCopyClockForTest = clock;
+}
 
 function normalizeConnectorId(value: unknown): string | null {
   const trimmed = typeof value === "string" ? value.trim() : null;

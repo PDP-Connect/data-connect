@@ -189,6 +189,8 @@ for (const [label, at, losAngeles, tokyo] of inputs) {
           ...Object.keys(writers), "relativeDayWord", "TIME_NOT_AVAILABLE", "readStoredTime", "dayOfReadTime",
           "fixedOffsetOrUtc", "isCalendarDay", "isCivilDateTime", "isValidPersonZone", "personInstant",
           "personDayDistance", "personDayWindow", "readTimeDayDistance", "storedTimeSortKey",
+          // The hover of an instant only (no readable kind but an instant has one); its cases are in timestamp.test.ts.
+          "personInstantTitle",
         ].sort());
         for (const [writer, [actual, expected]] of Object.entries(writers)) assert.equal(actual, expected, writer);
       });

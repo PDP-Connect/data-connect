@@ -99,6 +99,8 @@ export interface ExplorerFeedEntry {
   hasNameOrAmountRole?: boolean;
   /** Singular record noun supplied by a manifest summary for this exact stream. */
   recordLabel?: string | undefined;
+  /** The label for the fallback title of an unnamed record. */
+  recordTitleLabel?: string | undefined;
   feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
@@ -231,7 +233,9 @@ export interface ExplorerWarning {
     | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
-    | "search_cursor_unavailable";
+    | "search_cursor_unavailable"
+    // Explore restarted from the top because the server refused the page position (the console's restart redirect).
+    | "explore_restarted";
   message: string;
 }
 

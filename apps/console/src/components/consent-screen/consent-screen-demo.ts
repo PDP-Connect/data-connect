@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { approvalDurationChoiceLabels } from "@pdpp/display";
-import { relativeTime } from "@pdpp/display/relative-time";
 import type { ConsentReviewFacts, ConsentScreenModel } from "./consent-screen-model.ts";
 
 export type ConsentDemoState = "normal" | "verified" | "not-verified" | "many" | "one" | "some" | "empty" | "kinds-open" | "picker" | "picker-error" | "review" | "review-unverified";
@@ -124,14 +123,13 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
 /** The facts a demo review shows beside the model: what the saved review would carry. */
 export function buildConsentDemoReviewFacts(model: ConsentScreenModel): ConsentReviewFacts {
   const limits: Record<string, string> = {};
-  const now = Date.now();
   for (const stream of model.sources.flatMap((source) => source.streams)) {
     if (stream.timePhrase) limits[stream.id] = "Name, Last updated · from Jan 1, 2025";
   }
   return {
     accessMode: "continuous",
     approvalId: "demo-only",
-    askingNote: model.client.trust === "unverified" ? `registered ${relativeTime(now - 2 * 86_400_000, { now, language: "en-US", zone: "UTC" })}` : "",
+    askingNote: "",
     breadth: "",
     expiresAt: null,
     limits,

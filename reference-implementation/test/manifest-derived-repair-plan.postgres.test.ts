@@ -19,6 +19,8 @@ import { createPostgresConnectorInstanceStore } from "../server/stores/connector
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR_ID = "derived-plan-probe-pg";
 const INSTANCE_ID = "cin_derived_plan_probe_pg";
@@ -54,7 +56,7 @@ function manifestOf(version: string) {
   );
 }
 
-const levelEvidence = () => reconcileConnectorSummaryEvidence(null);
+const levelEvidence = () => reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
 const publish = (version: string) =>
   registerConnector(manifestOf(version), { queueDerivedRepair: true, skipDerivedRepair: true });

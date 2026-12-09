@@ -1,0 +1,7 @@
+# Files in home-components that still break "page-spacing", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/components/connector-mark.tsx 2
+apps/console/src/app/(console)/components/support-copy.tsx 1
+apps/console/src/app/(console)/components/views/standing-overview.tsx 7
+apps/console/src/app/(console)/components/warnings-banner.tsx 5
+apps/console/src/app/(console)/components/web-push-settings.tsx 41
+apps/console/src/app/(console)/stream-playground/page.tsx 3

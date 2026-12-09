@@ -44,6 +44,8 @@ import { unstable_rethrow, notFound } from "next/navigation";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { formatRelative } from "@pdpp/display";
+import { readPersonDateSettings } from "../../history/server-day.ts";
+import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { isManagedDesktopHost } from "../../settings/settings-host.ts";
 import { ServerUnreachableView } from "../../components/server-unreachable-view.tsx";
@@ -138,15 +140,11 @@ function padIndex(n: number): string {
   return String(n + 1).padStart(3, "0");
 }
 
-function relativeTime(value: string | null | undefined): string {
-  if (!value) {
-    return "Time not available";
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
+function relativeTime(value: string | null | undefined, person: PersonDateSettings): string {
+  return formatRelative(value, Date.now(), person);
 }
 
-function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
+function EventTableRow({ event, index, person }: { event: SpineEvent; index: number; person: PersonDateSettings }) {
   const endorseStatus = eventEndorseStatus(event.status);
   return (
     <TableRow>
@@ -169,7 +167,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
-          {relativeTime(event.occurred_at)}
+          {relativeTime(event.occurred_at, person)}
         </TypedSm>
       </TableCell>
       <TableCell>
@@ -194,7 +192,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
   );
 }
 
-function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; startIndex: number }) {
+function ProgressGroupTableRow({ events, startIndex, person }: { events: SpineEvent[]; startIndex: number; person: PersonDateSettings }) {
   const [first] = events;
   const last = events.at(-1);
   if (!(first && last)) {
@@ -221,7 +219,7 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
-          {relativeTime(first.occurred_at)} → {relativeTime(last.occurred_at)}
+          {relativeTime(first.occurred_at, person)} → {relativeTime(last.occurred_at, person)}
         </TypedSm>
       </TableCell>
       <TableCell>
@@ -231,7 +229,7 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
           </summary>
           <ol className="mt-2" style={{ listStyle: "none", padding: 0 }}>
             {events.map((ev, offset) => (
-              <EventTableRow event={ev} index={startIndex + offset} key={ev.event_id} />
+              <EventTableRow event={ev} index={startIndex + offset} key={ev.event_id} person={person} />
             ))}
           </ol>
         </details>
@@ -251,6 +249,7 @@ export default async function TraceDetailPage({
 }) {
   const { traceId } = await params;
   const cursor = getCursor(await searchParams);
+  const person = await readPersonDateSettings();
   const rsUrl = `${getAsInternalUrl()}/_ref/traces/${encodeURIComponent(traceId)}`;
 
   let envelope: TimelineEnvelope | null;
@@ -329,7 +328,7 @@ export default async function TraceDetailPage({
           <KV>
             {appWord ? <KVRow k="App">{appWord}</KVRow> : null}
             <KVRow k={`What${pageNote}`}>{what}</KVRow>
-            <KVRow k={`When${pageNote}`}>{first ? relativeTime(first.occurred_at) : "Time not available"}</KVRow>
+            <KVRow k={`When${pageNote}`}>{first ? relativeTime(first.occurred_at, person) : "Time not available"}</KVRow>
             {summaryRead.kind === "unreadable" ? <KVRow k="Summary">This summary couldn't be read</KVRow> : null}
           </KV>
         </SheetBody>
@@ -461,9 +460,9 @@ export default async function TraceDetailPage({
             </TableHeaderRow>
             {nodes.map((node) => {
               if (node.kind === "progress-group") {
-                return <ProgressGroupTableRow events={node.events} key={`pg-${node.start}`} startIndex={node.start} />;
+                return <ProgressGroupTableRow events={node.events} key={`pg-${node.start}`} person={person} startIndex={node.start} />;
               }
-              return <EventTableRow event={node.event} index={node.index} key={node.event.event_id} />;
+              return <EventTableRow event={node.event} index={node.index} key={node.event.event_id} person={person} />;
             })}
           </Table>
         )}

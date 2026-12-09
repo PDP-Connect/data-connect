@@ -9,13 +9,17 @@ import * as navigation from "next/navigation";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
 import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
 import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
+import * as practice from "./source-page-practice.ts";
 
 const NO_SEND_FAILURE = /could not send/;
 const NOW = new Date("2026-11-24T12:00:00.000Z");
+/** The language and zone the page was written in, unless a test names its own. */
+const PERSON = { language: "en-US", zone: 0 } as const;
 
 function Link({ children, href, ...props }: React.ComponentProps<"a"> & { href: string }) {
   return createElement("a", { ...props, href }, children);
@@ -154,6 +158,28 @@ mock.module(new URL("./source-update-view-model.ts", import.meta.url).href, {
   namedExports: { buildSourceUpdateModel: () => null },
 });
 
+const longAccountName = "avery.long.account.for.workspace@engineering.example.test";
+mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
+  namedExports: {
+    ...practice,
+    buildSourcePracticeModel: (state: string) => {
+      if (state !== "heading-account-wrap") return practice.buildSourcePracticeModel(state);
+      const model = practice.buildSourcePracticeModel("other-accounts");
+      const device = buildRecoveryDemoModel(1).sourceInstances[0];
+      assert.ok(model && device);
+      return {
+        ...model,
+        source: { ...model.source, display_name: longAccountName },
+        sourceInstances: [device, {
+          ...device,
+          connector_instance_id: "cin_heading_second",
+          source_instance_id: "src_heading_second",
+        }],
+      };
+    },
+  },
+});
+
 const renderedPage = (async () => {
   const { default: ConnectorPage } = await import("../../data-sources/[connector]/page.tsx");
   return ConnectorPage;
@@ -164,6 +190,18 @@ async function renderDemo(demo: string): Promise<JSDOM> {
   const page = await ConnectorPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo }) });
   return new JSDOM(renderToStaticMarkup(page));
 }
+
+test("the source route keeps its full account under the service title and breaks after punctuation", async () => {
+  const { window } = await renderDemo("heading-account-wrap");
+  const header = window.document.querySelector("header.rr-g-page__head");
+  assert.equal(header?.querySelector("h1")?.textContent, "Northwind");
+  const account = [...(header?.querySelectorAll("p") ?? [])].find((line) => line.textContent === longAccountName);
+  assert.ok(account, "the full account is visible under the service title");
+  assert.deepEqual(
+    [...account.querySelectorAll("wbr")].map((point) => point.previousSibling?.textContent?.slice(-1)),
+    [".", ".", ".", ".", "@", ".", "."],
+  );
+});
 
 function visibleOutsideDetails(dom: JSDOM): string {
   const document = dom.window.document.cloneNode(true) as Document;
@@ -406,7 +444,7 @@ test("queued upload progress never claims that pending work is currently being s
       axes: { ...health.axes, outbox },
       detail_gap_backlog: null,
     };
-    return new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, {
+    return new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, { person: PERSON,
       connectionHealth,
       localDeviceProgress,
       now: NOW.toISOString(),
@@ -446,7 +484,7 @@ test("a recovery retry floor does not promise an automatic dispatch", async () =
     next_attempt_at: null,
     detail_gap_backlog: { ...health.detail_gap_backlog, next_attempt_at: retryAt },
   };
-  const document = new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, {
+  const document = new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, { person: PERSON,
     connectionHealth,
     localDeviceProgress: null,
     now: new Date().toISOString(),
@@ -518,7 +556,7 @@ test("a device without server steps says what to look for and offers no empty pa
 test("an overdue real schedule never prints a next check", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
-  const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: model.displayName, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
+  const html = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: model.displayName, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
   assert.doesNotMatch(html, /Next check/);
 });
 
@@ -640,11 +678,11 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
 test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
   const one = (await renderDemo("long-account-name")).window.document;
   assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
-  assert.equal(one.querySelector(".rr-g-page__intro"), null, "one connection: nothing under the title");
+  assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one connection: nothing under the title");
   assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
   const two = (await renderDemo("two-accounts")).window.document;
   assert.equal(two.querySelector("h1")?.textContent, "Northwind");
-  assert.equal(two.querySelector(".rr-g-page__intro")?.textContent, "Work", "two connections: the account is the line under the title");
+  assert.equal(two.querySelector(".rr-g-page__source-account")?.textContent, "Work", "two connections: the account is the line under the title");
   const count = two.querySelector(".rr-g-page__count");
   assert.ok(count, "the count has a line of its own");
   assert.equal(two.querySelector("h1")?.contains(count), false, "the count is not squeezed beside the title");
@@ -850,7 +888,7 @@ for(const state of AGREEMENT_STATES) {
 test("a connector that must be installed again gives no schedule promise", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
-  const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", connectorImplementation: { connector_id: "steam", state: "not_installed" }, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
+  const html = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: "Steam", connectorImplementation: { connector_id: "steam", state: "not_installed" }, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
   assert.match(html, /Not checked until Steam is installed again\./);
   assert.doesNotMatch(html, /checks Steam|Next check/);
 });
@@ -877,9 +915,9 @@ test("Schedule copy explains why the connector cannot be installed", async () =>
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
   const props = { displayName: "Steam", schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") };
-  const unpublished = renderToStaticMarkup(createElement(ScheduleSummary, { ...props, connectorImplementation: { connector_id: "steam", state: "not_published" } }));
+  const unpublished = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, ...props, connectorImplementation: { connector_id: "steam", state: "not_published" } }));
   assert.match(unpublished, /Steam can’t sync in this version of DataConnect yet/);
-  const unavailable = renderToStaticMarkup(createElement(ScheduleSummary, { ...props, connectorImplementation: { connector_id: "steam", state: "catalog_unavailable" } }));
+  const unavailable = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, ...props, connectorImplementation: { connector_id: "steam", state: "catalog_unavailable" } }));
   assert.match(unavailable, /DataConnect can’t check the connector catalog/);
   assert.doesNotMatch(unpublished + unavailable, /installed again|Next check/);
 });
@@ -898,17 +936,17 @@ test("Pause syncing is the button only, not also a heading above it", async () =
 // Round 7 (F25): a section with nothing under it must not draw its heading.
 test("a Schedule section with nothing to say draws no heading and no Change link", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
-  const unread = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Venmo", schedule: null, scheduleError: "The schedule could not be read.", sourceInstances: [], now: new Date("2027-01-01") }));
+  const unread = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: "Venmo", schedule: null, scheduleError: "The schedule could not be read.", sourceInstances: [], now: new Date("2027-01-01") }));
   assert.doesNotMatch(unread, /Schedule/);
   assert.doesNotMatch(unread, /Change/);
-  const none = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Venmo", schedule: null, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
+  const none = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: "Venmo", schedule: null, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
   assert.match(none, /DataConnect checks Venmo only when you ask\./);
 });
 
 test("a schedule that has not produced a sync for days does not read as if all is well", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
   const schedule = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T12:00:00.000Z", next_due_at: "2026-11-14T13:00:00.000Z" } as never;
-  const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", schedule, scheduleError: null, sourceInstances: [], now: NOW }));
+  const html = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: "Steam", schedule, scheduleError: null, sourceInstances: [], now: NOW }));
   assert.match(html, /It should check about every hour, but the last successful sync was Nov 14\./);
   assert.doesNotMatch(html, /DataConnect checks Steam about every hour/);
 });
@@ -1125,4 +1163,63 @@ test("the Details sentence names a kind as its heading does, keeping the service
     assert.match(page.window.document.querySelector("h1")?.textContent ?? "", /^USAA/);
     assert.deepEqual(detailSentences(page), [`${count} USAA ${noun} could not be copied.`]);
   }
+});
+
+// Risk: the source page worded the last successful sync, the next check and the device's last contact in UTC and en-US
+// whatever zone and language the page was asked in.
+test("the schedule section words its times in the page's zone and language", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { ScheduleSummary } = await import("./source-page.tsx");
+  const text = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", scheduleError: null, now: NOW, ...props } as never));
+  const overdue = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T03:00:00.000Z", next_due_at: "2026-11-14T04:00:00.000Z" } as never;
+  assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: overdue, sourceInstances: [] }), /the last successful sync was Nov 13\./);
+  assert.match(text({ person: PERSON, schedule: overdue, sourceInstances: [] }), /the last successful sync was Nov 14\./);
+  assert.match(text({ person: { language: "en-GB", zone: "Asia/Tokyo" }, schedule: { ...(overdue as object), last_successful_at: "2026-11-14T20:00:00.000Z" }, sourceInstances: [] }), /the last successful sync was 15 Nov\./);
+  const soon = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: new Date(NOW.getTime() - 3_600_000).toISOString(), next_due_at: new Date(NOW.getTime() + 4 * 3_600_000).toISOString() } as never;
+  assert.match(text({ person: PERSON, schedule: soon, sourceInstances: [] }), /Next check in 4 hours\./);
+  assert.match(text({ person: { language: "de-DE", zone: "Europe/Berlin" }, schedule: soon, sourceInstances: [] }), /Next check in 4 Stunden\./);
+  const device = [{ device_display_name: "Home laptop", device_id: "d1", last_heartbeat_at: "2026-11-14T03:00:00.000Z" }] as never;
+  assert.match(text({ person: { language: "en-US", zone: "America/Los_Angeles" }, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov 13\./);
+  assert.match(text({ person: PERSON, schedule: null, sourceInstances: device }), /It runs on Home laptop, last heard from Nov 14\./);
+});
+
+test("recovery times are worded in the page's zone and language", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const health = model.connectionHealth;
+  const progress = model.overview.localDeviceProgress;
+  if (!health || !progress) throw new Error("recovery demo is missing local-device evidence");
+  const read = (person: { language: string; zone: string | number }) => new JSDOM(renderToStaticMarkup(createElement(ConnectionRecoverySummary, {
+    connectionHealth: { ...health, axes: { ...health.axes, outbox: "active" }, detail_gap_backlog: null },
+    localDeviceProgress: {
+      ...progress,
+      last_heartbeat_at: "2026-11-14T03:00:00.000Z",
+      last_heartbeat_status: "retrying",
+      last_ingest_at: "2026-11-14T04:00:00.000Z",
+      outbox_counts: { dead_letter: 0, pending: 5, stale_leases: 0, total: 8 },
+      records_pending: 5,
+    },
+    now: NOW.toISOString(),
+    person,
+    renderedVerdict: null,
+    sourceInstances: model.sourceInstances,
+  }))).window.document.body.textContent ?? "";
+  assert.match(read({ language: "en-US", zone: "America/Los_Angeles" }), /Last upload Nov 13 · DataConnect there last checked in Nov 13/);
+  assert.match(read(PERSON), /Last upload Nov 14 · DataConnect there last checked in Nov 14/);
+});
+
+test("a source's page keeps its last count and words it as being recounted while the recount is pending", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const count = (input: Pick<typeof base.source, "total_records" | "total_records_state">) => {
+    const model = { ...base, source: { ...base.source, stream_records: [], ...input } };
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+    return doc.querySelector(".rr-g-page__count")?.textContent ?? null;
+  };
+  assert.equal(count({ total_records: 3, total_records_state: "stale" }), "3 records (being recounted)");
+  assert.equal(count({ total_records: 1, total_records_state: "stale" }), "1 record (being recounted)");
+  assert.equal(count({ total_records: 3, total_records_state: "known" }), "3 records");
+  assert.equal(count(recountRenderCounts.measuredZero), "0 records (being recounted)", "a kept zero is still a kept number");
+  assert.equal(count(recountRenderCounts.unobserved), null, "a count never observed shows no count");
 });

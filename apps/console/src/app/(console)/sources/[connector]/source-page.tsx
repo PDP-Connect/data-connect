@@ -13,6 +13,8 @@ import { RecordRow, RecordRunRow } from "../../components/record-row.tsx";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { recordTimeValue } from "../../explore/record-calendar-day.ts";
 import { readPersonLanguage, readPersonOffset, readPersonZone } from "../../history/server-day.ts";
+import type { PersonDateSettings } from "../../history/person-date-context.tsx";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
@@ -894,7 +896,7 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { language, now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { language, now: renderedAt, offset, zone, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
@@ -917,7 +919,11 @@ export function ConnectorPageView({
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
-  const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
+  // A count waiting for its recount keeps its last number and is worded by the same writer the lists use.
+  const keptStaleTotal = recordTotal.count === null && recordTotal.state === "stale" && Number.isFinite(source.total_records) ? source.total_records : null;
+  const visibleTotal = recordTotal.count !== null
+    ? `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`
+    : keptStaleTotal === null ? undefined : formatTotalRecordsLabel(keptStaleTotal, "stale", keptStaleTotal === 1 ? "record" : "records");
 
   const recoveryAction = interruptedExportHref !== null || pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
@@ -950,7 +956,7 @@ export function ConnectorPageView({
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
-        intro={header.account}
+        sourceHeading={{ under: header.account }}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
         state={
           <>
@@ -990,7 +996,7 @@ export function ConnectorPageView({
             />
           ) : null}
           <SourceManage neverConnected={neverConnected}>
-      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
+      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
             {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
             {!recoveryAction ? headerActions : null}
             {!neverConnected ? <RenameConnection
@@ -1163,7 +1169,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
         <pre className="overflow-x-auto whitespace-pre-wrap break-words">{JSON.stringify(rawKnownGaps, null, 2)}</pre>
       </details>
     </div> : null}
-    {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
+    {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} person={{ language, zone }} /></div> : null}
             <div className="pt-4">
               <RowGroup label="Ids and versions">
                 <ConnectionIdentityLine
@@ -1202,6 +1208,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                 connectionHealth={connectionHealth}
                 localDeviceProgress={overview.localDeviceProgress ?? null}
                 now={now}
+                person={{ language, zone }}
                 renderedVerdict={connectionRenderedVerdict}
                 sourceInstances={sourceInstances}
               />
@@ -1263,6 +1270,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                 showRecoverySummary={false}
                 sourceInstances={sourceInstances}
                 sourceInstancesError={sourceInstancesError}
+                person={{ language, zone }}
               />
             </div>
 
@@ -1765,10 +1773,10 @@ function countPart(count: number | null, label: string): string | null {
   return `${count.toLocaleString()} ${label}`;
 }
 
-function sourceTimeLabel(value: string | null | undefined): string | null {
+function sourceTimeLabel(value: string | null | undefined, person: PersonDateSettings): string | null {
   if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : formatRelative(date, Date.now());
+  const words = formatRelative(value, Date.now(), person);
+  return words === TIME_NOT_AVAILABLE ? null : words;
 }
 
 function acquisitionBatchRangeLabel(batch: RefAcquisitionBatchSummary, zone: PersonZone, language: string, now: number): string | null {
@@ -1937,15 +1945,6 @@ function PauseConnectionSection({ connectionId }: { connectionId: string | null 
   );
 }
 
-function RevokedConnectionSection({ revokedAt }: { revokedAt: string | null }) {
-  const stoppedAt = sourceTimeLabel(revokedAt);
-  return revokedAt ? (
-    <p className="mb-6 pdpp-caption text-muted-foreground">
-      Stopped syncing{stoppedAt ? ` ${stoppedAt}` : ""}.
-    </p>
-  ) : null;
-}
-
 function summarizeSourceInstancesForHeader(sourceInstances: readonly DeviceSourceInstance[]): {
   accountDeviceLabels: string[];
   deviceLabels: string[];
@@ -1987,7 +1986,7 @@ function errorMessage(reason: unknown): string {
  * list), converting a wall of red rows into a legible "the system noticed;
  * here's what it did" moment. The terminal (`blocked`) variant is red-tinted.
  */
-function AutoPausedBannerRow({ banner, connectorId }: { banner: AutoPausedBanner; connectorId: string }) {
+function AutoPausedBannerRow({ banner, connectorId, person }: { banner: AutoPausedBanner; connectorId: string; person: PersonDateSettings }) {
   const failures = banner.consecutiveFailures;
   const failureNoun = `${failures} failed sync${failures === 1 ? "" : "s"}`;
 
@@ -2003,8 +2002,8 @@ function AutoPausedBannerRow({ banner, connectorId }: { banner: AutoPausedBanner
       ) : (
         <>
           Automatic syncing paused after {failureNoun}.
-          {sourceTimeLabel(banner.nextRunAt) ? (
-            <> Next attempt {sourceTimeLabel(banner.nextRunAt)}.</>
+          {sourceTimeLabel(banner.nextRunAt, person) ? (
+            <> Next attempt {sourceTimeLabel(banner.nextRunAt, person)}.</>
           ) : null}
         </>
       )}
@@ -2012,9 +2011,9 @@ function AutoPausedBannerRow({ banner, connectorId }: { banner: AutoPausedBanner
   );
 }
 
-export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false, connectorImplementation }: {
+export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false, connectorImplementation, person }: {
   connectorImplementation?: RefConnectorSummary["connector_implementation"];
-  asLink?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
+  asLink?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean; person: PersonDateSettings;
 }) {
   const notInstalled = isConnectorNotInstalled({ connector_implementation: connectorImplementation });
   let installText = `Not checked until ${displayName} is installed again.`;
@@ -2025,12 +2024,12 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule
   } else if (connectorImplementation?.state === "catalog_unavailable") {
     installText = "Not checked while DataConnect can’t check the connector catalog.";
   }
-  const text = disconnected ? "Not checked while disconnected." : notInstalled ? installText : paused ? "Not checked while paused." : (scheduleError ? null : overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt)) ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
-  const overdue = !scheduleError && !disconnected && !paused && !notInstalled && overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt) !== null;
-  const next = !overdue && !disconnected && !paused && !notInstalled && schedule?.enabled && schedule.effective_mode !== "manual" && schedule.next_due_at && new Date(schedule.next_due_at).getTime() > now.getTime() ? sourceTimeLabel(schedule.next_due_at) : null;
+  const text = disconnected ? "Not checked while disconnected." : notInstalled ? installText : paused ? "Not checked while paused." : (scheduleError ? null : overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt, person)) ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
+  const overdue = !scheduleError && !disconnected && !paused && !notInstalled && overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt, person) !== null;
+  const next = !overdue && !disconnected && !paused && !notInstalled && schedule?.enabled && schedule.effective_mode !== "manual" && schedule.next_due_at && new Date(schedule.next_due_at).getTime() > now.getTime() ? sourceTimeLabel(schedule.next_due_at, person) : null;
   const device = sourceInstances[0];
   const deviceName = device?.device_display_name ?? device?.local_binding_name;
-  const heard = sourceTimeLabel(device?.last_heartbeat_at);
+  const heard = sourceTimeLabel(device?.last_heartbeat_at, person);
   if (!text && !next && !(device && deviceName && heard)) return null;
   if (asLink) return <>
     <Row name="Schedule" href="/schedules" second={<span data-testid="source-schedule-summary">{text}{next ? ` Next check ${next}.` : ""}{device && deviceName && heard ? ` It runs on ${deviceName}, last heard from ${heard}.` : ""}</span>} />

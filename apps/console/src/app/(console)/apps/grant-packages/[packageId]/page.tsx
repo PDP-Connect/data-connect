@@ -18,6 +18,8 @@
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { approvalAppName, formatRelative } from "@pdpp/display";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { readPersonDateSettings } from "../../../history/server-day.ts";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
@@ -115,6 +117,7 @@ export default async function GrantPackageDetailPage({
   // A newest time found among only some of the grants is not the newest read, so it is not shown.
   const snapshot = lastReadSnapshot(childGrants, childIds);
   const now = snapshot.now;
+  const person = await readPersonDateSettings();
   const lastRead = childGrantRead.complete ? snapshot.lastRead : null;
 
   // Reference-experimental cumulative per-client view across the lineage this
@@ -140,8 +143,8 @@ export default async function GrantPackageDetailPage({
   const subscriptionsHref = "/webhooks";
   const relative = (value: string | null) => {
     if (!value) return "Not available";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "Not available" : formatRelative(date, now);
+    const words = formatRelative(value, now, person);
+    return words === TIME_NOT_AVAILABLE ? "Not available" : words;
   };
 
   return (

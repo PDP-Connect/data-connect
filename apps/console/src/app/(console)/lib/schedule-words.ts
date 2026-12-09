@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative } from "@pdpp/display";
+import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import type { RefConnectorSummary, RefSchedule } from "./ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "./schedule-evidence.ts";
 import { knownStreamRecordCount } from "./stream-evidence-state.ts";
@@ -78,7 +79,9 @@ export function overdueScheduleSentence(
   schedule: Pick<RefSchedule, "active_run_id" | "effective_mode" | "enabled" | "interval_seconds" | "last_successful_at"> | null | undefined,
   now: Date,
   /** The page's own "last synced" fact. The server fills `last_successful_at` from scheduler history only, so a source last synced by hand has it null. */
-  lastSuccessfulAt?: string | null,
+  lastSuccessfulAt: string | null | undefined,
+  /** The person's language and zone: "the last successful sync was" a day is the day in their zone. */
+  person: PersonDateSettings,
 ): string | null {
   const state = scheduleState(schedule);
   if (state.kind !== "scheduled" || !schedule || schedule.active_run_id) return null;
@@ -87,5 +90,5 @@ export function overdueScheduleSentence(
   const last = lastAt ? Date.parse(lastAt) : Number.NaN;
   if (seconds === null || Number.isNaN(last)) return null;
   if (now.getTime() - last <= seconds * 2000) return null;
-  return `It should check ${state.every}, but the last successful sync was ${formatRelative(new Date(last), now.getTime())}.`;
+  return `It should check ${state.every}, but the last successful sync was ${formatRelative(lastAt, now.getTime(), person)}.`;
 }
