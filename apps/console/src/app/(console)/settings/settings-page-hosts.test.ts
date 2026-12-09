@@ -45,7 +45,7 @@ function loadPage(): Promise<Page> {
     mock.module(new URL("./recovery-key-setting.tsx", import.meta.url).href, {
       namedExports: {
         RecoveryKeySetting: (props: React.ComponentProps<typeof RecoveryKeySetting>) =>
-          createElement("div", { "data-widget": "recovery-key" }, createElement(RecoveryKeySetting, props)),
+          createElement("div", { "data-widget": "recovery-key" }, createElement<NonNullable<typeof props>>(RecoveryKeySetting, props)),
       },
     })
     mock.module(

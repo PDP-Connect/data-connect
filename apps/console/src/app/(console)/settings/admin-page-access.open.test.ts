@@ -3,11 +3,14 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mock, test } from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { startReference } from "../lib/owner-token-admission.harness.ts";
+import { issueSessionCookie, recordFetches, startReference } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -31,14 +34,18 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     configuredPostgresTestUrl: string | undefined;
   };
   const storageBackend = configuredPostgresTestUrl ? "postgres" : "sqlite";
-  const reference = await startReference({
+  const scratch = await mkdtemp(join(tmpdir(), "open-owner-pages-"));
+  const referenceOptions = {
     storageBackend,
+    dbPath: join(scratch, "people.sqlite"),
     databaseUrl: configuredPostgresTestUrl,
-    ownerAuthPassword: "",
     startClientEventDeliveryWorker: false,
-  });
+  };
+  let reference = await startReference({ ...referenceOptions, ownerAuthPassword: "" });
+  let referenceIsOpen = true;
   t.after(async () => {
-    await reference.stop();
+    if (referenceIsOpen) await reference.stop();
+    await rm(scratch, { recursive: true, force: true });
     if (configuredPostgresTestUrl) {
       const { closePostgresStorage } = await import(`${referenceDir}/server/postgres-storage.ts`) as {
         closePostgresStorage(): Promise<void>;
@@ -118,13 +125,14 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   assert.match(signIn, /Turn on sign-in before setting up a sign-in service/);
   assert.match(signIn, /href="\/owner\/login"/);
   assert.doesNotMatch(signIn, /Loading sign-in settings/);
-  for (const load of [
+  const otherManagementPages = [
     () => import("./remote-access/page.tsx"),
     () => import("../server-checks/page.tsx"),
     () => import("../server-checks/technical/page.tsx"),
     () => import("../server-checks/sign-in-apps-for-data-sources/page.tsx"),
     () => import("../server-checks/access-for-scripts-and-tools/technical/page.tsx"),
-  ]) {
+  ] as const;
+  for (const load of otherManagementPages) {
     const { default: Page } = await load();
     assert.ok(React.isValidElement(await Page({ searchParams: Promise.resolve({}) })));
   }
@@ -163,4 +171,121 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       fetchMock.mock.restore();
     }
   }
+
+  const paused = { id: "person_open_paused", name: "Paula Example", signInName: "paula-hidden", contact: "paula-hidden@example.test" };
+  const removed = { id: "person_open_removed", name: "Rami Example", signInName: "rami-hidden", contact: "rami-hidden@example.test" };
+  const issuer = "https://people-open.example.test";
+  const now = Math.floor(Date.now() / 1000);
+  await sqlAll("INSERT INTO people_oidc_config (slot, revision, issuer, client_id, label) VALUES ('active', ?, ?, ?, ?) RETURNING revision",
+    ["open-roster-fixture", issuer, "open-roster-client", "Example sign-in"]);
+  for (const person of [paused, removed]) {
+    await sqlAll(`INSERT INTO people (person_id, subject_id, name, name_source, sign_in_name, created_at, paused_at, removed_at)
+      VALUES (?, ?, ?, 'typed', ?, ?, ?, ?) RETURNING person_id`,
+    [person.id, person.id, person.name, person.signInName, now, person === paused ? now : null, person === removed ? now : null]);
+    await sqlAll("INSERT INTO people_oidc_identities (issuer, oidc_subject, person_id, contact) VALUES (?, ?, ?, ?) RETURNING person_id",
+      [issuer, person.id, person.id, person.contact]);
+  }
+  const rosterRead = (cookie?: string) => fetch(`${reference.asUrl}/owner/people?view=management`, {
+    headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+  });
+  const privateWords = [paused, removed].flatMap(({ name, signInName, contact }) => [name, signInName, contact]);
+
+  await t.test("open People returns only the administrator and hides retained people and pending invites", async () => {
+    await sqlAll("INSERT INTO people_invites (invite_id, token_hash, inviter_id, name, expires_at) VALUES (?, ?, ?, ?, ?) RETURNING invite_id",
+      [inviteId, tokenHash, owner.person_id, "Pending Open Fixture", now + 3600]);
+    try {
+      const response = await rosterRead();
+      assert.equal(response.status, 200);
+      const body = await response.text();
+      const html = pageMarkup(await People());
+      for (const word of [...privateWords, "Pending Open Fixture"]) {
+        assert.ok(!body.includes(word), `the response omits ${word}`);
+        assert.ok(!html.includes(word), `the page omits ${word}`);
+      }
+      const { people, invites } = JSON.parse(body);
+      assert.deepEqual(people.map(({ name }: { name: string }) => name), [chosenName]);
+      assert.deepEqual(invites, []);
+      assert.equal((html.match(/Maya Chen/g) ?? []).length, 1);
+      assert.match(html, /To invite other people, turn on sign-in/);
+    } finally {
+      await sqlAll("DELETE FROM people_invites WHERE invite_id = ? RETURNING invite_id", [inviteId]);
+    }
+
+    for (const [path, body] of [
+      ["/owner/people/invites", { name: "No Invite" }],
+      [`/owner/people/${paused.id}/access`, { action: "pause" }],
+      [`/owner/people/${paused.id}/access`, { action: "remove" }],
+      ["/owner/people/first-invite", { signInName: "no-rename" }],
+    ] as const) {
+      const response = await fetch(`${reference.asUrl}${path}`, {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 401, path);
+    }
+  });
+
+  const searchParams = Promise.resolve({});
+  const management = [
+    () => People(), () => Updates(), () => SignIn({ searchParams }),
+    ...otherManagementPages.map((load) => async () => (await load()).default({ searchParams })),
+  ];
+  const { default: NotFound } = await import("../not-found.tsx");
+  const notFound = { digest: "NEXT_HTTP_ERROR_FALLBACK;404" };
+  for (const [name, admin, ownerPausedAt, secondPausedAt] of [
+    ["two active people", 1, null, null],
+    ["one active person who is not an administrator", 0, null, now],
+    ["no active people", 1, now, now],
+  ] as const) {
+    await t.test(`open management is refused with ${name}`, async () => {
+      await sqlAll("UPDATE people SET is_admin = ?, paused_at = ? WHERE person_id = ? RETURNING person_id", [admin, ownerPausedAt, owner.person_id]);
+      await sqlAll("UPDATE people SET paused_at = ? WHERE person_id = ? RETURNING person_id", [secondPausedAt, paused.id]);
+      for (const Page of [...management, () => AddSource({ searchParams })]) {
+        const fetches = recordFetches();
+        try {
+          await assert.rejects(Page, notFound);
+          assert.match(renderToStaticMarkup(React.createElement(NotFound)), /Page not found/);
+          const paths = fetches.calls.map((url) => new URL(url).pathname);
+          assert.ok(paths.includes("/owner/sessions"));
+          assert.deepEqual(paths.filter((path) => path !== "/owner/session" && path !== "/owner/sessions"), []);
+        } finally {
+          fetches.restore();
+        }
+      }
+      const markup = pageMarkup(await Settings({}));
+      assert.match(markup, /href="\/owner\/login">Turn on sign-in to manage this server\.<\/a>/);
+      assert.doesNotMatch(markup, /href="\/settings\/(people|data-source-updates|how-people-sign-in|remote-access)"/);
+      assert.match(pageMarkup(await Password({})), /Sign-in is off/);
+      for (const path of ["/owner/people", "/owner/people/first-invite"]) {
+        const response = await fetch(`${reference.asUrl}${path}`, { headers: { Accept: "application/json" } });
+        assert.ok(response.status === 403 || response.status === 404, `server refuses ${path}: ${response.status}`);
+      }
+    });
+  }
+
+  await t.test("the signed-in administrator sees all three people and their sign-in details", async () => {
+    await sqlAll("UPDATE people SET is_admin = 1, paused_at = NULL WHERE person_id = ? RETURNING person_id", [owner.person_id]);
+    await reference.stop();
+    referenceIsOpen = false;
+    const password = "a fixture password for the local administrator";
+    reference = await startReference({ ...referenceOptions, ownerAuthPassword: password });
+    referenceIsOpen = true;
+    try {
+      const cookie = await issueSessionCookie(reference.asUrl, password);
+      const response = await rosterRead(`pdpp_owner_session=${cookie}`);
+      assert.equal(response.status, 200);
+      const { people } = await response.json() as { people: { name: string; signInName: string; signInContact: string; state: string }[] };
+      assert.equal(people.length, 3);
+      for (const [fixture, state] of [[paused, "paused"], [removed, "being removed"]] as const) {
+        const person = people.find(({ name }) => name === fixture.name);
+        assert.equal(person?.signInName, fixture.signInName);
+        assert.equal(person?.signInContact, fixture.contact);
+        assert.equal(person?.state, state);
+      }
+    } finally {
+      await sqlAll("DELETE FROM people WHERE person_id IN (?, ?) RETURNING person_id", [paused.id, removed.id]);
+      await sqlAll("DELETE FROM people_oidc_config WHERE revision = ? RETURNING revision", ["open-roster-fixture"]);
+    }
+  });
 });
