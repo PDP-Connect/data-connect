@@ -106,7 +106,7 @@ async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default
   // The page body is the fragment's last child; notices such as the stay-on notice come before it.
   return Array.isArray(children) ? children.at(-1) : children;
 }
-async function appsHtml(result: any) {
+async function appsHtml(result: Parameters<typeof standing>[0]) {
   const slot = (await standing(result)).props.appsSlot;
   const section = slot.props.children;
   return renderToStaticMarkup(await section.type(section.props));
@@ -199,7 +199,9 @@ test("known source and app rows do not wait for the dataset summary", async () =
       assert.match(after, /Spotify/);
       assert.match(after, /Atlas/);
       if (fail) {
-        assert.match(after, /Couldn’t load the Home summary\./);
+        // The known source rows are on screen, so the failed summary is out of date, not missing.
+        assert.match(after, /Couldn’t update this\./);
+        assert.doesNotMatch(after, /Couldn’t load the Home summary/);
         assert.match(after, /href="\/"[^>]*>Try again/);
       } else {
         assert.doesNotMatch(after, /Couldn’t load the Home summary/);
@@ -359,7 +361,8 @@ test("each person's Home shows only that person's apps", async () => {
   assert.doesNotMatch(second, /Ana/);
 });
 
-const FILLED_LINK = /<a[^>]*class="[^"]*pdpp-btn(?![^"]*pdpp-btn--ghost)[^"]*"[^>]*>[^<]*<\/a>/g;
+// A filled button: the pdpp-btn token without the ghost variant (an outlined Try again is not a primary button).
+const FILLED_LINK = /<a[^>]*class="(?![^"]*pdpp-btn--ghost)[^"]*\bpdpp-btn\b(?!-)[^"]*"[^>]*>[^<]*<\/a>/g;
 
 test("with sources and no apps, the Apps section's own call is the one primary button, to /connect", async () => {
   const { default: Page } = await page;
@@ -423,7 +426,7 @@ async function homeBody(options: { apps: number; fail?: boolean }) {
   await reset();
   appNames = Array.from({ length: options.apps }, (_, index) => `Assistant ${index}`);
   appsFail = options.fail === true;
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   return { result, body: await standing(result) };
 }
 async function homeSetupType() { return (await import("./components/views/home-setup.tsx")).HomeSetup; }
@@ -466,7 +469,7 @@ test("a failed apps read, for a person with data sources, is Today with the coul
 test("with no data source the setup page still shows, with the apps read first", async () => {
   const { default: Page } = await page;
   await reset(); sources = [];
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   assert.equal((await standing(result)).type, await homeSetupType());
 });
 
@@ -483,7 +486,7 @@ test("the setup page is told whether the person was invited to this server", asy
 test("a person with no data source who skipped setup sees Today with the add-source action", async () => {
   const { default: Page } = await page;
   await reset(); setupSkipped = true; sources = [];
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   assert.equal((await standing(result)).type, await standingOverviewType());
   assert.equal((await standing(result)).props.data.firstRun || (await standing(result)).props.data.noSources, true);
 });

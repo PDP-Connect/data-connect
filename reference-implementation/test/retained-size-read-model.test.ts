@@ -11,6 +11,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import {
+  listKnownEmptyStreams,
   listRetainedSizeConnections,
   listRetainedSizeRecordFamilies,
   listRetainedSizeStreams,
@@ -1128,3 +1129,23 @@ test("Postgres retained-size reads shape identically to SQLite for connection/st
     await closePostgresStorage();
   }
 });
+
+test("listKnownEmptyStreams: only current counts of zero read as empty; unread counts are left out", () =>
+  withTempDb(async () => {
+    const names = ["messages", "drafts"];
+    const id = storage.connector_instance_id;
+    assert.deepEqual(await listKnownEmptyStreams({ connectorInstanceId: id, streamNames: names }), [], "no counts read yet");
+    assert.deepEqual(await listKnownEmptyStreams({ connectorInstanceId: null, streamNames: names }), [], "no connection to ask about");
+
+    await ingestRecord(storage, {
+      data: { body: "hello", id: "one" },
+      emitted_at: "2026-01-01T00:00:00.000Z",
+      key: "one",
+      stream: "messages",
+    });
+    await rebuildRetainedSize();
+    assert.deepEqual(await listKnownEmptyStreams({ connectorInstanceId: id, streamNames: names }), ["drafts"], "a type with records is not empty");
+
+    await markRetainedSizeConnectionDirty({ connectorInstanceId: id });
+    assert.deepEqual(await listKnownEmptyStreams({ connectorInstanceId: id, streamNames: names }), [], "counts being recounted are unread");
+  }));

@@ -224,7 +224,7 @@ test("a lifecycle-paused source stays out of needs-you when an owner action is s
     owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
     rendered_verdict: verdict("Can't collect", [requiredAction({ kind: "reauth", surface: { kind: "browser_session" } })]),
   }), { now: NOW });
-  assert.deepEqual(result, { row: 10, words: "Paused", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
+  assert.deepEqual(result, { row: 10, words: "Paused · last synced 2 hours ago", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
 });
 test("an automatic schedule paused by its owner uses the server action, not lifecycle resume", () => {
   const schedule = fixture(12).schedule;
@@ -255,7 +255,11 @@ test("an automatic schedule paused by its owner uses the server action, not life
   assert.equal(sourceStateSentence(noSuccess, { now: NOW, name: "Example source" }).text, "Automatic sync is off.");
 });
 test("row 9 words setup in progress", () => assertRow(9, "Setup in progress", "attention", { kind: "continue_setup", label: "Continue setup", filled: true }));
-test("row 10 words a paused source", () => assertRow(10, "Paused", "faint", { kind: "resume", label: "Resume", filled: false }));
+test("row 10 words a paused source with the time it last synced", () => assertRow(10, "Paused · last synced 2 hours ago", "faint", { kind: "resume", label: "Resume", filled: false }));
+test("a paused source that never synced says Paused alone", () => {
+  const never = source({ ...fixture(10), connection_health: health({ last_success_at: null }), last_successful_run: null });
+  assert.equal(sourceStatusWords(never, { now: NOW }).words, "Paused");
+});
 test("a paused archive sentence mentions sign-in only when repair is available", () => {
   // Round 2 sources brief P2: claim that sign-in is kept only when one exists.
   const archive = source({ ...fixture(10), source_binding_kind: "historical_archive" });
@@ -272,7 +276,7 @@ test("a paused archive sentence mentions sign-in only when repair is available",
     /^Paused\. Your records are kept\. The saved key stays available\./,
   );
 });
-test("row 11 words an active sync", () => assertRow(11, "Syncing now", "accent"));
+test("row 11 words an active sync", () => assertRow(11, "Syncing now", "plain"));
 test("a queued retry outranks an earlier maintainer verdict", () => {
   const lastRun = fixture(11).last_run;
   assert.ok(lastRun);
@@ -2110,4 +2114,19 @@ test("coming times are worded in the page's language, and a past one in the view
   const later = new Date("2026-12-08T20:00:00Z");
   assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: "America/Los_Angeles" }).words, /Nov 29/);
   assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: 0 }).words, /Nov 30/);
+});
+
+// Risk: an omitted permission read as "allowed", so a page that forgot to pass it offered Update to anyone (Dot, #1458).
+test("a stop only an update fixes offers Update only when the page says the person may update", () => {
+  for (const [hint, head] of UPDATE_STOPS) {
+    const admin = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: true });
+    assert.equal(admin.action?.label, "Update", hint);
+    assert.equal(admin.needsYou, true, hint);
+    for (const viewerCanUpdateConnectors of [false, undefined]) {
+      const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, ...(viewerCanUpdateConnectors === undefined ? {} : { viewerCanUpdateConnectors }) });
+      assert.equal(answer.action, null, `${hint}: ${String(viewerCanUpdateConnectors)}`);
+      assert.equal(answer.needsYou, false, hint);
+      assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
+    }
+  }
 });

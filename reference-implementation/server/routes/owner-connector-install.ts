@@ -72,7 +72,7 @@ async function projectAutoUpdate(service: ConnectorInstallService, caller: strin
   // only about their own syncs: nothing here shows one person another person's sync.
   const ownedBy = (owners: readonly string[] | undefined): boolean => caller !== null && (owners?.includes(caller) ?? false);
   const store = service.autoUpdateState;
-  const states = store ? await store.all() : {};
+  const states = store ? await store.all("display") : {};
   const connectors: Record<string, unknown> = {};
   for (const [connectorId, state] of Object.entries(states)) {
     const newest = newestSkipped(state);

@@ -29,7 +29,9 @@ import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
  * Why an archived source is on the list. Archived is only ever a recovered fragment: a data source that was removed
  * while its records were kept (server/recovered-fragment.ts). It never syncs and offers no action.
  */
-export const ARCHIVED_SENTENCE = "Saved from a data source that was removed.";
+import { ARCHIVED_SOURCE_SENTENCE } from "@pdpp/display";
+/** The one sentence for an archived entry; it lives in @pdpp/display so the server's approval chooser says it too. */
+export const ARCHIVED_SENTENCE = ARCHIVED_SOURCE_SENTENCE;
 
 export type SourceStatusRow =
   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
@@ -283,6 +285,8 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
 }
 
 /** The one sentence for a copy DataConnect cannot yet check. The list row says "Synced {when}" only. */
+/** The cause of a failure is unknown. */
+export const UNKNOWN_CAUSE = "DataConnect doesn’t know why.";
 export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
@@ -311,18 +315,26 @@ export { connectorReinstallWords };
 
 /** A running sync that met a busy save path waits and carries on by itself: it says so and offers nothing to press. */
 export const WAITING_FOR_SAVE = "Waiting for DataConnect to finish saving. This sync carries on by itself.";
+export const SYNCING_NOW = "Syncing now.";
 
-function syncingStatus(startedAt: string | null, options: SourceStatusOptions, waitingForSave = false): MatchedStatus {
-  if (waitingForSave) {
-    return { row: 11, words: WAITING_FOR_SAVE, tone: "accent", action: null, sentence: { text: WAITING_FOR_SAVE, slot: null }, problem: false };
-  }
+/**
+ * The sentence for a running sync, on every page that shows it. The page hands in its own instant, language and zone,
+ * so the source page and the sync page write "Started 3 minutes ago" from the same inputs in the same words.
+ */
+export function syncingSentence(startedAt: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">, waitingForSave = false): string {
+  if (waitingForSave) return WAITING_FOR_SAVE;
   const started = formatWhen(startedAt, options);
+  return `${SYNCING_NOW}${started ? ` Started ${started}.` : ""}`;
+}
+
+/** A running sync needs nothing from the person, so it is drawn in the neutral tone, not the accent one. */
+function syncingStatus(startedAt: string | null, options: SourceStatusOptions, waitingForSave = false): MatchedStatus {
   return {
     row: 11,
-    words: "Syncing now",
-    tone: "accent",
+    words: waitingForSave ? WAITING_FOR_SAVE : "Syncing now",
+    tone: "plain",
     action: null,
-    sentence: { text: `Syncing now.${started ? ` Started ${started}.` : ""}`, slot: null },
+    sentence: { text: syncingSentence(startedAt, options, waitingForSave), slot: null },
     problem: false,
   };
 }
@@ -427,7 +439,7 @@ function lifecycleRow(
           ? action("resume", "Resume", false)
           : action("repair_credential", "Resume", false)
         : action("resume", "Resume", false);
-    return { row: 10, words: "Paused", tone: "faint", action: pausedAction , sentence: { text: pausedSentence(source, options, when), slot: null }, problem: false };
+    return { row: 10, words: when ? `Paused · last synced ${when}` : "Paused", tone: "faint", action: pausedAction , sentence: { text: pausedSentence(source, options, when), slot: null }, problem: false };
   }
   if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
     const olderItems = olderItemsStatus(source, options, name);

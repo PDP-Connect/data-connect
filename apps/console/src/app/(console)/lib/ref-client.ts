@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import type { ArchivedEntryFacts } from "@pdpp/display";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 
 /**
@@ -12,6 +13,7 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
  *
  * Server-only: do not import from client components.
  */
+import type { RecordPlacement } from "@pdpp/display";
 import { isOwnerSessionRequiredBody } from "./auth-errors.ts";
 import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
@@ -880,6 +882,8 @@ export interface RefConnectorSummary {
    * row is treated as `"active"` (fails open to visible, the pre-existing
    * behavior) rather than hiding rows an older reference never classified.
    */
+  /** Only on an archived entry: what survives of the removed data source. */
+  archive?: ArchivedEntryFacts | null;
   source_visibility?: "active" | "archived" | "hidden_from_sources" | "setup_failed" | null;
   /**
    * Server-owned work classification derived from `owner_state.resolver`.
@@ -934,6 +938,10 @@ export interface RefConnectorIdentitySummary {
   display_name: string;
   /** `"pending"` when no `connector_summary_evidence` row exists yet (declared-only). */
   membership_state: "complete" | "pending";
+  /** "archived": records saved from a data source that was removed; never a connected account. */
+  /** Only on an archived entry: what survives of the removed data source. */
+  archive?: ArchivedEntryFacts | null;
+  source_visibility?: "active" | "archived" | "setup_failed";
   streams: string[];
 }
 
@@ -1862,6 +1870,7 @@ export interface ExploreTimelineRecord {
   data: unknown;
   emitted_at: string;
   object: "timeline_record";
+  placement?: RecordPlacement | null;
   record_key: string;
   stream: string;
 }

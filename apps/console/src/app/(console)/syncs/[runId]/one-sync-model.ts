@@ -8,7 +8,7 @@ import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
-import { classifySourceGap, CUT_OFF_BY_CLOSE, type SourceGapClass } from "../../lib/source-status-words.ts";
+import { classifySourceGap, CUT_OFF_BY_CLOSE, SYNCING_NOW, WAITING_FOR_SAVE, type SourceGapClass, UNKNOWN_CAUSE } from "../../lib/source-status-words.ts";
 import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 export interface OneSyncModel {
@@ -58,11 +58,18 @@ function startedBy(trigger: string | null, viewerIsRunOwner: boolean): string | 
   return null;
 }
 
-/** Who asked for a sync that never started, in words that do not call it started; null when the run does not say. */
-function askedBy(trigger: string | null, viewerIsRunOwner: boolean): string | null {
-  if (trigger === "manual") return viewerIsRunOwner ? "You asked for this sync" : "This sync was asked for by hand";
-  if (trigger === "scheduled") return "DataConnect scheduled this sync";
-  if (trigger === "retry") return "DataConnect tried this sync again after a failure";
+/**
+ * Who asked for a sync that never started, in words that do not call it started; null when the run does not say. `but`
+ * is the same fact with the failure joined to it, for when no cause sentence says that DataConnect could not start it.
+ */
+function askedBy(trigger: string | null, viewerIsRunOwner: boolean): { alone: string; but: string } | null {
+  if (trigger === "manual") {
+    return viewerIsRunOwner
+      ? { alone: "You asked for this sync.", but: "You asked for this sync, but DataConnect could not start it." }
+      : { alone: "This sync was asked for by hand.", but: "This sync was asked for by hand, but DataConnect could not start it." };
+  }
+  if (trigger === "scheduled") return { alone: "DataConnect scheduled this sync.", but: "This sync was scheduled, but DataConnect could not start it." };
+  if (trigger === "retry") return { alone: "DataConnect tried this sync again after a failure.", but: "DataConnect tried this sync again after a failure, but could not start it." };
   return null;
 }
 
@@ -81,6 +88,8 @@ export interface OneSyncSentenceFacts {
   waiting: string | null;
   /** "3 minutes ago", for a sync still running. */
   startedAgo: string | null;
+  /** The shared running sentence with this page's clock, and whether this same run is saving. */
+  running?: { sentence: string; waitingForSave: boolean };
   /** The words for a stop the table has none of its own for: this sync was stopped. */
   genericStop: string;
 }
@@ -99,17 +108,21 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
   const then = (ending: string) => (starter ? `${starter}. ${ending}` : ending);
   switch (f.outcome) {
     case "finished":
-      if (f.rejectionWarning) return then(f.rejectionWarning);
+      if (f.rejectionWarning) return `${starter ? `${starter} and it finished` : `${it} finished`}. ${f.rejectionWarning}`;
       return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
-      // With a starter the time rides in its sentence ("You started this sync 3 minutes ago."), so "started" is said once.
-      if (starter) return `${starter}${f.startedAgo ? ` ${f.startedAgo}` : ""}. Syncing now.`;
-      return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
+      if (f.running?.waitingForSave) return WAITING_FOR_SAVE;
+      // Keep the newer attribution when known without repeating the elapsed time or changing the status words.
+      if (starter) return `${starter}${f.startedAgo ? ` ${f.startedAgo}` : ""}. ${SYNCING_NOW}`;
+      return f.running?.sentence ?? `${SYNCING_NOW}${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
     case "needs_you":
       return then(f.waiting ?? `${needsYouOf(it)} to finish signing in.`);
     case "could_not_start": {
+      // "Could not start" is said once: by the cause when its own ruled sentence says it, otherwise by the starter's sentence.
       const asked = askedBy(f.trigger, f.viewerIsRunOwner);
-      return asked ? `${asked}. ${COULD_NOT_START_SYNC}` : COULD_NOT_START_SYNC;
+      const causeSaysIt = f.cause.known && /could not start/.test(f.cause.sentence);
+      if (causeSaysIt) return asked ? `${asked.alone} ${f.cause.sentence}` : f.cause.sentence;
+      return `${asked ? asked.but : COULD_NOT_START_SYNC} ${f.cause.known ? f.cause.sentence : UNKNOWN_CAUSE}`;
     }
     case "interrupted":
       return then(CUT_OFF_BY_CLOSE);
@@ -121,7 +134,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
       return then(head ?? `${it} was stopped before it finished.`);
     }
     default:
-      return then(f.cause.known ? `${it} could not finish: ${f.cause.sentence}` : `${it} could not finish. DataConnect doesn’t know why.`);
+      return then(f.cause.known ? `${it} could not finish: ${f.cause.sentence}` : `${it} could not finish. ${UNKNOWN_CAUSE}`);
   }
 }
 
@@ -131,7 +144,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
  * been rate-limited or skipped before the person stopped the run.
  */
 export function missingRowReason(reason: string | null | undefined): string {
-  return reason ?? "DataConnect doesn’t know why.";
+  return reason ?? UNKNOWN_CAUSE;
 }
 
 export function durationWords(started: string | null, completed: string | null, language = "en-US"): string | null {
@@ -177,7 +190,7 @@ export function currentStateBeyond(
   const line = currentState.replace(/^Now: /, "").trim();
   if (!line) return null;
   if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(line)) return null;
-  const saidAbove = outcome === "failed" || outcome === "stopped" || outcome === "interrupted" ? said : null;
+  const saidAbove = outcome === "failed" || outcome === "stopped" || outcome === "interrupted" || outcome === "syncing" ? said : null;
   if (!saidAbove) return line;
   if (line === saidAbove) return null;
   if (sameRun && line.startsWith(saidAbove)) {

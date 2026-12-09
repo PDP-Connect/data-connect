@@ -7,7 +7,8 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity, requestIdentityUnreadable } from "../../apps/app-access-words.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
+import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
@@ -20,13 +21,14 @@ import type {
   RefConnectorSummary,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
+import { connectionDisplayName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
 import { personDay, zoneOfClock, type PersonClock } from "../../history/day-cut.ts";
 import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import type { PersonZone } from "@pdpp/display/date-words";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
+import { sourceInventoryLiveness } from "../../lib/source-actionability.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
 import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
@@ -117,10 +119,14 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
+  /** The row's own heading when it must not name the app, because who is asking could not be checked. */
+  heading?: string;
   /** How this app identified itself, as sentences, separate from its name and the Review label. */
   identity?: ReturnType<typeof pendingClientIdentity> | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
+  /** The Review link's name when it must not name the app. */
+  reviewLabel?: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
   /** The age of the oldest source when it exceeds a week. */
@@ -207,6 +213,8 @@ export interface HomeData {
   /** Pending rows sized from existing count hints; eight when none is available. */
   recordPlaceholderRows: number;
   summaryError: boolean;
+  /** A complete record count leaves a summary on screen even when an update fails. */
+  summaryShown: boolean;
   serverUnreachable?: boolean;
   /** See `HomeReads.serverChecksHeadline`: null is unknown, never ready. */
   serverChecksHeadline?: string | null;
@@ -287,15 +295,18 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean, inventoryComplete = false): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
+  const singletons = soleLiveConnectionIds(sources, inventoryComplete, sourceInventoryLiveness);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
     href: hrefs.source(source.connection_id),
     id: source.connection_id,
-    name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
+    name: singletons.has(source.connection_id)
+      ? connectionDisplayName(null, source.connector_display_name, source.connector_id)
+      : sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
     status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id), viewerCanUpdateConnectors }),
@@ -314,13 +325,17 @@ function approvalRow(
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
-  const identity = pendingClientIdentity(name, approval.client, requestIdentityUnreadable(approval));
+  const unreadable = requestIdentityUnreadable(approval);
+  const identity = pendingClientIdentity(name, approval.client, unreadable);
+  // A name the app gave about itself is a heading only when DataConnect vouches for the app (the same rule the approval pages use).
+  const unnamed = approval.kind === "consent" && pendingClientHeadlineName(name, approval.client, unreadable) === null;
   return {
     actionHref: review,
     actionLabel: "Review",
     detail: damaged
       ? `${DAMAGED_REQUEST_LINE}${when ? ` · ${when}` : ""}`
       : `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
+    ...(unnamed ? { heading: UNCHECKED_ASKING_HEADING, reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
@@ -330,6 +345,10 @@ function approvalRow(
     syncNote: null,
   };
 }
+
+/** Where DataConnect does not vouch for the app (the name is only what it said, or could not be checked), these words name no app. */
+const UNCHECKED_ASKING_HEADING = "An app is asking to read your data";
+const UNCHECKED_REVIEW_LABEL = "Review this request";
 
 const HOME_NEEDS_LIMIT = 4;
 const HOME_SOURCE_LIMIT = 5;
@@ -386,13 +405,14 @@ function lastSyncTime({ source }: PreparedSource): number {
   return at ? Date.parse(at) || 0 : 0;
 }
 
-export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean } {
+export function homeSummaryFeedback(summary: HomeSummaryRead, hasRecordTotal: boolean): { warning: boolean; summaryError: boolean; summaryShown: boolean } {
   const projection = summary.status === "read" ? summary.value?.projection : undefined;
   const summaryError = summary.status === "failed";
   return {
     warning: (summaryError && !hasRecordTotal) ||
       projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error)),
     summaryError,
+    summaryShown: hasRecordTotal,
   };
 }
 
@@ -416,7 +436,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
   const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors, input.sourcePage.kind === "ok" && !input.sourcePage.hasMore);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
@@ -551,7 +571,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     : input.summaryFailed
       ? { status: "failed" }
       : { status: "read", value: input.summary };
-  const { warning, summaryError } = homeSummaryFeedback(summaryRead, recordTotal !== null);
+  const { warning, summaryError, summaryShown } = homeSummaryFeedback(summaryRead, recordTotal !== null);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
@@ -600,6 +620,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     sourceTotalLink,
     subtitle,
     summaryError,
+    summaryShown,
     serverUnreachable: input.serverUnreachable,
     serverChecksHeadline: input.serverChecksHeadline ?? null,
     olderNeeds: olderSourceCount + olderApprovalCount > 0

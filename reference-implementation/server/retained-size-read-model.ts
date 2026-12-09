@@ -35,6 +35,7 @@ import {
 import { jsonPathForTopLevelField } from "./record-filters.ts";
 
 import { sqlAll } from "./stores/people-store.ts";
+import type { ArchivedEntryFacts } from "@pdpp/display";
 
 type SqlValue = string | number | boolean | bigint | null | undefined;
 type RetainedSizeScope = "connection" | "stream" | "record" | "blob";
@@ -368,7 +369,7 @@ function createRetainedSizePostgresStore() {
                 current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
                 record_count, record_history_count, blob_count, record_rejection_count,
-                dirty, computed_at
+                dirty, computed_at, bounds_dirty, earliest_ingested_at, latest_ingested_at
            FROM retained_size_stream
            ${where}
            ORDER BY connector_instance_id ASC, stream ASC`,
@@ -464,7 +465,7 @@ function createRetainedSizeSqliteStore() {
                         current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
                         record_count, record_history_count, blob_count, record_rejection_count,
-                        dirty, computed_at
+                        dirty, computed_at, bounds_dirty, earliest_ingested_at, latest_ingested_at
                  FROM retained_size_stream`;
       const filters = collectOptionalFilters({ connectorId, connectorInstanceId, stream }, STREAM_FILTER_FIELDS);
       const params = filterValues(filters);
@@ -773,6 +774,36 @@ function shapeConnectionRow(row: RetainedSizeRow) {
 export async function listRetainedSizeStreams({ connectorInstanceId, connectorId, stream }: StreamFilter = {}) {
   const rows = await getRetainedSizeStore().listStreamRows({ connectorId, connectorInstanceId, stream });
   return (rows as RetainedSizeRow[]).map(shapeStreamRow);
+}
+
+/**
+ * Which of a connection's offered streams are known to hold no copied records.
+ *
+ * Known means the connection's counts were read and are current: its connection row exists and is not being
+ * recounted. Then a stream with no row holds nothing, and a stream row that is current and counts zero holds nothing.
+ * Without a current connection row, or for a stream whose own row is being recounted, the count is unread, so the
+ * stream is left out: an unread count never reads as zero.
+ */
+export async function listKnownEmptyStreams({
+  connectorInstanceId,
+  streamNames,
+}: {
+  connectorInstanceId: string | null;
+  streamNames: readonly string[];
+}): Promise<string[]> {
+  if (!connectorInstanceId) {
+    return [];
+  }
+  const [connection] = await listRetainedSizeConnections({ connectorInstanceId });
+  if (!connection || connection.dirty || !connection.computed_at) {
+    return [];
+  }
+  const rows = await listRetainedSizeStreams({ connectorInstanceId });
+  const byName = new Map(rows.map((row) => [String(row.stream), row]));
+  return streamNames.filter((name) => {
+    const row = byName.get(name);
+    return row ? !row.dirty && Number(row.record_count) === 0 : true;
+  });
 }
 
 /**
@@ -3102,6 +3133,32 @@ async function seedColdConnections(
  * The person's stored figures, and whether a refresh still has work: a connection never counted (`cold`), or any
  * stream or connection the next pass would visit (`pending`). Reads the size rows only, never records.
  */
+/**
+ * What survives of each named archived entry, from its stored per-stream figures: how many records it holds and the
+ * first and last time one was saved. A count not yet computed or behind a pending recount is unknown (`null`); so are
+ * the days while their bounds are. Like `listRetainedSizeStreams`, this reads by connection: callers pass only entries
+ * they have already found among the person's own connections.
+ */
+export async function readArchivedEntryFacts(connectorInstanceIds: readonly string[]): Promise<Map<string, ArchivedEntryFacts>> {
+  const ids = [...new Set(connectorInstanceIds)];
+  const store = getRetainedSizeStore();
+  const read = await Promise.all(ids.map(async (connectorInstanceId) =>
+    [connectorInstanceId, (await store.listStreamRows({ connectorInstanceId })) as RetainedSizeRow[]] as const));
+  return new Map(read.flatMap(([id, rows]) => (rows.length ? [[id, archivedEntryFactsOf(rows)] as const] : [])));
+}
+
+function archivedEntryFactsOf(rows: readonly RetainedSizeRow[]): ArchivedEntryFacts {
+  const counted = rows.every((row) => Number(row.dirty ?? 1) === 0);
+  const bounded = counted && rows.every((row) => Number(row.bounds_dirty ?? 1) === 0);
+  const days = (field: "earliest_ingested_at" | "latest_ingested_at") =>
+    rows.flatMap((row) => (typeof row[field] === "string" && row[field] ? [row[field] as string] : [])).sort();
+  return {
+    record_count: counted ? rows.reduce((total, row) => total + Number(row.record_count ?? 0), 0) : null,
+    saved_from: bounded ? days("earliest_ingested_at")[0] ?? null : null,
+    saved_until: bounded ? days("latest_ingested_at").at(-1) ?? null : null,
+  };
+}
+
 export async function listPersonalStoredFigures(scope: PersonScope) {
   const { personId } = requirePersonScope(scope);
   const [streams, connections, cold, pending] = await Promise.all([
