@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
-import { requestOwnerAccountRecheck } from "../../components/shell-account.tsx";
+import { requestOwnerAccountRecheck } from "../../components/owner-account-recheck.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "../password-gate.ts";

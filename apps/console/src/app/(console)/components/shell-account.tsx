@@ -7,19 +7,10 @@ import { createContext, useContext, useEffect, useState, type FormEvent, type Re
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
+import { OWNER_ACCOUNT_RECHECK_EVENT, requestOwnerAccountRecheck } from "./owner-account-recheck.ts";
 import styles from "./shell-account.module.css";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
-const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
-
-/**
- * Ask the account menu to read who is signed in again, now. The menu reads the account when a page loads
- * and when the window regains focus; a page that has just changed what the account shows (the admin's name)
- * calls this so the menu does not keep the old one until a reload.
- */
-export function requestOwnerAccountRecheck(): void {
-  window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
-}
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
