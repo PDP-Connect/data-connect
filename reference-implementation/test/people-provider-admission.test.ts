@@ -842,8 +842,8 @@ eachBackend("a test of a draft keeps its groups apart; they count only for the a
 		// The same registration saved again as a draft, and tested with another account that is in a group.
 		const saved = await post("/owner/provider/config", { issuer: ISSUER, clientId: CLIENT, clientSecret: "", label: SERVICE }, admin);
 		assert.equal(saved.status, 201, await saved.clone().text());
-		const { revision } = await saved.json() as { revision: string };
-		const start = await post("/owner/provider/test", { revision, currentPassword: OWNER_PASSWORD }, admin);
+		const { revision: savedRevision } = await saved.json() as { revision: string };
+		const start = await post("/owner/provider/test", { revision: savedRevision, currentPassword: OWNER_PASSWORD }, admin);
 		const browser = cookieOf(start, "pdpp_people_oidc=");
 		assert.ok(browser, `the test started (${start.status})`);
 		const elsewhere: ServiceAccount = { sub: "sub-elsewhere", name: "Admin", groups: { value: ["family"], in: "id_token" } };
@@ -851,6 +851,8 @@ eachBackend("a test of a draft keeps its groups apart; they count only for the a
 			headers: { Accept: "application/json", Cookie: `${admin}; ${browser}` }, redirect: "manual",
 		});
 		assert.equal(tested.status, 200, await tested.clone().text());
+		// Each test gives the draft a new revision; Enable names the tested one.
+		const { revision } = await tested.json() as { revision: string };
 		assert.equal(await groupsSent(), "not_sent", "a draft's test is not the admin's sign-in through the active service");
 		assert.deepEqual(await seenGroupNames(REVISION, "groups"), []);
 
