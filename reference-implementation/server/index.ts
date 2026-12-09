@@ -441,7 +441,6 @@ import {
   applyRetainedSizeBlobDelta,
   markRetainedSizeTopRowsStale,
   listKnownEmptyStreams,
-  listRetainedSizeStreams,
 } from "./retained-size-read-model.ts";
 import {
   createAgentConnectAttemptStore,
@@ -5345,17 +5344,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
       listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,
-    listKnownEmptyStreams: ({
-      connectorId,
-      connectorInstanceId,
-    }: {
-      connectorId: string;
-      connectorInstanceId: string | null;
-    }): Promise<string[]> =>
-      listKnownEmptyStreams({
-        connectorId,
-        ...(connectorInstanceId ? { connectorInstanceId } : {}),
-      }),
+    listKnownEmptyStreams,
     projectBindingForWire,
   };
   const explicitAsBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);

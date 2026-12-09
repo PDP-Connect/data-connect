@@ -776,12 +776,33 @@ export async function listRetainedSizeStreams({ connectorInstanceId, connectorId
 }
 
 /**
- * The streams whose copied-record count was read and is zero. A stream with no row, or one whose row is still being
- * counted, is not known to be empty: an unread count does not establish zero, so it is left out.
+ * Which of a connection's offered streams are known to hold no copied records.
+ *
+ * Known means the connection's counts were read and are current: its connection row exists and is not being
+ * recounted. Then a stream with no row holds nothing, and a stream row that is current and counts zero holds nothing.
+ * Without a current connection row, or for a stream whose own row is being recounted, the count is unread, so the
+ * stream is left out: an unread count never reads as zero.
  */
-export async function listKnownEmptyStreams(filter: StreamFilter = {}): Promise<string[]> {
-  const rows = await listRetainedSizeStreams(filter);
-  return rows.filter((row) => !row.dirty && Number(row.record_count) === 0).map((row) => String(row.stream));
+export async function listKnownEmptyStreams({
+  connectorInstanceId,
+  streamNames,
+}: {
+  connectorInstanceId: string | null;
+  streamNames: readonly string[];
+}): Promise<string[]> {
+  if (!connectorInstanceId) {
+    return [];
+  }
+  const [connection] = await listRetainedSizeConnections({ connectorInstanceId });
+  if (!connection || connection.dirty || !connection.computed_at) {
+    return [];
+  }
+  const rows = await listRetainedSizeStreams({ connectorInstanceId });
+  const byName = new Map(rows.map((row) => [String(row.stream), row]));
+  return streamNames.filter((name) => {
+    const row = byName.get(name);
+    return row ? !row.dirty && Number(row.record_count) === 0 : true;
+  });
 }
 
 /**

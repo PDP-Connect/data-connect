@@ -570,6 +570,12 @@ test("a held connector offers its whole catalog and counts ticked of what it off
     ["issues", "repositories", "starred_repos"],
     "every manifest stream stays selectable regardless of whether it currently holds data"
   );
+  // Only the type read as empty carries the note; the others hold records or were not read.
+  assert.deepEqual(
+    row.streams.filter((s) => s.knownEmpty).map((s) => s.name),
+    ["starred_repos"],
+  );
+  assert.equal((html.match(/data-hosted-mcp-nothing-copied/g) ?? []).length, 1, "the note appears once, on the empty type");
 });
 
 // ── Acceptance criterion 5: orphaned-stream rejection is user-friendly ───────

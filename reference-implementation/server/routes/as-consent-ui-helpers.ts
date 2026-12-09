@@ -125,12 +125,15 @@ export interface ConsentPickerCapabilities {
   }) => Promise<readonly ConsentPickerBinding[]>;
   listRegisteredConnectorIds: () => Promise<string[]>;
   /**
-   * Names of the streams whose copied-record count was read and is zero for a
-   * connector (optionally narrowed to one connection). The picker notes these
-   * as "Nothing copied yet" and leaves them selectable. A stream whose count
-   * was not read is not in this list: an unread count never reads as zero.
+   * Of the offered stream names, those whose copied-record count for one
+   * connection was read and is zero. The picker notes these as "Nothing copied
+   * yet" and leaves them selectable. A stream whose count was not read is not
+   * in the result: an unread count never reads as zero.
    */
-  listKnownEmptyStreams: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
+  listKnownEmptyStreams: (opts: {
+    connectorInstanceId: string | null;
+    streamNames: readonly string[];
+  }) => Promise<string[]>;
   projectBindingForWire: (
     conn: ConsentPickerBinding
   ) => { display_name?: string | null; connection_id?: string | null } | null;
@@ -1084,7 +1087,10 @@ async function buildConnectorPickerRows(
       // A failed read leaves every type unmarked: an unread count is never zero.
       const emptyNames = new Set(
         await caps
-          .listKnownEmptyStreams({ connectorId, connectorInstanceId: conn.connectorInstanceId ?? null })
+          .listKnownEmptyStreams({
+            connectorInstanceId: conn.connectorInstanceId ?? null,
+            streamNames: streamSummaries.map((stream) => stream.name),
+          })
           .catch(() => [] as string[])
       );
       const connectionName = connectionId ? labels.get(connectionId) || null : null;
