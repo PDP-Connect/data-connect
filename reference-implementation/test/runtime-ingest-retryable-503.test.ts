@@ -164,7 +164,7 @@ async function startStubRs(script: ScriptedIngestResponse[]): Promise<StubRs> {
           );
           return;
         }
-        res.writeHead(status, { "content-type": "application/json" });
+        res.writeHead(status, { "content-type": "application/json", "Request-Id": `req_ingest_fixture_${scriptIndex}` });
         res.end(
           JSON.stringify({
             error: {
@@ -567,4 +567,18 @@ test("the wait fact is set while busy and cleared the moment another answer arri
     "waiting while busy, not waiting during the storage failure's backoff, waiting again when busy returns"
   );
   assert.equal(storedWaitNow(), false, "and not waiting once the sync went on");
+});
+
+test("each HTTP ingest rejection has its attempt status on the same run", async () => {
+  const outcome = await runAgainstScript([{ status: 503 }, { status: 503 }]);
+  assert.equal(outcome.result?.status, "succeeded");
+  const runId = outcome.result?.run_id;
+  assert.ok(runId);
+  const events = getDb()
+    .prepare("SELECT data_json, request_id FROM spine_events WHERE run_id = ? AND event_type = 'run.batch_rejected' ORDER BY rowid")
+    .all(runId) as { data_json: string; request_id: string }[];
+  assert.deepEqual(events.map((event) => {
+    const data = JSON.parse(event.data_json) as { attempt: number; http_status: number };
+    return [data.attempt, data.http_status, event.request_id];
+  }), [[1, 503, "req_ingest_fixture_1"], [2, 503, "req_ingest_fixture_2"]]);
 });

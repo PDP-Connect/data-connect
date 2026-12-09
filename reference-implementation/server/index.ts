@@ -941,10 +941,12 @@ interface MutationContext {
   actorId?: string | null;
   actorType?: string | null;
   connectorId?: string | null;
+  connectorInstanceId?: string | null;
   operation?: string | null;
   requestedEmitted?: boolean;
   requestedRecordId?: string | null;
   requestId?: string | null;
+  runId?: string | null;
   scenarioId?: string | null;
   sourceDescriptor?: unknown;
   streamId?: string | null;
@@ -2389,9 +2391,11 @@ function buildMutationContext(
   res: ResLike,
   {
     connectorId = null as string | null,
+    connectorInstanceId = null as string | null,
     operation = null as string | null,
     streamId = null as string | null,
     requestedRecordId = null as string | null,
+    runId = null as string | null,
     submittedRecordCount = null as number | null,
     traceId = null as string | null,
     scenarioId = null as string | null,
@@ -2402,10 +2406,12 @@ function buildMutationContext(
     actorId: req.tokenInfo?.subject_id || null,
     actorType: "subject",
     connectorId,
+    connectorInstanceId,
     operation,
     requestedEmitted: false,
     requestedRecordId,
     requestId,
+    runId,
     scenarioId: scenarioId || null,
     sourceDescriptor: connectorId ? buildSourceDescriptor({ id: connectorId, kind: "connector" }) : null,
     streamId,
@@ -2429,6 +2435,9 @@ async function emitMutationEvent(
     data: {
       operation: context.operation,
       source: context.sourceDescriptor ?? null,
+      ...(context.operation === "ingest_records" && context.connectorInstanceId
+        ? { connector_instance_id: context.connectorInstanceId }
+        : {}),
       ...(context.requestedRecordId ? { requested_record_id: context.requestedRecordId } : {}),
       ...(typeof context.submittedRecordCount === "number"
         ? { submitted_record_count: context.submittedRecordCount }
@@ -2438,6 +2447,9 @@ async function emitMutationEvent(
     event_type: eventType,
     object_id: context.requestId ?? null,
     object_type: "mutation_request",
+    ...(context.operation === "ingest_records"
+      ? { request_id: context.requestId ?? null, run_id: context.runId ?? null }
+      : {}),
     scenario_id: context.scenarioId ?? null,
     status,
     stream_id: context.streamId ?? null,
