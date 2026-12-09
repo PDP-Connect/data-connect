@@ -23,21 +23,17 @@ export async function loadSourceNames(): Promise<Map<string, string>> {
   };
   let cursor: string | undefined;
   const seen = new Set<string>();
-  try {
-    do {
-      const page = await listConnectorSummaries({ sourcesVisibility: true, limit: 100, cursor });
-      rows.push(...page.data);
-      if (!page.has_more) {
-        return finish();
-      }
-      if (!page.next_cursor || seen.has(page.next_cursor)) {
-        throw new Error("Source inventory pagination did not advance");
-      }
-      cursor = page.next_cursor;
-      seen.add(cursor);
-    } while (cursor);
-  } catch (error) {
-    throw error;
-  }
+  do {
+    const page = await listConnectorSummaries({ sourcesVisibility: true, limit: 100, cursor });
+    rows.push(...page.data);
+    if (!page.has_more) {
+      return finish();
+    }
+    if (!page.next_cursor || seen.has(page.next_cursor)) {
+      throw new Error("Source inventory pagination did not advance");
+    }
+    cursor = page.next_cursor;
+    seen.add(cursor);
+  } while (cursor);
   return finish();
 }

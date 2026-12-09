@@ -1233,13 +1233,9 @@ async function resolveTotalRecords(
   streamName: string,
   opts: ConnectionReadOptions = {}
 ): Promise<number> {
-  try {
-    const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
-    return typeof meta.record_count === "number" ? meta.record_count : 0;
-  } catch (error) {
-    // soft: health still works, just unknown total
-    throw error;
-  }
+  const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
+  // soft: health still works, just unknown total
+  return typeof meta.record_count === "number" ? meta.record_count : 0;
 }
 
 async function paginateSampleRecords(

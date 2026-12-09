@@ -5,7 +5,6 @@
 
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
-import Link from "next/link";
 import { checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
 import { Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";

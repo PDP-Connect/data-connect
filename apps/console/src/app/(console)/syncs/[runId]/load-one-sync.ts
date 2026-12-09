@@ -12,7 +12,7 @@ import { setupHref } from "../../connect/status/[connectionId]/connect-status-li
 import { resolveRunConnectionId } from "./run-detail-labels.ts";
 import { getCollectedKinds, getCollectionTerminalEvent } from "./collected-kinds.ts";
 import { isRunHandleActive } from "./run-terminal-status.ts";
-import { oneSyncKindNames, oneSyncPractice, recordKindName, type OneSyncModel } from "./one-sync-model.ts";
+import { oneSyncKindNames, oneSyncPractice, type OneSyncModel } from "./one-sync-model.ts";
 export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number; language: string }> {
   const offset = await readPersonOffset();
   const language = await readPersonLanguage();

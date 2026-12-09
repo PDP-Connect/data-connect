@@ -950,7 +950,7 @@ test("a preparation that stops being current sends nothing further after each aw
   for (const after of ["/catalog", "/state", "/drafts/d-1", "/drafts/d-1/actions/act-1", "/drafts/d-1/commit"]) {
     let current = true;
     const calls: string[] = [];
-    const request = (async (url: string, body?: Record<string, unknown>) => {
+    const request = (async (url: string) => {
       const path = url.split("?")[0]!;
       calls.push(path);
       const hit = (table as Record<string, Result>)[path] ?? ok({});

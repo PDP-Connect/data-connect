@@ -106,8 +106,8 @@ export default async function RecordDetailPage({
   let recordMetadata: StreamMetadata | null = null;
   let summary: RecordSummary;
   let partMetadata: Record<string, StreamMetadata | null> = {};
-  let expandCapabilities: ExpandCapability[] = [];
-  let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
+  let expandCapabilities: ExpandCapability[];
+  let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }>;
   interface ManifestStream {
     name: string;
     display?: StreamManifestEntry["display"];

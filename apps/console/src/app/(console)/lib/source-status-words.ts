@@ -119,8 +119,6 @@ export const ENTER_THE_CODE = "Enter the code";
 /** The label of the step that shows what to do at the computer that holds the data. Short: it must fit a row beside the row menu. */
 export const DEVICE_STEPS_LABEL = "What to do";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** No time clause without a usable timestamp. */
 function formatWhen(value: string | null, { now, language = DEFAULT_LANGUAGE, zone, offset }: SourceStatusOptions): string | null {
   const time = relativeTime(value, { language, now: now.getTime(), zone: zone ?? offset ?? 0 });

@@ -41,7 +41,6 @@ const path = "/setup-operations/op-1"
 
 type Facts = (id: string) => string
 const sharedFacts: Facts = () => "facts-shared"
-const ownFacts: Facts = id => `facts-${id}`
 
 function step(id: string, facts: Facts, extra: Record<string, unknown> = {}) {
   return {

@@ -74,7 +74,7 @@ async function install(quietCount: number) {
 test("a source that needs you on the last page of the summary read is in Needs you, and the count is right", async () => {
   const { default: Page } = await page;
   const { lateName } = await install(250);
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   const data = (await standing(result)).props.data;
   assert.equal(pagesRead, 3, "251 sources are 3 pages of 100: Home reads all of them");
   assert.ok(requestedLimits.every((limit) => limit === PAGE_LIMIT));
@@ -89,7 +89,7 @@ test("a source that needs you on the last page of the summary read is in Needs y
 test("when the install is larger than Home's page cap, Home says it checked only part and never that nothing needs you", async () => {
   const { default: Page } = await page;
   await install(1100);
-  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  const result = await Page({ searchParams: Promise.resolve({}) });
   const data = (await standing(result)).props.data;
   assert.equal(pagesRead, 10, "Home stops at its cap of 10 pages");
   assert.equal(data.partialSourceCount, 1000);

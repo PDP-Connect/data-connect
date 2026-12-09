@@ -798,7 +798,6 @@ export function ConnectorPageView({
 }) {
   const {
     activeRunId: scheduleActiveRunId,
-    collectionFactsByStream,
     configRevisions,
     configuration,
     connectionHealth,
@@ -1928,15 +1927,6 @@ function PauseConnectionSection({ connectionId, language }: { connectionId: stri
       <Row label="pause" name="Pause syncing" second={`Stops checking for now. ${recordsKept(language)}`} submit testId="detail-action-pause-connection" />
     </form>
   );
-}
-
-function RevokedConnectionSection({ revokedAt }: { revokedAt: string | null }) {
-  const stoppedAt = sourceTimeLabel(revokedAt);
-  return revokedAt ? (
-    <p className="mb-6 pdpp-caption text-muted-foreground">
-      Stopped syncing{stoppedAt ? ` ${stoppedAt}` : ""}.
-    </p>
-  ) : null;
 }
 
 function summarizeSourceInstancesForHeader(sourceInstances: readonly DeviceSourceInstance[]): {

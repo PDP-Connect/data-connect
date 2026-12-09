@@ -7,7 +7,6 @@ import type { ReactNode } from "react";
 import { buttonClass } from "../button.tsx";
 import { Text } from "@pdpp/brand-react";
 import "@pdpp/brand-react/components.css";
-import { cn } from "@pdpp/operator-ui/ui/utils";
 import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
 import { NewRecords } from "./new-records.tsx";
