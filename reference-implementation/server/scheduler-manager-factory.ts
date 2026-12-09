@@ -799,8 +799,9 @@ export function createReferenceSchedulerManager({
         // occasionally missing one debt-bounded forward run.
         try {
           const instanceId = connectorInstanceId || connectorId;
-          await reconcileDirtyConnectorSummaryEvidence([instanceId]);
-          const evidence = await getConnectorSummaryEvidence(instanceId);
+          const repairScope = systemScope("repair summary evidence for connections the scheduler ran");
+          await reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]);
+          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
           return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);

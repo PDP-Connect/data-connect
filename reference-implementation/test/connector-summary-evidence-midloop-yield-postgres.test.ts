@@ -51,6 +51,8 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-28T00:00:00.000Z";
@@ -186,7 +188,7 @@ async function readEvidence(): Promise<{ dirty: number; state: string; total_rec
  * pass and must decide between yielding and being cancelled.
  */
 function runBoundedAdmission(budgetMs: number) {
-  return reconcileConnectorSummaryEvidence([INSTANCE_ID], { deadline: Date.now() + budgetMs });
+  return reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [INSTANCE_ID], { deadline: Date.now() + budgetMs });
 }
 
 /**

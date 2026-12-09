@@ -47,6 +47,8 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-07-17T00:00:00.000Z";
@@ -148,8 +150,8 @@ if (POSTGRES_URL) {
 
         // Unscoped, exactly what the original (pre-fix) test setup called:
         // reconcile + fold with no connectorInstanceIds scope.
-        await reconcileConnectorSummaryEvidence(null);
-        await reconcileDirtyConnectorSummaryEvidence(null);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+        await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
         const victimCheckpoint = await readStreamFactsEventSeq(VICTIM_INSTANCE_ID);
         assert.equal(victimCheckpoint, 0, "the victim does not inherit the polluter's terminal high-water mark");
@@ -173,8 +175,8 @@ if (POSTGRES_URL) {
         // Scoped to the victim alone — the fix applied to
         // reconcile-summary-evidence-failure-persistence-postgres.test.ts's
         // probes 3 and 4.
-        await reconcileConnectorSummaryEvidence([VICTIM_INSTANCE_ID]);
-        await reconcileDirtyConnectorSummaryEvidence([VICTIM_INSTANCE_ID]);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [VICTIM_INSTANCE_ID]);
+        await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [VICTIM_INSTANCE_ID]);
 
         const victimCheckpoint = await readStreamFactsEventSeq(VICTIM_INSTANCE_ID);
         assert.equal(
@@ -208,8 +210,8 @@ if (POSTGRES_URL) {
         await seedConnectorAndInstance(VICTIM_CONNECTOR_ID, VICTIM_INSTANCE_ID, "Fold-scope victim");
         // Deliberately NO polluter seeded this time — the control case.
 
-        await reconcileConnectorSummaryEvidence(null);
-        await reconcileDirtyConnectorSummaryEvidence(null);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
+        await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
         const victimCheckpoint = await readStreamFactsEventSeq(VICTIM_INSTANCE_ID);
         assert.equal(

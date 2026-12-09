@@ -30,6 +30,8 @@ import { ingestRecord, recordCurrentGenerationUndeclaredWrite } from "../server/
 import { createPostgresSchedulerStore, createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER, "owner_session");
@@ -132,7 +134,7 @@ function evidence(connectorInstanceId: string): TestRow {
 }
 
 async function warmEvidence(connectorInstanceId: string): Promise<void> {
-  const result = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
   assert.equal(result.repaired, 1, "the initial repair creates a fresh evidence row");
   assert.equal(evidence(connectorInstanceId).dirty, 0);
 }
@@ -319,10 +321,10 @@ test("SQLite projection faults do not reject canonical record, schedule, or life
     );
     assert.notEqual(sourceRevision(instanceId), before, "the canonical receipt is independent of evidence writes");
 
-    const failed = await reconcileConnectorSummaryEvidence([instanceId]);
+    const failed = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [instanceId]);
     assert.equal(failed.failed, 1, "the repair reports the derived projection fault");
     removeSqliteProjectionFault();
-    const passed = await reconcileConnectorSummaryEvidence([instanceId]);
+    const passed = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [instanceId]);
     assert.equal(passed.failed, 0);
     const repaired = evidence(instanceId);
     assert.equal(repaired.total_records, 1);
@@ -371,7 +373,7 @@ test("SQLite trigger omission fails before migration and the atomic reinstall ba
       updated_at: "2026-08-11T00:02:00.000Z",
     });
     assert.notEqual(sourceRevision(instanceId), afterInstall, "a live writer sees the restored trigger");
-    await reconcileConnectorSummaryEvidence([instanceId]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [instanceId]);
     assert.equal(evidence(instanceId).schedule_checkpoint, "2026-08-11T00:02:00.000Z");
     assert.equal(evidence(instanceId).dirty, 0);
   }));
@@ -402,7 +404,7 @@ test("SQLite installation lock excludes a live writer until the restored trigger
       );
       assert.equal(sourceRevision(instanceId), "1", "the live writer ran after the restored insert trigger");
       assert.equal(evidence(instanceId).dirty, 0, "a disposable projection barrier cannot block boot or installation");
-      await reconcileConnectorSummaryEvidence([instanceId]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [instanceId]);
       assert.equal(evidence(instanceId).dirty, 0);
     } finally {
       fixture.lines.close();
@@ -448,7 +450,7 @@ test("SQLite stale failure publication cannot overwrite newer evidence", () =>
         jitter_seconds: 0,
         updated_at: "2026-08-11T00:06:00.000Z",
       });
-      const newer = await reconcileConnectorSummaryEvidence([instanceId]);
+      const newer = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [instanceId]);
       assert.equal(newer.failed, 0);
       assert.equal(evidence(instanceId).dirty, 0);
       assert.equal(evidence(instanceId).state, "fresh");
@@ -488,10 +490,10 @@ test("SQLite failed publication cannot overwrite newer evidence, and deletion re
       },
       { deferIndexes: true }
     );
-    const failed = await reconcileConnectorSummaryEvidence([failureId]);
+    const failed = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [failureId]);
     assert.equal(failed.failed, 1);
     removeSqliteProjectionFault();
-    await reconcileConnectorSummaryEvidence([failureId]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [failureId]);
     assert.equal(evidence(failureId).total_records, 1, "the old failure did not replace the recovered publication");
 
     const deleteId = "cin_source_revision_deleted_publication";
@@ -522,7 +524,7 @@ test("SQLite failed publication cannot overwrite newer evidence, and deletion re
         seedSecondSqliteInstance(deleteId);
       }
     });
-    await reconcileConnectorSummaryEvidence([deleteId]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [deleteId]);
     __setConnectorInstanceWritePhaseHookForTest(null);
     assert.equal(recreated, true);
     assert.ok(evidence(deleteId), "a reused connector instance keeps its evidence");
@@ -530,7 +532,7 @@ test("SQLite failed publication cannot overwrite newer evidence, and deletion re
 
     insertRepairChunk();
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run(deleteId);
-    const deleted = await reconcileConnectorSummaryEvidence([deleteId]);
+    const deleted = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [deleteId]);
     assert.equal(deleted.repaired, 1, "the fenced orphan delete publishes only after the second absence check");
     assert.equal(
       (
@@ -592,7 +594,7 @@ test("SQLite source receipts avoid terminal trigger amplification and preserve e
         "UPDATE connector_summary_evidence SET source_revision = ?, dirty = 0, state = 'fresh' WHERE connector_instance_id = ?"
       )
       .run(MAX_SOURCE_REVISION, instanceId);
-    const exhausted = await getConnectorSummaryEvidence(instanceId);
+    const exhausted = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(exhausted);
     assert.equal(exhausted.source_revision, MAX_SOURCE_REVISION);
     assert.equal(exhausted.dirty, true);
@@ -692,7 +694,7 @@ test("PostgreSQL projection faults preserve canonical record, schedule, and life
   skip: !POSTGRES_URL,
 }, async () => {
   await withPostgres(async () => {
-    await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
     await installPostgresProjectionFault();
     const before = await postgresSourceRevision();
     const scheduler = createPostgresSchedulerStore();
@@ -745,10 +747,10 @@ test("PostgreSQL projection faults preserve canonical record, schedule, and life
     assert.equal(lifecycleCount?.count, 1);
     assert.equal(violationCount?.count, 1);
     assert.notEqual(await postgresSourceRevision(), before);
-    const failed = await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+    const failed = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
     assert.equal(failed.failed, 1);
     await removePostgresProjectionFault();
-    const passed = await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+    const passed = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
     assert.equal(passed.failed, 0);
     const repaired = await postgresEvidence();
     assert.equal(Number(repaired.total_records), 1);
@@ -761,7 +763,7 @@ test("PostgreSQL stale failure publication cannot overwrite newer evidence", {
   skip: !POSTGRES_URL,
 }, async () => {
   await withPostgres(async () => {
-    await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
     assert.ok(POSTGRES_URL);
     const childAttachment = await createAlreadyAdmittedTestDatabaseChildAttachment(POSTGRES_URL);
     await installPostgresProjectionFault();
@@ -793,7 +795,7 @@ test("PostgreSQL stale failure publication cannot overwrite newer evidence", {
         jitter_seconds: 0,
         updated_at: "2026-08-11T00:06:00.000Z",
       });
-      const newer = await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+      const newer = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
       assert.equal(newer.failed, 0);
       assert.equal((await postgresEvidence()).dirty, 0);
       assert.equal((await postgresEvidence()).state, "fresh");
@@ -820,7 +822,7 @@ test("PostgreSQL stale failure publication cannot overwrite newer evidence", {
         }
       });
       try {
-        await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+        await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
       } finally {
         __setConnectorInstanceWritePhaseHookForTest(null);
       }
@@ -828,7 +830,7 @@ test("PostgreSQL stale failure publication cannot overwrite newer evidence", {
       assert.ok(await postgresEvidence(), "a reused connector instance keeps its evidence");
 
       await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id = $1", [POSTGRES_INSTANCE_ID]);
-      const deleted = await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+      const deleted = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
       assert.equal(deleted.repaired, 1);
       const remaining = await postgresQuery(
         "SELECT COUNT(*)::int AS count FROM connector_summary_evidence WHERE connector_instance_id = $1",
@@ -853,7 +855,7 @@ test("PostgreSQL trigger omission fails before migration and a live writer waits
   skip: !POSTGRES_URL,
 }, async () => {
   await withPostgres(async () => {
-    await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
     const scheduler = createPostgresSchedulerStore();
     await postgresQuery("DROP TRIGGER IF EXISTS pdpp_source_revision_connector_schedules ON connector_schedules");
     const beforeOmission = await postgresSourceRevision();
@@ -887,7 +889,7 @@ test("PostgreSQL trigger omission fails before migration and a live writer waits
       await bootstrap;
       assert.notEqual(await postgresSourceRevision(), beforeOmission);
       assert.equal((await postgresEvidence()).dirty, 0, "a disposable projection barrier cannot block installation");
-      await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
       assert.equal((await postgresEvidence()).dirty, 0);
     } finally {
       delete process.env.PDPP_TEST_SOURCE_REVISION_INSTALL_LOCK_PATH;
@@ -901,7 +903,7 @@ test("PostgreSQL manifest receipt changes once and BIGINT exhaustion remains can
   skip: !POSTGRES_URL,
 }, async () => {
   await withPostgres(async () => {
-    await reconcileConnectorSummaryEvidence([POSTGRES_INSTANCE_ID]);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [POSTGRES_INSTANCE_ID]);
     const beforeManifest = BigInt(await postgresSourceRevision());
     await postgresQuery("UPDATE connectors SET manifest = manifest WHERE connector_id = $1", [POSTGRES_CONNECTOR_ID]);
     assert.equal(BigInt(await postgresSourceRevision()) - beforeManifest, 1n);
@@ -931,7 +933,7 @@ test("PostgreSQL manifest receipt changes once and BIGINT exhaustion remains can
       "UPDATE connector_summary_evidence SET source_revision = $1::bigint, dirty = 0, state = 'fresh' WHERE connector_instance_id = $2",
       [MAX_SOURCE_REVISION, POSTGRES_INSTANCE_ID]
     );
-    const rendered = await getConnectorSummaryEvidence(POSTGRES_INSTANCE_ID);
+    const rendered = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, POSTGRES_INSTANCE_ID);
     assert.ok(rendered);
     assert.equal(rendered.source_revision, MAX_SOURCE_REVISION);
     assert.equal(rendered.dirty, true);
