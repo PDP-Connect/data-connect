@@ -1,6 +1,10 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words"
+import { relativeTime } from "@pdpp/display/relative-time"
+import { recordsKept } from "@pdpp/display/standing-words"
+import { usePersonDate } from "../history/person-date-context.tsx"
 import { PendingButton } from "../components/pending-button.tsx";
 import { ReenrollButton } from "./reenroll-button.tsx";
 import Link from "next/link"
@@ -8,11 +12,12 @@ import { useState, useTransition } from "react"
 import type { DeviceExporter } from "../lib/ref-client.ts"
 import { connectionDisplayName } from "../lib/connection-display-name.ts"
 import { revokeDeviceExporterAction } from "./actions.ts"
-import { collectorGroups, collectorTime } from "./collector-model.ts"
+import { collectorGroups } from "./collector-model.ts"
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx"
 import { Button } from "../components/button.tsx";
 export function CollectorList({
   devices,
+  now: requestTime,
   practice = false,
   collectorConnectorIds = [],
   referenceBaseUrl,
@@ -22,20 +27,24 @@ export function CollectorList({
   /** The list's add row ("+ Set up a collector"), after the empty line or the first group's rows. */
   add?: React.ReactNode
   devices: DeviceExporter[]
+  now?: number
   practice?: boolean
   collectorConnectorIds?: readonly string[]
   referenceBaseUrl?: string
   removeUnusedAction?: (deviceIds: string[]) => Promise<string[]>
 }) {
   const [removing, setRemoving] = useState<string | null>(null)
-  const [sending, stale, unused] = collectorGroups(devices)
+  const dates = usePersonDate()
+  const [mountedAt] = useState(() => requestTime ?? Date.now())
+  const now = requestTime ?? mountedAt
+  const [sending, stale, unused] = collectorGroups(devices, now)
   const activeGroups = [sending, stale]
   const firstGroup = activeGroups.find(group => group.devices.length)
   return (
     <>
       {activeGroups.map((group, index) =>
         group.devices.length ? (
-          <RowGroup key={group.title} label={`${group.title} · ${group.devices.length}`}>
+          <RowGroup key={group.title} label={`${group.title} · ${formatCount(group.devices.length, dates.language)}`}>
             {group.devices.map(device => (
               <Row
                 action={
@@ -46,7 +55,7 @@ export function CollectorList({
                 key={device.device_id}
                 label="collector"
                 name={device.display_name || "Your device"}
-                second={`Last heard from ${collectorTime(device.last_heartbeat_at ?? device.last_ingest_at)}`}
+                second={`Last heard from ${relativeTime(device.last_heartbeat_at ?? device.last_ingest_at, { ...dates, now })}`}
               >
                 <div className="rr-g-stack">
                   <div className="rr-g-buttons">
@@ -82,7 +91,7 @@ export function CollectorList({
                     >
                       <p>
                         This stops this device from sending data to DataConnect.
-                        Your saved records stay.
+                        {recordsKept(dates.language)}
                       </p>
                       <div className="rr-g-buttons">
                         <form action={revokeDeviceExporterAction}>
@@ -133,6 +142,7 @@ function UnusedSetups({
   removeUnusedAction?: (deviceIds: string[]) => Promise<string[]>
   add?: React.ReactNode
 }) {
+  const { language } = usePersonDate()
   const [confirming, setConfirming] = useState(false)
   const [failed, setFailed] = useState<string[]>([])
   const [pending, startTransition] = useTransition()
@@ -141,7 +151,7 @@ function UnusedSetups({
     <RowGroup label="Collectors">
       {devices.length ? (
         <Row
-          name={devices.length === 1 ? "1 set-up was never finished" : `${devices.length} set-ups were never finished`}
+          name={countWords(devices.length, { one: "set-up was never finished", other: "set-ups were never finished" }, language)}
           action={<Button tone="outlined" disabled={pending} onClick={() => setConfirming(true)}>Remove all</Button>}
         >
           {confirming ? (
@@ -170,7 +180,7 @@ function UnusedSetups({
           ) : null}
         </Row>
       ) : null}
-      {failed.length ? <p role="alert">Could not confirm removal of {failed.join(", ")}.</p> : null}
+      {failed.length ? <p role="alert">Could not confirm removal of {joinList(failed, language)}.</p> : null}
       {add}
     </RowGroup>
   )

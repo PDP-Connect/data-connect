@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import {
   formatConnectorKeyForDisplay,
@@ -356,13 +357,13 @@ function ExplorerMain({
         />
         {truncated && lens === "recent" ? (
           <p className="pdpp-caption mt-3 text-muted-foreground italic">
-            Showing the most recent {feed.length.toLocaleString()} records across visible connections. Submit a query or
+            Showing the most recent {formatCount(feed.length, COUNT_LANGUAGE)} records across visible connections. Submit a query or
             pick a date window to narrow further.
           </p>
         ) : null}
         {truncated && lens === "time_range" ? (
           <p className="pdpp-caption mt-3 text-muted-foreground italic">
-            Showing the first {feed.length.toLocaleString()} time-anchored records in this window. Narrow by connection,
+            Showing the first {formatCount(feed.length, COUNT_LANGUAGE)} time-anchored records in this window. Narrow by connection,
             stream, or date window to inspect more precisely.
           </p>
         ) : null}
@@ -404,7 +405,7 @@ function ExplorerFeedContent({
           <header className="mb-1.5 flex items-baseline justify-between gap-3 border-border/60 border-b pb-1">
             <h3 className="pdpp-eyebrow text-muted-foreground">{group.label}</h3>
             <span className="pdpp-caption text-muted-foreground tabular-nums">
-              {group.entries.length.toLocaleString()}
+              {formatCount(group.entries.length, COUNT_LANGUAGE)}
             </span>
           </header>
           <ul className="flex flex-col gap-2">
@@ -528,8 +529,8 @@ function ExplorerControls({
 
       <div className="pdpp-caption mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
         <span className="text-muted-foreground/60">Range:</span>
-        {([1, 7, 30, 90] as const).map((d) => {
-          const { since: s, until: u } = defaultWindow(d);
+        {([{ days: 1, label: "today" }, { days: 7, label: "7d" }, { days: 30, label: "30d" }, { days: 90, label: "90d" }]).map(({ days, label }) => {
+          const { since: s, until: u } = defaultWindow(days);
           const href = buildExplorerHref(routes, {
             connectionIds: selectedConnectionIds,
             query,
@@ -538,8 +539,8 @@ function ExplorerControls({
             until: u,
           });
           return (
-            <Link className="underline-offset-2 hover:text-foreground hover:underline" href={href} key={d}>
-              {d === 1 ? "today" : `${d}d`}
+            <Link className="underline-offset-2 hover:text-foreground hover:underline" href={href} key={days}>
+              {label}
             </Link>
           );
         })}

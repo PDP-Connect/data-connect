@@ -9,7 +9,10 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import Link from "next/link";
+import { OpenExternalLink } from "../../components/open-external-link.tsx";
+import { readPersonLanguage } from "../../history/server-day.ts";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
@@ -116,6 +119,7 @@ export default async function RunDetailPage({
   const query = await searchParams;
   const preview = flowPreviewState("details", query);
   if (preview) return <SignInDetailsSurface connector={flowPreview.connector} fields={flowPreview.fields.map(field => ({ ...field, autocomplete: null }))} interactionId="sample-step" message={previewBrowserMessage("needs-details")} preview previewError={preview === "rejected" ? flowPreview.detailsRejected : undefined} runId={runId} />;
+  const language = await readPersonLanguage();
   const cursor = getCursor(query.cursor);
   const receiptsCursor = getCursor(query.receipts_cursor);
   const sample = practiceEnabled(query.demo) && query.demo === "technical";
@@ -222,6 +226,7 @@ export default async function RunDetailPage({
         progress={progress}
       />
       <KnownGapsSection
+        language={language}
         coverageGaps={gapClassification.coverageGaps}
         informationalGaps={gapClassification.informationalGaps}
         protocolViolationCount={gapClassification.protocolViolationGaps.length}
@@ -230,6 +235,7 @@ export default async function RunDetailPage({
         summary={terminalKnownGaps.summary ?? gapClassification.summary}
       />
       <RejectedRecordsSection
+        language={language}
         moreReceiptsHref={
           rejectionReceipts?.nextCursor ? runReceiptsHref(runId, cursor, rejectionReceipts.nextCursor) : null
         }
@@ -237,9 +243,10 @@ export default async function RunDetailPage({
         receipts={rejectionReceipts}
       />
       <ViolationDiagnosis failure={failure} />
-      <ConnectorStderrTailSection failure={failure} />
+      <ConnectorStderrTailSection failure={failure} language={language} />
       <ConnectorDiagnosticLinesSection
         event={events.find((e) => e.event_type === "run.connector_diagnostics_recorded")}
+        language={language}
       />
     </>
   );
@@ -264,7 +271,7 @@ export default async function RunDetailPage({
         currentAssistance={currentAssistance}
         runId={runId}
       />
-      <CollectedKindsSection events={events} />
+      <CollectedKindsSection events={events} language={language} />
       <div className="mb-8 pt-4" data-testid="sync-details">
         <div className="pt-5">
           {detailsContent}
@@ -301,14 +308,14 @@ export default async function RunDetailPage({
             </pre>
             <p className="pdpp-caption mt-2 text-muted-foreground">
               The first command needs{" "}
-              <a
+              <OpenExternalLink
                 className="underline underline-offset-2 hover:text-foreground"
                 href="https://www.npmjs.com/package/@pdpp/cli"
                 rel="noreferrer"
                 target="_blank"
               >
                 @pdpp/cli
-              </a>{" "}
+              </OpenExternalLink>{" "}
               installed. The second runs without installing it. If sign-in is on, set <code>PDPP_OWNER_SESSION_COOKIE</code>.
             </p>
           </Section>
@@ -369,13 +376,13 @@ function CurrentAssistanceSection({
 
   return (
     <Callout
-      className="mb-6 border border-[color:var(--warning)] bg-[color:var(--warning-wash)] shadow-[inset_3px_0_0_0_var(--warning)]"
+      className="mb-6"
       description={
         supportsStreaming || requiresBrowserSurfaceAssistance(currentAssistance)
           ? credentialView?.message ?? currentAssistance.message
           : "Your response is needed to continue."
       }
-      surface="human"
+      tone="warning"
       title={currentAssistance.kind === "credentials" ? `${serviceName} needs your sign-in details` : "Waiting for your input"}
     >
       {requiresBrowserSurfaceAssistance(currentAssistance) ? (
@@ -410,7 +417,7 @@ function interactionFormKind(assistance: CurrentRunAssistance): string {
   return "manual_action";
 }
 
-function CollectedKindsSection({ events }: { events: SpineEvent[] }) {
+function CollectedKindsSection({ events, language }: { events: SpineEvent[]; language: string }) {
   const terminalEvent = getCollectionTerminalEvent(events);
   const collectedKinds = getCollectedKinds(terminalEvent);
   if (!terminalEvent || collectedKinds === null) {
@@ -429,7 +436,7 @@ function CollectedKindsSection({ events }: { events: SpineEvent[] }) {
             <div className="flex items-center justify-between gap-4 py-2" key={kind}>
               <dt>{humanizeFieldLabel(kind)}</dt>
               <dd className="tabular-nums">
-                {count.toLocaleString()} {count === 1 ? "record" : "records"}
+                {countWords(count, { one: "record", other: "records" }, language)}
               </dd>
             </div>
           ))}
@@ -599,6 +606,7 @@ function StatsGrid({
 }
 
 function KnownGapsSection({
+  language,
   coverageGaps,
   informationalGaps,
   protocolViolationCount,
@@ -607,6 +615,7 @@ function KnownGapsSection({
   summary,
 }: {
   coverageGaps: KnownGap[];
+  language: string;
   informationalGaps: KnownGap[];
   protocolViolationCount: number;
   skipped: SkippedStreamSummary;
@@ -623,7 +632,7 @@ function KnownGapsSection({
   }
 
   return (
-    <section className="mb-8 rounded-md border border-[color:var(--warning)]/35 bg-[color:var(--warning-wash)]/45 px-4 py-3 shadow-[inset_3px_0_0_0_var(--warning)]">
+    <Callout className="mb-8" tone="warning">
       <header className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
         <div>
           <h3 className="pdpp-eyebrow">Known source gaps</h3>
@@ -639,7 +648,7 @@ function KnownGapsSection({
         </div>
         {summary?.count ? (
           <span className="pdpp-caption text-muted-foreground">
-            {summary.count} gap{summary.count === 1 ? "" : "s"}
+            {countWords(summary.count, { one: "gap", other: "gaps" }, language)}
             {summary.truncated ? " · truncated" : ""}
           </span>
         ) : null}
@@ -704,14 +713,14 @@ function KnownGapsSection({
 
       {protocolViolationCount > 0 ? (
         <p className="pdpp-caption mt-3 text-muted-foreground">
-          {protocolViolationCount} problem{protocolViolationCount === 1 ? "" : "s"} with what the connector sent{" "}
+          {countWords(protocolViolationCount, { one: "problem", other: "problems" }, language)} with what the connector sent{" "}
           {protocolViolationCount === 1 ? "is" : "are"} not listed here. See Failure diagnosis.
         </p>
       ) : null}
       {/* With no missing-source entries, keep that fact separate from reasons
           the connector may still have recorded on its skipped-item events. */}
-      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutCoverageGap skipped={skipped} /> : null}
-    </section>
+      {skipped.count > 0 && coverageGaps.length === 0 ? <SkippedWithoutCoverageGap language={language} skipped={skipped} /> : null}
+    </Callout>
   );
 }
 
@@ -736,11 +745,11 @@ function NoMissingSourcesClaim({ skipped, sourceName }: { skipped: SkippedStream
  * can still carry their own reasons, shown below; only unexplainedCount means
  * those events carried no reason.
  */
-function SkippedWithoutCoverageGap({ skipped }: { skipped: SkippedStreamSummary }) {
-  const items = `${skipped.count} record${skipped.count === 1 ? "" : "s"}`;
+function SkippedWithoutCoverageGap({ skipped, language }: { skipped: SkippedStreamSummary; language: string }) {
+  const items = countWords(skipped.count, { one: "record", other: "records" }, language);
   const where =
     skipped.streams.length > 0
-      ? ` in ${skipped.streams.length === 1 ? "stream" : `${skipped.streams.length} streams`} ${skipped.streams.map((stream) => `\`${stream}\``).join(", ")}`
+      ? ` in ${skipped.streams.length === 1 ? "stream" : `${formatCount(skipped.streams.length, language)} streams`} ${skipped.streams.map((stream) => `\`${stream}\``).join(", ")}`
       : "";
   return (
     <div className="mt-3">
@@ -752,7 +761,7 @@ function SkippedWithoutCoverageGap({ skipped }: { skipped: SkippedStreamSummary 
         <ul className="mt-1.5 space-y-1">
           {skipped.reasons.map((entry) => (
             <li className="pdpp-caption text-muted-foreground" key={entry.reason}>
-              Recorded reason: <code>{entry.reason}</code> · {entry.count} record{entry.count === 1 ? "" : "s"}
+              Recorded reason: <code>{entry.reason}</code> · {countWords(entry.count, { one: "record", other: "records" }, language)}
               {entry.diagnostics ? (
                 <>
                   {" · First failing field: "}
@@ -766,7 +775,7 @@ function SkippedWithoutCoverageGap({ skipped }: { skipped: SkippedStreamSummary 
       ) : null}
       {skipped.unexplainedCount > 0 ? (
         <p className="pdpp-caption mt-1.5 text-muted-foreground">
-          {skipped.unexplainedCount} of these recorded no reason, so DataConnect cannot tell you whether anything is missing for{" "}
+          {formatCount(skipped.unexplainedCount, language)} of these recorded no reason, so DataConnect cannot tell you whether anything is missing for{" "}
           {skipped.unexplainedCount === 1 ? "it" : "them"}.
         </p>
       ) : null}
@@ -887,7 +896,7 @@ function ViolationDiagnosis({ failure }: { failure: SpineEvent | undefined }) {
   const truncated = violation.truncated === true;
 
   return (
-    <section className="mb-8 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 shadow-[inset_3px_0_0_0_color-mix(in_oklab,var(--destructive)_60%,transparent)]">
+    <Callout className="mb-8" tone="danger">
       <header className="mb-2 flex items-baseline justify-between gap-4">
         <h3 className="pdpp-eyebrow">Failure diagnosis</h3>
         <span className="pdpp-caption text-muted-foreground">Runtime message</span>
@@ -937,7 +946,7 @@ function ViolationDiagnosis({ failure }: { failure: SpineEvent | undefined }) {
           </>
         ) : null}
       </dl>
-    </section>
+    </Callout>
   );
 }
 
@@ -1015,12 +1024,12 @@ function extractDiagnosticLines(event: SpineEvent | undefined): ConnectorDiagnos
   };
 }
 
-function ConnectorDiagnosticLinesSection({ event }: { event: SpineEvent | undefined }) {
+function ConnectorDiagnosticLinesSection({ event, language }: { event: SpineEvent | undefined; language: string }) {
   const diagnostics = extractDiagnosticLines(event);
   if (!diagnostics) {
     return null;
   }
-  const notes = [`${diagnostics.lines.length.toLocaleString()} of ${diagnostics.linesObserved.toLocaleString()} lines`];
+  const notes = [`${formatCount(diagnostics.lines.length, language)} of ${formatCount(diagnostics.linesObserved, language)} lines`];
   if (diagnostics.truncated) {
     notes.push("shortened");
   }
@@ -1046,14 +1055,14 @@ function ConnectorDiagnosticLinesSection({ event }: { event: SpineEvent | undefi
   );
 }
 
-function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefined }) {
+function ConnectorStderrTailSection({ failure, language }: { failure: SpineEvent | undefined; language: string }) {
   const tail = extractStderrTail(failure);
   if (!tail) {
     return null;
   }
   const metaPills: { label: string; value: string }[] = [
-    { label: "bytes captured", value: tail.bytes_captured.toLocaleString() },
-    { label: "bytes observed", value: tail.bytes_observed.toLocaleString() },
+    { label: "bytes captured", value: formatCount(tail.bytes_captured, language) },
+    { label: "bytes observed", value: formatCount(tail.bytes_observed, language) },
   ];
   if (tail.truncated) {
     metaPills.push({ label: "Shortened to fit", value: "Yes" });
@@ -1100,7 +1109,7 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
         </pre>
         {tail.truncated ? (
           <p className="pdpp-caption mt-2 text-muted-foreground">
-            Showing the last {tail.bytes_captured.toLocaleString()} bytes of {tail.bytes_observed.toLocaleString()}{" "}
+            Showing the last {formatCount(tail.bytes_captured, language)} bytes of {formatCount(tail.bytes_observed, language)}{" "}
             bytes the connector wrote.
           </p>
         ) : null}

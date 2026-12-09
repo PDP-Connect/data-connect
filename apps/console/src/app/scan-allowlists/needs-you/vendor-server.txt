@@ -1,0 +1,3 @@
+# Files in vendor-server that still break "needs-you". Delete a line when its file is fixed; never add one.
+reference-implementation/vendor/display/src/health/axis-vocabulary.ts
+reference-implementation/vendor/operator-ui/src/components/command-registry.ts
