@@ -14,7 +14,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { join } from "node:path";
 import test, { mock } from "node:test";
-import type { RouteSnapshot } from "@tnunamak/gozar";
+import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
@@ -204,7 +204,8 @@ test("the check fails when a value leaks: operational fields on a non-approval s
   const fields = {
     facts: [{ id: "cmd", label: "Command", value: `${VALUES.command} ${VALUES.listenPort}`, group: "g", affectsConsent: true, source: "s", asOf: null, known: true as const }],
     target: `127.0.0.1:${VALUES.listenPort}`,
-    reach: VALUES.scope,
+    // Not one of the reach values the contract lists: a provider that sent one anyway must not see it printed.
+    reach: VALUES.scope as RouteStep["reach"],
     check: { vantage: VALUES.connectHost },
     link: `https://${VALUES.connectHost}:${VALUES.connectPort}/x`,
   };

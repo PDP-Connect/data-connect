@@ -471,7 +471,7 @@ function lifecycleRow(
       words = typeof devicePending === "number" && devicePending > 0
         ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device";
     } else if (unknownStep || !requiredAction) {
-      sentence = unknownSyncStop(name);
+      sentence = unknownSyncStop();
       words = sentence;
     } else if (surface === "browser_session") {
       sentence = `${needsYouOf(name)} to sign in again.`;
@@ -967,7 +967,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     if (source.last_run?.status === "failed" && automaticRetry(source)) {
       return retryingStatus(source, options, name);
     }
-    const stopped = unknownSyncStop(name);
+    const stopped = unknownSyncStop();
     return saysSyncStopped({ row: 13, words: stopped, tone: "plain", action: source.last_run?.status !== "failed" && source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") ? null : retryAfterFailure(source), sentence: { text: stopped, slot: null }, problem: true }, "unexplained");
   }
   if (source.last_run?.status === "failed") {
@@ -1006,7 +1006,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     if ((code === "missing_optional_data" || code === "records_stuck") && !gap && smallUnattendedBacklog(source, name)) {
       return lastSyncedStatus(source, options);
     }
-    let base = unknownSyncStop(name);
+    let base = unknownSyncStop();
     const unexplained = code !== "missing_optional_data" && code !== "records_stuck";
     if (code === "missing_optional_data") {
       base = "Some optional data is missing";

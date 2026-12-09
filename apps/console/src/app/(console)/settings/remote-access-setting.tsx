@@ -45,7 +45,6 @@ import {
   CHECK_AGAIN,
   CHOOSE_A_WAY,
   NO_WAYS,
-  POSSIBLY_LIVE,
   pollDelay,
   STILL_GETTING_READY,
   remoteAccessView,
@@ -56,7 +55,7 @@ import {
   type WayRow,
 } from "./remote-access-view.ts";
 import { StayOnNoticeView } from "./stay-on-notice.tsx";
-import { stayOnOf, TURN_ON_AGAIN } from "./stay-on-status.ts";
+import { stayOnForDisplay, stayOnOf, TURN_ON_AGAIN } from "./stay-on-status.ts";
 import { technicalCapabilityLabel, technicalPasswordState } from "./technical/technical-words.ts";
 
 /** Operating systems the host can run remote access on. The server reports its own as `host.platform`. */
@@ -85,11 +84,11 @@ function PlatformNotice({ platform }: { platform: string | null }) {
 }
 
 /** The status row of an Off page: one inline text flow, so on a narrow screen the words wrap under the dot. */
-function OffStatusRow({ possiblyLive }: { possiblyLive: boolean }) {
+function OffStatusRow({ headline, possiblyLive }: { headline: string; possiblyLive: boolean }) {
   return (
     <p className="rr-g-text-body font-medium" role="status">
       <span aria-hidden="true" className="mr-2 inline-block size-2.5 rounded-full bg-muted-foreground/50 align-middle" />
-      {possiblyLive ? `${POSSIBLY_LIVE} ` : "Off "}
+      {headline}{" "}
       {possiblyLive ? null : <span className="font-normal text-muted-foreground">· Only this computer can open DataConnect.</span>}
     </p>
   );
@@ -429,7 +428,7 @@ export function RemoteAccessSetting({
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const lanPaused = host.known && Boolean(host.value.lanPaused);
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
-  const stayOn = answer?.stayOn ?? null;
+  const stayOn = stayOnForDisplay(answer);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
@@ -513,7 +512,7 @@ export function RemoteAccessSetting({
         );
       case "off":
         return (
-          <section aria-label="Turn on remote access" className="grid gap-4">
+          <section aria-label={stayOn?.state === "checking-left-on" ? "Remote access" : "Turn on remote access"} className="grid gap-4">
             {lanPaused ? (
               <div className="rr-g-stack">
                 <SameWifiPausedNotice reason={lanPauseReason} />
@@ -524,7 +523,7 @@ export function RemoteAccessSetting({
                 </div>
               </div>
             ) : null}
-            <OffStatusRow possiblyLive={view.possiblyLive} />
+            <OffStatusRow headline={view.headline} possiblyLive={view.possiblyLive} />
             {view.possiblyLive ? turnOffButton : null}
             {view.notice ? (
               <p className="rr-g-text-body" role="status">
@@ -629,7 +628,9 @@ export function RemoteAccessSetting({
                 {ERROR_MESSAGES.host_supervisor_unavailable}
               </p>
             ) : null}
-            {stayOn && view.screen !== "on" && view.screen !== "closing" ? <StayOnNoticeView showAction={false} status={stayOn} /> : null}
+            {stayOn && stayOn.state !== "checking-left-on" && view.screen !== "on" && view.screen !== "closing" ? (
+              <StayOnNoticeView showAction={false} status={stayOn} />
+            ) : null}
             {screen()}
           </>
         )}
