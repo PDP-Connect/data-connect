@@ -538,28 +538,28 @@ function claimStatement(root: Root, reach: "no owner" | "no person"): string {
  * records themselves are not touched. A source whose connector is no longer installed is left, and still counted.
  */
 async function adoptRecordsWithoutSource(tx: FenceTransaction, adminSubject: string): Promise<number> {
-	const known = new Set(
-		(await tx.query<{ id: string }>("SELECT connector_instance_id AS id FROM connector_instances")).map((row) => row.id),
-	);
 	const at = new Date().toISOString();
-	let adopted = 0;
-	for (const { id } of await tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES)) {
-		if (known.has(id)) continue;
-		const connector = (
-			await tx.query<{ connector_id: string }>(
-				"SELECT r.connector_id FROM records r JOIN connectors c ON c.connector_id = r.connector_id WHERE r.connector_instance_id = ? LIMIT 1",
-				[id],
-			)
-		)[0]?.connector_id;
-		if (!connector) continue;
-		adopted += await tx.exec(
-			`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
-			   source_binding_key, source_binding_json, created_at, updated_at, revoked_at)
-			 VALUES(?, ?, ?, ?, 'revoked', 'account', ?, '{}', ?, ?, ?)`,
-			[id, adminSubject, connector, connector, `removed:${id}`, at, at, at],
-		);
-	}
-	return adopted;
+	// One statement: the connection ids records name, found one index probe at a time (as DISTINCT_RECORD_SOURCES),
+	// keep those with no connection row and an installed connector, and write each one row, owned by the admin.
+	return await tx.exec(
+		`WITH RECURSIVE ids(id) AS (
+		   SELECT min(connector_instance_id) FROM records
+		   UNION ALL
+		   SELECT (SELECT min(connector_instance_id) FROM records WHERE connector_instance_id > ids.id) FROM ids WHERE ids.id IS NOT NULL
+		 ),
+		 gone(id, connector_id) AS (
+		   SELECT ids.id, (SELECT r.connector_id FROM records r JOIN connectors k ON k.connector_id = r.connector_id
+		                    WHERE r.connector_instance_id = ids.id LIMIT 1)
+		     FROM ids
+		    WHERE ids.id IS NOT NULL
+		      AND NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.connector_instance_id = ids.id)
+		 )
+		 INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+		   source_binding_key, source_binding_json, created_at, updated_at, revoked_at)
+		 SELECT gone.id, ?, gone.connector_id, gone.connector_id, 'revoked', 'account', 'removed:' || gone.id, '{}', ?, ?, ?
+		   FROM gone WHERE gone.connector_id IS NOT NULL`,
+		[adminSubject, at, at, at],
+	);
 }
 
 /**

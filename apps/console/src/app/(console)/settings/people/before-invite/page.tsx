@@ -14,7 +14,6 @@ import { loadFirstInvite } from "../people-data.ts";
 import { BEFORE_INVITE_PATH, INVITE_DIALOG_PATH, PEOPLE_PATH } from "../people-model.ts";
 
 const title = "Before you invite someone";
-const trail = navTrail("/settings", { href: PEOPLE_PATH, label: "People" }, { label: title });
 export const metadata: Metadata = { title };
 
 export default async function BeforeInvitePage() {
@@ -23,7 +22,7 @@ export default async function BeforeInvitePage() {
   if (!state) {
     return (
       <RecordroomShellWithPalette>
-        <TaskPage title={title} trail={trail}>
+        <TaskPage title={title} trail={navTrail("/settings", { href: PEOPLE_PATH, label: "People" }, { label: title })}>
           <p>
             Couldn’t load this check. <Link href={BEFORE_INVITE_PATH}>Try again</Link>.
           </p>
@@ -37,7 +36,7 @@ export default async function BeforeInvitePage() {
   }
   return (
     <RecordroomShellWithPalette>
-      <BeforeInviteCheck passwordSet={await loadOwnerPasswordSet()} state={state} title={title} trail={trail} />
+      <BeforeInviteCheck passwordSet={await loadOwnerPasswordSet()} state={state} title={title} />
     </RecordroomShellWithPalette>
   );
 }

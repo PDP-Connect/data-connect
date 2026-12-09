@@ -104,7 +104,10 @@ test("Make them mine takes what names no person and gives a gone data source bac
 	// Records whose data source row is gone: the source was removed before the server had people.
 	for (const key of ["gone-1", "gone-2"]) {
 		await change(
-			`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES ('${A.connectorId}', 'cin_gone_source', 'messages', '${key}', '{"text":"kept as it is"}', '${now}')`,
+			// PostgreSQL keeps the record's key twice (primary_key_text); SQLite has no such column.
+			isPostgresStorageBackend()
+				? `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at) VALUES ('${A.connectorId}', 'cin_gone_source', 'messages', '${key}', '${key}', '{"text":"kept as it is"}', '${now}')`
+				: `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES ('${A.connectorId}', 'cin_gone_source', 'messages', '${key}', '{"text":"kept as it is"}', '${now}')`,
 		);
 	}
 	const before = await snapshot();

@@ -92,7 +92,6 @@ async function openCheck() {
         passwordSet
         state={{ displayName: "Sam Rivera", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
         title="Before you invite someone"
-        trail={[{ href: "/settings", label: "Settings" }]}
       />
     )
   );

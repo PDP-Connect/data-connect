@@ -41,7 +41,6 @@ async function render(props: {
           signInName: props.signInName,
         }}
         title="Before you invite someone"
-        trail={[{ href: "/settings", label: "Settings" }]}
       />
     )
   ).window;

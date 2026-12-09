@@ -18,7 +18,8 @@ import { type FormEvent, useState, useTransition } from "react";
 import { Button } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
 import { requestOwnerAccountRecheck } from "../../components/owner-account-recheck.ts";
-import { type Crumb, TaskPage } from "../../components/page-kinds.tsx";
+import { navTrail } from "../../components/navigation-trail.ts";
+import { TaskPage } from "../../components/page-kinds.tsx";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "../password-gate.ts";
 import styles from "./before-invite-check.module.css";
@@ -27,6 +28,7 @@ import {
   type CheckFirstInviteResult,
   type FirstInviteState,
   INVITE_DIALOG_PATH,
+  PEOPLE_PATH,
   notYoursSentence,
   savedBeforeSignInSentence,
 } from "./people-model.ts";
@@ -53,12 +55,10 @@ export function BeforeInviteCheck({
   state,
   passwordSet,
   title,
-  trail,
 }: {
   state: FirstInviteState;
   passwordSet: boolean;
   title: string;
-  trail: readonly Crumb[];
 }) {
   const router = useRouter();
   // Every answer replaces the typed names with the ones the server saved, so the page never shows a name the
@@ -163,7 +163,7 @@ export function BeforeInviteCheck({
   }
 
   return (
-    <TaskPage technicalFold={left?.details ? <p>{left.details}</p> : undefined} title={title} trail={[...trail]}>
+    <TaskPage technicalFold={left?.details ? <p>{left.details}</p> : undefined} title={title} trail={navTrail("/settings", { href: PEOPLE_PATH, label: "People" }, { label: title })}>
       {passwordSet ? (
         <form className="rr-g-form" onSubmit={runCheck}>
           <h2 className={styles.heading}>Choose your sign-in name</h2>

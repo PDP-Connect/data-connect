@@ -73,7 +73,6 @@ test("after a successful check the account menu shows the saved name without a r
               passwordSet
               state={{ displayName: "Admin", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
               title="Before you invite someone"
-              trail={[]}
             />
           </OwnerAccountProvider>
         </OwnerAccountScopeBoundary>
@@ -147,7 +146,6 @@ test("a Continue that answers while the menu's earlier read is still out gets a 
               passwordSet
               state={{ displayName: "Admin", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
               title="Before you invite someone"
-              trail={[]}
             />
           </OwnerAccountProvider>
         </OwnerAccountScopeBoundary>
