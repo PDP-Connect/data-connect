@@ -59,7 +59,7 @@ export const desktopWalkScenes = [
       { expect: practiceMessage, path: "/explore" },
       { expect: "Synced ", path: "/data-sources" },
       { expect: "Synced ", path: "/data-sources/{conn:a}" },
-      { expect: "1 older record of a kind this source no longer provides", path: "/data-sources/{conn:a}/technical" },
+      { expect: "1 older record of a type this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],
   }),
