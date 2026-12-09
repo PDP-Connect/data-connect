@@ -43,6 +43,7 @@ const component = import("./connection-danger-zone.tsx");
 async function mounted(
 	run: (container: HTMLDivElement) => Promise<void>,
 	activeRunId: string | null = null,
+	appNames?: Promise<readonly string[] | null>,
 ) {
 	const container = dom.window.document.createElement("div");
 	dom.window.document.body.append(container);
@@ -56,6 +57,7 @@ async function mounted(
 					connectionId: "cin_test",
 					displayName: "Northwind, work",
 					activeRunId,
+					appNames,
 				}),
 			),
 		);
@@ -100,6 +102,44 @@ test("disconnect asks and posts the same fields", async () => {
 		assert.equal(container.querySelector("form"), null);
 	});
 });
+for (const [names, consequence] of [
+  [[], "No app can read them."],
+  [["Archive Reader"], "Archive Reader can still read them. You can end that under Apps."],
+  [["Archive Reader", "Claude"], "Archive Reader and Claude can still read them. You can end that under Apps."],
+  [["Archive Reader", "Claude", "Calendar Reader"], "3 apps can still read them. You can end that under Apps."],
+] as const) {
+  test(`keeping records describes ${names.length} reading apps and leaves the delete choice unchanged`, async () => {
+    await mounted(async (container) => {
+      await click(container, "Remove Northwind, work");
+      const keep = container.querySelector<HTMLInputElement>('input[value="keep"]');
+      const description = dom.window.document.getElementById(keep?.getAttribute("aria-describedby") ?? "");
+      assert.equal(description?.textContent, `Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. ${consequence}`);
+      const link = description?.querySelector("a");
+      assert.equal(link?.getAttribute("href"), names.length ? "/apps" : undefined);
+      assert.equal(link?.textContent, names.length ? "Apps" : undefined);
+      assert.equal(link?.closest("label"), names.length ? null : undefined);
+      assert.equal(container.querySelector('input[value="erase"] + span .rr-g-second')?.textContent,
+        "Deletes DataConnect’s saved copy for Northwind, work on your server. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.");
+    }, null, Promise.resolve(names));
+  });
+}
+
+test("a pending or failed Apps read keeps the general consequence without a link", async () => {
+  const pending = Promise.withResolvers<readonly string[] | null>();
+  await mounted(async (container) => {
+    await click(container, "Remove Northwind, work");
+    const verifyFallback = () => {
+      const keep = container.querySelector<HTMLInputElement>('input[value="keep"]');
+      const description = dom.window.document.getElementById(keep?.getAttribute("aria-describedby") ?? "");
+      assert.equal(description?.textContent, "Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. Apps that can read them still can.");
+      assert.equal(description?.querySelector("a"), null);
+    };
+    verifyFallback();
+    await act(async () => pending.resolve(null));
+    verifyFallback();
+  }, null, pending.promise);
+});
+
 test("a missing connection leaves the refusal on the open form", async () => {
   const previousFormData = globalThis.FormData;
   Object.assign(globalThis, { FormData: dom.window.FormData });
