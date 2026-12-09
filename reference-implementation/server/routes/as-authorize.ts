@@ -456,14 +456,20 @@ async function accumulateSourceEntry(
   // only an enforceable constraint when there is more than one to choose
   // among.
   let active: ConsentPickerBinding[];
+  let archivedChoice: ConsentPickerBinding | null = null;
   try {
     active = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
+    // An archived entry (records saved from a removed data source) is grantable only when chosen by its own id.
+    if (connectionId && !active.some((row) => row.connectorInstanceId === connectionId)) {
+      const archived = (await caps.listArchivedBindingsForGrant?.({ connectorId, ownerSubjectId })) ?? [];
+      archivedChoice = archived.find((row) => row.connectorInstanceId === connectionId) || null;
+    }
   } catch {
     oauthError(res, 500, "server_error", "Unable to verify active connection state");
     return "rejected";
   }
   const activeBindingCount = active.length;
-  if (activeBindingCount === 0) {
+  if (activeBindingCount === 0 && !archivedChoice) {
     oauthError(res, 400, "invalid_request", `No active connection for ${connectorId}`, {
       streams: narrowedStreamNames ?? manifest.streams?.map((stream) => stream.name).filter(Boolean) ?? [],
     });
@@ -472,8 +478,8 @@ async function accumulateSourceEntry(
   let matchedBinding: ConsentPickerBinding | null = null;
   if (connectionId) {
     // Reject silently-pinning a stale connection: the id must still be one
-    // of the connector's currently active bindings.
-    matchedBinding = active.find((row) => row.connectorInstanceId === connectionId) || null;
+    // of the connector's currently active bindings, or one of its archived entries.
+    matchedBinding = active.find((row) => row.connectorInstanceId === connectionId) || archivedChoice;
     if (!matchedBinding) {
       oauthError(res, 400, "invalid_request", `Connection ${connectionId} is not active for ${connectorId}`);
       return "rejected";
@@ -491,7 +497,8 @@ async function accumulateSourceEntry(
   // fan-in. The same value already flows to the package member audit metadata
   // below via acc.connectionIds, so "what the owner saw" and "what is enforced"
   // agree when pinned.
-  const pinnedConnectionId = shouldPinSelectedConnection(connectionId, activeBindingCount) ? connectionId : null;
+  // An archived entry is always pinned: an unpinned grant reads the active data sources only.
+  const pinnedConnectionId = archivedChoice || shouldPinSelectedConnection(connectionId, activeBindingCount) ? connectionId : null;
 
   // Per-stream field/date narrowing, validated against this source's own
   // declaration before it can reach the grant engine. Rejecting here rather

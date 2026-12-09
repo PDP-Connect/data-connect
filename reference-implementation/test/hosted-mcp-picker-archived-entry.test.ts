@@ -1,0 +1,201 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The approval chooser and an archived entry (records saved from a data source that was removed). The chooser lists
+ * one only when it holds records, under its own sentence. Choosing it grants its records; not choosing it withholds
+ * them. Both are judged by what the server returns to the app's token, never by the grant's shape alone.
+ */
+
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import test from "node:test";
+
+import { ARCHIVED_SOURCE_SENTENCE } from "@pdpp/display";
+import { getDb } from "../server/db.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import {
+  buildHostedMcpPickerForm,
+  closeServer,
+  defaultHostedInstanceId,
+  exchangePackageCode,
+  fetchJson,
+  fetchPickerConsentModelFor,
+  issueOwnerToken,
+  mustExist,
+  pkceChallenge,
+  postMcpJson,
+  type RegisteredClient,
+  registerAuthCodeClient,
+  registerAuthorizedSpotify,
+  startOpenTestServer,
+} from "./hosted-mcp-oauth.fixture.ts";
+
+// Each record holds a word the search asks for and a second word no request sends: an answer that holds the second
+// word returned the record (a server may repeat the question in its answer).
+const LIVE = { mark: `zqlive${randomBytes(4).toString("hex")}`, secret: `zqsecretlive${randomBytes(4).toString("hex")}` };
+const ARCHIVED = { mark: `zqarchived${randomBytes(4).toString("hex")}`, secret: `zqsecretarchived${randomBytes(4).toString("hex")}` };
+const ARCHIVED_ID = "cin_archived_spotify";
+const EMPTY_ARCHIVED_ID = "cin_archived_empty";
+
+async function ingest(rsUrl: string, ownerToken: string, connectorId: string, connectorInstanceId: string, record: typeof LIVE) {
+  const name = `${record.mark} ${record.secret}`;
+  const { status } = await fetchJson(
+    `${rsUrl}/v1/ingest/top_artists?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${connectorInstanceId}`,
+    {
+      body: `${JSON.stringify({ data: { id: `artist_${record.mark}`, name }, key: `artist_${record.mark}` })}\n`,
+      headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
+      method: "POST",
+    },
+  );
+  assert.equal(status, 200);
+}
+
+/** What the before-invite check writes for a removed data source: a paused row, the recovered-fragment binding. */
+function makeArchived(connectorInstanceId: string) {
+  getDb()
+    .prepare(
+      `UPDATE connector_instances SET status = 'paused', source_binding_key = ?, source_binding_json = ? WHERE connector_instance_id = ?`,
+    )
+    .run(
+      `removed:${connectorInstanceId}`,
+      JSON.stringify({ kind: "historical_archive", recovery_reason: "connection_metadata_missing" }),
+      connectorInstanceId,
+    );
+}
+
+/**
+ * Approve `client` for one chosen row of the chooser, then read top_artists as the app does, with the token it receives:
+ * the assistant's records and search tools (a package token reads through MCP, never a Core endpoint).
+ */
+async function readAfterChoosing(asUrl: string, rsUrl: string, client: RegisteredClient, connectorId: string, connectionId: string): Promise<string> {
+  const verifier = randomBytes(32).toString("base64url");
+  const params = buildHostedMcpPickerForm({
+    challenge: pkceChallenge(verifier),
+    client,
+    sourceSelections: [{ connectionId, connectorId, streamNames: ["top_artists"] }],
+    state: `choose-${connectionId}`,
+  });
+  const approve = await exchangePackageCode({ asUrl, client, params });
+  assert.equal(approve.status, 302, await approve.clone().text());
+  const code = mustExist(new URL(mustExist(approve.headers.get("location"), "Location")).searchParams.get("code"), "code");
+  const token = await fetchJson(`${asUrl}/oauth/token`, {
+    body: new URLSearchParams({
+      client_id: client.client_id,
+      code,
+      code_verifier: verifier,
+      grant_type: "authorization_code",
+      redirect_uri: "https://client.example/callback",
+    }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+  });
+  assert.equal(token.status, 200, JSON.stringify(token.body));
+  const accessToken = String(token.body.access_token);
+  const texts: string[] = [];
+  for (const params of [
+    { arguments: { limit: 50, stream: "top_artists" }, name: "query_records" },
+    { arguments: { q: LIVE.mark }, name: "search" },
+    { arguments: { q: ARCHIVED.mark }, name: "search" },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: two reads, judged together.
+    const read = await postMcpJson(rsUrl, accessToken, { id: texts.length + 1, jsonrpc: "2.0", method: "tools/call", params });
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    texts.push(JSON.stringify(read.body));
+  }
+  return texts.join("\n");
+}
+
+test("the chooser lists an archived entry that holds records; choosing it grants them and not choosing it withholds them", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const connectorId = spotify.connector_id;
+    const liveId = defaultHostedInstanceId(connectorId);
+    const ownerToken = await issueOwnerToken(asUrl);
+    const now = new Date().toISOString();
+    for (const id of [ARCHIVED_ID, EMPTY_ARCHIVED_ID]) {
+      await createRequestConnectorInstanceStore().upsert({
+        connectorId,
+        connectorInstanceId: id,
+        createdAt: now,
+        displayName: connectorId,
+        ownerSubjectId: "owner_local",
+        sourceBinding: { fixture: id },
+        sourceBindingKey: id,
+        sourceKind: "account",
+        status: "active",
+        updatedAt: now,
+      });
+    }
+    await ingest(rsUrl, ownerToken, connectorId, liveId, LIVE);
+    await ingest(rsUrl, ownerToken, connectorId, ARCHIVED_ID, ARCHIVED);
+    makeArchived(ARCHIVED_ID);
+    makeArchived(EMPTY_ARCHIVED_ID);
+
+    const client = await registerAuthCodeClient(asUrl);
+    const model = await fetchPickerConsentModelFor({ asUrl, clientId: client.client_id });
+    const rows = model.sources.filter((row) => row.connectorId === connectorId);
+    const archivedRow = rows.find((row) => row.connectionId === ARCHIVED_ID);
+    assert.ok(archivedRow, `the chooser lists the archived entry that holds records (rows: ${JSON.stringify(rows.map((row) => row.connectionId))})`);
+    assert.equal(archivedRow.account, ARCHIVED_SOURCE_SENTENCE, "under the same sentence as Data sources");
+    assert.equal(rows.some((row) => row.connectionId === EMPTY_ARCHIVED_ID), false, "an archived entry with no records is not listed");
+    assert.ok(rows.some((row) => row.connectionId === liveId), "the live data source is still listed");
+
+    const chosen = await readAfterChoosing(asUrl, rsUrl, client, connectorId, ARCHIVED_ID);
+    assert.match(chosen, new RegExp(ARCHIVED.secret), "choosing the archived entry grants its records");
+    assert.doesNotMatch(chosen, new RegExp(LIVE.secret), "and nothing it did not choose");
+
+    const notChosen = await readAfterChoosing(asUrl, rsUrl, client, connectorId, liveId);
+    assert.match(notChosen, new RegExp(LIVE.secret), "choosing the live data source grants its records");
+    assert.doesNotMatch(notChosen, new RegExp(ARCHIVED.secret), "not choosing the archived entry withholds its records");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("a submitted choice of another person's or a non-archived paused data source is still refused", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const connectorId = spotify.connector_id;
+    const now = new Date().toISOString();
+    const rows = [
+      { id: "cin_someone_elses_archive", owner: "owner_other", status: "active" },
+      { id: "cin_paused_live", owner: "owner_local", status: "active" },
+    ];
+    for (const row of rows) {
+      await createRequestConnectorInstanceStore().upsert({
+        connectorId,
+        connectorInstanceId: row.id,
+        createdAt: now,
+        displayName: connectorId,
+        ownerSubjectId: row.owner,
+        sourceBinding: { fixture: row.id },
+        sourceBindingKey: row.id,
+        sourceKind: "account",
+        status: row.status,
+        updatedAt: now,
+      });
+    }
+    makeArchived("cin_someone_elses_archive");
+    getDb().prepare("UPDATE connector_instances SET status = 'paused' WHERE connector_instance_id = ?").run("cin_paused_live");
+
+    const client = await registerAuthCodeClient(asUrl);
+    for (const connectionId of ["cin_someone_elses_archive", "cin_paused_live"]) {
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(randomBytes(32).toString("base64url")),
+        client,
+        sourceSelections: [{ connectionId, connectorId, streamNames: ["top_artists"] }],
+        state: `refuse-${connectionId}`,
+      });
+      const response = await exchangePackageCode({ asUrl, client, params });
+      assert.notEqual(response.status, 302, `${connectionId} is not grantable`);
+    }
+  } finally {
+    await closeServer(server);
+  }
+});

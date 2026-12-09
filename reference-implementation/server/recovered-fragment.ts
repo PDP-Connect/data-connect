@@ -49,6 +49,25 @@ export function isRecoveredFragmentBinding(binding: unknown): boolean {
 }
 
 /**
+ * Whether `instance` is an archived entry `ownerSubjectId` may grant an app for `connectorId`: their own recovered
+ * fragment of that service, paused as the before-invite check left it (records saved from a data source that was
+ * removed). It never collects, so it is never active; the approval chooser offers it by its own id only.
+ */
+export function isGrantableArchivedEntry(
+	instance: { connectorId: string; ownerSubjectId: string | null; sourceBinding: unknown; status: string } | null | undefined,
+	ownerSubjectId: string,
+	connectorId: string,
+): boolean {
+	return (
+		instance != null &&
+		instance.ownerSubjectId === ownerSubjectId &&
+		instance.connectorId === connectorId &&
+		instance.status === "paused" &&
+		isRecoveredFragmentBinding(instance.sourceBinding)
+	);
+}
+
+/**
  * Refuse a write that would make a recovered fragment collect again, or turn it into something else. Thrown as
  * `connector_instance_archived` (409).
  *

@@ -124,6 +124,7 @@ export type {
   TerminalSetupDispositionCopy,
 } from "./source/source-status.ts";
 export {
+  ARCHIVED_SOURCE_SENTENCE,
   deriveRenderedSourceStatus,
   deriveSourceLifecycleFacts,
   deriveSourceVerdictStatus,

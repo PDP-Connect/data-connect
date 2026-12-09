@@ -44,7 +44,9 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalTypeLabel,
   recordIdentifierDisclosure,
+  ARCHIVED_SOURCE_SENTENCE,
 } from "@pdpp/display";
+import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import { createHash } from "node:crypto";
 import {
@@ -107,6 +109,14 @@ export interface ConsentPickerCapabilities {
   hostedMcpSourceKey: (opts: { connectorId: string; connectionId: string | null }) => string;
   isInternalConnectorId: (connectorId: string) => boolean;
   listActiveBindingsForGrant: (opts: {
+    ownerSubjectId: string;
+    connectorId: string;
+  }) => Promise<ConsentPickerBinding[]>;
+  /**
+   * The owner's archived entries of the connector: records saved from a data source that was removed. The picker
+   * offers one only when it holds records; the submit check admits one only by its own id. Absent: none offered.
+   */
+  listArchivedBindingsForGrant?: (opts: {
     ownerSubjectId: string;
     connectorId: string;
   }) => Promise<ConsentPickerBinding[]>;
@@ -1050,14 +1060,18 @@ async function buildConnectorPickerRows(
     scope: resolveStreamScopeCapability(stream),
   }));
   let connections: ConsentPickerBinding[];
+  let archived: ConsentPickerBinding[];
   try {
-    connections = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
+    [connections, archived] = await Promise.all([
+      caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId }),
+      caps.listArchivedBindingsForGrant?.({ connectorId, ownerSubjectId }) ?? Promise.resolve([]),
+    ]);
   } catch {
     // Do not render an empty picker as though a failed storage lookup proved
     // that the owner has no active connection.
     throw new ActiveBindingLookupError();
   }
-  if (connections.length === 0) {
+  if (connections.length === 0 && archived.length === 0) {
     // No active connection for this connector at all: the owner has never
     // held any of its data, and the AS has no eligible instance to satisfy a
     // grant against it. Rendering a row here (and letting it into
@@ -1071,11 +1085,16 @@ async function buildConnectorPickerRows(
   }
   const accountInventory = await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }) ?? connections;
   const labels = labelsForConnectionBindings(connectorId, connectorLabel, accountInventory, caps.projectBindingForWire);
-  return await Promise.all(
-    connections.map(async (conn) => {
+  const offered = [
+    ...connections.map((conn) => ({ conn, isArchived: false })),
+    ...archived.map((conn) => ({ conn, isArchived: true })),
+  ];
+  const rows = await Promise.all(
+    offered.map(async ({ conn, isArchived }) => {
       const projected = caps.projectBindingForWire(conn);
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
-      const connectionName = connectionId ? labels.get(connectionId) || null : null;
+      // An archived entry has no account name of its own: it is named as Data sources names it, under its sentence.
+      const connectionName = isArchived ? ARCHIVED_SOURCE_SENTENCE : connectionId ? labels.get(connectionId) || null : null;
       // Real holdings for THIS connection: count manifest-declared streams
       // that actually have at least one record, never the manifest's full
       // offering. A read failure degrades to "0 held" (honest: we don't know
@@ -1088,11 +1107,15 @@ async function buildConnectorPickerRows(
         (count, stream) => (heldStreamNames.has(stream.name) ? count + 1 : count),
         0
       );
+      if (isArchived && heldStreamCount === 0) {
+        // An archived entry is offered only while it holds records: with none it has nothing to give an app.
+        return null;
+      }
       return {
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
-        connectorTypeLabel: connectorLabel,
+        connectorTypeLabel: isArchived ? archivedSourceName(manifest) : connectorLabel,
         icon: manifest.icon?.svg ? {
           backgroundColor: hexColorOrNull(manifest.brand?.background_color),
           color: manifest.icon.color ?? null,
@@ -1107,6 +1130,7 @@ async function buildConnectorPickerRows(
       };
     })
   );
+  return rows.filter((row): row is NonNullable<typeof row> => row !== null);
 }
 
 function ownerFacingConnectorKey(connectorId: string, caps: ConsentPickerCapabilities): string {

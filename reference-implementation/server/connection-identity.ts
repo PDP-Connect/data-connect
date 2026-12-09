@@ -20,6 +20,7 @@ import {
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { createPeopleStore } from "./stores/people-store.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -270,6 +271,25 @@ export async function listActiveBindingsForGrant({
   const store = getStore();
   const rows = await Promise.resolve(store.listActiveByConnector(ownerSubjectId, connectorId));
   return Array.isArray(rows) ? rows : [];
+}
+
+/**
+ * The owner's archived entries of one service that an app may be granted (see `isGrantableArchivedEntry`). Never part
+ * of `listActiveBindingsForGrant`: an archived entry never collects, so pause, resume and the other owner routes that
+ * read the active set never meet it.
+ */
+export async function listArchivedBindingsForGrant({
+  ownerSubjectId,
+  connectorId,
+}: {
+  ownerSubjectId: string | null | undefined;
+  connectorId: string | null | undefined;
+}): Promise<ActiveBinding[]> {
+  if (!(ownerSubjectId && connectorId)) {
+    return [];
+  }
+  const rows = await Promise.resolve(getStore().listByOwner(ownerSubjectId));
+  return (Array.isArray(rows) ? rows : []).filter((row) => isGrantableArchivedEntry(row, ownerSubjectId, connectorId));
 }
 
 /**
