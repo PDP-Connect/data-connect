@@ -1048,10 +1048,11 @@ export async function executeExploreTimeline(
       }
       throw err;
     }
-    // A rewind discards the positions, so only a resume that keeps them needs the same ordering.
-    if (!rewindToFirstPage) {
-      requireCursorPlacement(decoded, placementMode);
-    }
+    // Every resume, rewind included, reads in the cursor's ordering. The console composes a rewind of the trail's first
+    // cursor with the trail's later pages, each its own request: if the rewind read page 1 in the other ordering, a
+    // record could move across the page boundary and be shown twice or not at all. Refusing the mismatch sends the
+    // whole view back to the top instead.
+    requireCursorPlacement(decoded, placementMode);
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     snapshotSeq = decoded.snapshotSeq;
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.

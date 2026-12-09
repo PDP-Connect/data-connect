@@ -181,6 +181,20 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
         assert.equal(first.modeReads(), 1, "the mode is resolved once per operation");
         assert.ok(first.modes.length >= 3 && first.modes.every((mode) => mode === "emitted"), `every read of the operation uses one mode: ${first.modes.join(",")}`);
 
+        // The console's Load more composes a rewind of the trail's first cursor (page 1) with that cursor's continuation
+        // (page 2), as two requests. Both in the cursor's ordering: together they show every record once.
+        const forced = (mode: "placed" | "emitted") => ({ ...deps().deps, placementMode: async () => mode });
+        const [rewound, continued] = await Promise.all([
+          executeExploreTimeline({ ...input, cursor: page1.next_cursor, rewindToFirstPage: true }, forced("emitted")),
+          executeExploreTimeline({ ...input, cursor: page1.next_cursor }, forced("emitted")),
+        ]);
+        assert.deepEqual([...rewound.data, ...continued.data].map((r) => r.record_key), ["B", "A"], "each record once");
+        // The index becomes valid between the two requests: the rewind would read page 1 in the new ordering (A) while
+        // the continuation reads page 2 in the old one (A again), and B would be shown nowhere. The rewind is refused.
+        await refused(executeExploreTimeline({ ...input, cursor: page1.next_cursor, rewindToFirstPage: true }, forced("placed")));
+        const swapped = await executeExploreTimeline({ ...input, rewindToFirstPage: false }, forced("placed"));
+        assert.deepEqual(swapped.data.map((r) => r.record_key), ["A"], "page 1 in the new ordering is A, so the pair would repeat A and drop B");
+
         // Still before the index: both cursors resume.
         forgetPostgresReadIndexValidity();
         const page2 = await executeExploreTimeline({ ...input, cursor: page1.next_cursor }, deps().deps);
@@ -236,6 +250,7 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
         await runPostgresRunHistoryIndexMaintenance();
         forgetPostgresReadIndexValidity();
         await refused(executeExploreTimeline({ ...input, cursor: page1.next_cursor }, deps().deps));
+        await refused(executeExploreTimeline({ ...input, cursor: page1.next_cursor, rewindToFirstPage: true }, deps().deps));
         await refused(executeExploreUpcoming({ limit: 1, upcomingCursor: page1.upcoming_next_cursor }, deps().deps));
         // A cursor opened after it resumes, and is refused by the older ordering's operations.
         const fresh = deps();

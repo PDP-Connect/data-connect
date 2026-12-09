@@ -16,6 +16,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
@@ -25,7 +26,15 @@ class Redirected extends Error {
     super(`redirect to ${href}`);
   }
 }
-mock.module("next/navigation", { exports: { redirect: (href: string) => { throw new Redirected(href); } } });
+mock.module("next/navigation", {
+  exports: {
+    redirect: (href: string) => { throw new Redirected(href); },
+    // The real Explore canvas renders below; these are its client hooks.
+    usePathname: () => "/explore",
+    useRouter: () => ({ prefetch: () => undefined, push: () => undefined, refresh: () => undefined, replace: () => undefined }),
+    useSearchParams: () => new URLSearchParams(),
+  },
+});
 
 import { describeErrorText } from "../lib/describe-error.ts";
 import { ReferenceServerUnreachableError } from "../lib/reference-server-unreachable.ts";
@@ -84,7 +93,6 @@ mock.module(new URL("../history/day-cut-client.tsx", import.meta.url).href, { ex
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 mock.module(new URL("../components/server-unreachable.tsx", import.meta.url).href, { exports: { ServerUnreachable: () => null } });
 mock.module(new URL("../components/page-kinds.tsx", import.meta.url).href, { exports: { ListPage: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
-mock.module(new URL("./explore-canvas.tsx", import.meta.url).href, { exports: { ExploreCanvas: () => null } });
 mock.module(new URL("./explore-clock.tsx", import.meta.url).href, { exports: { ExploreClock: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
 // Loaded only after every mock above is registered: ref-client imports server-only and the owner-token module.
@@ -106,16 +114,9 @@ async function redirectedTo(searchParams: Record<string, string | string[]>): Pr
   assert.fail("expected the page to restart Explore");
 }
 
-function find(node: unknown, match: (props: Record<string, unknown>) => boolean): Record<string, unknown> | null {
-  if (!node || typeof node !== "object") return null;
-  const element = node as { props?: Record<string, unknown> };
-  if (element.props && match(element.props)) return element.props;
-  const children = element.props?.children;
-  for (const child of Array.isArray(children) ? children : [children]) {
-    const found = find(child, match);
-    if (found) return found;
-  }
-  return null;
+/** What the person sees: the page rendered to markup, through the real Explore canvas. */
+async function visibleText(searchParams: Record<string, string | string[]>): Promise<string> {
+  return renderToStaticMarkup(await open(searchParams)).replace(/<[^>]+>/g, " ");
 }
 
 const stalePosition = {
@@ -153,24 +154,19 @@ test("a refused Upcoming position alone restarts it the same way", async () => {
   assert.equal(url.searchParams.get("restarted"), "1");
 });
 
-test("the restarted page loads from the top and says why in one plain line", async () => {
+test("the restarted page loads from the top and shows why in one plain line", async () => {
   timelineFailure = await refusal("invalid_cursor");
   fetched.length = 0;
-  const result = await open({ order: "oldest", restarted: "1" });
+  const text = await visibleText({ order: "oldest", restarted: "1" });
   assert.deepEqual(fetched.map((read) => read.cursor), [null], "no old position is sent");
-  const canvas = find(result, (props) => "data" in props && "order" in props);
-  assert.ok(canvas, "the Explore canvas was rendered");
-  const warnings = (canvas.data as { warnings: Array<{ message: string }> }).warnings;
-  assert.deepEqual(warnings.map((warning) => warning.message), [EXPLORE_RESTARTED_MESSAGE]);
+  assert.equal(text.split(EXPLORE_RESTARTED_MESSAGE).length - 1, 1, "the line is shown once");
   assert.equal(EXPLORE_RESTARTED_MESSAGE, "Explore restarted from the top because it was updated.");
   assert.doesNotMatch(EXPLORE_RESTARTED_MESSAGE, /reload|cursor|snapshot|index|placement/i);
 });
 
 test("a page that was not restarted shows no restart line", async () => {
   timelineFailure = null;
-  const result = await open({});
-  const canvas = find(result, (props) => "data" in props && "order" in props);
-  assert.deepEqual((canvas?.data as { warnings: unknown[] }).warnings, []);
+  assert.doesNotMatch(await visibleText({}), /restarted from the top/);
 });
 
 test("other failures still surface as failures", async () => {
