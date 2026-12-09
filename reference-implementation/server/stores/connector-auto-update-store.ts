@@ -5,7 +5,7 @@
  * The SQL of automatic connector updates: the versioned state rows, the settled runs that are evidence for a release,
  * and the owners of sources. SQLite and PostgreSQL answer the same questions here; callers never run SQL.
  */
-import { RUN_REFUSED_BEFORE_LAUNCH } from "../../lib/run-refusals.ts";
+import { RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../../lib/run-refusals.ts";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransaction } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
@@ -122,14 +122,15 @@ export async function settledRunRowsOfConnector(
   const timestamp = pg ? "rh.started_at::timestamptz" : "julianday(rh.started_at)";
   const before = selection?.before ?? null;
   const direction = sinceIso === null || selection?.latestSuccess ? "DESC" : "ASC";
-  // Filter non-evidence before ranking so an aborted launch cannot hide a first real sync.
-  const reason = "LOWER(COALESCE(rh.failure_reason,'') || ' ' || COALESCE(rh.terminal_reason,'') || ' ' || COALESCE(rh.error,''))";
-  const excluded = [
+  // Exclude typed non-evidence before ranking. A diagnostic may mention a refusal without being that refusal.
+  const refusalCodes = [
     // A provably post-swap missing/broken install is evidence against the active digest,
     // even though its first sync could not launch. Do not use it as a pre-swap baseline.
     ...(sinceIso === null ? ["connector_install_invalid", "connector_not_installed"] : []),
-    "run_cancelled_before_launch", "owner_cancelled", "implementation changed before launch", RUN_REFUSED_BEFORE_LAUNCH,
-  ].map((value) => `${pg ? "strpos" : "instr"}(${reason}, '${value}') = 0`).join(" AND ");
+    "run_cancelled_before_launch", "owner_cancelled", RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE,
+  ].map((value) => `'${value}'`).join(", ");
+  const excluded = `COALESCE(rh.failure_reason, '') NOT IN (${refusalCodes})
+        AND COALESCE(rh.terminal_reason, '') NOT IN (${refusalCodes})`;
   // Node SQLite's statement API binds anonymous ? arguments positionally. Use each exactly once
   // and reuse the normalized bounds through names in SQL, not numbered SQLite placeholders.
   const input = pg ? "$1::text, $2::timestamptz, $3::timestamptz" : "?, julianday(?), julianday(?)";

@@ -71,6 +71,37 @@ test("SQLite state: versioned writes, survives a restart, and an unreadable row 
   }
 });
 
+test("SQLite: impossible held and blocked times make only their rows unreadable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-strict-time-"));
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const store = createDbAutoUpdateStateStore();
+    const good = "2026-12-05T09:00:00.000Z";
+    const bad = "2026-02-30T09:00:00Z";
+    const held = { at: good, digest: `sha256:${"a".repeat(64)}`, kinds: [], reason: "sign_in" as const, version: "1.3.0" };
+    const blocked = { at: good, reason: "interrupted update" };
+    const validId = "strict_times";
+    const heldId = `${validId}_held`;
+    const blockedId = `${validId}_blocked`;
+    assert.equal(await store.compareAndWrite(validId, 0, { held, blocked }), true);
+    assert.equal(await store.compareAndWrite(heldId, 0, { held: { ...held, at: bad } }), true);
+    assert.equal(await store.compareAndWrite(blockedId, 0, { blocked: { ...blocked, at: bad } }), true);
+    const reopened = createDbAutoUpdateStateStore();
+    assert.deepEqual(await reopened.connector(validId), { held, blocked });
+    await Promise.all([
+      assert.rejects(reopened.connector(heldId), AutoUpdateStateUnreadableError),
+      assert.rejects(reopened.connector(blockedId), AutoUpdateStateUnreadableError),
+    ]);
+    const states = await reopened.all();
+    assert.deepEqual(states[validId], { held, blocked });
+    assert.equal(states[heldId], undefined);
+    assert.equal(states[blockedId], undefined);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("released pair: amazon 0.2.17 to 0.2.18 installs on its own through the production registration, and a failed first sync goes back and registers 0.2.17 again", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-pair-"));
   initDb(join(dir, "pdpp.sqlite"));
@@ -236,12 +267,21 @@ test("SQLite: a run the controller refused before launch is stored as that and i
     for (const event of events) writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), event);
     const stored = db.prepare("SELECT run_id, status, terminal_reason FROM run_history WHERE run_id IN ('run_refused', 'run_launch_failed') ORDER BY run_id").all() as { run_id: string; status: string; terminal_reason: string | null }[];
     assert.deepEqual(stored.map((r) => [r.run_id, r.status, r.terminal_reason]), [["run_launch_failed", "failed", "launch_failed"], ["run_refused", "failed", "refused_before_launch"]]);
-    const first = await settledRunsOfConnector(id, now);
-    assert.deepEqual(
-      first.map(({ runId, sourceId, status }) => [sourceId, runId, status]).sort(),
-      [["cin_failed", "run_launch_failed", "failed"], ["cin_refused", "run_good_after_refusal", "succeeded"]],
-      "the refusal is skipped and the later real success is the first run; a failed launch is still the first run"
-    );
+    const assertFirstRuns = async () => {
+      const first = await settledRunsOfConnector(id, now);
+      assert.deepEqual(
+        first.map(({ runId, sourceId, status }) => [sourceId, runId, status]).sort(),
+        [["cin_failed", "run_launch_failed", "failed"], ["cin_refused", "run_good_after_refusal", "succeeded"]],
+        "only the exact refusal is skipped; the failed launch is still the first run"
+      );
+    };
+    await assertFirstRuns();
+    db.prepare("UPDATE run_history SET error = ? WHERE run_id = ?")
+      .run("Cleanup failed after refused_before_launch was checked", "run_launch_failed");
+    await assertFirstRuns();
+    db.prepare("UPDATE run_history SET error = NULL, failure_reason = ? WHERE run_id = ?")
+      .run("cleanup_after_refused_before_launch_failed", "run_launch_failed");
+    await assertFirstRuns();
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });

@@ -19,6 +19,7 @@
  */
 import { lstatSync, mkdirSync, realpathSync, renameSync, type Stats, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readStoredTime } from "../../vendor/display/src/time/read-stored-time.ts";
 import type { ConnectorInstallRecord } from "./index.ts";
 import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
 import type { ManualUpdateBatch, ManualUpdateBatchStore } from "./update-batch.ts";
@@ -177,6 +178,8 @@ const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text: Validator = (value) => typeof value === "string" && value.trim() !== "";
 const date: Validator = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+// Holds and blocks record when the server made its decision, so their times must name an instant.
+const decisionTime: Validator = (value) => typeof value === "string" && readStoredTime(value).kind === "instant";
 const digest: Validator = (value) => typeof value === "string" && /^sha256:[0-9a-f]{64}$/u.test(value);
 const bool: Validator = (value) => typeof value === "boolean";
 const count: Validator = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -199,9 +202,9 @@ const causeFields = { at: date, digest };
 const candidateFields = { ...causeFields, fromDigest: optional(digest), version: versionString };
 const connectorFields: Readonly<Record<string, Validator>> = {
   attempts: optional(eachValue(fields({ affectedSourceIds: optional(arrayOf(text)), awaitingOldSuccess: bool, count, olderFailed: optional(bool), restoredDigest: optional(digest), since: optional(date) }))),
-  blocked: optional(fields({ at: date, reason: text })),
+  blocked: optional(fields({ at: decisionTime, reason: text })),
   failedAttempt: optional(fields(candidateFields)),
-  held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
+  held: optional(fields({ ...candidateFields, at: decisionTime, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
   intent: optional(fields({
     affectedSourceIds: optional(arrayOf(text)),
     fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),

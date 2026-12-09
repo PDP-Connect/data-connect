@@ -122,6 +122,28 @@ test("real PostgreSQL: the owner switch, the gate that keeps a swap inside it, a
     await assert.rejects(store.connector(`${CONNECTOR}_bad`), AutoUpdateStateUnreadableError);
     assert.equal(Object.keys(await store.all()).includes(`${CONNECTOR}_bad`), false);
 
+    // Impossible held and blocked times are refused without hiding a valid connector row.
+    const good = "2026-12-05T09:00:00.000Z";
+    const bad = "2026-02-30T09:00:00Z";
+    const held = { at: good, digest: `sha256:${"a".repeat(64)}`, kinds: [], reason: "sign_in" as const, version: "1.3.0" };
+    const blocked = { at: good, reason: "interrupted update" };
+    const validId = `${CONNECTOR}_strict`;
+    const heldId = `${validId}_held`;
+    const blockedId = `${validId}_blocked`;
+    assert.equal(await store.compareAndWrite(validId, 0, { held, blocked }), true);
+    assert.equal(await store.compareAndWrite(heldId, 0, { held: { ...held, at: bad } }), true);
+    assert.equal(await store.compareAndWrite(blockedId, 0, { blocked: { ...blocked, at: bad } }), true);
+    const reopened = createDbAutoUpdateStateStore();
+    assert.deepEqual(await reopened.connector(validId), { held, blocked });
+    await Promise.all([
+      assert.rejects(reopened.connector(heldId), AutoUpdateStateUnreadableError),
+      assert.rejects(reopened.connector(blockedId), AutoUpdateStateUnreadableError),
+    ]);
+    const states = await reopened.all();
+    assert.deepEqual(states[validId], { held, blocked });
+    assert.equal(states[heldId], undefined);
+    assert.equal(states[blockedId], undefined);
+
     // An owner row that cannot be read reads as off: nothing installs on a guess.
     await postgresQuery("UPDATE connector_auto_update_state SET state_json = '{ nope' WHERE state_key = 'owner'");
     assert.equal(await store.enabled(), false);
@@ -206,12 +228,23 @@ test("real PostgreSQL: a run the controller refused before launch is stored as t
     }
     const stored = await postgresQuery("SELECT run_id, status, terminal_reason FROM run_history WHERE run_id = ANY($1::text[]) ORDER BY run_id", [["run_pgref_refused", "run_pgref_launch_failed"]]);
     assert.deepEqual(stored.rows.map((r) => [r.run_id, r.status, r.terminal_reason]), [["run_pgref_launch_failed", "failed", "launch_failed"], ["run_pgref_refused", "failed", "refused_before_launch"]]);
-    const first = await settledRunsOfConnector(connector, NOW);
-    assert.deepEqual(
-      first.map(({ runId, sourceId, status }) => [sourceId, runId, status]).sort(),
-      [["pgref_failed", "run_pgref_launch_failed", "failed"], ["pgref_refused", "run_pgref_good_1", "succeeded"]],
-      "the refusal is skipped and the later real success is the first run; a failed launch is still the first run"
-    );
+    const assertFirstRuns = async () => {
+      const first = await settledRunsOfConnector(connector, NOW);
+      assert.deepEqual(
+        first.map(({ runId, sourceId, status }) => [sourceId, runId, status]).sort(),
+        [["pgref_failed", "run_pgref_launch_failed", "failed"], ["pgref_refused", "run_pgref_good_1", "succeeded"]],
+        "only the exact refusal is skipped; the failed launch is still the first run"
+      );
+    };
+    await assertFirstRuns();
+    await postgresQuery("UPDATE run_history SET error = $1 WHERE run_id = $2", [
+      "Cleanup failed after refused_before_launch was checked", "run_pgref_launch_failed",
+    ]);
+    await assertFirstRuns();
+    await postgresQuery("UPDATE run_history SET error = NULL, failure_reason = $1 WHERE run_id = $2", [
+      "cleanup_after_refused_before_launch_failed", "run_pgref_launch_failed",
+    ]);
+    await assertFirstRuns();
   } finally {
     await cleanup();
     await closePostgresStorage();
