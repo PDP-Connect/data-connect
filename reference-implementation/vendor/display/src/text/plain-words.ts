@@ -53,3 +53,12 @@ export function countOfWords(
 export function joinList(items: readonly string[], language: string): string {
   return new Intl.ListFormat(language, { type: "conjunction" }).format(items.filter(item => item.trim() !== ""));
 }
+
+/** Like `joinList`, but without the comma before the last conjunction ("A, B and C") where the language puts one. */
+export function joinListWithoutSerialComma(items: readonly string[], language: string): string {
+  const parts = new Intl.ListFormat(language, { type: "conjunction" }).formatToParts(
+    items.filter(item => item.trim() !== ""),
+  );
+  const lastSeparator = parts.findLastIndex(part => part.type === "literal");
+  return parts.map((part, index) => index === lastSeparator ? part.value.replace(/^,(?=\s)/u, "") : part.value).join("");
+}
