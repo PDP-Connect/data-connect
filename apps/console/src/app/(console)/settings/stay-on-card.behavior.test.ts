@@ -51,17 +51,6 @@ function route(origin: string | null, over: Record<string, unknown> = {}) {
     ...over,
   };
 }
-const lifecycle = (phase: string) => ({
-  handle: { id: "route-1", generation: 1, kind: "session" },
-  phase,
-  confinement: { known: false },
-  cleanup: "none",
-  stopRequested: false,
-  reason: null,
-});
-const stateWith = (r: unknown, phase = "verified") =>
-  ok({ routes: [r], reasons: {}, starting: false, services: [], lifecycle: lifecycle(phase), operations: [] });
-
 const provider = {
   providerId: "localhost-run",
   label: "Tunnel service",
