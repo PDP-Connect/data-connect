@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "../text/plain-words.ts";
+import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 
@@ -321,7 +322,7 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
 /** The words the Allow bar's summary line is built from, so a page that updates it as the owner ticks can say the same. */
 export const approvalSummaryWords = {
   separator: " · ",
-  source: { one: "data source", other: "data sources" },
+  source: productNouns.dataSource,
 } as const;
 
 /** The person's clock for {@link approvalEnd}. Without a zone or offset the runtime's own zone is used. */
