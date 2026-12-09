@@ -34,6 +34,13 @@ interface Confirmation {
   name: string;
 }
 
+/** What pausing or removing a person does, said before the admin confirms it. */
+export function confirmationWords(change: Confirmation["change"], name: string): string {
+  return change === "pause"
+    ? `${name} can’t sign in, their sources stop syncing, and their apps, tokens and collectors lose access now. Nothing is deleted. You can let them back in any time.`
+    : "Their data sources stop syncing, and their apps and anything else they connected lose access now. Their data here is deleted in 7 days. Until then you can bring them back.";
+}
+
 const nameParts = /\s+/;
 
 function initials(name: string) {
@@ -167,13 +174,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
   }
 
   const confirm = confirmation;
-  let confirmCopy = "";
-  if (confirm?.change === "pause") {
-    confirmCopy = `${confirm.name} can’t sign in, their sources stop syncing, and their apps, tokens and collectors lose access now. Nothing is deleted. You can let them back in any time.`;
-  } else if (confirm) {
-    confirmCopy =
-      "Their sources stop syncing and their apps, tokens and collectors lose access now. Their data here is deleted in 7 days. Until then you can bring them back.";
-  }
+  const confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
 
   const alone = roster.people.length === 1 && roster.invites.length === 0;
   return (

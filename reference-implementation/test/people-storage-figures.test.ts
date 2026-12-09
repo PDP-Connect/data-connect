@@ -37,6 +37,7 @@ after(async () => {
 
 interface Listed {
   name: string;
+  signInName: string | null;
   state: string;
   storageBytes: number | null;
 }
@@ -98,7 +99,9 @@ function addSource(person: { connectorId: string; subject: string }, connectorIn
     updatedAt: now,
   });
 }
-const bytesOf = (body: Listing, name: string) => body.people.find((entry) => entry.name === name)?.storageBytes;
+// People are found by sign-in name: the roster words a default name for display ("Admin" shows as "Account").
+const entryOf = (body: Listing, signInName: string | null) => body.people.find((entry) => entry.signInName === signInName);
+const bytesOf = (body: Listing, signInName: string | null) => entryOf(body, signInName)?.storageBytes;
 
 test("a member gets no one's total and no server total", async () => {
   const { A, B } = world.people;
@@ -146,19 +149,19 @@ test("an admin gets each person's total and the server's total, and nothing fine
     stream: "attachments",
   });
   const cold = (await listing(A.sessionCookie)).body;
-  assert.equal(typeof bytesOf(cold, a.name), "number", "A's sources were all measured");
-  assert.equal(bytesOf(cold, b.name), null);
-  assert.equal(bytesOf(cold, "Cam Empty"), 0, "nothing to measure is a known 0, not never measured");
+  assert.equal(typeof bytesOf(cold, a.signInName), "number", "A's sources were all measured");
+  assert.equal(bytesOf(cold, b.signInName), null);
+  assert.equal(bytesOf(cold, "cam-empty"), 0, "nothing to measure is a known 0, not never measured");
   assert.equal(cold.serverStorageBytes, null, "no server total while anyone's size was never measured");
 
   await rebuildRetainedSize();
   const { raw, body } = await listing(A.sessionCookie);
   assert.deepEqual(Object.keys(body).sort(), ["invites", "people", "serverStorageBytes"]);
-  const aBytes = bytesOf(body, a.name);
-  const bBytes = bytesOf(body, b.name);
+  const aBytes = bytesOf(body, a.signInName);
+  const bBytes = bytesOf(body, b.signInName);
   assert.ok(typeof aBytes === "number" && aBytes > 0);
   assert.ok(typeof bBytes === "number" && bBytes > 0);
-  assert.equal(bytesOf(body, "Cam Empty"), 0);
+  assert.equal(bytesOf(body, "cam-empty"), 0);
   // What is stored, once: the sum of what each owner's own Storage page says they store.
   const [ownA, ownB] = await Promise.all([getPersonalRetainedSize(A.subject), getPersonalRetainedSize(B.subject)]);
   assert.equal(body.serverStorageBytes, ownA.total_retained_bytes + ownB.total_retained_bytes);
@@ -172,13 +175,13 @@ test("an admin gets each person's total and the server's total, and nothing fine
   const managed = (await listing(A.sessionCookie, "?view=management")).body;
   assert.equal(managed.serverStorageBytes, body.serverStorageBytes);
   for (const entry of body.people) {
-    assert.equal(bytesOf(managed, entry.name), entry.storageBytes, entry.name);
+    assert.equal(bytesOf(managed, entry.signInName), entry.storageBytes, entry.name);
   }
 
   // B adds a data source that holds nothing yet: a known 0, so B's size and the server total stay, with no pass.
   await addSource(B, "cin_people_b_empty");
   const withEmpty = (await listing(A.sessionCookie)).body;
-  assert.equal(bytesOf(withEmpty, b.name), bBytes, "an empty new source keeps the person's size");
+  assert.equal(bytesOf(withEmpty, b.signInName), bBytes, "an empty new source keeps the person's size");
   assert.equal(withEmpty.serverStorageBytes, body.serverStorageBytes, "and the server total");
 
   // A recount pending after B binds more: B's size stays at the last full measurement.
@@ -189,7 +192,7 @@ test("an admin gets each person's total and the server's total, and nothing fine
     stream: "attachments",
   });
   const pending = (await listing(A.sessionCookie)).body;
-  assert.equal(bytesOf(pending, b.name), bBytes);
+  assert.equal(bytesOf(pending, b.signInName), bBytes);
 
   // A paused person's data is still stored: their figure and the total stay.
   const pause = await fetch(new URL(`/owner/people/${b.personId}/access`, world.asUrl), {
@@ -201,8 +204,8 @@ test("an admin gets each person's total and the server's total, and nothing fine
   assert.equal(pause.status, 204);
   try {
     const paused = (await listing(A.sessionCookie)).body;
-    assert.equal(paused.people.find((entry) => entry.name === b.name)?.state, "paused");
-    assert.equal(bytesOf(paused, b.name), bBytes);
+    assert.equal(entryOf(paused, b.signInName)?.state, "paused");
+    assert.equal(bytesOf(paused, b.signInName), bBytes);
     assert.equal(paused.serverStorageBytes, body.serverStorageBytes);
   } finally {
     const restore = await fetch(new URL(`/owner/people/${b.personId}/access`, world.asUrl), {
@@ -245,10 +248,10 @@ test("one stored thing that two people's sources bind counts for each of them, a
   await rebuildRetainedSize();
   const later = (await listing(A.sessionCookie)).body;
 
-  assert.equal(bytesOf(later, a.name), bytesOf(earlier, a.name), "A's size is unchanged");
-  assert.equal(bytesOf(later, b.name), Number(bytesOf(earlier, b.name)) + shared.byteLength, "B's size counts it");
+  assert.equal(bytesOf(later, a.signInName), bytesOf(earlier, a.signInName), "A's size is unchanged");
+  assert.equal(bytesOf(later, b.signInName), Number(bytesOf(earlier, b.signInName)) + shared.byteLength, "B's size counts it");
   assert.equal(later.serverStorageBytes, earlier.serverStorageBytes, "the server total counts it once");
-  assert.ok(Number(bytesOf(later, a.name)) + Number(bytesOf(later, b.name)) > Number(later.serverStorageBytes));
+  assert.ok(Number(bytesOf(later, a.signInName)) + Number(bytesOf(later, b.signInName)) > Number(later.serverStorageBytes));
 });
 
 test("deleting the source that first stored a shared file leaves it counted once, for the person who still keeps it", async () => {

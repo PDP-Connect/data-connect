@@ -32,9 +32,12 @@ export const peopleRoster = z.object({
 
 export type PeopleRosterModel = z.infer<typeof peopleRoster> & { now: number };
 
-/** Storage reads the admin's People list: the server's total and each person's, nothing finer. */
+/**
+ * Storage reads the admin's People list: the server's total and each person's, nothing finer. With sign-in off the
+ * list is the open administrator's own row, and the server's total (everyone's data) is not sent.
+ */
 export const peopleStorage = z.object({
-  serverStorageBytes: z.number().nonnegative().nullable(),
+  serverStorageBytes: z.number().nonnegative().nullable().optional(),
   people: z.array(person.pick({ id: true, name: true, storageBytes: true })),
 });
 

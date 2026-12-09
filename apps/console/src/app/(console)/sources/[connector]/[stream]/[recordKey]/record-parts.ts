@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { type FeedStream, streamFeedRole } from "@pdpp/connector-protocol";
+import { formattedRecordText, isPageCode } from "@pdpp/display";
 import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type {
 	ExpandCapability,
@@ -68,14 +69,16 @@ export function presentRecordParts(
 				metadata[link.stream]?.field_capabilities ?? {},
 			).flatMap(([name, field]) => {
 				const value = record.data[name];
+				const schema = properties?.[name] ?? field.schema;
 				return isFieldGranted(field) &&
 					capability?.cardinality === "has_one" &&
 					field.role === "primary-title" &&
 					typeof value === "string" &&
-					value.trim() !== ""
+					value.trim() !== "" &&
+					!isPageCode(value, schema)
 					? [{
 							text: value.replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
-							...(properties?.[name]?.contentMediaType === "text/markdown" ? { markdown: true as const } : {}),
+							...(formattedRecordText(value, schema?.contentMediaType) ? { markdown: true as const } : {}),
 						}]
 					: [];
 			});

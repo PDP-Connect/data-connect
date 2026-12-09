@@ -53,6 +53,9 @@ widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
 widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
 widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings")
 widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode")
+mock.module(new URL("../deployment/tokens/token-data.ts", import.meta.url).href, {
+  namedExports: { loadTokenGroups: async () => [] },
+})
 mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, {
   namedExports: { loadServerAddress: async () => ({ kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp" }) },
 })
@@ -71,6 +74,40 @@ async function settings(isAdmin: boolean): Promise<string> {
   const { default: Page } = await import("./page.tsx")
   return as(isAdmin, async () => renderToStaticMarkup(await Page({})))
 }
+
+test("a member's Settings has no Updates group; the admin's keeps it", async () => {
+  const member = await settings(false)
+  assert.doesNotMatch(member, /Updates/)
+  assert.doesNotMatch(member, /See the latest version/)
+  const adminHtml = await settings(true)
+  assert.match(adminHtml, /Updates/)
+  assert.match(adminHtml, /See the latest version/)
+})
+
+test("Remote access and the server's own check pages are not there for a member", async () => {
+  const { default: RemoteAccess } = await import("./remote-access/page.tsx")
+  await assert.rejects(as(false, () => RemoteAccess({})), /NEXT_NOT_FOUND/)
+  await as(true, () => RemoteAccess({}))
+  for (const path of [
+    "../server-checks/page.tsx",
+    "../server-checks/technical/page.tsx",
+    "../server-checks/sign-in-apps-for-data-sources/page.tsx",
+    "../server-checks/access-for-scripts-and-tools/technical/page.tsx",
+  ]) {
+    const { default: Page } = await import(path)
+    await assert.rejects(as(false, () => Page({ searchParams: Promise.resolve({}) })), /NEXT_NOT_FOUND/, path)
+  }
+})
+
+test("a member keeps Access for scripts and tools, without the link to the server's technical page", async () => {
+  const { default: Page } = await import("../server-checks/access-for-scripts-and-tools/page.tsx")
+  const render = (isAdmin: boolean) => as(isAdmin, async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) })))
+  const technical = /href="\/server-checks\/access-for-scripts-and-tools\/technical"/
+  const member = await render(false)
+  assert.match(member, /A token lets a script or tool of yours read all your data/)
+  assert.doesNotMatch(member, technical)
+  assert.match(await render(true), technical)
+})
 
 test("a member's Settings has no Data source updates row and a For developers line that promises no server checks", async () => {
   const member = await settings(false)

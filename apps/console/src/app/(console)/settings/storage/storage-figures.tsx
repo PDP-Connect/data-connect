@@ -13,14 +13,17 @@ export const SHARED_STORAGE_LINE =
 /**
  * The server's total and each person's, as the admin sees them. The total is what is stored, each thing
  * once; it is not the people's sizes added. No "of N GB": DataConnect measures what it stores, not the
- * disk it shares with everything else on the machine, so it has no honest capacity.
+ * disk it shares with everything else on the machine, so it has no honest capacity. With sign-in off the
+ * server sends only the open administrator's own figure and no total, so there is no total row.
  */
 export function StorageFigures({ storage }: { storage: PeopleStorageModel }) {
   return (
     <ListPage title="Storage">
-      <RowGroup>
-        <Row label="server-total" name="Server total" time={spaceUsedWords(storage.serverStorageBytes)} />
-      </RowGroup>
+      {storage.serverStorageBytes === undefined ? null : (
+        <RowGroup>
+          <Row label="server-total" name="Server total" time={spaceUsedWords(storage.serverStorageBytes)} />
+        </RowGroup>
+      )}
       <RowGroup label="Space used by each person">
         {storage.people.map((person) => (
           <Row key={person.id} label="person" name={person.name} time={spaceUsedWords(person.storageBytes)} />

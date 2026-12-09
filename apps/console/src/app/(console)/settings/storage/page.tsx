@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { loadStorage } from "../people/people-data.ts";
 import { STORAGE_PATH } from "../people/people-model.ts";
 import { StorageFigures } from "./storage-figures.tsx";
@@ -12,6 +13,7 @@ import { StorageFigures } from "./storage-figures.tsx";
 export const metadata: Metadata = { title: "Storage" };
 
 export default async function StoragePage() {
+  await requireAdminConsolePage(STORAGE_PATH);
   const storage = await loadStorage();
   return (
     <RecordroomShellWithPalette>

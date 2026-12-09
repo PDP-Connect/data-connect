@@ -1,0 +1,10 @@
+# Files in apps-connect that still break "page-font-size", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/apps/approvals/[approvalId]/approval-review.tsx 10
+apps/console/src/app/(console)/apps/grant-packages/[packageId]/page.tsx 9
+apps/console/src/app/(console)/apps/grant-packages/page.tsx 3
+apps/console/src/app/(console)/apps/pending-approval-row.tsx 1
+apps/console/src/app/(console)/apps/remove-access-confirmation.tsx 1
+apps/console/src/app/(console)/apps/request/page.tsx 22
+apps/console/src/app/(console)/apps/technical/page.tsx 4
+apps/console/src/app/(console)/connect-an-app/technical/page.tsx 14
+apps/console/src/app/(console)/connect/manual-upload/[connectorId]/manual-upload-form.tsx 7
