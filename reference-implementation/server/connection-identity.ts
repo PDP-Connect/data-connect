@@ -289,11 +289,14 @@ export async function listActiveBindingsForGrant({
  *     read; request-time selectors may only narrow it.
  *
  * Returns `{ bindings: [...], warnings: [...] }`. The closed grant ids are
- * the authority. Current instance rows may enrich display names, but cannot
- * widen or revoke the set named by the grant.
+ * the most a read can reach: current instance rows cannot widen that set. They
+ * do narrow it to the connections the person still owns: an id whose
+ * connection row is gone, or that another owner id now holds (one that names
+ * no person, or another person), belongs to no one the grant speaks for, and
+ * is read for no one.
  */
 export async function resolveFanInBindings({
-  ownerSubjectId: _ownerSubjectId,
+  ownerSubjectId,
   connectorId,
   connectorInstanceIdHint: _connectorInstanceIdHint = null,
   requestConnectionId = null,
@@ -317,13 +320,23 @@ export async function resolveFanInBindings({
     throw new ConnectionNotFoundError("The grant does not authorize any source instances for this stream.");
   }
 
-  let candidates = await Promise.all(
-    [...new Set(authorizedInstanceIds)].map(async (connectorInstanceId) => ({
-      connectorId,
-      connectorInstanceId,
-      displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId),
-    }))
+  const store = isPostgresStorageBackend()
+    ? createPostgresConnectorInstanceStore()
+    : createSqliteConnectorInstanceStore();
+  const owned = await Promise.all(
+    [...new Set(authorizedInstanceIds)].map(async (connectorInstanceId) => {
+      const instance = await store.get(connectorInstanceId);
+      if (!instance || (ownerSubjectId != null && instance.ownerSubjectId !== ownerSubjectId)) {
+        return null;
+      }
+      return {
+        connectorId,
+        connectorInstanceId,
+        displayName: projectPinnedConnectionDisplayName(instance, connectorInstanceId, connectorId),
+      };
+    })
   );
+  let candidates = owned.filter((row): row is NonNullable<typeof row> => row !== null);
 
   // Narrow further by request-time `connection_id` (canonical or alias).
   if (requestConnectionId) {

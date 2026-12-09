@@ -15,8 +15,10 @@ import {
   buildPostgresExploreRecordBucketsDeps,
   buildSqliteExploreRecordBucketsDeps,
 } from "../server/explore-timeline-substrate.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-session-constants.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
@@ -51,6 +53,29 @@ const RECORDS = [
 ];
 
 async function seedRecords() {
+  // A record is read only through a connection its reader owns: register both partitions to the install's owner.
+  const now = new Date().toISOString();
+  for (const partition of [PARTITION_A, PARTITION_B]) {
+    const manifest = JSON.stringify({ connector_id: partition.connectorId, streams: [] });
+    if (isPostgresStorageBackend()) {
+      // biome-ignore lint/performance/noAwaitInLoops: two ordered setup writes.
+      await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2::jsonb, $3) ON CONFLICT DO NOTHING", [partition.connectorId, manifest, now]);
+    } else {
+      getDb().prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(partition.connectorId, manifest, now);
+    }
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: partition.connectorId,
+      connectorInstanceId: partition.connectorInstanceId,
+      createdAt: now,
+      displayName: "test",
+      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      sourceBinding: { kind: "test_account", label: partition.connectorInstanceId },
+      sourceBindingKey: partition.connectorInstanceId,
+      sourceKind: "account",
+      status: "active",
+      updatedAt: now,
+    });
+  }
   for (const record of RECORDS) {
     // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential because each iteration advances shared test state.
     await ingestRecord(
@@ -141,7 +166,7 @@ test("bucket visibility matches the original predicate for every source case", a
     insertInstance.run("orphan", "missing", "local_device", "orphan");
     const cases = [
       ["device", "hidden", 0], ["device", "declared", 1],
-      ["missing", "hidden", 1], ["orphan", "hidden", 1], ["account", "hidden", 1],
+      ["missing", "hidden", 0], ["orphan", "hidden", 1], ["account", "hidden", 1],
     ] as const;
     const insertRecord = db.prepare(`INSERT INTO records
       (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, semantic_time, deleted)
@@ -153,7 +178,7 @@ test("bucket visibility matches the original predicate for every source case", a
     insertRecord.run("device", "declared", "deleted", "2026-01-02T02:00:00.000Z", "", 1);
     // These rows declare no event time; they are placed at their first copy, as rows copied today are.
     db.prepare("UPDATE records SET first_copied_at = emitted_at").run();
-    const old = db.prepare(`SELECT count(*) AS n FROM records WHERE deleted = 0 AND NOT EXISTS (
+    const old = db.prepare(`SELECT count(*) AS n FROM records WHERE deleted = 0 AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = 'owner') AND NOT EXISTS (
       SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
       WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'
       AND NOT EXISTS (SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind WHERE json_extract(kind.value, '$.name') = records.stream)
@@ -185,7 +210,7 @@ test("Postgres bucket visibility matches the original predicate", { skip: POSTGR
       ('account', 'owner', 'registered', 'test', 'active', 'account', 'account', '{}', '2026-01-01', '2026-01-01'),
       ('orphan', 'owner', 'missing', 'test', 'active', 'local_device', 'orphan', '{}', '2026-01-01', '2026-01-01');
       SET session_replication_role = origin`);
-    const cases = [["device", "hidden", 0], ["device", "declared", 1], ["missing", "hidden", 1], ["orphan", "hidden", 1], ["account", "hidden", 1]] as const;
+    const cases = [["device", "hidden", 0], ["device", "declared", 1], ["missing", "hidden", 0], ["orphan", "hidden", 1], ["account", "hidden", 1]] as const;
     for (const [instance, stream] of cases) {
       await postgresQuery(`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, semantic_time, deleted)
         VALUES ('registered', $1, $2, $3, $3, '{}'::jsonb, '2026-01-02T02:00:00.000Z', '', FALSE)`, [instance, stream, instance + stream]);
@@ -194,7 +219,7 @@ test("Postgres bucket visibility matches the original predicate", { skip: POSTGR
       VALUES ('registered', 'device', 'declared', 'offset', 'offset', '{}'::jsonb, $1, '', FALSE),
       ('registered', 'device', 'declared', 'deleted', 'deleted', '{}'::jsonb, $1, '', TRUE)`, [new Date("2026-01-02T20:00:00-05:00").toISOString()]);
     await postgresQuery("UPDATE records SET first_copied_at = emitted_at");
-    const old = await postgresQuery<{ n: string }>(`SELECT count(*) AS n FROM records WHERE deleted = FALSE AND NOT EXISTS (
+    const old = await postgresQuery<{ n: string }>(`SELECT count(*) AS n FROM records WHERE deleted = FALSE AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = 'owner') AND NOT EXISTS (
       SELECT 1 FROM connector_instances AS source JOIN connectors AS registered ON registered.connector_id = source.connector_id
       WHERE source.connector_instance_id = records.connector_instance_id AND source.source_kind = 'local_device'
       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind WHERE kind->>'name' = records.stream)

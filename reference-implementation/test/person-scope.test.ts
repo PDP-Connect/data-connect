@@ -123,16 +123,18 @@ test("each maker resolves the person the way its request path always did", () =>
   assert.equal(personScopeFromOwnerToken({ tokenInfo: null }).personId, OWNER_AUTH_DEFAULT_SUBJECT_ID);
 });
 
-// Three connections' records: alice's, bob's, and one with no connection row
-// (records has no foreign key to connector_instances). Alice sees her own and
-// the unattributed one; bob's never.
+// Four connections' records: alice's, bob's, one under an owner id that names
+// no person, and one with no connection row (records has no foreign key to
+// connector_instances). Alice sees only her own: a record that belongs to no
+// one is returned to no one.
 const ALICE = personScopeFromOwnerToken({ tokenInfo: { subject_id: "alice" } });
 const CASES = [
   { connection: "alice_conn", owner: "alice" },
   { connection: "bob_conn", owner: "bob" },
+  { connection: "nobody_conn", owner: "owner_before_sign_in" },
   { connection: "loose_conn", owner: null },
 ] as const;
-const VISIBLE_TO_ALICE = ["alice_conn", "loose_conn"];
+const VISIBLE_TO_ALICE = ["alice_conn"];
 const FAR_FUTURE = "2999-01-01T00:00:00.000Z";
 
 async function assertAliceSeesOnlyHers(
