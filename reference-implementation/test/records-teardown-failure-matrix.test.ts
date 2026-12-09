@@ -190,13 +190,18 @@ async function restartPath(ids: FixtureIds): Promise<{ deletedCount: number }> {
 }
 
 /** Run the teardown with an exception thrown at the `nth` hit of `point`. Returns the error, if any. */
-async function throwingAttempt(ids: FixtureIds, point: string, nth: number): Promise<string | null> {
+async function throwingAttempt(
+  ids: FixtureIds,
+  point: string,
+  nth: number,
+  instanceIds?: ReadonlySet<string>
+): Promise<string | null> {
   let hits = 0;
   __setCrashPointHookForTest((name) => {
     if (name === `${PREFIX}${point}` && ++hits === nth) throw new Error(`injected failure at ${point}#${nth}`);
   });
   try {
-    await deleteAllRecordsForConnector(ids.connector);
+    await deleteAllRecordsForConnector(ids.connector, instanceIds);
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -303,24 +308,8 @@ function assertNoHalfDeletedPair(label: string, state: TeardownState, seeded: Te
   assert.equal(state.blobs.sibling, true, `${label}: sibling blob removed`);
 }
 
-/**
- * SQLite does not reclaim a blob row first uploaded by a connection that was
- * torn down EARLIER than the last connection still bound to it (documented as
- * a KNOWN GAP in records.ts, `deleteConnectionRecordRowsSqlite`). A failure
- * that lets the owner go first reaches that state, so the `shared` blob is
- * left out of the SQLite convergence check here and pinned by the "known gap" test
- * at the end of this file.
- */
-function assertConverged(
-  backend: Backend,
-  label: string,
-  state: TeardownState,
-  control: TeardownState,
-  seeded: TeardownState
-): void {
-  const view = (snapshot: TeardownState): TeardownState =>
-    backend.name === "sqlite" ? { ...snapshot, blobs: { ...snapshot.blobs, shared: false } } : snapshot;
-  assert.deepEqual(view(state), view(control), `${label}: state must equal the control run`);
+function assertConverged(label: string, state: TeardownState, control: TeardownState, seeded: TeardownState): void {
+  assert.deepEqual(state, control, `${label}: state must equal the control run`);
   for (const [pair, now] of Object.entries(state.pairs)) {
     if (pair === "S/items") continue;
     assert.deepEqual(
@@ -335,8 +324,7 @@ function assertConverged(
       `${label}: ${pair} left rows behind`
     );
   }
-  const reclaimed = backend.name === "sqlite" ? (["onlyA", "onlyB"] as const) : (["shared", "onlyA", "onlyB"] as const);
-  for (const role of reclaimed) {
+  for (const role of ["shared", "onlyA", "onlyB"] as const) {
     assert.equal(state.blobs[role], false, `${label}: orphan blob ${role}`);
   }
   assert.deepEqual(state.pairs["S/items"], seeded.pairs["S/items"], `${label}: sibling connector changed`);
@@ -379,7 +367,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
       assert.ok(failure, `${label}: the injected failure must surface`);
       assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
       await restartPath(scenario.ids);
-      assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+      assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
       await assertSecondRunIsNoop(backend, scenario, label);
     });
   }
@@ -404,7 +392,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
         );
         assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
         await restartPath(scenario.ids);
-        assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+        assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
       });
     }
   }
@@ -418,7 +406,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
       await backend.open(scenario.tag);
       assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
       await restartPath(scenario.ids);
-      assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+      assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
       await assertSecondRunIsNoop(backend, scenario, label);
     });
   }
@@ -433,7 +421,7 @@ async function runMatrix(backend: Backend, phase: Phase): Promise<void> {
       await backend.open(scenario.tag);
       assertNoHalfDeletedPair(label, await readTeardownState(backend.sql, scenario.ids), scenario.seeded);
       await restartPath(scenario.ids);
-      assertConverged(backend, label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
+      assertConverged(label, await readTeardownState(backend.sql, scenario.ids), control, scenario.seeded);
     });
   }
 }
@@ -512,33 +500,59 @@ if (POSTGRES_URL) {
   }
 }
 
-// Known gap pin, not desired behaviour (see `assertConverged`): SQLite blob reclaim
-// keys on the first uploader (records.ts KNOWN GAP in deleteConnectionRecordRowsSqlite),
-// so a blob shared with a connection torn down earlier is orphaned after a failed
-// teardown. The fix is a pending design decision:
-// https://github.com/PDP-Connect/data-connect/issues/529. This test asserts the gap
-// exactly; when it is fixed the test fails and should assert reclaim instead.
-// (The RI accounting counts a failing `todo` as a failure.)
-test("[sqlite] known gap: a blob first uploaded by a connection torn down earlier stays orphaned after a failed teardown", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-gap-"));
+async function assertSharedBlobReclaimedAfterFailedTeardown(backend: Backend): Promise<void> {
+  await withScenario(backend, 0, async ({ ids, seeded }) => {
+    const a = new Set([ids.instanceA]);
+    const b = new Set([ids.instanceB]);
+    assert.equal(seeded.pairs["A/items"]?.bindings, 1, "A borrows a binding to the first upload");
+    assert.equal(seeded.pairs["B/items"]?.bindings, 2, "B is the first uploader and has its own binding");
+    assert.equal(
+      await throwingAttempt(ids, "before-durable-delete", 1, a),
+      "injected failure at before-durable-delete#1"
+    );
+    await deleteAllRecordsForConnector(ids.connector, b);
+    const beforeRetry = await readTeardownState(backend.sql, ids);
+    assert.equal(beforeRetry.pairs["A/items"]?.bindings, 1);
+    assert.equal(beforeRetry.pairs["B/items"]?.bindings, 0);
+    assert.equal(beforeRetry.blobs.shared, true, "A still has its binding after B is gone");
+    assert.equal(beforeRetry.blobs.onlyB, false);
+
+    await deleteAllRecordsForConnector(ids.connector, a);
+    const afterRetry = await readTeardownState(backend.sql, ids);
+    assert.equal(afterRetry.pairs["A/items"]?.bindings, 0);
+    assert.equal(afterRetry.blobs.shared, false, "the last binding removed by retry must reclaim the shared blob");
+    assert.equal(afterRetry.blobs.onlyA, false);
+    assert.equal(afterRetry.blobs.sibling, true, "a sibling connector's blob must remain");
+    assert.deepEqual(afterRetry.pairs["S/items"], seeded.pairs["S/items"], "the sibling must be unchanged");
+    const again = await deleteAllRecordsForConnector(ids.connector, a);
+    assert.equal(again.deletedCount, 0, "repeating the retry must delete nothing");
+    assert.deepEqual(await readTeardownState(backend.sql, ids), afterRetry);
+  });
+}
+
+test("[sqlite] reclaims a shared blob after the uploader is torn down before the failed connection retry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-teardown-shared-blob-"));
   try {
-    const backend = sqliteBackend(dir);
-    await withScenario(backend, 0, async ({ ids }) => {
-      // Connection A fails, connection B (the uploader) is torn down, then A is retried.
-      assert.ok(await throwingAttempt(ids, "before-durable-delete", 1));
-      await restartPath(ids);
-      const state = await readTeardownState(backend.sql, ids);
-      assert.equal(
-        state.blobs.shared,
-        true,
-        "known gap #529 (https://github.com/PDP-Connect/data-connect/issues/529): the shared blob has no binding left but is not reclaimed (fixed? assert false here)"
-      );
-    });
+    await assertSharedBlobReclaimedAfterFailedTeardown(sqliteBackend(dir));
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+if (POSTGRES_URL) {
+  test("[postgres] reclaims a shared blob after the uploader is torn down before the failed connection retry", async () => {
+    await emptyRecordsForAdmission(POSTGRES_URL);
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await assertSharedBlobReclaimedAfterFailedTeardown(postgresBackend(POSTGRES_URL));
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+}
 
 // Pins a dependency the matrix relies on: after the durable delete committed, the
 // reconcile retry no longer finds the pair (it enumerates `records` and
