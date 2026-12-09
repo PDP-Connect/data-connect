@@ -15,6 +15,7 @@ function loadRefClient(): Promise<typeof import("./ref-client.ts")> {
     });
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       exports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://as.example.test",
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
         ReferenceServerUnreachableError: class extends Error {},
@@ -32,6 +33,27 @@ function loadOperatorApprovals(): Promise<typeof import("./operator-approvals.ts
   })();
   return operatorApprovals;
 }
+
+test("partial grant revocation reports the grouped count and names every remaining authorization", async (t) => {
+  const { revokeGrantPackage } = await loadRefClient();
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    not_revoked_child_count: 2,
+    not_revoked_child_grants: [
+      { error: { code: "first_error", message: "First failure" }, grant_id: "first-grant" },
+      { error: { code: "second_error", message: "Second failure" }, grant_id: "second-grant" },
+    ],
+    object: "grant_package_revoke_result",
+    package_id: "package",
+    revoked_at: null,
+    revoked_child_count: 1234,
+    revoked_child_grants: [],
+    status: "partial_failure",
+  }, { status: 409 }));
+  await assert.rejects(revokeGrantPackage("package"), {
+    message: "Partial revoke: 1,234 source authorizations revoked; 2 not revoked: first-grant (first_error) and second-grant (second_error). Access remains active.",
+    name: "GrantPackageRevokePartialFailureError",
+  });
+});
 
 test("listConnectorSummaries sends a bounded page request and returns its response", async (t) => {
   const client = await loadRefClient();
@@ -191,6 +213,7 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
   assert.equal(init?.method, "POST");
   assert.deepEqual(JSON.parse(String(init?.body)), {
     approval_review_revision: "review-revision-2",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:9",
   });
 });
@@ -239,6 +262,7 @@ test("approveConsentRequest uses the signed-in owner for staged consent review",
   });
   assert.deepEqual(JSON.parse(requests[1]?.body ?? "{}"), {
     approval_review_revision: "revision-staged",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:staged",
   });
 });

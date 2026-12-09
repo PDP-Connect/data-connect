@@ -271,7 +271,8 @@ export async function approveInline({
 }): Promise<{ token: string; grantId: string | null; grant: unknown }> {
   const reviewed = await reviewInline({ asUrl, requestUri, subjectId });
   const response = await fetch(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ approval_review_revision: reviewed.revision, request_uri: reviewed.requestUri }),
+    // The developer approving on their own local server confirms the reviewed decision, as the review page's tick does.
+    body: JSON.stringify({ approval_review_revision: reviewed.revision, confirm_reviewed_decision: true, request_uri: reviewed.requestUri }),
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",

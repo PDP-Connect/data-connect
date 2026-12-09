@@ -198,7 +198,7 @@ test("a closed range reports the last day the owner chose, not the exclusive bou
 
   assert.ok("selection" in result);
   // The grant stores 2026-04-01T00:00:00Z; the owner picked March 31.
-  assert.equal(describeStreamScope(capability, result.selection, isoDay), "All fields · created 2026-03-01 to 2026-03-31");
+  assert.equal(describeStreamScope(capability, result.selection, isoDay), "Everything · created 2026-03-01 to 2026-03-31");
 });
 
 test("an unnarrowed scope says so plainly", () => {
@@ -206,7 +206,7 @@ test("an unnarrowed scope says so plainly", () => {
   const result = resolveStreamScopeSelection(messagesStream(), {});
 
   assert.ok("selection" in result);
-  assert.equal(describeStreamScope(capability, result.selection, isoDay), "All fields · all dates");
+  assert.equal(describeStreamScope(capability, result.selection, isoDay), "Everything · all dates");
 });
 
 test("time fields humanize to the verb an owner reads", () => {

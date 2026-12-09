@@ -1,3 +1,2 @@
 # Files in records-activity that still break "status-sets". Delete a line when its file is fixed; never add one.
 apps/console/src/app/(console)/activity/trace-endorse-status.ts
-apps/console/src/app/(console)/activity/trace-timeline-status.ts

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page } from "playwright"
-import { approvalCopies, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { APPROVAL_SECTION_ORDER, approvalCopies, approvalDurationChoiceLabels, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import type { ScenePage } from "./scene-types.ts"
 
 /** The tallest the pinned decision region may be (summary line, both buttons and what sits under them), in px. */
@@ -12,13 +12,16 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
   const appMarker = "\0"
   const keepTemplate = approvalCopies(appMarker)
   const appPosition = keepTemplate.indexOf(appMarker)
-  return page.evaluate(({ expected, labels, keepPrefix, keepSuffix, pinnedMax }) => {
+  return page.evaluate(({ expected, labels, lengths, order, keepPrefix, keepSuffix, pinnedMax }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const read = (element: Element) => element.textContent?.trim() ?? ""
     const sources = [...document.querySelectorAll(
       "[data-account-head], .hosted-ui-consent-account-group > .hosted-ui-consent-source:first-child, [data-hosted-mcp-source] > summary",
     )].filter(visible)
-    const duration = [...document.querySelectorAll("h2")].find(element => read(element) === labels.duration)
+    const headings = [...document.querySelectorAll("h2")].filter(visible)
+    const section = (name: (typeof order)[number]) => headings.find(element => read(element) === labels[name]) ??
+      (name === "read" ? headings.find(element => element.closest("#hosted-mcp-sources")) : undefined)
+    const duration = section("duration")
     const keep = [...document.querySelectorAll("p")].find(element => {
       const text = read(element)
       return visible(element) && text.startsWith(keepPrefix) && text.endsWith(keepSuffix) &&
@@ -68,7 +71,12 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
       }
     }
 
-    if (!before(duration, keep)) problems.push("Put the keep sentence after the duration")
+    for (const [index, name] of order.entries()) {
+      const heading = section(name)
+      if (!heading) problems.push(`Missing approval section "${labels[name]}"`)
+      const previous = index > 0 ? section(order[index - 1]!) : undefined
+      if (previous && heading && !before(previous, heading)) problems.push(`Put "${labels[name]}" after "${read(previous)}"`)
+    }
     if (expected.mode === "picker" || expected.mode === "pinned-review") {
       if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
       // The pin is measured where it really is: the nearest ancestor Allow and Don't allow share that is fixed,
@@ -97,6 +105,17 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
         const height = Math.round(innerHeight - top - deviceInset)
         if (height > pinnedMax) problems.push(`Keep the pinned region to ${pinnedMax}px; it is ${height}px`)
       }
+      if (expected.mode === "picker") {
+        // Both pickers offer the same lengths in the same order: the app's page as pressed buttons, the server's as
+        // radios. A chosen "Pick a date" may show its day instead of its name.
+        const choices = [...document.querySelectorAll('label:has(> input[name="grant_duration"]), button[aria-pressed]')]
+          .filter(element => visible(element) && before(duration, element) && before(element, sources[0]!))
+        const named = choices.map((element, index) => {
+          const chosen = element.getAttribute("aria-pressed") === "true" || Boolean(element.querySelector("input:checked"))
+          return index === lengths.length - 1 && chosen ? lengths[index] : read(element)
+        })
+        if (named.join(" | ") !== lengths.join(" | ")) problems.push(`Offer the lengths ${lengths.join(", ")} in that order; found ${named.join(", ")}`)
+      }
       for (const fact of [duration, keep]) {
         const bounds = fact.getBoundingClientRect()
         if (bounds.top < 0 || bounds.bottom > innerHeight) problems.push(`Show "${read(fact)}" on the first screen`)
@@ -104,9 +123,6 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
       }
     } else {
       const facts = [...sources, duration, keep]
-      for (const source of sources) {
-        if (!before(source, duration)) problems.push(`Put "${read(source)}" before the duration`)
-      }
       for (const control of [allow, deny, ...(confirmation ? [confirmation] : [])]) {
         if (pinnedAncestor(control)) problems.push(`Put "${read(control)}" in the page flow`)
         if (!facts.every(fact => before(fact, control))) problems.push(`Put all approval facts above "${read(control)}"`)
@@ -120,5 +136,7 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     keepPrefix: keepTemplate.slice(0, appPosition),
     keepSuffix: keepTemplate.slice(appPosition + appMarker.length),
     labels: approvalLabels,
+    lengths: Object.values(approvalDurationChoiceLabels),
+    order: APPROVAL_SECTION_ORDER,
   })
 }

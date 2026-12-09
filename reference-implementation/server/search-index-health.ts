@@ -10,6 +10,7 @@
  */
 
 import type { SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
+import { zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 /** A rebuild that wrote progress within this long is still moving. */
 export const BACKFILL_PROGRESS_FRESH_MS = 15 * 60 * 1000;
@@ -89,15 +90,10 @@ export interface SearchIndexHealthFacts {
   readonly progressUpdatedAt: string | null;
 }
 
-/** SQLite's `datetime('now')` is UTC without a zone ("2026-11-29 10:00:00"); ISO strings pass through. */
-function storedInstantMs(value: string): number {
-  return Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? `${value.replace(" ", "T")}Z` : value);
-}
-
 /** Written within the window and not ahead of the clock: a future stamp (clock skew) is not movement. */
 function movedRecently(value: string | null, now: Date): boolean {
   if (value === null) return false;
-  const age = now.getTime() - storedInstantMs(value);
+  const age = now.getTime() - Date.parse(zoneStoredUtcTimestamp(value));
   return Number.isFinite(age) && age >= 0 && age <= BACKFILL_PROGRESS_FRESH_MS;
 }
 

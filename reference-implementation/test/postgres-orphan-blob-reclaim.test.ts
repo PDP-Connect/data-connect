@@ -35,8 +35,8 @@ import { setTimeout as delay } from "node:timers/promises"
 
 import pg from "pg"
 
-import { exec, getOne, referenceQueries } from "../lib/db.ts"
-import { ConnectorInstanceAdmissionError } from "../server/connector-instance-write-coordinator.ts"
+import { exec, getOne, referenceQueries, writeTransaction } from "../lib/db.ts"
+import { StorageLockTimeoutError } from "../server/connector-instance-write-coordinator.ts"
 import { closeDb, initDb } from "../server/db.ts"
 import {
   postgresIngestRecord,
@@ -53,6 +53,7 @@ import {
   deleteConnectionRecordRowsPostgres,
 } from "../server/records.ts"
 import { getChangeHistoryLimit } from "../server/storage-utils.ts"
+import { deleteSqliteBlobBindingsAndOrphans } from "../server/stores/blob-reclamation-store.ts"
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts"
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -147,8 +148,9 @@ if (POSTGRES_URL) {
             delay(1500).then(() => ({ status: "still-waiting" as const })),
           ])
           assert.equal(outcome.status, "rejected", "delete must fail while the writer still holds its lock")
-          assert.ok(outcome.status === "rejected" && outcome.error instanceof ConnectorInstanceAdmissionError)
-          assert.equal(outcome.error.code, "connector_instance_busy")
+          // A row lock on a shared blob is not the writer gate: it is not known to end, so it is not "busy".
+          assert.ok(outcome.status === "rejected" && outcome.error instanceof StorageLockTimeoutError)
+          assert.equal(outcome.error.code, "storage_lock_timeout")
           assert.equal(await countBlobs(blobId), 1, "timeout rolls back blob cleanup")
           assert.equal(await countBindings(blobId), 1, "timeout restores the deleted binding")
         } finally {
@@ -669,11 +671,9 @@ if (POSTGRES_URL) {
 }
 
 /**
- * SQLite arm of the same reclaim. Runs unconditionally — no Postgres needed —
- * because the SQLite per-stream delete had the identical gap and now runs the
- * identical refcount-gated pair (`recordsDeleteDeleteBlobBindingsByStream`
- * then `recordsDeleteDeleteBlobsByStream`). Both halves are asserted here:
- * reclaim the unbound blob, retain the shared one.
+ * SQLite arm of the same reclaim. Runs unconditionally — no Postgres needed.
+ * Use the same refcount-gated store as per-stream connector deletion inside
+ * its write transaction: reclaim the unbound blob, retain the shared one.
  */
 test("sqlite per-stream connector delete reclaims orphans but retains shared blobs", async () => {
   initDb(":memory:")
@@ -713,19 +713,12 @@ test("sqlite per-stream connector delete reclaims orphans but retains shared blo
     insertBlob(orphanBlobId, doomedInstanceId)
     insertBinding(orphanBlobId, doomedInstanceId)
     // `sharedBlobId` is owned by the doomed connection but ALSO bound by a
-    // sibling connection that is not being deleted — the cascade hazard.
+    // sibling connection that is not being deleted.
     insertBlob(sharedBlobId, doomedInstanceId)
     insertBinding(sharedBlobId, doomedInstanceId)
     insertBinding(sharedBlobId, "cin_sqlite_orphan_survivor")
 
-    exec(referenceQueries.recordsDeleteDeleteBlobBindingsByStream, [
-      doomedInstanceId,
-      STREAM,
-    ])
-    exec(referenceQueries.recordsDeleteDeleteBlobsByStream, [
-      doomedInstanceId,
-      STREAM,
-    ])
+    writeTransaction(() => deleteSqliteBlobBindingsAndOrphans(doomedInstanceId, STREAM))
 
     assert.ok(
       !getOne(referenceQueries.blobsGetRowById, [orphanBlobId]),

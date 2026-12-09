@@ -1,3 +1,4 @@
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
 // Copyright The PDP-Connect Contributors
@@ -13,7 +14,7 @@ import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./
 import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,7 +31,6 @@ import {
   getPdppCliPackageInfo,
   PDPP_CLI_DEFAULT_CLIENT_ID,
 } from "../vendor/cli/src/package-info.ts";
-import type { ProviderAuthManifestLike } from "./polyfill-connectors-runtime.ts";
 import { loadCredentialProbeHelpers } from "./polyfill-connectors-runtime.ts";
 import {
   evaluateStreamHealthAuthority,
@@ -93,6 +93,7 @@ import {
   type Controller,
   createController,
   getScheduleIneligibilityReason,
+  inspectConnectorRelease,
   resolveActiveInstallFirstConnectorPath,
 } from "../runtime/controller.ts";
 import {
@@ -104,6 +105,7 @@ import {
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
   connectorLifecycleDataDir,
@@ -113,7 +115,7 @@ import { createFileLocalConnectorSourceStore } from "./connector-install/local-s
 import { attendedBrowserHostAvailable } from "../runtime/scheduler-readiness.ts";
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
 import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
-import { remoteAccessConfigPath } from "./remote-access-store.ts";
+import { remoteAccessConfigPath, remoteAccessPostureOnReader } from "./remote-access-store.ts";
 import type { OwnerPasswordCheck } from "./owner-password-check.ts";
 import { ownerPasswordManagedByDesktop } from "./owner-password-owner-set.ts";
 import { appConfigPath, createAppConfigStore } from "./app-config-store.ts";
@@ -124,6 +126,7 @@ import {
 } from "./browser-profile-purge.ts";
 import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "./live-revisions.ts";
 import { createInstanceIdentityProvider } from "./instance-identity.ts";
+import { ACCEPT_NEW_IDENTITY_ENV, enforceInstanceIdentityPin } from "./instance-identity-pin.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
   createEscalationDelivery,
@@ -169,6 +172,7 @@ import {
   getManifestForStorageBinding,
   introspect,
   issueOAuthAuthorizationCodeForDeviceCode,
+  pendingOAuthReturnHost,
   issueOAuthAuthorizationCodeForPackageDeviceCode,
   listActiveTokensForOwnerClient,
   listCimdDocuments,
@@ -180,7 +184,6 @@ import {
   registerDynamicClient,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
-  getRegisteredClient,
   resolveOAuthClient,
   endAppAccess,
   revokeGrant,
@@ -211,6 +214,7 @@ import {
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
 import {
+  assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
@@ -243,7 +247,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummary, getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -308,13 +312,15 @@ import {
   personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
   personScopeFromReadAuthority,
+  personScopeForConnectionOwner,
+  detachFromRequest,
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
-import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
+import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
@@ -334,6 +340,7 @@ import {
   type ReachabilityContract,
   defaultAsPublicUrl,
   evaluateReachabilityRequest,
+  getReachabilityRequestContext,
   isLoopbackOriginHost,
   isNonLoopbackBindHost,
   parseReachabilityContract,
@@ -356,7 +363,7 @@ import {
   schedulePostgresSemanticHnswMaintenance,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
-import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
+import { createGenericProviderAuthDispatch, GenericProviderAuthDispatchError } from "./provider-auth/generic-dispatch.ts";
 import {
   getLastPostgresDerivedIndexMaintenanceReceipt,
   parsePostgresDerivedIndexMaintenanceWindow,
@@ -445,7 +452,6 @@ import {
   mountAsAgentConnectToken,
 } from "./routes/as-agent-connect.ts";
 import { mountAsAuthorize } from "./routes/as-authorize.ts";
-import { redirectHost } from "../lib/app-access.ts";
 import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
@@ -474,8 +480,9 @@ import { mountOwnerConnectorTemplates, parseUatConnectorAllowlist } from "./rout
 import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts";
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
-import { type StartedReachability, startHostReachability } from "./reachability/host.ts";
-import { ReachabilityOperations } from "./reachability/operations.ts";
+import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
+import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
+import { OPERATIONS_FOLDER, ReachabilityOperations } from "./reachability/operations.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
 import {
   REACHABILITY_RESTART_RECONCILE_DEADLINE_MS,
@@ -610,6 +617,7 @@ import {
   mountRefProviderAuthCallback,
   mountRefProviderAuthInitiate,
   type ProviderAuthExchanger,
+  type ProviderSignInRelease,
 } from "./routes/ref-provider-auth.ts";
 import { mountRefRecordRejections } from "./routes/ref-record-rejections.ts";
 import { mountRefRunObservations } from "./routes/ref-run-observations.ts";
@@ -710,7 +718,7 @@ import {
   listAttemptsForSubscription,
 } from "./stores/client-event-subscription-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
-import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ConfirmCoverageHorizonInput, getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { getDefaultConnectorInstanceConfigStore } from "./stores/connector-instance-config-store.ts";
 import {
@@ -740,6 +748,7 @@ import {
 } from "./stores/manual-upload-artifact-store.ts";
 import {
   getManualImportSetForRun,
+  getManualImportSetForRunFor,
   getMostRecentlyImportedSet,
   manualImportSetDirectory,
   prepareManualImportRun,
@@ -799,6 +808,7 @@ import {
   type WebPushConfig,
   type WebPushSubscriptionStore,
 } from "./web-push-notifications.ts";
+import { nowIso } from "./utc-timestamp.ts";
 
 // ─── Shared types ─────────────────────────────────────────────────────────────
 
@@ -934,10 +944,12 @@ interface MutationContext {
   actorId?: string | null;
   actorType?: string | null;
   connectorId?: string | null;
+  connectorInstanceId?: string | null;
   operation?: string | null;
   requestedEmitted?: boolean;
   requestedRecordId?: string | null;
   requestId?: string | null;
+  runId?: string | null;
   scenarioId?: string | null;
   sourceDescriptor?: unknown;
   streamId?: string | null;
@@ -968,12 +980,20 @@ interface ServerOpts {
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
+  /** Narrow status for the address the Connect page uses, not the owner's host settings. */
+  resolveSameWifiPaused?: (resource: string | null) => Promise<DesktopLanPauseReason | undefined>;
   /**
    * The published origins of the routes this server holds right now. A request that
    * arrives for one of them is answered with that address (see `heldRoutePublicOrigin`).
    * Defaults to the injected reachability service's.
    */
   publishedOrigins?: () => readonly string[];
+  /**
+   * Whether the server may be reachable through a relay right now, so that no request is proven to come
+   * from this device (`isProvenLocalRequest`). `startServer` supplies it; defaults to the injected
+   * reachability service's answer.
+   */
+  reachableFromOutside?: () => boolean;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
   /** Test seam for detached startup recovery; production uses the retry policy defaults. */
@@ -1011,6 +1031,8 @@ interface ServerOpts {
   hasOtherPersonPassword?: boolean;
   hasActiveHouseholdProvider?: boolean;
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
+  /** The server's identity; `startServer` passes the one it has checked against the database. */
+  instanceIdentity?: () => import("./instance-identity.ts").InstanceIdentity;
 
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
@@ -1257,6 +1279,8 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
 }
 
+// The maintenance tick, not a request, names a connection in the device-silence push; it acts as that connection's owner.
+const DEVICE_SILENCE_PUSH_SCOPE = systemScope("device-silence push names the owner's connection");
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
 const RS_PORT = Number.parseInt(process.env.RS_PORT || "7663", 10);
 
@@ -1808,6 +1832,35 @@ function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
   return opts.publishedOrigins ?? (() => opts.reachability?.service?.publishedOrigins() ?? []);
 }
 
+/**
+ * Whether `startServer`'s server may be reachable from outside right now. Unknown is never "nothing published":
+ * before the reachability host has settled, after it failed to start or reported itself unavailable, while its
+ * service may carry outside requests, while the saved remote-access posture is on, or when no host was
+ * selected for data on which remote access was set up before.
+ */
+export function serverMayBeReachableFromOutside(state: {
+  readonly hostFailed: boolean;
+  readonly hostUnavailable: boolean;
+  readonly postureOn: boolean;
+  readonly serviceMayCarry: boolean;
+  readonly settled: boolean;
+  /** No host was selected, and the data does not show that remote access was never set up for it. */
+  readonly unhostedRouteMayRemain: boolean;
+}): boolean {
+  return (
+    !state.settled ||
+    state.hostFailed ||
+    state.hostUnavailable ||
+    state.serviceMayCarry ||
+    state.postureOn ||
+    state.unhostedRouteMayRemain
+  );
+}
+
+function resolveReachableFromOutside(opts: ServerOpts): () => boolean {
+  return opts.reachableFromOutside ?? (() => opts.reachability?.service?.mayCarryOutsideRequests() === true);
+}
+
 // Without a request: the configured (or loopback runtime) address. With one: the address of
 // a route this server holds when the request arrived for it and configuration names only
 // loopback, so a desktop's remote route publishes its own address without a restart.
@@ -1908,10 +1961,10 @@ async function ensureReferenceConnectorCatalogEntry(
   };
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      `INSERT INTO connectors(connector_id, manifest)
-       VALUES($1, $2::jsonb)
+      `INSERT INTO connectors(connector_id, manifest, created_at)
+       VALUES($1, $2::jsonb, $3)
        ON CONFLICT(connector_id) DO NOTHING`,
-      [connectorKey, JSON.stringify(manifest)]
+      [connectorKey, JSON.stringify(manifest), nowIso()]
     );
     return;
   }
@@ -1922,7 +1975,7 @@ async function ensureReferenceConnectorCatalogEntry(
   // read a manifest stripped of its runtime bindings. This matches the
   // postgres branch's DO NOTHING semantics. (Without this guard the shared
   // authConnectorsUpsert query DO-UPDATEs the manifest.)
-  exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest)]);
+  exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest), nowIso()]);
 }
 
 function handleError(res: ResLike, error: Error) {
@@ -2345,9 +2398,11 @@ function buildMutationContext(
   res: ResLike,
   {
     connectorId = null as string | null,
+    connectorInstanceId = null as string | null,
     operation = null as string | null,
     streamId = null as string | null,
     requestedRecordId = null as string | null,
+    runId = null as string | null,
     submittedRecordCount = null as number | null,
     traceId = null as string | null,
     scenarioId = null as string | null,
@@ -2358,10 +2413,12 @@ function buildMutationContext(
     actorId: req.tokenInfo?.subject_id || null,
     actorType: "subject",
     connectorId,
+    connectorInstanceId,
     operation,
     requestedEmitted: false,
     requestedRecordId,
     requestId,
+    runId,
     scenarioId: scenarioId || null,
     sourceDescriptor: connectorId ? buildSourceDescriptor({ id: connectorId, kind: "connector" }) : null,
     streamId,
@@ -2385,6 +2442,9 @@ async function emitMutationEvent(
     data: {
       operation: context.operation,
       source: context.sourceDescriptor ?? null,
+      ...(context.operation === "ingest_records" && context.connectorInstanceId
+        ? { connector_instance_id: context.connectorInstanceId }
+        : {}),
       ...(context.requestedRecordId ? { requested_record_id: context.requestedRecordId } : {}),
       ...(typeof context.submittedRecordCount === "number"
         ? { submitted_record_count: context.submittedRecordCount }
@@ -2394,6 +2454,9 @@ async function emitMutationEvent(
     event_type: eventType,
     object_id: context.requestId ?? null,
     object_type: "mutation_request",
+    ...(context.operation === "ingest_records"
+      ? { request_id: context.requestId ?? null, run_id: context.runId ?? null }
+      : {}),
     scenario_id: context.scenarioId ?? null,
     status,
     stream_id: context.streamId ?? null,
@@ -3015,25 +3078,29 @@ function buildControllerManualUploadRunEnvResolver(dbPath: string) {
 }
 
 /**
- * Every registered manifest, keyed by canonical connector key. Shared by
- * both the identity-group resolvers below and mirrors
+ * The release manifest (`inspectConnectorRelease`: the owner's chosen developer copy, else the verified
+ * install) of every registered connector, keyed by canonical connector key. A connector that is only registered
+ * has no release and is left out: a definition never decides which app settings the owner is offered or may
+ * save. Shared by both the identity-group resolvers below and mirrors
  * `collectConnectorTemplates`'s (owner-connector-templates.ts) enumerate-
  * then-tolerate-invalid-manifests pattern: one connector's malformed
  * manifest must not hide every other connector's provider-app config group.
  */
-async function collectRegisteredManifestsByConnectorKey(): Promise<Map<string, ConnectorManifest>> {
+async function collectReleaseManifestsByConnectorKey(): Promise<Map<string, ConnectorManifest>> {
   const byConnectorKey = new Map<string, ConnectorManifest>();
+  const localStore = createFileLocalConnectorSourceStore();
+  const installStore = createConnectorInstallStore();
   for (const connectorId of await listRegisteredConnectorIds()) {
     const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-      const manifest = await getConnectorManifest(connectorKey);
-      if (manifest) {
-        byConnectorKey.set(connectorKey, manifest as unknown as ConnectorManifest);
+      const release = await inspectConnectorRelease(connectorKey, localStore, installStore);
+      if (release.status === "active") {
+        byConnectorKey.set(connectorKey, release.manifest);
       }
     } catch {
-      // A malformed registered manifest should not hide every other
-      // connector's provider-app config group.
+      // An invalid release should not hide every other connector's
+      // provider-app config group.
     }
   }
   return byConnectorKey;
@@ -3144,7 +3211,7 @@ function manifestProviderIdentityGroup(manifest: ConnectorManifest): string | nu
  * ref-provider-app-config.ts's own contract.
  */
 async function resolveProviderIdentityGroup(identityGroup: string): Promise<ProviderIdentityGroupDescriptor | null> {
-  const manifests = Array.from((await collectRegisteredManifestsByConnectorKey()).values()).filter(
+  const manifests = Array.from((await collectReleaseManifestsByConnectorKey()).values()).filter(
     (manifest) => manifestProviderIdentityGroup(manifest) === identityGroup
   );
   return manifests.length > 0 ? providerIdentityGroupDescriptorFromManifests(identityGroup, manifests) : null;
@@ -3154,7 +3221,7 @@ async function resolveProviderIdentityGroup(identityGroup: string): Promise<Prov
  * declares, each already resolved to its descriptor. */
 async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGroupDescriptor[]> {
   const manifestsByGroup = new Map<string, ConnectorManifest[]>();
-  for (const manifest of (await collectRegisteredManifestsByConnectorKey()).values()) {
+  for (const manifest of (await collectReleaseManifestsByConnectorKey()).values()) {
     const group = manifestProviderIdentityGroup(manifest);
     if (!group) {
       continue;
@@ -3171,73 +3238,131 @@ async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGr
     .map(([identityGroup, manifests]) => providerIdentityGroupDescriptorFromManifests(identityGroup, manifests));
 }
 
+/** Keys the sign-in fence (`ProviderSignInRelease.fence`); a new key each start, as pending sign-ins live in memory. */
+const PROVIDER_SIGN_IN_FENCE_KEY = randomBytes(32);
+
+/** The identity group the provider-auth adapter asks for: the declared group, else the connector's own key. */
+function adapterIdentityGroup(manifest: ConnectorManifest): string {
+  const own = manifest as unknown as { connector_id?: string | null; connector_key?: string | null };
+  return manifestProviderIdentityGroup(manifest) ?? (own.connector_key?.trim() || own.connector_id?.trim() || "");
+}
+
+/**
+ * Reads a manifest's declared app settings (`capabilities.auth.deployment_config`) once, through the store-first,
+ * environment-fallback resolver (createDeploymentConfigResolver), as the provider-auth adapter asks for them. The
+ * saved group is read in one query, so the values are one save's, never part of two.
+ */
+async function readProviderAppSettings(manifest: ConnectorManifest): Promise<ReadonlyMap<string, string | null>> {
+  const identityGroup = adapterIdentityGroup(manifest);
+  const saved = identityGroup ? await createRequestProviderAppConfigStore().readGroup(identityGroup) : new Map();
+  const resolver = createDeploymentConfigResolver({
+    store: { get: ({ logicalKey }) => Promise.resolve(saved.get(logicalKey) ?? null) },
+  });
+  const values = new Map<string, string | null>();
+  for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
+    values.set(
+      entry.logicalKey,
+      identityGroup
+        ? // biome-ignore lint/performance/noAwaitInLoops: A manifest declares a handful of settings, read in order.
+          await resolver({ envAlias: entry.envAlias, identityGroup, logicalKey: entry.logicalKey })
+        : null
+    );
+  }
+  return values;
+}
+
+/**
+ * The environment view setup readiness reads (connection-setup-plan.ts `buildDeploymentReadiness`:
+ * `env[entry.envAlias ?? entry.logicalKey]`): `process.env`, with each declared setting's value laid over it when
+ * the manifest declares a `provider_identity_group`. A saved value therefore satisfies readiness as it will win at
+ * the token exchange.
+ */
+function providerAppSettingsEnv(
+  manifest: ConnectorManifest,
+  values: ReadonlyMap<string, string | null>
+): Readonly<Record<string, string | undefined>> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (!manifestProviderIdentityGroup(manifest)) {
+    return env;
+  }
+  for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
+    const value = values.get(entry.logicalKey);
+    if (value) {
+      env[entry.envAlias ?? entry.logicalKey] = value;
+    }
+  }
+  return env;
+}
+
+/** Readiness view of a manifest's app settings, for pages that show whether a connector can be connected. */
+async function resolveProviderAuthDeploymentEnv(
+  manifest: unknown
+): Promise<Readonly<Record<string, string | undefined>>> {
+  return providerAppSettingsEnv(
+    manifest as ConnectorManifest,
+    await readProviderAppSettings(manifest as ConnectorManifest)
+  );
+}
+
+/**
+ * The release and app settings a provider sign-in uses (`ProviderSignInRelease`): the connector's release
+ * (`inspectConnectorRelease`, as a run uses), never the registered copy, and its app settings read once. Its
+ * sign-in addresses, adapter kind, identity group and environment aliases therefore come from a verified install
+ * or the owner's own local source. A connector that is only registered has no release, so its sign-in is refused
+ * before any address is built or any request is sent.
+ */
+async function resolveProviderSignInRelease(connectorId: string): Promise<ProviderSignInRelease | null> {
+  // A release that cannot be read or no longer verifies is reported as unreadable, not as "not installed".
+  const release = await inspectConnectorRelease(
+    connectorId,
+    createFileLocalConnectorSourceStore(),
+    createConnectorInstallStore()
+  ).catch(() => {
+    throw new GenericProviderAuthDispatchError(
+      "provider_auth_release_unreadable",
+      "This connector's installed copy could not be read. Try again; if it keeps failing, install it again.",
+      503
+    );
+  });
+  if (release.status !== "active") {
+    if (await getConnectorManifest(connectorId)) {
+      throw new GenericProviderAuthDispatchError(
+        "provider_auth_release_required",
+        "This connector can sign in to its provider only once it is installed from the catalog. Install it, then connect it.",
+        409
+      );
+    }
+    return null;
+  }
+  const { manifest } = release;
+  const identityGroup = adapterIdentityGroup(manifest);
+  const values = await readProviderAppSettings(manifest);
+  const fence = createHmac("sha256", PROVIDER_SIGN_IN_FENCE_KEY)
+    .update(JSON.stringify([release.path, manifest, [...values]]))
+    .digest("base64url");
+  return {
+    // biome-ignore lint/suspicious/useAwait: The adapter contract is async; the values were read once above.
+    deploymentConfigResolver: async (args) =>
+      args.identityGroup === identityGroup ? (values.get(args.logicalKey) ?? null) : null,
+    deploymentEnv: providerAppSettingsEnv(manifest, values),
+    fence,
+    manifest: manifest as unknown as ProviderSignInRelease["manifest"],
+  };
+}
+
 /**
  * Builds the one generic, manifest-driven `ProviderAuthExchanger` every
  * OAuth connector routes through — replaces the retired per-provider
  * exchangers (google-data-portability.ts, google-oauth-account.ts). Never
  * returns null: readiness is decided per-connector by
- * connection-setup-plan.ts's deployment-readiness check (manifest
- * deployment_config against env + the provider-app-config store), not by
- * whether ANY provider happens to be configured at process start.
+ * connection-setup-plan.ts's deployment-readiness check against the sign-in's
+ * release (`resolveProviderSignInRelease`), not by whether ANY provider
+ * happens to be configured at process start.
  */
 function buildGenericProviderAuthExchanger(
   credentialStoreFactory: () => ReturnType<typeof createRequestConnectorInstanceCredentialStore>
 ): ProviderAuthExchanger {
-  const deploymentConfigResolver = createDeploymentConfigResolver({
-    store: createRequestProviderAppConfigStore(),
-  });
-  return createGenericProviderAuthDispatch({
-    credentialStoreFactory,
-    deploymentConfigResolver,
-    resolveManifest: async (connectorId: string) =>
-      (await getConnectorManifest(connectorId)) as unknown as ProviderAuthManifestLike | null,
-  });
-}
-
-/**
- * Resolves a manifest's declared deployment_config entries against the SAME
- * DB-first, env-fallback resolver the real OAuth exchange uses
- * (createDeploymentConfigResolver), merged OVER process.env (never
- * replacing it — a manifest with no provider_identity_group, or a
- * deployment_config entry neither the store nor the resolver's env fallback
- * has anything for, must still read from the real process environment
- * exactly as it did before this resolver existed). Keyed the way
- * connection-setup-plan.ts's buildDeploymentReadiness reads it
- * (`env[entry.envAlias ?? entry.logicalKey]`). Used for setup readiness, so a Console-configured provider-app-config store
- * value satisfies deployment readiness exactly as it will win at
- * token-exchange time — DB overrides env, not the other way around, so this
- * resolver must always consult the store even when the env var is already
- * set.
- */
-async function resolveProviderAuthDeploymentEnv(
-  manifest: unknown
-): Promise<Readonly<Record<string, string | undefined>>> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  const identityGroup = manifestProviderIdentityGroup(manifest as ConnectorManifest);
-  if (!identityGroup) {
-    return env;
-  }
-  const entries = connectionConfigDeploymentFieldsFromManifest(manifest as ConnectorManifest);
-  if (entries.length === 0) {
-    return env;
-  }
-  const resolver = createDeploymentConfigResolver({
-    store: createRequestProviderAppConfigStore(),
-  });
-  await Promise.all(
-    entries.map(async (entry) => {
-      const key = entry.envAlias ?? entry.logicalKey;
-      const value = await resolver({
-        envAlias: entry.envAlias,
-        identityGroup,
-        logicalKey: entry.logicalKey,
-      });
-      if (value) {
-        env[key] = value;
-      }
-    })
-  );
-  return env;
+  return createGenericProviderAuthDispatch({ credentialStoreFactory });
 }
 
 function buildControllerProviderAuthRunEnvResolver() {
@@ -4034,8 +4159,10 @@ export async function activateDraftConnection(
 }
 
 function createActivationScheduleAttacher(controller: unknown) {
+  // `releaseManifest`: the release the activation was accepted with; without one, the connector's current manifest.
   return async (
-    instance: { connectorId?: string; connectorInstanceId?: string; status?: string } | null | undefined
+    instance: { connectorId?: string; connectorInstanceId?: string; status?: string } | null | undefined,
+    releaseManifest?: unknown
   ) => {
     if (instance?.status !== "active") {
       return null;
@@ -4043,7 +4170,7 @@ function createActivationScheduleAttacher(controller: unknown) {
     if (!controller) {
       throw new Error("Cannot attach activation schedule without a connector controller");
     }
-    const manifest = await resolveRegisteredConnectorManifest(instance.connectorId as string);
+    const manifest = releaseManifest ?? (await resolveRegisteredConnectorManifest(instance.connectorId as string));
     return await (attachActivationScheduleIfAutomatic as (args: Record<string, unknown>) => Promise<unknown>)({
       connectorId: instance.connectorId,
       connectorInstanceId: instance.connectorInstanceId,
@@ -4433,7 +4560,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  });
+  }, undefined, { phase: "ingest-blob", purpose: "record_save" });
 }
 
 async function persistContentAddressedBlobWithinFence({
@@ -4767,6 +4894,14 @@ export async function evaluateOwnerStreamCoverageAuthority({
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+/**
+ * The one question every owner gate asks with no password set: did this request come from the device the
+ * server runs on. Both apps attach the answer (`isProvenLocalRequest`) before any route runs.
+ */
+function requestIsFromThisDevice(req: unknown): boolean {
+  return getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal === true;
+}
+
 export function buildAsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
@@ -4775,11 +4910,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
   const publishedOrigins = resolvePublishedOrigins(opts);
+  const reachableFromOutside = resolveReachableFromOutside(opts);
   app.use(((req: ReqLike, res: ResLike, next: () => void) => {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
       publishedOrigins,
+      reachableFromOutside,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -4828,6 +4965,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
   let localPlayground: ReturnType<typeof createPlayground> | undefined;
+  // Invitation links and desktop pairing are made from this identity (`<PDPP_DATA_DIR>/instance-identity.json`,
+  // outside the database). Load it now, so a data directory that cannot keep it, or a file that does not
+  // parse, stops the boot instead of failing the first admin who asks for a link. First boot creates it.
+  const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
+  instanceIdentity();
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4845,6 +4987,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
           sameSite: ownerAuthConfig.sameSite as import("./owner-session.ts").OwnerSessionSameSite,
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
+    // With owner auth off the machine itself is the owner: only a request proven to come from it is admitted.
+    isFromThisDevice: requestIsFromThisDevice,
     hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
     hasActiveHouseholdProvider: opts.hasActiveHouseholdProvider ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
@@ -4859,15 +5003,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
         configuredAsUrl
       ),
     ...(outsideAddress && (outsideAddress.protocol === "https:" ||
-      (outsideAddress.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(outsideAddress.hostname)))
+      (outsideAddress.protocol === "http:" && isThisDeviceHost(outsideAddress.hostname)))
       ? { householdProviderOrigin: {
           configured: outsideAddress.origin,
           request: (req) => resolveRequestPublicUrl(req as unknown as Parameters<typeof resolveRequestPublicUrl>[0]),
         } }
       : {}),
     hasOutsideAddress,
-    // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
-    instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
+    instanceIdentity,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -4929,10 +5072,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // allowed) has no sign-in, so the person is the install's only active one.
     // With two or more people nobody can be chosen: the read is refused. With
     // owner auth on there is no such path: no session means no read.
+    // A request that does not come from this device is nobody when there is no sign-in.
     readSession: async (req) =>
       ownerAuth.enabled
         ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
-        : openInstanceSession(readAuthorityPeople, (activePeople) => {
+        : openInstanceSession(readAuthorityPeople, requestIsFromThisDevice(req), (activePeople) => {
             if (openInstanceAmbiguityLogged) {
               return;
             }
@@ -4946,9 +5090,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // Legacy owner resolvers are synchronous. Resolve the same open-instance
   // session before those routes run, without treating it as a signed-in session.
   app.use((async (req: ReqLike, _res: ResLike, next: () => void) => {
-    if (!ownerAuth.enabled && req.path?.startsWith("/_ref/")) {
+    if (!ownerAuth.enabled && req.path?.startsWith("/_ref/") && requestIsFromThisDevice(req)) {
       try {
-        req.openInstanceSubject = await openInstanceSession(readAuthorityPeople, () => {});
+        req.openInstanceSubject = await openInstanceSession(readAuthorityPeople, requestIsFromThisDevice(req), () => {});
       } catch (error) {
         req.openInstanceError = error;
       }
@@ -5640,6 +5784,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     ownerSubjectId: getOwnerSubjectId,
     ownerScope: ownerPersonScope,
     list: listAppAccess,
@@ -5832,6 +5977,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const base = trustedResourceBase();
       return base ? trustedMcpResource(base) : null;
     },
+    ...(opts.resolveSameWifiPaused ? { resolveSameWifiPaused: opts.resolveSameWifiPaused } : {}),
     getOwnerSubjectId,
     isServerAdmin: async (scope: PersonScope) => isLiveAdmin(await readAuthorityPeople.findBySubject(requirePersonScope(scope).personId)),
     ownerPersonScope,
@@ -5940,7 +6086,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // Owner-only diagnostic read of a run's OBSERVATION record (Collection Profile 0.2.0 Section 5.10).
   mountRefRunObservations(app, {
     createRequestConnectorInstanceStore,
-    getOwnerSubjectId,
+    getOwnerScope: ownerPersonScope,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -6388,18 +6534,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly ownerGaps?: OwnerGapReader; readonly ownerSubjectId: string }) =>
+    getConnectorDetail: (id: string, options: { readonly scope?: PersonScope; readonly ownerGaps?: OwnerGapReader }) =>
       getConnectorDetail(id, controller, options),
-    getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }) =>
-      getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+    getConnectorSummaryForRoute: (
+      routeId: string,
+      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile; readonly ownerGaps?: OwnerGapReader }
+    ) => getConnectorSummaryForRoute(routeId, controller, options),
+    getFleetHealthVerdict: async (scope: PersonScope) => {
       // Inventory and summaries consume one owner-visible snapshot of the
       // requesting person's own connections. This boundary removes internal
       // rows before reconciliation.
-      const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
+      const inventory = await listOwnerVisibleConnectorInstances(scope.personId);
       const summaries = await listConnectorSummaries(controller, {
         includeRunSummaries: "singleton-active",
-        ownerSubjectId,
+        scope,
         visibleConnections: inventory,
       });
       const streamHealth = await evaluateOwnerStreamCoverageAuthority({
@@ -6421,7 +6569,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     invalidateConnectorSummariesCache,
     listConnectorSummaryPage: async (
-      ownerSubjectId: string,
+      scope: PersonScope,
       page: {
         connectorId?: string | readonly string[] | null;
         cursor: unknown;
@@ -6444,7 +6592,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           after,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           ...(ownerGaps ? { ownerGaps } : {}),
         });
         return envelope;
@@ -6469,7 +6617,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else if (page.profile === "retained_count_summary") {
@@ -6478,7 +6626,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           profile: page.profile,
         });
       } else {
@@ -6487,7 +6635,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
-          ownerSubjectId,
+          scope,
           ...(ownerGaps ? { ownerGaps } : {}),
         });
       }
@@ -6529,7 +6677,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     parkSearchIndexDirtyScope,
     pdppError,
     rearmSearchIndexDirtyScope,
-    reconcileDirtyConnectorSummaryEvidence,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
@@ -6585,7 +6732,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (controller && options?.runId && handle?.run_id === options.runId) {
         controller
           .awaitRun(options.runId)
-          .then(() => cleanRetryableManualImportSets(manualUploadBaseDirectory(opts.dbPath || DB_PATH)))
+          .then(() =>
+            cleanRetryableManualImportSets(
+              systemScope("remove the import sets a finished run no longer needs"),
+              manualUploadBaseDirectory(opts.dbPath || DB_PATH)
+            )
+          )
           .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
       }
       return handle;
@@ -6826,10 +6978,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefConnectionConfirmCoverageHorizon(app, {
     canonicalConnectorKey,
-    confirmCoverageHorizon: (input: unknown) =>
-      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(
-        input as Parameters<ReturnType<typeof getDefaultConnectorCoverageHorizonStore>["confirmCoverageHorizon"]>[0]
-      ),
+    confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) =>
+      getDefaultConnectorCoverageHorizonStore().confirmCoverageHorizon(scope, input),
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
@@ -6918,8 +7068,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     getLatestRunHistoryForProductByConnectionId: (connectorInstanceId: string) =>
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
-    getImportBatchForRun: async (connectorInstanceId: string, runId: string) => {
-      const setId = await getManualImportSetForRun(connectorInstanceId, runId, { includeReleased: true });
+    getImportBatchForRun: async (scope: PersonScope, connectorInstanceId: string, runId: string) => {
+      const setId = await getManualImportSetForRunFor(scope, connectorInstanceId, runId, { includeReleased: true });
       return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
     },
     getOwnerSubjectId,
@@ -6948,14 +7098,15 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // store — this allowlist is the fallback for a manifest declaring NONE,
     // which no registered connector currently does.
     configuredProviderAuthConnectorKeys: opts.configuredProviderAuthConnectorKeys ?? [],
-    createRequestConnectorInstanceStore: () => {
+    createRequestConnectorInstanceStore: (release: ProviderSignInRelease) => {
       const store = createRequestConnectorInstanceStore();
       return {
+        getByBinding: async (binding: Parameters<typeof store.getByBinding>[0]) => await store.getByBinding(binding),
         upsert: async (record: unknown) => {
           const instance = await store.upsert(
             record as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["upsert"]>[0]
           );
-          await attachActivationScheduleForConnection(instance);
+          await attachActivationScheduleForConnection(instance, release.manifest);
           return instance;
         },
       };
@@ -6985,8 +7136,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const explicitAsBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);
       return resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl);
     },
-    resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
-    resolveRegisteredConnectorManifest,
+    resolveSignInRelease: resolveProviderSignInRelease,
     setReferenceTraceId,
   };
   if (providerAuthCtx.exchanger) {
@@ -7221,12 +7371,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // manifest, and a bumped `version` invalidates every existing grant — a
     // one-request grant-wipe DoS. On any internet-facing posture (or when the
     // operator sets PDPP_LOCK_CONNECTOR_REGISTRY=1) we require an owner session
-    // for the register route. In local-dev the route stays open so the
-    // `pnpm dev` / test harness can self-register manifests frictionlessly.
+    // for the register route. A one-person install keeps the route open to
+    // requests from this device, so `pnpm dev` and the test harness can
+    // register manifests.
     // GET /connectors/:id (manifest read) is unchanged — it exposes no user
     // data and is needed by the unauthenticated client-side connect flow.
-    // Registering a connector is an install-wide change. A one-person install on the open posture keeps its
-    // open registry (`whenShared`); once a second person exists, only an admin's session may register.
+    // Registering a connector is an install-wide change. A one-person install on the open posture keeps an
+    // open registry (`whenShared`) for this device only; otherwise an admin's session must register.
     const requireRegisterAdmin = (whenShared: boolean) => (req: ReqLike, res: ResLike, next: () => void) => {
       const adminOnly = () =>
         ownerAuth.requireOwnerSession(req as never, res as never, () => {
@@ -7237,7 +7388,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
         return;
       }
       void readAuthorityPeople.count().then(
-        (people) => (people > 1 ? adminOnly() : next()),
+        // Registering is an owner act: a request that did not come from this device needs the owner's session
+        // (with no password set, that session is the device itself, so it is refused). A one-person install
+        // still takes a request from this device without a session, password or not.
+        (people) => (people > 1 || !requestIsFromThisDevice(req) ? adminOnly() : next()),
         (err: unknown) => handleError(res, err as ApiError),
       );
     };
@@ -7316,7 +7470,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
-    resolveReturnHost: async (clientId: string) => redirectHost((await getRegisteredClient(clientId))?.metadata.redirect_uris),
+    resolveReturnHost: async (clientId: string, deviceCode: string | null) =>
+      deviceCode ? (await pendingOAuthReturnHost(deviceCode, clientId)) ?? null : null,
     // A page render names sources from registered manifests only. The picker's
     // catalog fallback refreshes the signed registry over the network, which can
     // hold a page for about a minute; an unnamed source shows its declared name.
@@ -7505,6 +7660,8 @@ function createOwnerConnectorInstallService(
   return createConnectorInstallService({
     ...installedConnectorManifestRegistration,
     ...registryDependencies,
+    hasActiveRun: connectorHasActiveRun,
+    previousSyncs: previousSyncsOfConnector,
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
@@ -7557,11 +7714,13 @@ function buildRsApp(opts: ServerOpts = {}) {
       (authority) => service?.approvesChallengeAuthority(authority) ?? false
     );
   }
+  const reachableFromOutside = resolveReachableFromOutside(opts);
   app.use(((req: ReqLike, res: ResLike, next: () => void) => {
     const decision = evaluateReachabilityRequest(req, reachabilityContract, {
       hosted,
       mcpSurface: true,
       publishedOrigins,
+      reachableFromOutside,
     });
     if (decision) {
       pdppError(res, decision.status, decision.code, decision.message);
@@ -8527,8 +8686,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) =>
-      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { ownerSubjectId }),
+    getOwnerConnectionDiagnostics: (connectorInstanceId: string, scope: PersonScope) =>
+      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { scope }),
     getOwnerTokenSubjectId,
     handleError,
     listActiveBindingsForGrant,
@@ -8636,6 +8795,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     ownerAuth: () => opts.recoveryOwnerAuth,
     refuse: (res, status, code, message) => pdppError(res, status, code, message),
     fail: (res, error) => handleError(res, error),
+    isFromThisDevice: requestIsFromThisDevice,
   });
   const requireInstallAdmin = requireSignedInSession("server_page");
   // The same admin check for the resource-server routes the console reads with the admin's owner bearer (no
@@ -8645,16 +8805,18 @@ function buildRsApp(opts: ServerOpts = {}) {
     { people: createPeopleStore(), readSession: async () => null },
     { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
   );
-  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
-  // install: digest must be in the verified catalog; update: the catalog's latest), so any
-  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  // Install takes only verified catalog artifacts (server/connector-install/index.ts: the digest must be in the
+  // verified catalog), so any signed-in person may add one at its current version. Update, update batches, the
+  // automatic-update setting, uninstall and local sources change the install for everyone and stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
   // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  const callerInstallSubject = (req: unknown): string | null =>
+    // The cookie routes carry a read authority; the bearer routes (readiness, auto-update) carry the person's own owner token.
+    (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
+    (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id ??
+    null;
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
-    // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
-    const subject =
-      (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
-      (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id;
+    const subject = callerInstallSubject(req);
     return subject ? isLiveAdmin(await createPeopleStore().findBySubject(subject)) : false;
   };
 
@@ -8668,6 +8830,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    callerSubject: callerInstallSubject,
+    canContinueManualUpdate: async (person: string) => {
+      // A batch started by an admin stops continuing when that person stops being a live admin.
+      return isLiveAdmin(await createPeopleStore().findBySubject(person));
+    },
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
@@ -8692,7 +8859,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     unavailable: opts.reachability?.unavailable,
     passwordSet: opts.reachability?.passwordSet,
     statePaths: opts.reachability?.statePaths,
-    operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
+    operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER), !!opts.reachability?.service),
     setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
     usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
     requireToken, requireOwner, requireAdmin: requireInstallAdmin, requireAdminBearer: requireInstallAdminBearer,
@@ -9047,6 +9214,7 @@ async function startServerOwned(
   const connectorEnvironmentPolicy = resolveConnectorEnvironmentPolicy(opts);
   setConnectorSummaryReconcileObservationSink(createConnectorSummaryReconcileObservationSink(logger));
   const nativeConfig = validateNativeConfiguration(opts);
+  assertConnectorInstanceWriteSettings();
   const storageBackend = (
     resolveStorageBackend as (...args: unknown[]) => {
       backend: string;
@@ -9137,6 +9305,15 @@ async function startServerOwned(
 
   const people = createPeopleStore();
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
+  // The identity file and this database must agree, before anything is made from the identity.
+  const identityDataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
+  const instanceIdentity = createInstanceIdentityProvider(identityDataDir);
+  await enforceInstanceIdentityPin({
+    acceptReplacing: process.env[ACCEPT_NEW_IDENTITY_ENV]?.trim() || undefined,
+    dataDir: identityDataDir,
+    identity: instanceIdentity,
+    warn: (message) => logger.warn(message),
+  });
   const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
   if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
   await adoptLegacyCimdDocuments(personScopeFromCheckedSubject(installOwnerSubjectId, "owner_session"));
@@ -9165,7 +9342,7 @@ async function startServerOwned(
   }
   const hasOtherPersonPassword = !configuredOwnerPassword && ownerPasswordVerifier === null && (await people.list()).some(
     (person) => person.subjectId !== installOwnerSubjectId &&
-      person.removedAt === null && person.pausedAt === null && person.hasVerifier
+      isActivePerson(person) && person.hasVerifier
   );
   const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
   const hasActiveHouseholdProvider = Boolean(await readOidcConfig("active"));
@@ -9272,7 +9449,7 @@ async function startServerOwned(
   // boot over it would take every VISIBLE record offline too. Runs here, with
   // the other boot reconciliations and before HTTP routes mount, so a restart
   // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(logger);
+  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
 
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
@@ -9300,7 +9477,11 @@ async function startServerOwned(
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const sweepManualUploadStaging = () =>
-    cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
+    cleanExpiredManualUploadStaging(
+      systemScope("sweep import files that no import set claims"),
+      importBaseDir,
+      createRequestManualUploadArtifactStore()
+    );
   await sweepManualUploadStaging();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
@@ -9412,9 +9593,7 @@ async function startServerOwned(
     } catch {
       return;
     }
-    const normalizedHost = parsed.hostname.toLowerCase();
-    const isLoopback = normalizedHost === "localhost" || normalizedHost === "127.0.0.1" || normalizedHost === "::1";
-    if (!isLoopback) {
+    if (!isThisDeviceHost(parsed.hostname)) {
       return;
     }
     const defaultPortForScheme = parsed.protocol === "https:" ? 443 : 80;
@@ -9536,6 +9715,9 @@ async function startServerOwned(
     ...(connectorInstallService.isConnectorRestorePending
       ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
       : {}),
+    ...(connectorInstallService.hasPendingSwap
+      ? { hasPendingConnectorSwap: connectorInstallService.hasPendingSwap }
+      : {}),
     ...(connectorInstallService.peekVerifiedCatalog
       ? { peekVerifiedConnectorCatalog: connectorInstallService.peekVerifiedCatalog }
       : {}),
@@ -9619,7 +9801,9 @@ async function startServerOwned(
       await notifyDeviceSilenceOpened(result, {
         config: webPushConfig,
         connectorDisplayName: async (connectorId, ownerSubjectId, connectionId) => {
-          const summary = await getConnectorSummaryForRoute(connectionId, controller, { ownerSubjectId });
+          const summary = await getConnectorSummaryForRoute(connectionId, controller, {
+            scope: personScopeForConnectionOwner(DEVICE_SILENCE_PUSH_SCOPE, ownerSubjectId),
+          });
           return formatConnectionDisplayName(summary?.display_name, summary?.connector_display_name, connectorId);
         },
         log: logger as never,
@@ -9645,7 +9829,7 @@ async function startServerOwned(
       );
     },
     runEvidenceSweep: (args) =>
-      runBoundedSummaryEvidenceSweep({
+      runBoundedSummaryEvidenceSweep(systemScope("bounded summary evidence sweep across every connection"), {
         ...(args.afterId === undefined ? {} : { afterId: args.afterId }),
         ...(args.firstTranche === undefined ? {} : { firstTranche: args.firstTranche }),
         maxDurationMs: args.maxDurationMs,
@@ -9896,8 +10080,34 @@ async function startServerOwned(
   // the held routes through this one accessor once the service exists.
   let reachability: StartedReachability | undefined = opts.reachability;
   const publishedOrigins = opts.publishedOrigins ?? (() => reachability?.service?.publishedOrigins() ?? []);
+  // Until the host has started (or found it has no) reachability service, routes left by an earlier
+  // run may still deliver requests here, so nothing is proven local before then.
+  let reachabilitySettled = opts.reachability !== undefined;
+  // A host that failed to start cannot list or close what an earlier run left, so that stays unknown.
+  let reachabilityHostFailed = false;
+  const remoteAccessPosture = remoteAccessPostureOnReader(runtimeDataDir);
+  // Read before any host starts, as an earlier run left the data. It counts only if no host is selected:
+  // nothing here can then list or close a route that run opened.
+  // An injected context without a service is read the same way: its type requires a reason, but a caller
+  // outside the type checker may still pass neither.
+  const unhostedRouteMayRemainAtStart =
+    !opts.reachability?.service && unhostedRouteMayRemain({ dataDir: runtimeDataDir, env: process.env });
+  await remoteAccessPosture.ready;
+  const reachableFromOutside =
+    opts.reachableFromOutside ??
+    (() =>
+      serverMayBeReachableFromOutside({
+        hostFailed: reachabilityHostFailed,
+        hostUnavailable: Boolean(reachability?.unavailable),
+        postureOn: remoteAccessPosture.isOn(),
+        serviceMayCarry: reachability?.service?.mayCarryOutsideRequests() === true,
+        settled: reachabilitySettled,
+        unhostedRouteMayRemain: !reachability?.service && unhostedRouteMayRemainAtStart,
+      }));
   const asApp = buildAsApp({
+    instanceIdentity,
     publishedOrigins,
+    reachableFromOutside,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
@@ -9951,6 +10161,9 @@ async function startServerOwned(
     publicDynamicClientRegistrationRateLimit: opts.publicDynamicClientRegistrationRateLimit,
     referenceRevision: opts.referenceRevision,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
+    resolveSameWifiPaused: (resource: string | null) => readPausedSameWifiAddress(
+      resource, hasPublicUrl || publishedOrigins().length > 0, reachability?.readPausedLanReason,
+    ),
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     staticSecretCredentialProber,
     streamingClearTimeout: opts.streamingClearTimeout,
@@ -10080,15 +10293,18 @@ async function startServerOwned(
   reachability = opts.reachability ?? await startHostReachability({
     dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
     passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
+    // The owner gate the routes would expose: open (no sign-in) means a route stays refused.
+    ownerSignInOn: () => recoveryAuthBridge.current?.enabled === true,
     profile: opts.reachabilityProfile,
     ...(opts.reachabilityRecoveryRetry !== undefined ? { recoveryRetry: opts.reachabilityRecoveryRetry } : {}),
     rsPort: requestedRsPort,
   }).catch((err) => {
     logger.warn({ code: (err as { code?: string }).code }, "Remote access host is unavailable");
+    reachabilityHostFailed = true;
     return undefined;
   });
   const reachabilityOperations = new ReachabilityOperations(
-    path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"),
+    path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER),
     !!reachability?.service
   );
   // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
@@ -10114,9 +10330,12 @@ async function startServerOwned(
       }
     })
     .catch(() => logger.warn("reachability restart reconcile failed"));
+  // The service now answers for every route it holds, including the restart reconcile it just began.
+  reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
     publishedOrigins,
+    reachableFromOutside,
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     appConfigStore: opts.appConfigStore,
@@ -10185,9 +10404,14 @@ async function startServerOwned(
   runtimeContext.selfCallRsUrl = `http://${selfCallUrlHost}:${rsPort}`;
   await controller.promoteBrowserSurfaceLeasesAfterBoot();
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
-  if (!opts.reachability) {
-    void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
-  }
+  // Until this settles, and after it fails, what the library holds is unknown, so no request is proven local.
+  const reachabilityRecoveryDone: Promise<void> =
+    !opts.reachability && reachability?.service
+      ? reachability.service.recoverFromLibrary().then(
+          () => undefined,
+          () => logger.warn("reachability library recovery remains unknown")
+        )
+      : Promise.resolve();
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
   owner.checkpoint("resource server bound");
 
@@ -10462,7 +10686,7 @@ async function startServerOwned(
   const startupRunHistoryActorBackfillDone = new Promise<void>((resolve) => {
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryActorBackfillToCompletion({
+      void runStartupRunHistoryActorBackfillToCompletion(systemScope("fill missing run actor types after startup"), {
         batchSize: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_BATCH_SIZE,
         maxRounds: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_MAX_ROUNDS,
       })
@@ -10558,7 +10782,10 @@ async function startServerOwned(
   }
   const manualImportCleanup = setInterval(
     () => {
-      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+      Promise.all([
+        cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
+        sweepManualUploadStaging(),
+      ]).catch((err) =>
         logger.warn({ err }, "manual upload cleanup failed")
       );
     },
@@ -10617,6 +10844,18 @@ async function startServerOwned(
           }
         }
       })();
+  if (!nativeConfig?.nativeManifest) {
+    const stopAutoUpdates = startConnectorAutoUpdates(connectorInstallService, {
+      onChanged: () => {
+        invalidateConnectorSummariesCache();
+        void schedulerManager?.refresh().catch((err) => {
+          logger.warn({ err }, "could not refresh schedules after an automatic connector update");
+        });
+      },
+      onError: (err) => logger.warn({ err }, "automatic connector update round failed"),
+    });
+    rsServer.once("close", stopAutoUpdates);
+  }
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.postListenerStartup);
   const startupTotalMs = startupProfileEnabled
     ? Number((performance.now() - startupTimingStartedAt).toFixed(3))
@@ -10691,6 +10930,8 @@ async function startServerOwned(
     // evidence-sweep round — see connector-maintenance-sweep.ts).
     stopConnectorMaintenanceSweep,
     stopPostgresDerivedIndexMaintenance,
+    // Settles when the boot listing of the reachability library has succeeded or failed.
+    reachabilityRecoveryDone,
     // Closes the routes this host owns. The CLI shutdown path awaits it before
     // storage closes; it is bounded and idempotent.
     stopReachability: async () => {
@@ -11199,6 +11440,7 @@ export function createReferenceSchedulerManager({
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
+            ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
@@ -11319,8 +11561,9 @@ export function createReferenceSchedulerManager({
         // occasionally missing one debt-bounded forward run.
         try {
           const instanceId = connectorInstanceId || connectorId;
-          await reconcileDirtyConnectorSummaryEvidence([instanceId]);
-          const evidence = await getConnectorSummaryEvidence(instanceId);
+          const repairScope = systemScope("repair a new connection's summary evidence");
+          await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]));
+          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
           return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -11337,6 +11580,11 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
+      // The newest run is read inside the scheduled person's own runs.
+      getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
+        getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
+          (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
+        ),
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);
@@ -11974,9 +12222,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
           finish();
         }
       });
-    // Close the remote-access route this process owns. It runs beside the HTTP
-    // drain, is bounded by REACHABILITY_SHUTDOWN_DEADLINE_MS, and must settle
-    // before storage closes so its journal writes land.
+    // Close the remote-access routes this process owns beside the HTTP drain.
+    // Its wait is bounded by the close deadline plus the journal grace;
+    // returning does not guarantee its journal writes landed.
     const reachabilityClosed = (server.stopReachability?.() ?? Promise.resolve()).catch((err) => {
       cliLogger.warn({ err }, "remote access route close failed during shutdown");
     });

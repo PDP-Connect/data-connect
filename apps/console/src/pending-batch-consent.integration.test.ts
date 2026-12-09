@@ -102,7 +102,7 @@ test("a batch approval opens for the owner and survives a return from sign-in", 
     headers: { "content-type": "application/json" },
     method: "POST",
   });
-  assert.equal(staged.status, 201);
+  assert.equal(staged.status, 201, await staged.clone().text());
   const { request_uri: requestUri } = (await staged.json()) as { request_uri: string };
   const deviceCode = auth.parsePendingConsentRequestUri(requestUri);
   assert.ok(deviceCode);

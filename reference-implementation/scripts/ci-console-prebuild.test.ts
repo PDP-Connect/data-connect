@@ -73,10 +73,10 @@ const REFERENCE_LANES: ReferenceLane[] = [
 ];
 
 const WORKSPACE_BUILD_COMMANDS = [
-  "npm --prefix packages/connector-protocol run build",
-  "npm --prefix packages/collector-runtime run build",
-  "npm --prefix reference-implementation/vendor/read-core run build",
-  "npm --prefix reference-implementation/vendor/mcp-server run build",
+  "pnpm --dir packages/connector-protocol run build",
+  "pnpm --dir packages/collector-runtime run build",
+  "pnpm --dir reference-implementation/vendor/read-core run build",
+  "pnpm --dir reference-implementation/vendor/mcp-server run build",
 ];
 
 test("missing console build output explains how to build it locally", async () => {
@@ -92,7 +92,7 @@ test("missing console build output explains how to build it locally", async () =
       assert.ok(error.message.includes("standalone"));
       assert.ok(error.message.includes("server.js"));
       assert.match(error.message, /in shard test-missing-build/);
-      assert.match(error.message, /npm --prefix apps\/console run build.*locally/);
+      assert.match(error.message, /pnpm --dir apps\/console run build.*locally/);
       return true;
     });
   } finally {
@@ -165,7 +165,7 @@ test("console build paths have one helper and every reader uses it", async () =>
     "console build lookup must have one exported function"
   );
   assert.match(helper, /Console build output is missing/);
-  assert.match(helper, /npm --prefix apps\/console run build/);
+  assert.match(helper, /pnpm --dir apps\/console run build/);
 
   for (const lane of REFERENCE_LANES) {
     const timings = readShardTimings(lane.profile);
@@ -212,7 +212,7 @@ test("each reference lane builds only in shards that read console output and cle
     assert.equal(restoreCache.match(/^ {8}if:.*$/m)?.[0]?.trim(), `if: matrix.shard == ${lane.consoleShards.join(" || matrix.shard == ")}`);
     assert.match(restoreCache, /id: console-cache/);
     assert.match(restoreCache, /uses: \.\/\.github\/actions\/console-build-cache/);
-    assert.match(build, /run: npm --prefix apps\/console run build/);
+    assert.match(build, /run: pnpm --dir apps\/console run build/);
     assert.match(build, /NEXT_TELEMETRY_DISABLED: "1"/);
     assert.match(build, /PDPP_WEB_BUILD_WORKERS: "1"/);
     assert.match(build, /NEXT_PUBLIC_ASK_E2E: ""/);
@@ -223,7 +223,7 @@ test("each reference lane builds only in shards that read console output and cle
     assert.ok(shard.indexOf(clear) < shard.indexOf(build), "stale output must be removed before the scoped build");
     assert.ok(shard.indexOf(build) < testIndex, "the selected shard must build before its tests start");
     assert.equal(
-      (shard.match(/^\s*run: npm --prefix apps\/console run build\s*$/gm) ?? []).length,
+      (shard.match(/^\s*run: pnpm --dir apps\/console run build\s*$/gm) ?? []).length,
       1,
       "each shard job must have one inline console build step guarded by its dependent shard condition"
     );
@@ -269,7 +269,7 @@ test("each reference lane builds only in shards that read console output and cle
   );
   for (const input of [
     /key: next-build-cache-v1-/,
-    /hashFiles\('package-lock\.json'\)/,
+    /hashFiles\('pnpm-lock\.yaml', 'pnpm-workspace\.yaml'\)/,
     /apps\/console\/\*\*/,
     /!apps\/console\/node_modules\/\*\*/,
     /!apps\/console\/\.next\/\*\*/,
@@ -288,7 +288,7 @@ test("each reference lane builds only in shards that read console output and cle
   }
   const restoreKeys = action.split("restore-keys:")[1] ?? "";
   assert.match(restoreKeys, /next-build-cache-v1-/);
-  assert.match(restoreKeys, /hashFiles\('package-lock\.json'\)/);
+  assert.match(restoreKeys, /hashFiles\('pnpm-lock\.yaml', 'pnpm-workspace\.yaml'\)/);
   assert.match(action, /cache-primary-key:[\s\S]*?value: \$\{\{ steps\.restore\.outputs\.cache-primary-key \}\}/);
   assert.match(action, /cache-hit:[\s\S]*?value: \$\{\{ steps\.restore\.outputs\.cache-hit \}\}/);
   for (const workflow of workflows) {
@@ -323,7 +323,7 @@ test("the installed-tree cache includes verified connector outputs and avoids du
   assert.match(action, /sourceFiles\?\.metadata/);
   assert.match(action, /connectors\/collection-profiles/);
   assert.match(action, /paths\.add\(`connectors\/\$\{company\}`\)/);
-  assert.match(restoredLifecycle, /run: npm run postinstall/);
+  assert.match(restoredLifecycle, /run: pnpm run postinstall/);
   for (const command of WORKSPACE_BUILD_COMMANDS) {
     assert.ok(!restoredLifecycle.includes(command), `restored lifecycle must not repeat ${command}`);
   }
@@ -343,12 +343,12 @@ test("the installed-tree cache includes verified connector outputs and avoids du
     const packageJson = JSON.parse(await readFile(join(REPO_ROOT, path), "utf8")) as {
       scripts?: Record<string, string>;
     };
-    assert.match(packageJson.scripts?.prepare ?? "", /run build/, `${path} must build during npm ci`);
+    assert.match(packageJson.scripts?.prepare ?? "", /run build/, `${path} must build during pnpm install`);
   }
   const mcpServerPackage = JSON.parse(
     await readFile(join(REPO_ROOT, "reference-implementation/vendor/mcp-server/package.json"), "utf8")
   ) as { scripts?: Record<string, string> };
-  assert.match(mcpServerPackage.scripts?.build ?? "", /npm --prefix \.\.\/cli run build/);
+  assert.match(mcpServerPackage.scripts?.build ?? "", /pnpm --dir \.\.\/cli run build/);
 });
 
 test("typecheck runs beside default shards and remains required by the aggregate gate", async () => {
@@ -395,7 +395,7 @@ test("the stacked People PRs run the PostgreSQL shards", async () => {
   const repoRoot = join(__dirname, "../..");
   const workflow = await readFile(join(repoRoot, ".github/workflows/reference-implementation-postgres.yml"), "utf8");
   assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate's own test runs before it decides");
-  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/, "the Decide step runs the gate script");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$EVENT_NAME" "\$BASE_REF"/, "the Decide step runs the gate script");
 
   // A change to a document is not one of the lane's inputs, so only the base decides.
   // Give bash a file as stdin: a gate that can decide from the base alone may
@@ -432,10 +432,10 @@ test("the mutation job builds the console before Stryker's dry run", async () =>
   // baseline. It is not a sharded test lane, so its one build remains in the job.
   const workflow = await readFile(MUTATION_WORKFLOW_PATH, "utf8");
 
-  const buildIndex = workflow.indexOf("npm --prefix apps/console run build");
+  const buildIndex = workflow.indexOf("pnpm --dir apps/console run build");
   assert.notEqual(buildIndex, -1, "the mutation workflow must build apps/console before the dry run");
 
-  const strykerIndex = workflow.indexOf("npx stryker run");
+  const strykerIndex = workflow.indexOf("pnpm exec stryker run");
   assert.notEqual(strykerIndex, -1, "expected the workflow to run stryker");
   assert.ok(buildIndex < strykerIndex, "the console build must come before stryker");
 });
@@ -460,7 +460,7 @@ test("PostgreSQL shard 0 publishes the retained console build and the parallel p
   assert.match(shard, /needs: \[gate\]/);
   assert.match(proofJob, /needs: \[gate\]/);
   assert.match(proofJob, /if: needs\.gate\.outputs\.run == 'true'/);
-  assert.match(baselineBuild, /run: npm --prefix apps\/console run build/);
+  assert.match(baselineBuild, /run: pnpm --dir apps\/console run build/);
   assert.match(proof, /PDPP_TEST_NEXT_DIST_DIR: \.next-test-ci-\$\{\{ github\.run_id \}\}/);
   assert.match(proof, /run: node scripts\/console-custom-distdir-proof\.mjs/);
   assert.match(proofInstall, /id: reference-dependencies/);
@@ -508,8 +508,10 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
   const workflow = await readFile(POSTGRES_WORKFLOW_PATH, "utf8");
   const gate = workflowJob(workflow, "gate");
   const decide = workflowStep(gate, "Decide");
-  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate job tests the decision first");
-  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/);
+  const laneTest = workflowStep(gate, "Test the PostgreSQL lane gate");
+  assert.match(laneTest, /bash scripts\/ci\/postgres-lane-gate-test\.sh/);
+  assert.ok(gate.indexOf(laneTest) < gate.indexOf(decide), "the gate job tests the decision first");
+  assert.match(decide, /bash scripts\/ci\/postgres-lane-gate\.sh "\$EVENT_NAME" "\$BASE_REF"/);
   const mainBoundPullRequestRunsLane = (changedPath: string) =>
     execFileSync("bash", [join(REPO_ROOT, "scripts/ci/postgres-lane-gate.sh"), "pull_request", "main"], {
       encoding: "utf8",
@@ -525,7 +527,7 @@ test("PostgreSQL lane runs on isolated custom Console proof inputs for a main-bo
     "e2e/harness-safety.mjs",
     "apps/console/next.config.mjs",
     "apps/console/package.json",
-    "package-lock.json",
+    "pnpm-lock.yaml",
   ];
   for (const changedPath of isolatedChanges) {
     assert.equal(

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { navTrail } from "../../../../components/navigation-trail.ts";
-import { optionalServerData } from "../../../../lib/server-read.ts";
+import { optionalServerData, readLinkedRecordPolicy } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
@@ -10,20 +10,29 @@ import {
   classifyRecordKind,
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
+  humanRecordTitle,
   humanizeFieldLabel,
   isContentlessRecord,
   formatRecordFieldValue,
+  type StreamManifestEntry,
+  streamSingularLabel,
+  formattedRecordExcerpt,
+  formattedRecordText,
+  isPageCode,
+  recordTextMediaType,
+  recordWebUrl,
 } from "@pdpp/display";
 import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
 import { RecordBodyText } from "../../../../components/record-body-text.tsx";
 import { RecordRow } from "../../../../components/record-row.tsx";
+import { RecordWebLink } from "../../../../components/record-web-link.tsx";
 import { recordDateText, recordFieldEntries } from "../../../../sources/[connector]/[stream]/[recordKey]/record-fields.ts";
 import { RecordDate } from "../../../../sources/[connector]/[stream]/[recordKey]/record-date.tsx";
 import { readPersonLanguage, readPersonZone } from "../../../../history/server-day.ts";
 import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
-import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { buildPeekFields, fieldPolicyOf, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate } from "../../../../explore/explore-presentation.ts";
@@ -60,17 +69,19 @@ import {
   reverseChildListLinksFromManifest,
 } from "../../../../sources/lib/relationships.ts";
 import { manifestFieldLabels } from "../../../../lib/record-field-words.ts";
-import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
+import { midSentenceKind, sourceRecordLabel } from "../../../../lib/source-record-label.ts";
 import { partLinksForRecord } from "../../../../explore/explore-peek-relationships.ts";
 import { RecordPage } from "../../../../components/record-page.tsx";
 import { ReadingView } from "../../../../components/reading-view.tsx";
-import { declaredActorValues, type ReadingStream, readingAuthorLabel, readingAuthorOf, readingParentOf, readingViewEdge, singularKind } from "../../../../sources/lib/reading-view.ts";
+import { type ReadingStream, decodeDeclaredText, readingAuthorLabel, readingParentOf, readingViewEdge } from "../../../../sources/lib/reading-view.ts";
 import { declaredIdentifiers, fieldPlacement, yesNo, yesNoLabel } from "../../../../sources/lib/reading-details.ts";
 import { readReadingPage } from "../../../../sources/lib/reading-view-read.ts";
 import { recordDetailModel } from "../../../../sources/[connector]/[stream]/[recordKey]/record-title.ts";
 import { recordReadingQuery, recordRetryHref, type RecordRetryQuery } from "./record-retry-link.ts";
 
 export const dynamic = "force-dynamic";
+
+type RecordSummary = Parameters<typeof streamSingularLabel>[2];
 
 export default async function RecordDetailPage({
   params,
@@ -93,12 +104,14 @@ export default async function RecordDetailPage({
   let serviceName: string;
   let sourceLabel = routeId;
   let recordMetadata: StreamMetadata | null = null;
-  let recordLabel: string | undefined;
+  let summary: RecordSummary;
   let partMetadata: Record<string, StreamMetadata | null> = {};
   let expandCapabilities: ExpandCapability[] = [];
   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
+  const parentStreamMetadata = new Map<string, StreamMetadata | null>();
   interface ManifestStream {
     name: string;
+    display?: StreamManifestEntry["display"];
     query?: { expand?: Array<{ name: string }> };
     schema?: { properties?: Record<string, unknown> };
     relationships?: Array<{ name: string; stream?: string; foreign_key?: string; cardinality?: string }>;
@@ -130,8 +143,7 @@ export default async function RecordDetailPage({
     expandCapabilities = Array.isArray(metadataResult?.expand_capabilities) ? metadataResult.expand_capabilities : [];
     const connectorManifest = findManifestForConnectorId(manifests, connection.connector_id);
     serviceName = connectorManifest?.display_name ?? connection.connector_display_name ?? sourceLabel;
-    const summary = (connectorManifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}} | undefined)?.mobile?.pageshim?.summary;
-    if (summary?.stream === streamName && summary.singular?.trim()) recordLabel = humanizeFieldLabel(summary.singular);
+    summary = (connectorManifest as {mobile?: {pageshim?: {summary?: RecordSummary}}} | undefined)?.mobile?.pageshim?.summary;
     connectorStreams = (connectorManifest?.streams ?? []) as ManifestStream[];
     childManifestStream = connectorStreams.find((s) => s.name === streamName);
     const partNames = technical ? [] : partExpansionNames(connectorStreams as FeedStream[], expandCapabilities);
@@ -141,15 +153,16 @@ export default async function RecordDetailPage({
     );
     partMetadata = Object.fromEntries(await Promise.all(expandCapabilities.filter(cap => partNames.includes(cap.name)).map(async cap => {
       const target = cap.target_stream ?? cap.stream ?? "";
-      return [target, await optionalServerData(getStreamMetadata(connection.connector_id, target, {connectionId, connectorInstanceId}))];
+      return [target, await readLinkedRecordPolicy(() => getStreamMetadata(connection.connector_id, target, {connectionId, connectorInstanceId}))];
     })));
 
     const parentMetadata = await Promise.all(
       candidateParentStreamsForChild(connectorManifest?.streams, streamName).map(async (parentStream) => {
-        const metadata = await optionalServerData(getStreamMetadata(connection.connector_id, parentStream, {
+        const metadata = await readLinkedRecordPolicy(() => getStreamMetadata(connection.connector_id, parentStream, {
           connectionId,
           connectorInstanceId,
         }));
+        parentStreamMetadata.set(parentStream, metadata);
         return {
           expandCapabilities: Array.isArray(metadata?.expand_capabilities) ? metadata.expand_capabilities : [],
           parentStream,
@@ -190,19 +203,35 @@ export default async function RecordDetailPage({
     );
   }
 
+  // Withheld fields never leave the server: every value below (dates, titles, links) and every prop sent to the
+  // client inspector derive from the record with them removed.
+  const visibleData = omitWithheldFields(record.data, fieldPolicyOf(recordMetadata));
+  if (visibleData === null) {
+    // Unknown field policy never falls back to the raw record: show the segment error page instead.
+    throw new Error("Field permissions could not be read, so this record is not shown.");
+  }
+  record = { ...record, data: visibleData };
+
   // Where a manifest declares that this kind belongs to another that is read in order (a message in a
   // conversation), the record is read inside its parent, scrolled to. Only when the parent can be read.
   const readingStreams = connectorStreams as unknown as ReadingStream[];
+  const singularLabelFor = (name: string) =>
+    streamSingularLabel(name, connectorStreams.find((stream) => stream.name === name), summary);
+  const singularKindInSentence = (name: string) =>
+    midSentenceKind(singularLabelFor(name), { displayName: serviceName }) ?? "record";
   // A record the parent's reading cannot draw (a regenerated reply off the path read, one with nothing to read
   // or no time) stays on its own page, with a link to the conversation, rather than opening a conversation
   // that does not show it. `own=1` is how a conversation that could not place a message sends it here.
   let parentLink: { href: string; name: string } | null = null;
+  let formattedChildBody: { field: string; text: string; title: string } | undefined;
   if (!technical) {
     const contentless = isContentlessRecord(childManifestStream, connectorStreams, record.data);
     const parent = readingParentOf(readingStreams, streamName, record.data);
     const parentRecord = parent ? await optionalServerData(getRecord(connectorId, parent.parentStream, parent.parentKey, {
       connectionId, connectorInstanceId: readInstanceId,
     })) : null;
+    const parentKind = parent && parentRecord ? singularKindInSentence(parent.parentStream) : "record";
+    const openParent = `Open the ${parentKind}`;
     if (contentless) {
       const connectorHref = `/data-sources/${encodeURIComponent(connectionId)}`;
       const ownHref = `${connectorHref}/${encodeURIComponent(streamName)}/${encodeURIComponent(record.id)}`;
@@ -211,15 +240,24 @@ export default async function RecordDetailPage({
         : null;
       const parentSchema = parent && connectorStreams.find((item) => item.name === parent.parentStream)?.schema?.properties;
       const { language, now, zone } = await readRecordPageClock();
-      const title = parent && parentRecord
-        ? recordDetailModel(parentRecord.data, undefined, parentSchema || undefined, parent.parentStream, undefined, { language, now, sourceName: sourceLabel, zone }).preview.title
-        : undefined;
+      // The title is a value of a different record: use that stream's own policy and fail closed.
+      let title: string | null | undefined;
+      if (parent && parentRecord) {
+        const stream = parent.parentStream;
+        const metadata = parentStreamMetadata.has(stream)
+          ? parentStreamMetadata.get(stream)
+          : await readLinkedRecordPolicy(() => getStreamMetadata(connectorId, stream, { connectionId, connectorInstanceId: readInstanceId }));
+        const data = omitWithheldFields(parentRecord.data, fieldPolicyOf(metadata));
+        if (data) {
+          title = recordDetailModel(data, metadata?.field_capabilities, parentSchema || undefined, stream, singularLabelFor(stream), { language, now, sourceName: sourceLabel, zone }).preview.title;
+        }
+      }
       return (
         <RecordroomShellWithPalette>
           <ThingPage title={title ?? (parentHref ? "Conversation" : "Record")} trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel })} technical={`${ownHref}?technical=1`}>
             <RowGroup>
-              <p>{parentHref ? "This is a behind-the-scenes step in this conversation. It has no text." : "This record has no text."}</p>
-              {parentHref ? <Row href={parentHref} name="Open the conversation" /> : null}
+              <p>{parentHref ? `This is a behind-the-scenes step in this ${parentKind}. It has no text.` : "This record has no text."}</p>
+              {parentHref ? <Row href={parentHref} name={openParent} /> : null}
             </RowGroup>
           </ThingPage>
         </RecordroomShellWithPalette>
@@ -231,13 +269,22 @@ export default async function RecordDetailPage({
       if (parent.readable && query?.own !== "1" && !query?.around) {
         redirect(`${parentHref}?around=${encodeURIComponent(record.id)}`);
       }
-      parentLink = { href: parentHref, name: `Open the ${singularKind(sourceRecordLabel(parent.parentStream, connectorStreams as never))}` };
+      parentLink = { href: parentHref, name: openParent };
+      const edge = readingViewEdge(readingStreams, parent.parentStream);
+      if (edge?.childStream === streamName) {
+        const value = record.data[edge.bodyField];
+        const text = typeof value === "string" ? decodeDeclaredText(value, edge.bodyEncoding) : "";
+        if (text.trim() && formattedRecordText(text, edge.bodyMediaType) && !isPageCode(text, { contentMediaType: edge.bodyMediaType })) {
+          formattedChildBody = { field: edge.bodyField, text, title: formattedRecordExcerpt(text, edge.bodyMediaType) };
+        }
+      }
     }
   }
   const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
-  const reading = readingEdge
+  const readingResult = readingEdge
     ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, from: query?.from, parentKey: record.id })
     : null;
+  const reading = readingResult === "open_full_list" ? null : readingResult;
   if (reading?.unplaced && readingEdge && query?.around) {
     redirect(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(readingEdge.childStream)}/${encodeURIComponent(query.around)}?own=1`);
   }
@@ -266,13 +313,14 @@ export default async function RecordDetailPage({
   const displayAt = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : record.emitted_at;
   const fieldProperties = childManifestStream?.schema?.properties;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
+  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
   const detail = recordDetailModel(
-    record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, recordLabel,
-    { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes,
+    record.data, recordMetadata?.field_capabilities, fieldProperties, streamName, streamSingularLabel(streamName, childManifestStream, summary),
+    { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes, identifiers,
   );
   const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
   const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
-  const updatedAt = <RecordDate language={language} zone={zone} value={sourceUpdatedAt} />;
+  const updatedAt = <RecordDate language={language} zone={zone} now={now} value={sourceUpdatedAt} />;
   const inspectorRecord = {
     bodyJson: JSON.stringify(record.data, null, 2),
     connectionDisplayName: sourceLabel,
@@ -280,14 +328,14 @@ export default async function RecordDetailPage({
     connectorId,
     emittedAt: record.emitted_at,
     error: null,
-    fields: buildPeekFields(record.data, fieldCapabilities),
+    fields: buildPeekFields(record.data, fieldCapabilities.filter((field) => field.granted)),
     readUrl: recordReadUrl,
     recordId: record.id,
     recordSizeBytes: typeof record.record_json_bytes === "number" ? record.record_json_bytes : null,
     // Honest: the authored date is shown only when a semantic field is declared;
     // the inspector keeps its raw value under Details.
     semanticTimestamp: semanticTs
-      ? { label: semanticTs.field, value: semanticTs.value }
+      ? { field: semanticTs.field, label: semanticTs.field, value: semanticTs.value }
       : null,
     stream: streamName,
   };
@@ -310,6 +358,21 @@ export default async function RecordDetailPage({
     { connectionId, parentRecordKey: record.id, parentStream: streamName },
     forwardChildListKeys
   );
+  // Relation links can serialize a child field name in their query string. An expansion grant
+  // alone does not prove that its child key is readable. Only check fields these links would expose.
+  const childLinkStreams = new Set([
+    ...relatedLinks.filter((link) => link.navigable && link.childParentKeyField).map((link) => link.targetStream),
+    ...reverseChildListLinks.map((link) => link.childStream),
+  ]);
+  const otherChildLinkMetadata = await Promise.all([...childLinkStreams].filter((stream) => !Object.hasOwn(partMetadata, stream)).map(async (stream) =>
+    [stream, await readLinkedRecordPolicy(() => getStreamMetadata(connectorId, stream, { connectionId, connectorInstanceId: readInstanceId }))] as const
+  ));
+  partMetadata = { ...partMetadata, ...Object.fromEntries(otherChildLinkMetadata) };
+  const childKeyVisible = (stream: string, name: string) =>
+    partMetadata[stream]?.field_capabilities?.[name]?.granted === true;
+  const visibleRelatedLinks = relatedLinks.filter((link) =>
+    !link.childParentKeyField || childKeyVisible(link.targetStream, link.childParentKeyField));
+  const visibleReverseLinks = reverseChildListLinks.filter((link) => childKeyVisible(link.childStream, link.foreignKey));
   // Child → parent back-links from two sources:
   //   1. Parent streams' expand_capabilities (server metadata, covers parent-declared has_many/has_one)
   //   2. Child's own manifest has_one relationships (covers child-declared has_one like Chase transactions→account)
@@ -322,17 +385,41 @@ export default async function RecordDetailPage({
   // accounts) point at different parent records, so both must render.
   const allParentBackLinks = mergeParentBackLinks(parentBackLinkFromMeta, childHasOneLinks);
 
-  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], {relatedLinks, reverseChildListLinks});
+  const permittedPartHrefs = new Set([
+    ...visibleRelatedLinks.map(link => link.href),
+    ...visibleReverseLinks.map(link => link.href),
+  ]);
+  const fullChildList = (stream: string) => ({
+    href: `${connectorHref}/${encodeURIComponent(stream)}`,
+    name: `Open the full list of ${humanizeFieldLabel(stream).toLowerCase()}`,
+  });
+  // An authorized expansion can still be shown when its relation key may not
+  // be put in a browser URL. The plain list does not claim to show only these children.
+  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], { relatedLinks, reverseChildListLinks }).map(link => {
+    if (permittedPartHrefs.has(link.href)) return link;
+    const full = fullChildList(link.stream);
+    return { ...link, href: full.href, fullListLabel: full.name };
+  });
 
-  // The children read in order below are the page's content; they are not also a row of links.
-  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(reading && part.stream === readingEdge?.childStream));
+  // Use the reading view or its fallback for this child stream, not a second set of links.
+  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(readingResult && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
+  const fullListFallbacks = new Set([...childLinkStreams].filter(stream =>
+    !fieldPolicyOf(partMetadata[stream]) && !parts.some(part => part.stream === stream)));
+  if (readingEdge && (readingResult === "open_full_list" || reading?.continuationUnavailable)) fullListFallbacks.add(readingEdge.childStream);
 
   const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
+  // A client receives every prop, including keys of metadata maps. Pass only labels and types of displayed fields.
+  const keepVisibleFields = <T,>(entries: Readonly<Record<string, T>>) =>
+    Object.fromEntries(Object.entries(entries).filter(([name]) => Object.hasOwn(visibleData, name)));
   const renderField = ([name, value]: readonly [string, unknown]) => {
     // A true/false value reads Yes or No, under a label that does not start with "Is".
     if (typeof value === "boolean") {
       return <Field key={name} label={yesNoLabel(fieldLabels[name] ?? humanizeFieldLabel(name))}><p className="rr-g-record-text">{yesNo(value)}</p></Field>;
+    }
+    const url = recordWebUrl(value);
+    if (url) {
+      return <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}><p className="rr-g-record-text"><RecordWebLink href={url.href} host={url.host} /></p></Field>;
     }
     const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, zone, language);
     return (
@@ -345,25 +432,29 @@ export default async function RecordDetailPage({
   // One rule decides which fields a person reads here (reading-details.ts): identifiers and structured values are
   // left to the technical details page. Read as a conversation, so is a field with no plain label; the fields the
   // manifest names show in the open, and dates and yes/no values sit under one fold.
-  const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
   const placed = ([name, value]: readonly [string, unknown]) => fieldPlacement({ identifiers, label: fieldLabels[name], leftoverIsTechnical: Boolean(reading), name, role: fieldCapabilities.find(field => field.name === name)?.role, schema: recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], value });
   // The author the manifest declares, of a record that has a body, is read above the body and not again below it.
   // The first declared actor field that is not an identifier (never content) and names someone is the one. Where
   // the manifest declares which values are the owner, the service or another, it reads as on a conversation.
   const authorOf = ([name, value]: readonly [string, unknown]): string | undefined => {
     if (typeof value !== "string" || !value.trim() || placed([name, value]) === "technical") return undefined;
-    const classes = declaredActorValues((fieldProperties?.[name] as { x_pdpp_actor_values?: unknown } | undefined)?.x_pdpp_actor_values);
-    const by = classes ? readingAuthorOf(classes, value) : null;
-    return classes ? (by ? readingAuthorLabel(by, serviceName) : undefined) : value.trim();
+    if (isPageCode(value, fieldCapabilities.find(field => field.name === name)?.schema) || recordWebUrl(value)) return undefined;
+    const by = detail.actors.get(name)?.by;
+    return by ? readingAuthorLabel(by, serviceName) : undefined;
   };
   const authors = textPartCount > 0 ? fieldCapabilities.filter(field => field.granted && field.role === "actor").map(field => ({ label: authorOf([field.name, detail.visible[field.name]]), name: field.name })) : [];
   const chosen = authors.find(candidate => candidate.label);
-  const ownBody = !reading && textPartCount === 0 ? detail.body : undefined;
+  const ownBody = !reading && textPartCount === 0 ? formattedChildBody?.text ?? detail.body : undefined;
   const senderValue = ownBody && detail.senderField ? authorOf([detail.senderField, detail.visible[detail.senderField]]) : undefined;
   const sender = senderValue && detail.sender ? senderValue : undefined;
-  const author = chosen?.label;
-  const promoted = new Set([chosen?.name, ownBody ? detail.bodyField : undefined, sender ? detail.senderField : undefined]);
-  const shown = fieldEntries.filter(([name]) => !promoted.has(name)).filter(entry => placed(entry) !== "technical");
+  const author = chosen?.name === detail.titleSenderField ? undefined : chosen?.label;
+  const promoted = new Set([chosen?.name, ownBody ? formattedChildBody?.field ?? detail.bodyField : undefined, sender ? detail.senderField : undefined, detail.titleSenderField]);
+  const shown = fieldEntries.flatMap(([name, value]) => {
+    const actor = detail.actors.get(name);
+    if (promoted.has(name) || actor?.hide || placed([name, value]) === "technical") return [];
+    const displayValue = actor?.undeclared && actor.by?.who === "other" ? actor.by.name : value;
+    return [[name, displayValue] as const];
+  });
   const namedRows = reading ? shown.filter(([name]) => fieldLabels[name]).map(renderField) : [];
   const fieldRows = (reading ? shown.filter(([name]) => !fieldLabels[name]) : shown).map(renderField);
   const recordPath = `${streamHref}/${encodeURIComponent(recordId)}`;
@@ -375,9 +466,11 @@ export default async function RecordDetailPage({
       earlierHref={reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
       focusId={reading.focusId}
       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
+      kindSingular={singularKindInSentence(readingEdge.childStream)}
       fromStartHref={reading.farIn ? recordPath : undefined}
-      parentKind={singularKind(sourceRecordLabel(streamName, connectorStreams as never))}
+      parentKind={singularKindInSentence(streamName)}
       laterHref={reading.nextCursor ? `${recordPath}?${reading.bound ? `from=${encodeURIComponent(reading.bound)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
+      language={language}
       zone={zone}
     />
   ) : null;
@@ -387,23 +480,26 @@ export default async function RecordDetailPage({
       {technical ? <TechnicalPage intro="Ids and raw values for whoever is helping you with a problem." title="Technical details for this record" trail={navTrail("/data-sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
 
       <RecordInspector
-        fieldLabels={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])}
+        fieldLabels={keepVisibleFields(fieldLabels)}
         streamLabel={sourceRecordLabel(streamName, connectorStreams as never)}
-        fieldSchemaTypes={deriveFieldSchemaTypes(recordMetadata)}
+        fieldSchemaTypes={keepVisibleFields(deriveFieldSchemaTypes(recordMetadata))}
         hiddenBodyFields={semanticTs ? [semanticTs.field] : undefined}
         record={inspectorRecord}
         relationships={{
           parentBackLinks: allParentBackLinks,
-          relatedLinks,
-          reverseChildListLinks,
+          relatedLinks: visibleRelatedLinks,
+          reverseChildListLinks: visibleReverseLinks,
         }}
         streamRecordsHref={streamHref}
       />
       </TechnicalPage> : <RecordPage
-        title={detailPreview.title ?? "Record"}
+        title={formattedChildBody ? humanRecordTitle(formattedChildBody.title)?.slice(0, 80) ?? detailPreview.title ?? "Record" : detailPreview.title ?? "Record"}
         origin={updatedAt}
-        sender={sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
+        sender={detail.actors.get(detail.senderField ?? "")?.undeclared
+          ? detail.senderField !== detail.titleSenderField ? sender : undefined
+          : sender && detailPreview.title !== `From ${sender}` ? sender : undefined}
         body={ownBody}
+        bodyMarkdown={ownBody ? Boolean(formattedChildBody) || formattedRecordText(ownBody, recordTextMediaType(fieldCapabilities.find(field => field.name === detail.bodyField)?.schema)) : undefined}
         trail={navTrail("/data-sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
         foldFields={Boolean(ownBody) || textPartCount > 0 || Boolean(reading)}
@@ -416,8 +512,12 @@ export default async function RecordDetailPage({
           {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.relation ?? part.stream} label={humanizeFieldLabel(part.stream)}>
           {part.rows.map(child => {
             const metadata = partMetadata[part.stream];
-            const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: field.granted !== false, role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
+            const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: isFieldGranted(field), role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
             const fieldTypes = deriveDeclaredFieldTypes(metadata);
+            const properties = {
+              ...Object.fromEntries(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
+              ...connectorStreams.find(item => item.name === part.stream)?.schema?.properties,
+            };
             const kind = classifyRecordKind(part.stream, child.data, fieldTypes, undefined, roles).kind;
             const display = pickSearchDisplayTimestamp({
               data: child.data,
@@ -429,11 +529,14 @@ export default async function RecordDetailPage({
             });
             const childTime = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : child.emitted_at;
             const displayAt = recordEventTime(childTime, child.data, roles);
-            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles, declaredAttachmentsFromMetadata(metadata)) ?? undefined}} />;
+            return <RecordRow key={child.id} language={language} now={now} zone={zone} entry={{connectionId, connectorId, connectionDisplayName: sourceLabel, stream: part.stream, recordId: child.id, displayAt, emittedAt: child.emitted_at, displayIsSemantic: display.isSemantic, preview: buildRecordPreview(kind, child.data, fieldTypes, roles, declaredAttachmentsFromMetadata(metadata), language, properties) ?? undefined}} />;
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}
-          {parts.some(part => part.fallback) ? <RowGroup label="In this record">{parts.filter(part => part.fallback).map(part => <Row key={part.relation ?? part.stream} href={part.href} name={humanizeFieldLabel(part.stream)} />)}</RowGroup> : null}
+          {parts.some(part => part.fallback) || fullListFallbacks.size ? <RowGroup label="In this record">
+            {parts.filter(part => part.fallback).map(part => <Row key={part.relation ?? part.stream} href={part.href} name={part.fullListLabel ?? humanizeFieldLabel(part.stream)} />)}
+            {[...fullListFallbacks].map(stream => <Row key={stream} {...fullChildList(stream)} />)}
+          </RowGroup> : null}
         </>}
       />}
 

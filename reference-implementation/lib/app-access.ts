@@ -123,7 +123,7 @@ export function returnHostFrom(redirectUris: unknown, clientIdHost: string | nul
   }
   const hosts = redirects.map((redirect) => {
     const url = typeof redirect === "string" ? URL.parse(redirect) : null;
-    return url && (url.protocol === "https:" || url.protocol === "http:") && url.hostname ? url.hostname.toLowerCase() : null;
+    return url && (url.protocol === "https:" || url.protocol === "http:") && url.hostname ? url.host.toLowerCase() : null;
   });
   return hosts.every((host) => host !== null && host === hosts[0]) ? "web_redirect" : "other_redirect";
 }
@@ -149,6 +149,13 @@ function loopbackRedirectPath(redirect: unknown): string | null {
 /** True only when every registered redirect is an http(s) loopback address: one public or custom-scheme callback makes it false. */
 export function allRedirectsLoopback(redirectUris: unknown): boolean {
   return Array.isArray(redirectUris) && redirectUris.length > 0 && redirectUris.every((redirect) => loopbackRedirectPath(redirect) !== null);
+}
+
+/** Only name a return host if every possible callback gives the same answer. */
+export function knownRedirectHost(redirectUris: unknown): string | null {
+  if (allRedirectsLoopback(redirectUris)) return "this computer";
+  if (!Array.isArray(redirectUris) || returnHostFrom(redirectUris, null) !== "web_redirect") return null;
+  return URL.parse(redirectUris[0])?.host ?? null;
 }
 
 export function loopbackReturnPath(redirectUris: unknown): string | null {
@@ -308,7 +315,8 @@ export function projectAppAccess(
       const registeredName = text(metadata.client_name)?.trim();
       const storedName = storedNames.get(row.client_id)?.name;
       const clientHost = row.metadata_json === null ? httpsIdentityHost(row.client_id) : null;
-      const host = redirectHost(metadata.redirect_uris) ?? clientHost;
+      const knownHost = knownRedirectHost(metadata.redirect_uris);
+      const host = (knownHost === "this computer" ? null : knownHost) ?? redirectHost(metadata.redirect_uris) ?? clientHost;
       let nameSource: AppAccess["client_name_source"] = null;
       if (registeredName) {
         nameSource = "registration";

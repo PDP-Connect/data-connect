@@ -59,8 +59,10 @@ const nextConfig = {
     "/llms.txt": ["../../docs/agent-skills/**/*.md"],
     "/well-known/skills/**": ["../../docs/agent-skills/**/*.md"],
     // The icon resolver reads this offline corpus by path at runtime rather
-    // than importing each SVG, so Next's standalone tracer cannot infer it.
-    "/*": ["../../node_modules/simple-icons/data/simple-icons.json", "../../node_modules/simple-icons/icons/*.svg"],
+    // than importing each SVG, so Next's standalone tracer cannot infer it. The
+    // package is a dependency of this app, so pnpm links it under this app's
+    // own node_modules, not the repository root's.
+    "/*": ["node_modules/simple-icons/data/simple-icons.json", "node_modules/simple-icons/icons/*.svg"],
   },
   outputFileTracingRoot: path.join(__dirname, "../.."),
   reactStrictMode: true,

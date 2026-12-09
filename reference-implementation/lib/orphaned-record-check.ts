@@ -5,14 +5,23 @@
  * Boot-time record-attribution consistency check.
  *
  * Standing principle P1: no data known to the system may be invisible in the
- * UI. Every read surface the owner has — the Sources list, Explore's
- * connection facets, Add Source — enumerates connections from
- * `connector_instances` and then reads records scoped by
- * `connector_instance_id`. A live (`NOT deleted`) record whose
- * `connector_instance_id` has NO `connector_instances` row is therefore
- * unreachable from every one of those surfaces: nothing enumerates it, so
- * nothing can scope a record read to it. It is not deleted, not archived, and
- * not shown — it is silently stranded.
+ * UI. A live (`NOT deleted`) record whose `connector_instance_id` has NO
+ * `connector_instances` row has no owner on record. What reads return it
+ * depends on the server:
+ *
+ * - On a server that has had people (two or more `people` rows), it belongs to
+ *   no one and every read returns it to no one, the administrator included: a
+ *   person's pages and counts read only the connections that person owns
+ *   (`sqlitePersonConnectionFilter` / `postgresPersonConnectionFilter` in
+ *   server/person-scope.ts), and an app's or assistant's grant reaches only
+ *   connections its person still owns (`resolveFanInBindings` in
+ *   server/connection-identity.ts). It is not deleted, not archived, and not
+ *   shown: it is stranded.
+ * - On a server that has only ever had one person, it is that person's: their
+ *   Explore pages and counts, and an app or assistant whose grant names its
+ *   connection id, still return it. Reads that go through the connection row
+ *   (the script token's record list, the records timeline) do not. The
+ *   before-invite check gives it an owner again before anyone else can join.
  *
  * This module does not repair that state; repair is a data decision the owner
  * must approve. It makes the state LOUD at boot, because the alternative the
@@ -34,6 +43,7 @@
  */
 
 import { getDb } from "../server/db.ts";
+import { requireSystemScope, type SystemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 
 /** One stranded connector-instance id and how much live data it holds. */
@@ -79,6 +89,12 @@ export interface OrphanedRecordCheckResult {
  */
 export const ORPHAN_REPORT_LIMIT = 20;
 
+/**
+ * The four statements, reachable only with an install-wide scope: they look for
+ * records that belong to no connection, so they cannot be read as any one person's.
+ */
+function orphanSql(scope: SystemScope) {
+  requireSystemScope(scope);
 // A live record's `connector_instance_id` with no matching row in
 // `connector_instances`. `NOT deleted` is the same liveness predicate the
 // owner-facing record reads use, so this counts exactly the rows a surface
@@ -156,6 +172,8 @@ SELECT COALESCE(SUM(
           WHERE x.connector_instance_id = o.connector_instance_id AND NOT x.deleted
        )) AS instances
 FROM orphan_ids o`;
+  return { ORPHAN_GROUPS_SQL_POSTGRES, ORPHAN_GROUPS_SQL_SQLITE, ORPHAN_TOTALS_SQL_POSTGRES, ORPHAN_TOTALS_SQL_SQLITE };
+}
 
 type CountValue = number | string | bigint;
 
@@ -188,19 +206,23 @@ function toCount(value: CountValue | null | undefined): number {
  *
  * Read-only. Returns exact aggregate totals plus a bounded itemised list.
  */
-export async function findOrphanedRecords(limit: number = ORPHAN_REPORT_LIMIT): Promise<OrphanedRecordCheckResult> {
+export async function findOrphanedRecords(
+  scope: SystemScope,
+  limit: number = ORPHAN_REPORT_LIMIT
+): Promise<OrphanedRecordCheckResult> {
+  const sql = orphanSql(scope);
   const groupRows: GroupRow[] = [];
   let totals: TotalsRow | undefined;
 
   if (isPostgresStorageBackend()) {
-    const groups = await postgresQuery<GroupRow>(ORPHAN_GROUPS_SQL_POSTGRES, [limit]);
+    const groups = await postgresQuery<GroupRow>(sql.ORPHAN_GROUPS_SQL_POSTGRES, [limit]);
     groupRows.push(...groups.rows);
-    const [totalsRow] = (await postgresQuery<TotalsRow>(ORPHAN_TOTALS_SQL_POSTGRES, [])).rows;
+    const [totalsRow] = (await postgresQuery<TotalsRow>(sql.ORPHAN_TOTALS_SQL_POSTGRES, [])).rows;
     totals = totalsRow;
   } else {
     const db = getDb();
-    groupRows.push(...(db.prepare(ORPHAN_GROUPS_SQL_SQLITE).all(limit) as GroupRow[]));
-    totals = db.prepare(ORPHAN_TOTALS_SQL_SQLITE).get() as TotalsRow | undefined;
+    groupRows.push(...(db.prepare(sql.ORPHAN_GROUPS_SQL_SQLITE).all(limit) as GroupRow[]));
+    totals = db.prepare(sql.ORPHAN_TOTALS_SQL_SQLITE).get() as TotalsRow | undefined;
   }
 
   const groups = groupRows.map((row) => ({
@@ -242,8 +264,11 @@ export interface OrphanCheckLogger {
  * the check ITSELF (a broken query, an unreachable database) does propagate,
  * because that is a real fault rather than a finding.
  */
-export async function checkOrphanedRecordsAtBoot(logger: OrphanCheckLogger): Promise<OrphanedRecordCheckResult> {
-  const result = await findOrphanedRecords();
+export async function checkOrphanedRecordsAtBoot(
+  scope: SystemScope,
+  logger: OrphanCheckLogger
+): Promise<OrphanedRecordCheckResult> {
+  const result = await findOrphanedRecords(scope);
 
   if (result.orphanedRecordCount === 0) {
     logger.info({ orphaned_records: 0 }, "record-attribution check: every live record has an owning connection");

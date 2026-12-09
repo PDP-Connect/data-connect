@@ -54,6 +54,7 @@ import {
   resolveEnrolledSourceKind,
   type SourceKindManifestLike,
 } from "./connector-source-kind.ts";
+import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 interface RouteRequest {
   readonly body?: unknown;
@@ -1591,7 +1592,7 @@ function accumulateGapRow(stats: GapStatMap, gap: GapRow): void {
   }
   const current = stats.get(sourceInstanceId) ?? { lastUpdatedAt: null, pending: 0, reasons: new Set<string>() };
   current.pending += 1;
-  if (!current.lastUpdatedAt || (gap.updated_at && gap.updated_at > current.lastUpdatedAt)) {
+  if (!current.lastUpdatedAt || (gap.updated_at && Date.parse(zoneStoredUtcTimestamp(gap.updated_at)) > Date.parse(zoneStoredUtcTimestamp(current.lastUpdatedAt)))) {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
     current.lastUpdatedAt = gap.updated_at ?? current.lastUpdatedAt;
   }
@@ -1704,7 +1705,7 @@ function projectSourceInstance(
     last_ingest_at: stats.lastIngestAt,
     local_binding_name: source.localBindingId,
     local_collector_gaps: {
-      last_updated_at: gap ? gap.lastUpdatedAt : null,
+      last_updated_at: zoneStoredUtcTimestamp(gap?.lastUpdatedAt ?? null),
       pending_count: gap ? gap.pending : 0,
       reasons: gap ? [...gap.reasons].sort() : [],
       unreliable: unreliableIds.has(source.connectorId),
@@ -2543,6 +2544,7 @@ export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefD
         const code = (err as { code?: unknown } | null)?.code;
         if (
           code === "connector_instance_busy" ||
+          code === "connector_instance_storage_stalled" ||
           code === "device_ingest_retryable" ||
           code === "record_index_busy" ||
           code === "semantic_work_busy" ||
@@ -3250,7 +3252,7 @@ async function reportLocalCollectorGap(
     source_instance_id: sourceInstanceId,
     status: gap.status,
     stream: syntheticStream,
-    updated_at: gap.updated_at,
+    updated_at: zoneStoredUtcTimestamp(gap.updated_at),
   });
 }
 
@@ -3293,7 +3295,7 @@ async function recoverLocalCollectorGap(
     source_instance_id: sourceInstanceId,
     status: recovered.status,
     stream: syntheticStream,
-    updated_at: recovered.updated_at,
+    updated_at: zoneStoredUtcTimestamp(recovered.updated_at),
   });
 }
 

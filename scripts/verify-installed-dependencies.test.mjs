@@ -16,8 +16,10 @@ import {
   CACHED_PATHS,
   cachePaths,
   connectorPaths,
+  INSTALLED_FILES,
   runVerifyInstalledDependencies,
   verifyInstalledTrees,
+  writeInstalledFiles,
 } from "./verify-installed-dependencies.mjs"
 
 const roots = []
@@ -31,47 +33,48 @@ function writeJson(path, value) {
   writeFileSync(path, JSON.stringify(value))
 }
 
-// One tree: a lockfile, the hidden lockfile npm writes after `npm ci`, and a
-// package on disk for each entry. `root` has a workspace `pkg` linked in.
-function createFixture({ withWorkspaceLink = true } = {}) {
+// One tree: the lockfile, the current lockfile pnpm writes after an install, a
+// package in the virtual store for each entry, and the file list the save step
+// writes. `left-pad` is linked from node_modules into the store, as pnpm does.
+function createFixture({ withStoreLink = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "installed-deps-"))
   roots.push(root)
-  writeJson(join(root, "package-lock.json"), {
-    packages: {
-      "": {},
-      "node_modules/left-pad": { version: "1.3.0" },
-      "node_modules/pkg": { resolved: "workspace/pkg", link: true },
-      "workspace/pkg": { version: "0.0.1" },
-    },
-  })
-  writeJson(join(root, "node_modules", ".package-lock.json"), {
-    packages: {
-      "node_modules/left-pad": { version: "1.3.0" },
-      "node_modules/pkg": { resolved: "workspace/pkg", link: true },
-      "workspace/pkg": { version: "0.0.1" },
-    },
-  })
-  writeJson(join(root, "node_modules", "left-pad", "package.json"), {
-    name: "left-pad",
-    version: "1.3.0",
-  })
-  writeJson(join(root, "workspace", "pkg", "package.json"), {
-    name: "pkg",
-    version: "0.0.1",
-  })
-  if (withWorkspaceLink) {
-    symlinkSync(
-      join(root, "workspace", "pkg"),
-      join(root, "node_modules", "pkg"),
-      "junction"
-    )
+  writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  mkdirSync(join(root, "node_modules", ".pnpm"), { recursive: true })
+  writeFileSync(
+    join(root, "node_modules", ".pnpm", "lock.yaml"),
+    "lockfileVersion: '9.0'\n"
+  )
+  const stored = join(
+    root,
+    "node_modules",
+    ".pnpm",
+    "left-pad@1.3.0",
+    "node_modules",
+    "left-pad"
+  )
+  writeJson(join(stored, "package.json"), { name: "left-pad", version: "1.3.0" })
+  if (withStoreLink) {
+    symlinkSync(stored, join(root, "node_modules", "left-pad"), "junction")
   } else {
-    writeJson(join(root, "node_modules", "pkg", "package.json"), {
-      name: "pkg",
-      version: "0.0.1",
+    writeJson(join(root, "node_modules", "left-pad", "package.json"), {
+      name: "left-pad",
+      version: "1.3.0",
     })
   }
+  writeInstalledFiles(root)
   return root
+}
+
+function addAddon(root, id = "better-sqlite3@13.0.0", name = "better-sqlite3") {
+  const dir = join(root, "node_modules", ".pnpm", id, "node_modules", name)
+  writeJson(join(dir, "package.json"), {
+    name,
+    version: "13.0.0",
+    main: "index.js",
+  })
+  writeInstalledFiles(root)
+  return dir
 }
 
 const options = { trees: ["."], smoke: () => null }
@@ -84,58 +87,52 @@ describe("verifyInstalledTrees", () => {
     })
   })
 
-  it("rejects a tree restored without its hidden lockfile", () => {
+  it("rejects a tree restored without its lockfile", () => {
     const root = createFixture()
-    rmSync(join(root, "node_modules", ".package-lock.json"))
+    rmSync(join(root, "pnpm-lock.yaml"))
     expect(verifyInstalledTrees(root, options)).toMatchObject({
       valid: false,
-      reason: expect.stringContaining(".package-lock.json is missing"),
+      reason: "root: pnpm-lock.yaml is missing",
     })
   })
 
-  it("rejects a package that npm recorded but the restore lost", () => {
+  it("rejects a tree restored without the lockfile pnpm saved with the install", () => {
     const root = createFixture()
-    rmSync(join(root, "node_modules", "left-pad"), { recursive: true })
+    rmSync(join(root, "node_modules", ".pnpm", "lock.yaml"))
     expect(verifyInstalledTrees(root, options)).toMatchObject({
       valid: false,
-      reason: "root: node_modules/left-pad is missing",
+      reason: expect.stringContaining(".pnpm/lock.yaml is missing"),
     })
   })
 
-  it("rejects a package installed at another version than the lockfile", () => {
+  it("rejects a package the restore lost from the store", () => {
     const root = createFixture()
-    writeJson(join(root, "node_modules", "left-pad", "package.json"), {
-      name: "left-pad",
-      version: "1.2.0",
+    rmSync(join(root, "node_modules", ".pnpm", "left-pad@1.3.0"), {
+      recursive: true,
     })
     expect(verifyInstalledTrees(root, options)).toMatchObject({
       valid: false,
-      reason: "root: node_modules/left-pad is 1.2.0, the lockfile has 1.3.0",
+      reason: expect.stringContaining("node_modules/.pnpm/left-pad@1.3.0/"),
     })
   })
 
-  it("rejects a workspace package restored as a copy instead of a link", () => {
-    const root = createFixture({ withWorkspaceLink: false })
+  it("rejects a link into the store restored as a copy", () => {
+    const root = createFixture({ withStoreLink: false })
+    // The save listed a copy here, so build the listing from a linked tree.
+    const linked = createFixture()
+    writeFileSync(
+      join(root, INSTALLED_FILES),
+      readFileSync(join(linked, INSTALLED_FILES), "utf8")
+    )
     expect(verifyInstalledTrees(root, options)).toMatchObject({
       valid: false,
-      reason: expect.stringContaining(
-        "node_modules/pkg does not resolve to workspace/pkg"
-      ),
+      reason: "node_modules/left-pad is missing",
     })
   })
 
   it("rejects a tree whose native addon does not load", () => {
     const root = createFixture()
-    writeJson(join(root, "node_modules", ".package-lock.json"), {
-      packages: {
-        "node_modules/better-sqlite3": { version: "13.0.0" },
-        "node_modules/pkg": { resolved: "workspace/pkg", link: true },
-      },
-    })
-    writeJson(join(root, "node_modules", "better-sqlite3", "package.json"), {
-      name: "better-sqlite3",
-      version: "13.0.0",
-    })
+    addAddon(root)
     expect(
       verifyInstalledTrees(root, {
         trees: ["."],
@@ -145,6 +142,49 @@ describe("verifyInstalledTrees", () => {
       valid: false,
       reason: expect.stringContaining("native addon does not load"),
     })
+  })
+
+  it("rejects a tree restored without the saved file list", () => {
+    const root = createFixture()
+    rmSync(join(root, INSTALLED_FILES))
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: false,
+      reason: `${INSTALLED_FILES} is missing`,
+    })
+  })
+
+  // A binary an install step fetched or compiled is in no lockfile or manifest
+  // (onnxruntime-node's bin/napi-v6/.../onnxruntime_binding.node, for example).
+  it("rejects a tree that lost a file no manifest names", () => {
+    const root = createFixture()
+    const stored = "node_modules/.pnpm/left-pad@1.3.0/node_modules/left-pad"
+    const binary = join(root, stored, "bin", "pad.node")
+    mkdirSync(join(binary, ".."), { recursive: true })
+    writeFileSync(binary, "binary")
+    writeInstalledFiles(root)
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: true,
+      reason: "",
+    })
+    writeFileSync(binary, "")
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: false,
+      reason: `${stored}/bin/pad.node changed since it was saved`,
+    })
+    rmSync(binary)
+    expect(verifyInstalledTrees(root, options)).toEqual({
+      valid: false,
+      reason: `${stored}/bin/pad.node is missing`,
+    })
+  })
+
+  it("lists links without following them, and leaves itself out", () => {
+    const root = createFixture()
+    const saved = JSON.parse(
+      readFileSync(join(root, INSTALLED_FILES), "utf8")
+    )
+    expect(saved["node_modules/left-pad"]).toBe("link")
+    expect(saved).not.toHaveProperty([INSTALLED_FILES])
   })
 
   it("runs the native addon check only for SQLite addons", () => {
@@ -162,23 +202,31 @@ describe("verifyInstalledTrees", () => {
 
   it("loads a real addon-shaped module in a child process", () => {
     const root = createFixture()
-    writeJson(join(root, "node_modules", ".package-lock.json"), {
-      packages: { "node_modules/better-sqlite3": { version: "1.0.0" } },
-    })
-    writeJson(join(root, "node_modules", "better-sqlite3", "package.json"), {
-      name: "better-sqlite3",
-      version: "1.0.0",
-      main: "index.js",
-    })
+    const dir = addAddon(root)
     writeFileSync(
-      join(root, "node_modules", "better-sqlite3", "index.js"),
+      join(dir, "index.js"),
       'module.exports = class { constructor() { throw new Error("no binding") } }'
     )
-    writeJson(join(root, "package-lock.json"), { packages: {} })
+    writeInstalledFiles(root)
     expect(verifyInstalledTrees(root, { trees: ["."] })).toMatchObject({
       valid: false,
       reason: expect.stringContaining("native addon does not load"),
     })
+  })
+
+  it("checks the multiple-ciphers addon too, and nothing else", () => {
+    const root = createFixture()
+    addAddon(root, "better-sqlite3-multiple-ciphers@13.0.0", "better-sqlite3-multiple-ciphers")
+    addAddon(root, "left-pad-extra@1.0.0", "left-pad-extra")
+    const checked = []
+    verifyInstalledTrees(root, {
+      trees: ["."],
+      smoke: dir => {
+        checked.push(dir.split("node_modules").pop())
+        return null
+      },
+    })
+    expect(checked).toEqual(["/better-sqlite3-multiple-ciphers"])
   })
 })
 
@@ -225,13 +273,7 @@ describe("runVerifyInstalledDependencies", () => {
 
   it("treats a crash inside the check as a miss", () => {
     const root = createFixture()
-    writeJson(join(root, "node_modules", ".package-lock.json"), {
-      packages: { "node_modules/better-sqlite3": { version: "1.0.0" } },
-    })
-    writeJson(join(root, "node_modules", "better-sqlite3", "package.json"), {
-      name: "better-sqlite3",
-      version: "1.0.0",
-    })
+    addAddon(root)
     const output = join(root, "github-output")
     runVerifyInstalledDependencies({
       root,

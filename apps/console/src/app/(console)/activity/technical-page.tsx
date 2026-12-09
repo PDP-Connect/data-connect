@@ -25,7 +25,10 @@ import { navTrail } from "../components/navigation-trail.ts";
 import { FilterLine } from "../components/filter-line.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
 import { Body, Caption, Endorse, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
-import { formatRelative } from "@pdpp/display";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { formatCount, joinList } from "@pdpp/display/plain-words";
+import { readActivityClock, type ActivityClock } from "./activity-clock.ts";
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -90,14 +93,6 @@ function traceWhatRead(trace: TraceSummary): string {
 
 const RAW_EVENT_KIND_RE = /^[a-z][a-z0-9_.-]+$/;
 
-function relativeTime(value: string | null | undefined): string {
-  if (!value) {
-    return "Time not available";
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
-}
-
 function hasActiveFilters(params: Params): boolean {
   return Boolean(params.status || params.q || params.client_id || params.provider_id);
 }
@@ -137,6 +132,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     }
   }
 
+  const clock = await readActivityClock();
   const hasFilters = hasActiveFilters(params);
   const peekTraceId = params.peek && peekEnvelope ? params.peek : null;
   const isPeeking = Boolean(peekTraceId);
@@ -160,11 +156,11 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
         }}
       >
         <div>
-          <TracesResults hasFilters={hasFilters} params={params} traces={result.data} />
+          <TracesResults clock={clock} hasFilters={hasFilters} params={params} traces={result.data} />
           <TracePagination params={params} result={result} />
         </div>
 
-        <TracePeekSlot envelope={peekEnvelope} isPeeking={isPeeking} params={params} traceId={peekTraceId} />
+        <TracePeekSlot clock={clock} envelope={peekEnvelope} isPeeking={isPeeking} params={params} traceId={peekTraceId} />
       </div>
       </TechnicalPage>
     </RecordroomShellWithPalette>
@@ -220,10 +216,12 @@ function TraceFilterBand({ params }: { params: Params }) {
 }
 
 function TracesResults({
+  clock,
   traces,
   params,
   hasFilters,
 }: {
+  clock: ActivityClock;
   traces: TraceSummary[];
   params: Params;
   hasFilters: boolean;
@@ -234,13 +232,13 @@ function TracesResults({
 
   return (
     <>
-      <TracesDesktopTable params={params} traces={traces} />
-      <TracesMobileCards traces={traces} />
+      <TracesDesktopTable clock={clock} params={params} traces={traces} />
+      <TracesMobileCards clock={clock} traces={traces} />
     </>
   );
 }
 
-function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params: Params }) {
+function TracesDesktopTable({ clock, traces, params }: { clock: ActivityClock; traces: TraceSummary[]; params: Params }) {
   return (
     <div className="rr-traces-table-wrap hidden sm:block">
       <Table cols="minmax(0,1fr) minmax(0,1fr) 128px 90px">
@@ -254,7 +252,7 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
           const peeked = params.peek === trace.trace_id;
           const peekHref = listHref(params, { cursor: undefined, peek: peeked ? undefined : trace.trace_id });
           const label = traceAppName(trace);
-          const kinds = trace.kinds.slice(0, 3).join(", ");
+          const kinds = joinList(trace.kinds.slice(0, 3), clock.language);
           return (
             <TableRow className={peeked ? "pdpp-table__row--active" : undefined} key={trace.trace_id}>
               <TableCell>
@@ -264,12 +262,12 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
                 <TypedSm>{traceWhatRead(trace)}</TypedSm>
               </TableCell>
               <TableCell numeric>
-                {relativeTime(trace.last_at)}
+                {relativeTime(trace.last_at, clock)}
               </TableCell>
               <TableCell>
                 <details>
                   <summary className="cursor-pointer">Technical event data</summary>
-                  <TypedSm>{enumReading(trace.status).text}<UnknownValueCode value={trace.status} /> · {traceKindLabel(trace.kinds)} · {trace.event_count} events</TypedSm>
+                  <TypedSm>{enumReading(trace.status).text}<UnknownValueCode value={trace.status} /> · {traceKindLabel(trace.kinds)} · {formatCount(trace.event_count, clock.language)} events</TypedSm>
                   {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}
                   <code>{trace.trace_id}</code>
                 </details>
@@ -293,15 +291,15 @@ function TraceSubjectLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function TracesMobileCards({ traces }: { traces: TraceSummary[] }) {
+function TracesMobileCards({ clock, traces }: { clock: ActivityClock; traces: TraceSummary[] }) {
   return (
     <ul className="rr-traces-cards sm:hidden" style={{ listStyle: "none", margin: 0, padding: 0 }}>
       {traces.map((trace) => {
         const detailHref = `/activity/${encodeURIComponent(trace.trace_id)}`;
         const label = traceAppName(trace);
-        const kinds = trace.kinds.slice(0, 3).join(", ");
+        const kinds = joinList(trace.kinds.slice(0, 3), clock.language);
         return (
-          <TraceMobileCard detailHref={detailHref} key={trace.trace_id} kinds={kinds} label={label} trace={trace} />
+          <TraceMobileCard clock={clock} detailHref={detailHref} key={trace.trace_id} kinds={kinds} label={label} trace={trace} />
         );
       })}
     </ul>
@@ -309,11 +307,13 @@ function TracesMobileCards({ traces }: { traces: TraceSummary[] }) {
 }
 
 function TraceMobileCard({
+  clock,
   detailHref,
   kinds,
   label,
   trace,
 }: {
+  clock: ActivityClock;
   detailHref: string;
   kinds: string;
   label: string;
@@ -329,13 +329,13 @@ function TraceMobileCard({
           {traceWhatRead(trace)}
         </TypedSm>
         <div className="flex flex-wrap items-center" style={{ gap: "5px var(--scale-10)", marginTop: "var(--scale-6)" }}>
-          {relativeTime(trace.last_at)}
+          {relativeTime(trace.last_at, clock)}
         </div>
       </Link>
       <details className="pdpp-caption mt-1">
         <summary className="cursor-pointer">Technical event data</summary>
         <code>{trace.trace_id}</code> · <Endorse label={enumText(trace.status) ?? OTHER_STATUS} status={traceEndorseStatus(trace.status)} /><UnknownValueCode value={trace.status} /> · <Tag>{traceKindLabel(trace.kinds)}</Tag>
-        {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}<TypedSm>{trace.event_count} events</TypedSm>
+        {kinds ? <TypedSm>Code: {kinds}</TypedSm> : null}<TypedSm>{formatCount(trace.event_count, clock.language)} events</TypedSm>
       </details>
     </li>
   );
@@ -375,11 +375,13 @@ function TracePagination({ result, params }: { result: ListResponse<TraceSummary
 }
 
 function TracePeekSlot({
+  clock,
   envelope,
   isPeeking,
   params,
   traceId,
 }: {
+  clock: ActivityClock;
   envelope: TimelineEnvelope | null;
   isPeeking: boolean;
   params: Params;
@@ -392,6 +394,7 @@ function TracePeekSlot({
   return (
     <div className="hidden xl:block">
       <TracesPeekPanel
+        clock={clock}
         envelope={envelope}
         listParams={params}
         traceId={traceId}
@@ -429,17 +432,18 @@ function TracesEmptyState({ hasFilters }: { hasFilters: boolean }) {
 }
 
 interface PeekPanelProps {
+  clock: ActivityClock;
   envelope: TimelineEnvelope;
   listParams: Params;
   traceId: string;
 }
 
-function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
+function TracesPeekPanel({ clock, traceId, envelope, listParams }: PeekPanelProps) {
   const [firstEvent] = envelope.events;
   const closeHref = listHref(listParams, { peek: undefined });
   const detailHref = `/activity/${encodeURIComponent(traceId)}`;
   const { actor, kind } = traceEntryTitle(firstEvent ?? null);
-  const what = kind === "Data read" ? traceEntryReadFacts(envelope.events, !envelope.truncated) ?? "Data read" : kind;
+  const what = kind === "Data read" ? traceEntryReadFacts(envelope.events, !envelope.truncated, clock.language) ?? "Data read" : kind;
 
   return (
     <Sheet>
@@ -457,11 +461,11 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
         <dl className="grid gap-3 text-sm">
           {actor ? <FactRow label="Who" value={actor} /> : null}
           <FactRow label="What" value={what} />
-          <FactRow label="When" value={firstEvent ? relativeTime(firstEvent.occurred_at) : "Time not available"} />
+          <FactRow label="When" value={firstEvent ? relativeTime(firstEvent.occurred_at, clock) : TIME_NOT_AVAILABLE} />
         </dl>
         {envelope.truncated ? (
           <Caption className="text-muted-foreground">
-            These facts come from the first page of a longer activity ({envelope.events.length} of {envelope.event_count} events).
+            These facts come from the first page of a longer activity ({formatCount(envelope.events.length, clock.language)} of {formatCount(envelope.event_count, clock.language)} events).
           </Caption>
         ) : null}
         <div className="mt-4">

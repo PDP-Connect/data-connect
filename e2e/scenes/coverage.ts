@@ -94,7 +94,7 @@ export const coverage = {
     "opened an expired review": ["approval-review-expired"],
     "Explore reads failed": ["explore-reads-failed"],
     "page could not load": ["page-could-not-load"],
-    "still loading after eight seconds": ["explore-still-loading"],
+    "still loading after the deadline": ["explore-still-loading"],
     "server unavailable": ["home-server-unavailable"],
     "remove source, keep or delete records": ["source-remove-confirm"],
     "retained older kinds on source technical details": ["desktop-collector-after-sync"],

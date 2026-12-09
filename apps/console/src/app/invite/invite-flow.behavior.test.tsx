@@ -6,9 +6,10 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { STILL_LOADING_DELAY_MS } from "../(console)/components/bounded-loading.tsx";
 import { InviteFlow } from "./invite-flow.tsx";
 
-const preview = { name: "Maya", invitedBy: "Sam", expiresAt: 1000 };
+const preview = { name: "Maya", invitedBy: "Sam", expiresAt: Date.parse("2000-01-20T12:00:00Z") / 1000 };
 const token = "synthetic-invitation-token";
 const expectedCopy1 = /Sam invited you/;
 const expectedCopy2 = /Your name and password/;
@@ -21,7 +22,7 @@ const previewPath = "/owner/invite/preview";
 const acceptPath = "/owner/invite/accept";
 
 async function withInvite(
-  respond: (path: string, body: unknown) => Response,
+  respond: (path: string, body: unknown, signal: AbortSignal | null | undefined) => Response | Promise<Response>,
   check: (container: HTMLElement, dom: JSDOM) => Promise<void> | void,
   hash = `#token=${token}`,
   provider:
@@ -58,7 +59,7 @@ async function withInvite(
         Accept: "application/json",
         "Content-Type": "application/json",
       });
-      return Promise.resolve(respond(input, JSON.parse(String(init.body))));
+      return Promise.resolve(respond(input, JSON.parse(String(init.body)), init.signal));
     },
   });
   const container = dom.window.document.querySelector<HTMLElement>("#root");
@@ -110,7 +111,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.equal(dom.window.location.hash, "");
       assert.deepEqual(calls, [previewPath]);
       assert.match(container.textContent ?? "", expectedCopy1);
-      assert.match(container.textContent ?? "", /This invite expires on/);
+      assert.match(container.textContent ?? "", /This invite expires on Jan 2[01], 2000\./);
       assert.equal(dom.window.sessionStorage.length, 0);
       assert.equal(container.querySelector("h2")?.textContent, "Who can see your data");
       assert.match(container.textContent ?? "", /your name, how you sign in and how much space you use/);
@@ -145,6 +146,34 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       await act(async () => acknowledgement.click());
       assert.equal(container.querySelector('a[href="/"]')?.textContent?.trim(), "Continue");
       assert.deepEqual(calls, [previewPath, acceptPath]);
+    }
+  );
+});
+
+test("a stalled preview can be retried after the invite fragment has been cleared", async (t) => {
+  const deadline = new AbortController();
+  let calls = 0;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, STILL_LOADING_DELAY_MS);
+    return calls === 0 ? deadline.signal : new AbortController().signal;
+  });
+  await withInvite(
+    (path, body, signal) => {
+      assert.equal(path, previewPath);
+      assert.deepEqual(body, { token });
+      if (++calls > 1) return Response.json(preview);
+      assert.ok(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+    async (container, dom) => {
+      assert.equal(dom.window.location.hash, "");
+      await act(async () => deadline.abort());
+      assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy6);
+      await act(async () => button(container, "Try again").click());
+      assert.match(container.textContent ?? "", expectedCopy1);
+      assert.equal(calls, 2);
     }
   );
 });
@@ -308,6 +337,23 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
     },
     "",
     () => assert.fail("A page without an invitation fragment must not read provider metadata")
+  );
+});
+
+test("names the person who invited them, and reads plainly when that person has no name yet", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect.");
+    }
+  );
+  await withInvite(
+    () => Response.json({ ...preview, invitedBy: null }),
+    async (container) => {
+      assert.equal(container.querySelector("h1")?.textContent, "You are invited to DataConnect.");
+      await act(async () => button(container, "Continue").click());
+      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+    }
   );
 });
 

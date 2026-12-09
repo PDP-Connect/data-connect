@@ -214,6 +214,27 @@ test("while apply starts the route, the challenge answers for the approved origi
   })
 })
 
+// An owner-kept address is not the library's to create or delete, but once this service has started
+// and proven the route, a request that arrives through it must be told that address, not loopback:
+// otherwise an app reached through "Your own address" is sent to this computer's loopback address.
+test("an own-address route this service started is named in discovery while it is proven, and not once stopped", realLibrary, async () => {
+  await withFixture(async (fixture) => {
+    const service = await fixture.newService("boot-1")
+    fixture.use(service)
+    const shown = await review(service)
+    const applying = service.apply("operation-1", shown.id, consent(shown))
+    await fixture.gate.reached
+    assert.deepEqual(service.publishedOrigins(), [], "an origin still being proven is not named")
+    fixture.gate.release()
+    const route = await applying
+    assert.equal(route.ownership, "external-owned")
+    assert.equal(route.verification.status, "verified")
+    assert.deepEqual(service.publishedOrigins(), [ORIGIN])
+    await service.stop(route.handle.id, route.handle.generation, true)
+    assert.deepEqual(service.publishedOrigins(), [])
+  })
+})
+
 // A provider that picks its own public address (a tunnel) has no origin to name
 // at review time: the library allocates it while the route starts. For the
 // start the challenge answers only the exact acknowledged origin.

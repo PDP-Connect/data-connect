@@ -29,6 +29,7 @@ import type {
   AsConsentDecisionPendingRow,
 } from "../../operations/as-consent-decision/index.ts";
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
+import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
 import { isDamagedPendingRequestError, type PendingConsentAccessOptions } from "../auth.ts";
@@ -153,7 +154,7 @@ export interface MountAsConsentContext {
   providerName: string;
   resolveBaseUrl: (req: RouteRequest) => string;
   resolveSourceName?: ConsentSourceNameLookup;
-  resolveReturnHost?: (clientId: string) => Promise<string | null>;
+  resolveReturnHost?: (clientId: string, deviceCode: string | null) => Promise<string | null>;
   /**
    * The RFC 9207 `iss` for authorization responses on this request. Must be
    * the same value `/.well-known/oauth-authorization-server` reports as
@@ -576,10 +577,6 @@ function hasBatchOnlyApproveSelection(selection: {
   return selection.approvedSourceIndexes !== undefined || selection.confirmedApproveAll === true;
 }
 
-function isReviewedDecisionConfirmed(value: unknown): boolean {
-  return value === true || value === "true" || value === "1" || value === "on";
-}
-
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
 export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
@@ -617,12 +614,12 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return { deviceCode, pending };
   }
 
-  async function consentDisplayFacts(pending: PendingGrant, owner: string) {
+  async function consentDisplayFacts(pending: PendingGrant, owner: string, deviceCode: string | null) {
     const clientId = pending.request.client?.client_id;
     const host = clientId && ctx.resolveReturnHost
-      ? ctx.resolveReturnHost(clientId).then(
+      ? ctx.resolveReturnHost(clientId, deviceCode).then(
           returnHost => ({ returnHost }),
-          () => ({ returnHostUnreadable: true }),
+          () => ({ returnHost: null }),
         )
       : null;
     const [sourceNames, returnTo] = await Promise.all([resolveSourceNames(pending, owner), host]);
@@ -721,10 +718,6 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
       ctx.pdppError(res, 400, "invalid_request", "Reviewed batch approval must not submit source choices again");
       return true;
     }
-    if (!isReviewedDecisionConfirmed(req.body.confirm_reviewed_decision)) {
-      ctx.pdppError(res, 400, "invalid_request", "Reviewed batch approval requires confirmation");
-      return true;
-    }
     return false;
   }
 
@@ -752,7 +745,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");
           return;
         }
-        const { pending } = await getPendingGrantFromRequestUri(requestUri, {
+        const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, {
           baseUrl: resolveBaseUrlForRequest(req),
           scope: ownPersonScope(req),
         });
@@ -760,7 +753,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
-        const display = await consentDisplayFacts(pending, ownDataOwner(req));
+        const display = await consentDisplayFacts(pending, ownDataOwner(req), deviceCode);
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
@@ -852,7 +845,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           });
           return;
         }
-        const display = await consentDisplayFacts(pending, ownDataOwner(req));
+        const display = await consentDisplayFacts(pending, ownDataOwner(req), deviceCode);
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
@@ -886,6 +879,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
+        // One request or a batch: nothing is approved without the person's confirmation.
+        if (!isApprovalConfirmed(req.body)) {
+          ctx.pdppError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
+          return;
+        }
         const batchSelection = parseBatchApproveSelection(req.body);
         const requestUri = requestUriFrom(req);
         if (rejectFinalApprovalFrozenFacts(req, res)) {

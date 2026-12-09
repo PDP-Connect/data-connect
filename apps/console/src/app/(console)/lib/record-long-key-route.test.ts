@@ -85,12 +85,9 @@ async function openRecord(t: TestContext, key: string) {
               headers: { "content-type": "application/json" },
               status: 404,
             });
-      // The stream's own description is optional for the page: it may be absent.
+      // The stream's field permissions: without them the page does not show the record.
       case "/v1/streams/threads":
-        return new Response(JSON.stringify({ error: { code: "not_found", message: "Not found" } }), {
-          headers: { "content-type": "application/json" },
-          status: 404,
-        });
+        return Response.json({ expand_capabilities: [], field_capabilities: { id: { granted: true }, subject: { granted: true } } });
       default:
         unexpected.push(url.pathname);
         return new Response(JSON.stringify({ error: { code: "not_found", message: "Not found" } }), {

@@ -49,11 +49,13 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
-import { getAsInternalUrl, getRsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { getAsInternalUrl, getRsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
 import { getStreamMetadata, listConnectorManifests } from "../lib/rs-client.ts";
 import { optionalServerData } from "../lib/server-read.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
 import { ExploreCanvas } from "./explore-canvas.tsx";
+import { EXPLORE_RESTARTED_PARAM, exploreRestartHref, hasFeedPosition, isStaleExploreCursorError } from "./explore-cursor-restart.ts";
+import { EXPLORE_RESTARTED_MESSAGE } from "./explore-presentation.ts";
 import { ExploreClock } from "./explore-clock.tsx";
 import { buildPeekRelationships, type PeekRelationships } from "./explore-peek-relationships.ts";
 import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "./explore-saved-views.ts";
@@ -61,7 +63,7 @@ import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "./explore-sav
 async function canOpenRememberedView(scope: string | string[]): Promise<boolean> {
   if (typeof scope !== "string") return false;
   try {
-    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, await withOwnerSessionCookie({
+    const response = await referenceFetch(`${getAsInternalUrl()}/owner/sessions?view=account`, await withOwnerSessionCookie({
       cache: "no-store",
       headers: { Accept: "application/json" },
       redirect: "manual",
@@ -162,6 +164,8 @@ export default async function RecordsExplorerPage({
     ucursors?: string | string[];
     // P3: snapshot anchor for point-in-time stability. Forwarded unchanged across pages.
     anchor?: string;
+    // Set by the restart redirect (explore-cursor-restart.ts): this page is at the top because its old position no longer applied.
+    restarted?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -259,10 +263,19 @@ export default async function RecordsExplorerPage({
         </RecordroomShellWithPalette>
       );
     }
+    // The server refused the page position (expired, unknown, or cut before its date index was ready): start the
+    // same view again from the top. Only a URL that holds a position can have caused it, so a restart cannot loop.
+    if (isStaleExploreCursorError(err) && hasFeedPosition(params)) {
+      redirect(exploreRestartHref(dashboardRoutes.section.explore, params));
+    }
     throw err;
   }
+  const restarted = params[EXPLORE_RESTARTED_PARAM] === "1";
   return renderExplore({
     ...view,
+    ...(restarted
+      ? { data: { ...view.data, warnings: [...view.data.warnings, { code: "explore_restarted", message: EXPLORE_RESTARTED_MESSAGE }] } }
+      : {}),
     ...(typeof savedViewScope === "string" ? { rememberedViewScope: savedViewScope } : {}),
   });
 }

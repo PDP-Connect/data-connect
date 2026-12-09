@@ -10,6 +10,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
+mock.module(new URL("../../../history/server-day.ts", import.meta.url).href, {
+  namedExports: {
+    readPersonClock: async () => ({ offset: 0 }),
+    readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }),
+    readPersonLanguage: async () => "en-US",
+    readPersonOffset: async () => 0,
+    readPersonZone: async () => 0,
+    readReportedPersonClock: async () => null,
+  },
+});
 mock.module(new URL("../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
@@ -49,7 +59,7 @@ async function render(confirm = "") {
   return renderToStaticMarkup(await Page({ params: Promise.resolve({ approvalId: "apr_dev" }), searchParams: Promise.resolve(confirm ? { confirm } : {}) }));
 }
 const offersAllow = (html: string) => />Allow</.test(html) || /confirm=1/.test(html);
-const owner = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", kind: "owner_device", object: "approval", created_at: "2026-08-11T12:00:00.000Z", ...extra });
+const owner = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "owner_device", object: "approval", created_at: "2026-08-11T12:00:00.000Z", ...extra });
 const desk = { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null };
 
 test("a pending list that fails or misses the request still leaves the exact request's id, and the code is checked by the server", async () => {
@@ -57,7 +67,7 @@ test("a pending list that fails or misses the request still leaves the exact req
     listed = state;
     const html = await render("1");
     assert.match(html, /client_dev/);
-    assert.match(html.replace(/&#x27;/g, "'"), /its name couldn't be read/);
+    assert.match(html.replace(/&#x27;/g, "'"), /An app that gave no name\./);
     // The owner types the code; the page never knows one.
     assert.match(html, /name="typed_code"/);
     assert.doesNotMatch(html, /user_code/);
@@ -86,4 +96,12 @@ test("when the list and the exact lookup agree, the name is shown and Allow is o
   const html = await render();
   assert.ok(offersAllow(html));
   assert.match(html, /Desk Helper/);
+});
+
+
+test("an identity listed for a different client is never displayed on device approval", async () => {
+  listed = { data: [owner({ client_id: "some_other_client", client: { ...desk, verified_domain: "desk.example" } })] };
+  const html = await render();
+  assert.doesNotMatch(html, /Desk Helper|desk\.example/);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
 });

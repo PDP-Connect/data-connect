@@ -12,14 +12,17 @@
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
+ *   POST /owner/people/claim-unowned       "Make them mine": give the only person ever here what names no person, then check again
  */
 
+import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
 	renderHostedDocument,
 	renderPageIntro,
 } from "./hosted-ui.ts";
+import type { InstanceIdentity } from "./instance-identity.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
 import {
@@ -35,19 +38,23 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
-import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
-import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { fenceGaveUp } from "./people-fence-retry.ts";
+import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
+import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
+import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { listPeopleRetainedBytes, listPersonRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
 	changePersonAccess,
 	createPeopleInvite,
+	INVITE_IDEMPOTENCY_KEY_PATTERN,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
 	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
+	personDisplayName,
 	previewPeopleInvite,
 	redeemPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
@@ -91,6 +98,11 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<PersonRecord | null>;
 	readonly finishSignIn: (req: R, res: S, person: PersonRecord) => Promise<boolean>;
 	readonly hasOutsideAddress: boolean;
+	/**
+	 * Where the invitation-link key comes from. Required: a server that cannot give one does not boot
+	 * (see `startServer`), so no route has to answer "unavailable" to an admin.
+	 */
+	readonly instanceIdentity: () => InstanceIdentity;
 	readonly loginRateLimiter: OwnerLoginRateLimiter;
 	readonly passwordMatches: (
 		person: PersonRecord,
@@ -100,6 +112,9 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
+	readonly readOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
+	/** With no password: the owner gate's own decision, which refuses a request not proven to come from this computer. */
+	readonly requireOpenServerRequest?: (req: R, res: S, next: () => void) => Promise<void>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -126,6 +141,29 @@ function error(res: Res, status: number, code: string, message: string): void {
 		.status(status)
 		.setHeader("Content-Type", "application/json")
 		.json({ error: { code, message } });
+}
+
+/** What each action that waits on the people fence tells the person when the fence could not finish in time. */
+const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
+const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
+
+/**
+ * Run `action`; if the people fence could not finish before its deadline, answer 503 with
+ * `Retry-After` and the action's own "try again" words, and return null. A "busy" answer means the
+ * COMMIT never started; "outcome unknown" (a COMMIT that got no answer) says the same words, because
+ * repeating the action is safe, and a program can tell them apart by the code.
+ */
+async function orBusy<T>(res: Res, words: string, action: () => Promise<T>): Promise<T | null> {
+	try {
+		return await action();
+	} catch (cause) {
+		const gaveUp = fenceGaveUp(cause);
+		if (!gaveUp) throw cause;
+		res.setHeader("Retry-After", gaveUp.retryAfter);
+		// The words are the same when the outcome is unknown; the code tells a program which it was.
+		error(res, 503, gaveUp.code, words);
+		return null;
+	}
 }
 
 /**
@@ -340,13 +378,40 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		showNewCode(req, res, code);
 	});
 
-	const requireAdmin = readAuthorityMiddleware<R, S>(
-		{ people: deps.people, readSession: (req) => deps.readSession(req as R) },
-		{ purpose: "server_page", refuse: (res, refusal) => {
-			if (refusal.code === "not_admin") res.sendNotFound();
-			else error(res, refusal.status, refusal.code, refusal.message);
-		} },
-	);
+	const adminGuard = (
+		readSession: (req: R) => Promise<{ readonly sub: string } | null>,
+		recheckOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>,
+	) =>
+		readAuthorityMiddleware<R, S>(
+			{
+				people: deps.people,
+				readSession: (req) => readSession(req as R),
+				...(recheckOpenAdministrator ? { recheckOpenAdministrator } : {}),
+			},
+			{ purpose: "server_page", refuse: (res, refusal) => {
+				if (refusal.code === "not_admin") res.sendNotFound();
+				else error(res, refusal.status, refusal.code, refusal.message);
+			} },
+		);
+	const requireAdmin = adminGuard(deps.readSession);
+	const requirePageAdmin = deps.readOpenAdministrator
+		? adminGuard(deps.readOpenAdministrator, deps.readOpenAdministrator)
+		: requireAdmin;
+	// With no password, the owner gate's own decision runs first, so a refused request gets the same words as on
+	// every other owner route. The wrapper still resolves the read authority, so it keeps that route marker.
+	const requireOpenServerRequest = deps.requireOpenServerRequest;
+	const pageAdmin = requireOpenServerRequest
+		? Object.assign(
+				async (req: R, res: S, next: () => void) => {
+					let admitted = false;
+					await requireOpenServerRequest(req, res, () => {
+						admitted = true;
+					});
+					if (admitted) await requirePageAdmin(req, res, next);
+				},
+				{ [READS_THROUGH_READ_AUTHORITY]: true as const },
+			)
+		: requirePageAdmin;
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
@@ -354,17 +419,23 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people", requireAdmin, async (req, res) => {
+	get("/owner/people", pageAdmin, async (req, res) => {
+		const subjectId = adminSubject(req);
+		const rosterScope = deps.enabled
+			? systemScope("signed-in administrator's People roster")
+			: personScopeFromCheckedSubject(subjectId, "read_authority");
 		const [people, totals, invites, activeProvider] = await Promise.all([
-			deps.people.list(),
-			listPeopleRetainedBytes(),
-			listPeopleInvites(),
+			rosterScope.kind === "system"
+				? deps.people.list()
+				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
+			rosterScope.kind === "system" ? listPeopleRetainedBytes(rosterScope) : listPersonRetainedBytes(rosterScope),
+			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 		]);
 		const providerContacts = activeProvider
-			? await listActiveOidcSubjects(activeProvider.revision)
+			? await listActiveOidcSubjects(activeProvider.revision, rosterScope)
 			: new Map<string, string | null>();
-		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const actor = people.find((person) => person.subjectId === subjectId);
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
@@ -372,7 +443,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
-			name: person.name,
+			name: personDisplayName(person) ?? UNNAMED_ACCOUNT_LABEL,
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			signInContact: providerContacts.get(person.subjectId) ?? null,
@@ -383,7 +454,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
-			storageBytes: totals.has(person.subjectId) ? totals.get(person.subjectId) : 0,
+			storageBytes: totals.get(person.subjectId) ?? null,
 		}));
 		res.setHeader("Cache-Control", "no-store");
 		if (!wantsHtml(req)) {
@@ -468,7 +539,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_role", "Choose whether this person can manage the server.");
 			return;
 		}
-		const result = await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin");
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
+			setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin"),
+		);
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "not_admin", "Only an admin can change roles.");
@@ -491,7 +565,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		res: S,
 		input: Parameters<typeof changePersonAccess>[0],
 	): Promise<void> {
-		const result = await changePersonAccess(input);
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () => changePersonAccess(input));
+		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "access_change_forbidden", "This sign-in cannot change the person's access.");
@@ -505,6 +580,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			case "invalid_state":
 				error(res, 409, "invalid_person_state", "This action is unavailable for this person.");
 				return;
+			// "already": a repeat of a change whose answer was lost. Its follow-up runs again; that is safe.
+			case "already":
 			case "changed":
 				deps.onPersonAccessChanged?.(result.subjectId, input.action);
 				if (input.action !== "restore") await deps.onPersonAdminAccessLost?.(result.subjectId);
@@ -537,13 +614,15 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
-	get("/owner/people/first-invite", requireAdmin, async (req, res: S) => {
+	get("/owner/people/first-invite", pageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)
 			.setHeader("Content-Type", "application/json")
 			.json({
 				hasOutsideAddress: deps.hasOutsideAddress,
+				// Only the placeholder the first person starts with is withheld; a chosen name, even "Admin", is theirs.
+				displayName: admin && admin.nameSource !== "default" ? admin.name : null,
 				invitingAllowed: (await deps.people.readInvitingAllowedAt()) !== null,
 				object: "first_invite_check",
 				signInName: admin?.signInName ?? null,
@@ -562,7 +641,17 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
+		const displayName = field(req, "name").trim();
+		if (displayName.length > 100) {
+			error(res, 400, "invalid_name", "Use a name of 100 characters or fewer.");
+			return;
+		}
+		const outcome = await orBusy(res, INVITATIONS_BUSY_MESSAGE, () =>
+			runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName, {
+				...(displayName ? { displayName } : {}),
+			}),
+		);
+		if (!outcome) return;
 		if (outcome.kind === "name_taken") {
 			error(
 				res,
@@ -585,6 +674,13 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			.status(200)
 			.setHeader("Content-Type", "application/json")
 			.json({
+				claimOffered: outcome.claimOffered,
+				// What "Make them mine" would move, counted by kind; null when it is not offered.
+				claimPlan: outcome.claimPlan,
+				// What the check made the admin's on its own (a server that has only ever had them): rows with no
+				// owner, and a recovered fragment for each removed data source whose records remain.
+				claimed: outcome.claimed,
+				displayName: outcome.displayName,
 				invitingAllowed: outcome.invitingAllowed,
 				object: "first_invite_check",
 				ownership: outcome.ownership as unknown as Record<
@@ -592,6 +688,58 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					unknown
 				> | null,
 				signInName: outcome.signInName,
+			});
+	});
+
+	// "Make them mine": give the admin the rows that have no owner, then run the check again.
+	post("/owner/people/claim-unowned", requireAdmin, async (req, res: S) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const subjectId = adminSubject(req);
+		// The names the page last had checked, as the check route normalises them. Absent names match nothing the
+		// server holds, so a caller that sends none is told to check again.
+		const checked = { displayName: field(req, "name").trim(), signInName: field(req, "signInName").trim().toLowerCase() };
+		const claim = await orBusy(res, INVITATIONS_BUSY_MESSAGE, () => claimUnassigned(deps.people, subjectId, checked));
+		if (!claim) return;
+		if (claim.kind === "check_required") {
+			error(res, 409, "first_invite_check_required", "Run the ownership check first.");
+			return;
+		}
+		if (claim.kind === "forbidden") {
+			error(res, 403, "not_admin", "Only an admin can do this.");
+			return;
+		}
+		if (claim.kind === "names_changed") {
+			// The stored pair rides along so the page can show what the server holds before asking for a new check.
+			res
+				.status(409)
+				.setHeader("Content-Type", "application/json")
+				.json({
+					error: { code: "names_changed", message: "Your name or sign-in name changed since you checked. Check again." },
+					displayName: claim.displayName,
+					signInName: claim.signInName,
+				});
+			return;
+		}
+		if (claim.kind === "several_people") {
+			error(res, 409, "several_people", "This is only possible while you are the only person here.");
+			return;
+		}
+		if (claim.kind === "not_first_owner") {
+			error(res, 409, "not_first_owner", "This is only possible on a server that has only ever had you.");
+			return;
+		}
+		res
+			.status(200)
+			.setHeader("Content-Type", "application/json")
+			.json({
+				claimed: claim.claimed,
+				claimOffered: claim.claimOffered,
+				claimPlan: claim.claimPlan,
+				displayName: claim.displayName,
+				invitingAllowed: claim.invitingAllowed,
+				object: "first_invite_check",
+				ownership: claim.ownership as unknown as Record<string, unknown> | null,
+				signInName: claim.signInName,
 			});
 	});
 
@@ -609,9 +757,25 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			error(res, 400, "invalid_name", "Enter a name of 1 to 100 characters.");
 			return;
 		}
+		const idempotencyKey = field(req, "idempotencyKey");
+		if (idempotencyKey && !INVITE_IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+			error(res, 400, "invalid_idempotency_key", "Use 32 to 64 letters, digits, dashes or underscores.");
+			return;
+		}
 		// S5 reads the fragment on the invite page and submits it in the request body.
 		const link = new URL("/invite", resolvePublicOrigin(req));
-		const invite = await createPeopleInvite(adminSubject(req), name);
+		const attempt = idempotencyKey
+			? { key: idempotencyKey, linkKey: deps.instanceIdentity().peopleInviteKey() }
+			: undefined;
+		const invite = await createPeopleInvite(adminSubject(req), name, attempt);
+		if (invite && "reused" in invite) {
+			error(res, 409, "idempotency_key_reused", "That key was used for a different invitation.");
+			return;
+		}
+		if (invite && "closed" in invite) {
+			error(res, 409, "invitation_closed", "That invitation was cancelled or has been used. Make a new one if you still want to invite them.");
+			return;
+		}
 		if (!invite) {
 			error(res, 409, "first_invite_check_required", "Complete the ownership check before inviting someone.");
 			return;
