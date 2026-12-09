@@ -5,7 +5,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
 import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
@@ -422,6 +422,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     (source) => source.status.row !== 1 && source.status.row !== 3,
   );
   const needingSources = preparedSources.filter((source) => source.status.needsYou);
+  // "N data sources" counts connected data sources. An archived entry keeps records from a removed data source: its
+  // records still count, the entry does not.
+  const connectedSources = preparedSources.filter(({ source }) => countsAsConnectedSource(source));
   // Only what began needing the person in the last week leads Home; older needs are counted in one quiet line.
   const nowMs = input.now.getTime();
   const recentSources = needingSources.filter((row) => isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
@@ -499,17 +502,17 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     !reads.tracesHaveMore;
   // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
-    !firstRun && sourceReadComplete && preparedSources.length === 0 && !anyNeed && !needsReadIncomplete;
+    !firstRun && sourceReadComplete && connectedSources.length === 0 && !anyNeed && !needsReadIncomplete;
 
   // A refreshing summary still carries the last known total; rebuilding,
   // stale, failed or unknown states do not.
   // The server counts connections in the same projection as records, so a
   // stale summary can say 0 while the full source list shows three. Without a
   // current summary, count the source list when it was read in full.
-  const dataSourceTotal = sourceReadComplete ? preparedSources.length : null;
+  const dataSourceTotal = sourceReadComplete ? connectedSources.length : null;
   const offset = input.offset ?? 0;
   const today = input.offset === null ? null : personDay(input.now.getTime(), offset);
-  const syncedTodayCount = today === null ? null : preparedSources.filter((source) => {
+  const syncedTodayCount = today === null ? null : connectedSources.filter((source) => {
     const at = lastSuccessfulSync(source.source);
     return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, offset) === today;
   }).length;
@@ -541,7 +544,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
     sourceReadComplete && sortedDataSources.length > HOME_SOURCE_LIMIT
-      ? `All ${countWords(preparedSources.length, { one: "data source", other: "data sources" }, language)}`
+      ? `All ${countWords(connectedSources.length, { one: "data source", other: "data sources" }, language)}`
       : null;
   return {
     activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
@@ -569,7 +572,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     noSources,
     now: input.now.getTime(),
     sourcesSummary: sourceReadComplete
-      ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
+      ? homeSourcesSummary(connectedSources.length, syncedTodayCount)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
       ? (firstRun || noSources ? "No data sources yet." : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))

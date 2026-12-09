@@ -1,0 +1,15 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.heading {
+  margin: 0;
+  font-size: var(--text-row);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/* One text size in the panel: its heading and its sentence match the page's heading, not the dialog's two sizes. */
+.panel h2,
+.panel p {
+  font-size: var(--text-row);
+}

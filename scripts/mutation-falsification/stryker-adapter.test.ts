@@ -52,7 +52,7 @@ const intent = freezeIntent({
     configDigest: "sha256:config",
     toolVersion: "10.0.0",
     runtimeVersion: "v22.23.1",
-    lockfileDigests: [{ path: "package-lock.json", digest: "sha256:lock" }],
+    lockfileDigests: [{ path: "pnpm-lock.yaml", digest: "sha256:lock" }],
   },
 })
 

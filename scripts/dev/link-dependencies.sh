@@ -4,18 +4,25 @@
 #
 # Give a worktree its dependencies without installing them again.
 #
-# `npm ci` writes about 2.3 GB per checkout. This script runs it once per
-# lockfile, keeps the result in a pool, and hard-links the pool's files into
-# every other worktree that has the same lockfile. A second worktree costs
-# directory entries, not file bytes, and seconds, not minutes.
+# `npm ci` writes about 2.3 GB per checkout. For a folder with a package-lock.json
+# this script runs it once per lockfile, keeps the result in a pool, and
+# hard-links the pool's files into every other worktree that has the same
+# lockfile. A second worktree costs directory entries, not file bytes, and
+# seconds, not minutes.
+#
+# A folder with a pnpm-lock.yaml needs no pool: pnpm keeps one content store for
+# the whole machine and hard-links each package from it into every
+# node_modules/.pnpm, so `pnpm install --frozen-lockfile` in a second worktree
+# already costs links, not bytes. For those folders this script runs that
+# install (unless node_modules is present and --replace is not given).
 #
 # Usage:
 #   scripts/dev/link-dependencies.sh [options] [WORKTREE]
 #     --with DIR[,DIR...]  also handle these lockfile folders (for example e2e,
 #                          release-tooling). The root install is always handled.
-#     --all-locks          handle every package-lock.json in the tree
+#     --all-locks          handle every package-lock.json and pnpm-lock.yaml in the tree
 #     --replace            delete a node_modules the pool does not vouch for,
-#                          then link or install through the pool
+#                          then link or install through the pool (or reinstall, for pnpm)
 #     --no-postinstall     skip the root `postinstall` script after linking
 #     --build              build the workspace packages the way CI does
 #     --verify             check that the pool files still match what was
@@ -27,6 +34,7 @@
 #                     on the same filesystem as the worktrees; hard links do not
 #                     cross filesystems.
 #   DC_NPM_CI_FLAGS   flags for the one `npm ci` (default: CI's flags).
+#   DC_PNPM_FLAGS     flags added to `pnpm install --frozen-lockfile` (default: none).
 #
 # Pool entry name: lock-<md5 of the lockfile>-<folder>-<platform>-<arch>-node<major>.
 # Native add-ons are built or downloaded for one Node ABI and one platform, so
@@ -68,6 +76,7 @@ wt="$(git -C "${target:-.}" rev-parse --show-toplevel 2>/dev/null)" || die "${ta
 common="$(cd "$wt" && cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 pool="${DC_DEP_POOL:-${common}/.pool}"
 npm_flags="${DC_NPM_CI_FLAGS:---no-audit --no-fund --allow-git=all}"
+pnpm_flags="${DC_PNPM_FLAGS:-}"
 platform="$(node -p 'process.platform + "-" + process.arch + "-node" + process.versions.node.split(".")[0]')"
 
 [[ "$(id -u)" -ne 0 ]] || say "WARNING: running as root; read-only files do not stop root from writing through a link"
@@ -77,7 +86,7 @@ mkdir -p "$pool"
 # Lockfile folders to handle: the root, then the ones asked for.
 dirs=(".")
 if [[ "$all_locks" -eq 1 ]]; then
-  while IFS= read -r lock; do d="$(dirname "$lock")"; [[ "$d" == "." ]] || dirs+=("$d"); done < <(git -C "$wt" ls-files '*package-lock.json')
+  while IFS= read -r lock; do d="$(dirname "$lock")"; [[ "$d" == "." ]] || dirs+=("$d"); done < <(git -C "$wt" ls-files '*package-lock.json' '*pnpm-lock.yaml')
 fi
 for d in "${with_dirs[@]}"; do d="${d%/}"; [[ "$d" == "." ]] || dirs+=("$d"); done
 mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | awk '!seen[$0]++')
@@ -102,8 +111,20 @@ manifest() { # tree folder -> one line per file: path, size, mtime
 
 exit_code=0
 for dir in "${dirs[@]}"; do
+  if [[ -f "$wt/$dir/pnpm-lock.yaml" && ! -f "$wt/$dir/package-lock.json" ]]; then
+    # pnpm's store already shares package files across worktrees; no pool entry.
+    if [[ "$verify" -eq 1 ]]; then say "${dir}: pnpm project; nothing pooled to verify"; continue; fi
+    if [[ -e "$wt/$dir/node_modules" && "$replace" -eq 0 ]]; then
+      say "${dir}: node_modules already present; left as is (use --replace to reinstall)"
+      continue
+    fi
+    say "${dir}: pnpm install --frozen-lockfile (the pnpm store shares package files between worktrees)"
+    # shellcheck disable=SC2086
+    (cd "$wt/$dir" && pnpm install --frozen-lockfile $pnpm_flags)
+    continue
+  fi
   lock="$wt/$dir/package-lock.json"
-  [[ -f "$lock" ]] || die "no package-lock.json in ${dir}"
+  [[ -f "$lock" ]] || die "no package-lock.json or pnpm-lock.yaml in ${dir}"
   hash="$(md5sum "$lock" | cut -c1-32)"
   slug="$(echo "$dir" | sed 's|^\.$|root|; s|/|-|g')"
   entry="$pool/lock-${hash}-${slug}-${platform}"

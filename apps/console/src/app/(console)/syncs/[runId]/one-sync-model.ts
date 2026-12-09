@@ -20,6 +20,8 @@ export interface OneSyncModel {
   kindNames?: Record<string,string>;
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
+  /** The server's whole-run rejection total. Unknown on old runs and in practice. */
+  permanentlyRejected?: number | null;
   /** `reason`: the plain cause DataConnect knows for this kind not copying, or null when it does not know. */
   missing: { name: string; canRetry: boolean; stream?: string | null; reason?: string | null }[];
   /** Raw own-run evidence plus a confirmed retry schedule on the same exact latest run. */
@@ -63,6 +65,8 @@ export interface OneSyncSentenceFacts {
   /** How long it ran, in words, when both ends are known. */
   took: string | null;
   finishedWithGaps: boolean;
+  /** What a finished sync says in place of "finished" when the server rejected records, or null. */
+  rejectionWarning?: string | null;
   /** The cause as `resolveSyncCause` read it. */
   cause: { sentence: string; known: boolean; stoppedByYou?: true; stopHead: string | null };
   /** The words for a sync that waits for the person, when the source has them. */
@@ -87,6 +91,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
   const then = (ending: string) => (starter ? `${starter}. ${ending}` : ending);
   switch (f.outcome) {
     case "finished":
+      if (f.rejectionWarning) return then(f.rejectionWarning);
       return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
       return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;

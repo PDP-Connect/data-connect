@@ -127,6 +127,6 @@ A build made with `DATACONNECT_BUILD_PROFILE=<name>` (`[a-z0-9-]+`, checked at c
 
     DATACONNECT_BUILD_PROFILE=attach-test \
     TAURI_CONFIG='{"identifier":"dev.dataconnect.attach-test","productName":"DataConnect Attach-test","bundle":{"resources":null}}' \
-    npm run tauri build
+    pnpm run tauri build
 
 The identifier keeps the single-instance lock apart from the installed app.
