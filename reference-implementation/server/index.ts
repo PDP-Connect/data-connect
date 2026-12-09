@@ -6431,13 +6431,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // (Explore, Add Source, manual upload) omits this and reaches the
       // unfiltered branches below unchanged.
       if (page.sourcesVisibility) {
-        const { inventory, ...envelope } = await listConnectorSourcesSummaryPage(summaryController, {
+        const { data, has_more, next_cursor } = await listConnectorSourcesSummaryPage(summaryController, {
           after,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           ownerSubjectId,
         });
-        return envelope;
+        return { data, has_more, next_cursor };
       }
       // The three profile branches return different `data` element types
       // (`ConnectorSummary` / `ConnectorIdentityInventorySummary` /
