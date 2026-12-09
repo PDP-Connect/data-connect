@@ -14,7 +14,7 @@ import {
   personHistoryTime,
   type PersonZone,
 } from "../history/day-cut.ts"
-import { historyServiceName, sourceName, type HistorySource } from "../history/source-names.ts"
+import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
 import { resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
 import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../lib/source-status-words.ts"
@@ -192,7 +192,7 @@ export function HistoryRuns({
             {[...partial].filter(connection => !folded.has(connection)).map(connection => (
               <Row
                 key={connection}
-                name={`All ${historyServiceName(sources, connection)} syncs`}
+                name={`All ${sourceName(sources, connection)} syncs`}
                 href={dayHref(day, connection)}
               />
             ))}
