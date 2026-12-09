@@ -46,4 +46,14 @@ describe("workflow cache scope", () => {
 		);
 		expect(files.flatMap(combinedCacheSteps)).toEqual([]);
 	});
+
+	it("keeps Console build cache restores within the same dependency settings", () => {
+		const action = load(readFileSync(resolve(import.meta.dirname, "../.github/actions/console-build-cache/action.yml"), "utf8")) as {
+			runs: { steps: Step[] };
+		};
+		const restore = action.runs.steps.find((step) => step.uses?.startsWith("actions/cache/restore@"));
+		const dependencyHash = "${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}";
+		expect(restore?.with?.key).toContain(dependencyHash);
+		expect(restore?.with?.["restore-keys"]).toContain(dependencyHash);
+	});
 });

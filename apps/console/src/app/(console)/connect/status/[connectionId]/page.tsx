@@ -5,6 +5,7 @@ import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import {
   getConnectionSetupStatus,
   getConnectorSchedule,
@@ -13,6 +14,7 @@ import {
   listAppAccess,
   listConnectorSummaries,
   RefNotFoundError,
+  type RefManualStartAdmission,
   RefRequestError,
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
@@ -32,9 +34,10 @@ import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
-import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { noAppConnected } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
+import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +63,17 @@ async function hasRetainedRecords(connectionId: string): Promise<boolean> {
   const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId, profile: "retained_count_summary" }));
   const row = read.available ? read.data.data.find((record) => record.connection_id === connectionId) : undefined;
   return Boolean(row && isTotalRecordsAuthoritative(row.total_records_state) && row.total_records > 0);
+}
+
+/**
+ * The server's answer to "would a manual start be admitted now?" for this connection, from the same summary the source
+ * page and the list read. `null` when it could not be read or the server gave none: unknown, and no retry is offered
+ * on it. The caller passes `undefined` (not this) for an outcome that offers no retry.
+ */
+async function readManualStart(connectionId: string): Promise<RefManualStartAdmission | null> {
+  const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId }));
+  if (!read.available) return null;
+  return read.data.data.find((record) => record.connection_id === connectionId)?.manual_start ?? null;
 }
 
 /** The registrations, or null when the server could not give them. */
@@ -205,16 +219,23 @@ export default async function ConnectionSetupStatusPage({
   const manifest = manifestRead.available ? findManifestForConnectorId(manifestRead.data, status.connector_id) : undefined;
   const shouldCheckRetained = !(facts.kinds || status.running) &&
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
-  const [nameRead, retained, noApp] = await Promise.all([
+  // Only an outcome that may offer a retry needs to know whether the server would admit one.
+  const mayOfferRetryNow = mayOfferRetry(status);
+  const [nameRead, retained, noApp, manualStart] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
     facts.kinds?.length ? noAppConnected(readRegistrations) : false,
+    mayOfferRetryNow ? readManualStart(status.connection_id) : undefined,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;
   const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
+    manualStart,
+    now: new Date(),
+    language: await readPersonLanguage(),
+    zone: await readPersonZone(),
     hasRetainedRecords: retained,
     noAppConnected: noApp,
     streams: manifest?.streams as FirstSyncFacts["streams"],
@@ -239,7 +260,7 @@ export default async function ConnectionSetupStatusPage({
     <RecordroomShellWithPalette>
       <ConnectionStatusPoller key={runId ?? connectionId} decision={decision} />
       {facts.scheduleUnavailable && !facts.resultUnavailable ? (
-        <p role="alert">Couldn’t load all sync details. Reload to try again.</p>
+        <p role="alert">Couldn’t load all sync details. <TryAgain /></p>
       ) : null}
       <FirstSyncBody
         connectionId={accountId}

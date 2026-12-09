@@ -30,7 +30,7 @@ export async function openHostedApprovalPicker(page: Page) {
 			connectorInstanceId: `cin_approval_fixture_${index + 1}`,
 		})),
 		listRegisteredConnectorIds: async () => [connectorId],
-		listStreamsWithRecords: async () => ["saved_tracks"],
+		listKnownEmptyStreams: async () => [],
 		projectBindingForWire: (binding) => ({
 			connection_id: binding.connectorInstanceId,
 			display_name: `Test account ${binding.connectorInstanceId?.split("_").at(-1)}`,

@@ -299,6 +299,8 @@ test("a shutdown after the RS has bound leaves a caller-owned reachability servi
 	let shutdowns = 0;
 	const service = {
 		capabilities: () => ({}),
+		publishedOrigins: () => [],
+		mayCarryOutsideRequests: () => false,
 		reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
 		shutdown: async () => {
 			shutdowns += 1;

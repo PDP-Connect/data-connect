@@ -40,8 +40,15 @@ import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { forgetPostgresReadIndexValidity, postgresQuery, runPostgresRunHistoryIndexMaintenance } from "../server/postgres-storage.ts";
+import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
+import type { RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
+import type { ExploreTimelineRecord } from "../vendor/operator-ui/src/lib/ref-client.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_PASSWORD = "explore-vs-records-list-parity-owner-password";
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
@@ -61,6 +68,7 @@ interface TestServer {
   rsServer: CloseableHttpServer;
   schedulerManager?: { stop?: () => void };
   startupBackfillDone?: Promise<unknown>;
+  stopPostgresDerivedIndexMaintenance?: () => Promise<void>;
 }
 
 async function closeServer(server: TestServer): Promise<void> {
@@ -205,6 +213,12 @@ async function issueOwnerToken(asUrl: string, sessionCookie: string): Promise<st
 
 interface ConnectorManifest {
   connector_id: string;
+  streams: {
+    name: string;
+    cursor_field?: string;
+    consent_time_field?: string;
+    schema: { properties: Record<string, { x_pdpp_role?: string }> };
+  }[];
   [extension: string]: unknown;
 }
 
@@ -360,16 +374,17 @@ interface StreamListBody {
 async function resolveConnectionId(
   rsUrl: string,
   authHeaders: Record<string, string>,
-  connectorId: string
+  connectorId: string,
+  stream = "messages"
 ): Promise<string> {
   const streams = await fetchJson<StreamListBody>(
     `${rsUrl}/v1/streams?connector_id=${encodeURIComponent(connectorId)}`,
     { headers: authHeaders }
   );
   assert.equal(streams.status, 200);
-  const messagesStream = streams.body.data.find((s) => s.name === "messages");
-  assert.ok(messagesStream?.connection_id, "messages stream must expose a connection_id");
-  return messagesStream.connection_id as string;
+  const streamInfo = streams.body.data.find((s) => s.name === stream);
+  assert.ok(streamInfo?.connection_id, "stream must expose a connection_id");
+  return streamInfo.connection_id;
 }
 
 test("rs.explore.timeline membership matches rs.records.list membership for the same connection+stream (SQLite)", async () => {
@@ -410,4 +425,259 @@ test("rs.explore.timeline membership matches rs.records.list membership for the 
   } finally {
     await closeServer(server);
   }
+});
+
+test("newest-first browse pages follow the published event-time role across a tie", async (t) => {
+  const server = (await startServer({
+    asPort: 0,
+    ...(configuredPostgresTestUrl && { databaseUrl: configuredPostgresTestUrl, storageBackend: "postgres" }),
+    dbPath: ":memory:",
+    dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
+    ownerAuthPassword: TEST_PASSWORD,
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    quiet: true,
+    rsPort: 0,
+  })) as unknown as TestServer;
+  t.after(() => closeServer(server));
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const manifest = loadGmailManifest();
+  await registerConnector(asUrl, manifest);
+  const sessionCookie = await loginOwnerSession(asUrl, TEST_PASSWORD);
+  const ownerToken = await issueOwnerToken(asUrl, sessionCookie);
+  const authHeaders = { Authorization: `Bearer ${ownerToken}` };
+  const consoleToken = await fetchJson<TokenBody>(`${asUrl}/oauth/owner_bearer`, {
+    body: JSON.stringify({ client_id: CONSOLE_OWNER_CLIENT_ID }),
+    headers: { Cookie: sessionCookie, "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(consoleToken.status, 200);
+  assert.ok(consoleToken.body.access_token);
+  const samples = [
+    { key: "a", event: iso(22), other: iso(1) },
+    { key: "b", event: iso(21), other: iso(3) },
+    { key: "c", event: iso(21), other: iso(2) },
+    { key: "d", event: iso(20), other: iso(4) },
+  ];
+  const expectedPages = [
+    [["a", iso(22)], ["c", iso(21)]],
+    [["b", iso(21)], ["d", iso(20)]],
+  ];
+
+  async function ingest(
+    stream: string,
+    dataFor: (sample: (typeof samples)[number]) => Record<string, unknown>,
+    records: typeof samples = samples
+  ) {
+    const response = await fetchJson<{ records_accepted: number }>(
+      `${rsUrl}/v1/ingest/${stream}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      {
+        body: records.map((sample) =>
+          JSON.stringify({ key: sample.key, emitted_at: sample.other, data: dataFor(sample) })
+        ).join("\n") + "\n",
+        headers: { ...authHeaders, "Content-Type": "application/x-ndjson" },
+        method: "POST",
+      }
+    );
+    assert.equal(response.status, 200);
+    assert.equal(response.body.records_accepted, records.length, JSON.stringify(response.body));
+  }
+
+  async function assertPages<Row>(
+    url: URL,
+    headers: Record<string, string>,
+    project: (row: Row) => [string, unknown],
+    afterFirst?: () => Promise<void>
+  ) {
+    url.searchParams.set("limit", "2");
+    const first = await fetchJson<{ data: Row[]; has_more: boolean; next_cursor: string; upcoming?: ExploreTimelineRecord[] }>(
+      url.toString(), { headers }
+    );
+    assert.equal(first.status, 200);
+    assert.equal(first.body.has_more, true);
+    assert.ok(first.body.next_cursor);
+    await afterFirst?.();
+    url.searchParams.set("cursor", first.body.next_cursor);
+    const next = await fetchJson<{ data: Row[]; has_more: boolean; new_since_snapshot?: number }>(url.toString(), { headers });
+    assert.equal(next.status, 200);
+    assert.equal(next.body.has_more, false);
+    assert.deepEqual([first.body.data.map(project), next.body.data.map(project)], expectedPages);
+    return { first: first.body, next: next.body };
+  }
+
+  const timelineHeaders = { Cookie: sessionCookie, "x-dc-browse-text": "1" };
+  const sourceHeaders = {
+    Authorization: `Bearer ${consoleToken.body.access_token}`,
+    "x-dc-browse-text": "1",
+    "x-dc-browse-placement": "1",
+  };
+
+  function timelineUrl(stream: string, connectionId: string) {
+    const url = new URL("/_ref/explore/records", asUrl);
+    url.searchParams.set("stream", stream);
+    url.searchParams.set("connection_id", connectionId);
+    return url;
+  }
+
+  function sourceUrl(stream: string, connectionId: string) {
+    const url = new URL(`/v1/streams/${stream}/records`, rsUrl);
+    url.searchParams.set("connector_id", manifest.connector_id);
+    url.searchParams.set("connection_id", connectionId);
+    url.searchParams.set("order", "desc");
+    return url;
+  }
+
+  await t.test("Explore orders by the declared event instead of the consent date", async () => {
+    const stream = manifest.streams.find(({ name }) => name === "threads");
+    assert.ok(stream);
+    assert.equal(stream.consent_time_field, "first_message_date");
+    assert.equal(stream.schema.properties.last_message_date?.x_pdpp_role, "event-time");
+    const thread = ({ event, key, other }: (typeof samples)[number]) => ({
+      id: key,
+      first_message_date: other,
+      last_message_date: event,
+      message_count: 1,
+      subject: key,
+    });
+    const futureAt = "2100-04-22T00:00:00.000Z";
+    await ingest(stream.name, thread, [...samples, { key: "future", event: futureAt, other: iso(6) }]);
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream.name);
+    const page = await assertPages(timelineUrl(stream.name, connectionId), timelineHeaders,
+      (row: ExploreTimelineRecord) => [row.record_key, row.placement?.at],
+      () => ingest(stream.name, thread, [{ key: "newly-copied", event: iso(10), other: iso(5) }])
+    );
+    assert.equal(page.next.new_since_snapshot, 1, "an old event copied after page one is new to this snapshot");
+    assert.deepEqual(page.first.upcoming?.map(({ record_key, placement }) => [record_key, placement]),
+      [["future", { at: futureAt, kind: "event" }]]);
+    assert.deepEqual(page.first.data.map(({ record_key, placement }) => [record_key, placement]), [
+      ["a", { at: iso(22), kind: "event" }],
+      ["c", { at: iso(21), kind: "event" }],
+    ]);
+    const buckets = new URL("/_ref/explore/records/buckets", asUrl);
+    buckets.searchParams.set("connection_id", connectionId);
+    buckets.searchParams.set("stream", stream.name);
+    buckets.searchParams.set("granularity", "day");
+    const bucketPage = await fetchJson<{ extent: { start: string; end: string; count: number } }>(
+      buckets.toString(), { headers: timelineHeaders }
+    );
+    assert.equal(bucketPage.status, 200);
+    assert.equal(bucketPage.body.extent.start, iso(10));
+    assert.equal(bucketPage.body.extent.end, iso(22));
+    assert.equal(bucketPage.body.extent.count, 5);
+  });
+
+  await t.test("source records order by the declared event when the stream has no cursor", async () => {
+    const stream = manifest.streams.find(({ name }) => name === "message_bodies");
+    assert.ok(stream);
+    assert.equal(stream.cursor_field, undefined);
+    assert.equal(stream.schema.properties.message_received_at?.x_pdpp_role, "event-time");
+    await ingest(stream.name, ({ event, key }) => ({
+      id: key,
+      message_id: key,
+      message_received_at: event,
+      body_source: "text_plain",
+      body_text: key,
+    }));
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream.name);
+    const source = await assertPages(sourceUrl(stream.name, connectionId), sourceHeaders,
+      (row: { id: string; placement: RecordPlacement | null }) => [row.id, row.placement?.at]);
+    const explore = await assertPages(timelineUrl(stream.name, connectionId), timelineHeaders,
+      (row: ExploreTimelineRecord) => [row.record_key, row.placement?.at]);
+    assert.deepEqual(
+      [...source.first.data, ...source.next.data].map(({ id, placement }) => [id, placement]),
+      [...explore.first.data, ...explore.next.data].map(({ record_key, placement }) => [record_key, placement])
+    );
+  });
+
+  await t.test("publishing a manifest re-derives a stale stored date from the declared event, and keeps newly written ones", async () => {
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, "threads");
+    // This fixture is the stale value old ingest stored from the consent field; the declared event date is iso(21).
+    if (configuredPostgresTestUrl) {
+      await postgresQuery("UPDATE records SET semantic_time = $1 WHERE connector_instance_id = $2 AND stream = 'threads' AND record_key = 'b'",
+        [iso(3), connectionId]);
+    } else {
+      getDb().prepare("UPDATE records SET semantic_time = ? WHERE connector_instance_id = ? AND stream = 'threads' AND record_key = 'b'")
+        .run(iso(3), connectionId);
+    }
+    await registerConnector(asUrl, { ...manifest, version: "0.2.39" });
+    const source = await fetchJson<{ data: { id: string; placement: RecordPlacement | null }[] }>(
+      sourceUrl("threads", connectionId).toString(), { headers: sourceHeaders },
+    );
+    assert.equal(source.status, 200);
+    const placements = new Map(source.body.data.map((row) => [row.id, row.placement]));
+    assert.deepEqual(placements.get("a"), { at: iso(22), kind: "event" });
+    assert.deepEqual(placements.get("b"), { at: iso(21), kind: "event" });
+  });
+
+  await t.test("both browse routes switch from saved to added when first-copy placement becomes ready", async () => {
+    if (configuredPostgresTestUrl) {
+      await server.stopPostgresDerivedIndexMaintenance?.();
+      await postgresQuery("DROP INDEX IF EXISTS idx_pg_records_placement_time", []);
+      forgetPostgresReadIndexValidity();
+    }
+    const copiedAt = iso(17);
+    __setFirstCopyClockForTest(() => copiedAt);
+    try {
+      await ingest("labels", ({ key }) => ({ name: key }), [{ key: "without-role", event: iso(27), other: iso(13) }]);
+      await ingest("message_bodies", ({ key }) => ({
+        id: key, message_id: key, message_received_at: null, body_source: "text_plain", body_text: key,
+      }), [{ key: "without-date", event: iso(27), other: iso(14) }]);
+    } finally {
+      __setFirstCopyClockForTest(null);
+    }
+
+    const cases = [
+      { stream: "labels", key: "without-role", savedAt: iso(13) },
+      { stream: "message_bodies", key: "without-date", savedAt: iso(14) },
+    ];
+    async function readBoth(stream: string, key: string) {
+      const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream);
+      const [source, timeline] = await Promise.all([
+        fetchJson<{ data: { id: string; placement: RecordPlacement | null }[] }>(
+          sourceUrl(stream, connectionId).toString(), { headers: sourceHeaders }
+        ),
+        fetchJson<{ data: ExploreTimelineRecord[] }>(
+          timelineUrl(stream, connectionId).toString(), { headers: timelineHeaders }
+        ),
+      ]);
+      assert.equal(source.status, 200);
+      assert.equal(timeline.status, 200);
+      return [
+        source.body.data.find(({ id }) => id === key)?.placement,
+        timeline.body.data.find(({ record_key }) => record_key === key)?.placement,
+      ];
+    }
+
+    if (configuredPostgresTestUrl) {
+      for (const { stream, key, savedAt } of cases) {
+        const rows = await readBoth(stream, key);
+        assert.deepEqual(rows, [{ at: savedAt, kind: "saved" }, { at: savedAt, kind: "saved" }]);
+      }
+      const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, "message_bodies");
+      const source = sourceUrl("message_bodies", connectionId);
+      const timeline = timelineUrl("message_bodies", connectionId);
+      const reads = [
+        { url: source, headers: sourceHeaders },
+        { url: timeline, headers: timelineHeaders },
+      ];
+      for (const { url, headers } of reads) {
+        url.searchParams.set("limit", "2");
+        const first = await fetchJson<{ next_cursor: string }>(url.toString(), { headers });
+        assert.equal(first.status, 200);
+        assert.ok(first.body.next_cursor);
+        url.searchParams.set("cursor", first.body.next_cursor);
+      }
+      await runPostgresRunHistoryIndexMaintenance();
+      forgetPostgresReadIndexValidity();
+      for (const { url, headers } of reads) {
+        const refused = await fetchJson<{ error: { code: string } }>(url.toString(), { headers });
+        assert.equal(refused.status, 400);
+        assert.equal(refused.body.error.code, "invalid_cursor");
+      }
+    }
+    for (const { stream, key } of cases) {
+      const rows = await readBoth(stream, key);
+      assert.deepEqual(rows, [{ at: copiedAt, kind: "added" }, { at: copiedAt, kind: "added" }]);
+    }
+  });
 });

@@ -18,8 +18,7 @@
  *     The title is HTML-escaped so it cannot break out of the attribute.
  *
  *   - renderDataConnectMark / renderBrandHeader: the hosted pages carry the
- *     console's DataConnect mark, byte-for-byte the same geometry as
- *     apps/console/public/brand/dataconnect-mark.svg.
+ *     same monochrome navigation drawing as the Console shell.
  *
  * Pure — no DB, no server, no fixtures.
  */
@@ -121,7 +120,9 @@ test("renderHostedDocument applies the shared DataConnect style only when asked"
 
   assert.match(page, /data-theme="system" data-console-style="true"/);
   assert.match(page, /class="hosted-ui-page hosted-ui-console-page"/);
-  assert.match(page, /<svg class="hosted-ui-mark" viewBox="0 0 832 832"/);
+  assert.match(page, /<svg class="hosted-ui-mark" viewBox="120 190 606 452" width="22" height="16"/);
+  assert.match(page, /<path [^>]*fill="currentColor"/);
+  assert.doesNotMatch(page, /hosted-ui-dataconnect-mark-bg/);
   assert.match(page, /aria-label="DataConnect">DataConnect<\/span>/);
   assert.doesNotMatch(page, /hosted-ui-footer-attribution/);
   assert.match(HOSTED_UI_CSS, /--background: oklch\(0\.995 0\.001 90\)/);

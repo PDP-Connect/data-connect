@@ -3,33 +3,89 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { personDate, personDateTime, personTime } from "@pdpp/display/date-words";
-import {
-  personDate as historyDate,
-  personDateTime as historyDateTime,
-  personTime as historyTime,
-} from "./day-cut.ts";
+import * as history from "./day-cut.ts";
 
-test("moving to shared date words preserves the accepted console output across languages and zones", () => {
-  const now = Date.parse("2027-01-01T01:00:00Z");
-  const samples = [
-    "2026-12-01",
-    "2026-12-31T23:59:00Z",
-    "2027-01-01T00:00:00Z",
-    "2026-03-08T06:59:00Z",
-    "2026-03-08T07:01:00Z",
-    Date.parse("2026-11-01T06:30:00Z"),
-    Date.parse("2026-11-01T07:30:00Z"),
-  ];
-  for (const language of ["en-US", "en-GB", "de-DE", "ja-JP"]) {
-    for (const zone of ["UTC", "America/New_York", "Asia/Tokyo", -300, 330]) {
-      for (const at of samples) {
-        assert.deepEqual(
-          [personDate(at, zone, language, now), personTime(at, zone, language), personDateTime(at, zone, language, now)],
-          [historyDate(at, zone, language, now), historyTime(at, zone, language), historyDateTime(at, zone, language, now)],
-          JSON.stringify({ at, language, zone }),
-        );
-      }
+const zoneCases = [
+  ["America/Los_Angeles", "23:30", "11:30 PM", "Yesterday", "yesterday", "01:58", "03:00"],
+  ["Asia/Tokyo", "16:30", "4:30 PM", "Today", "today", "18:58", "19:00"],
+] as const;
+const clocks = ["2026-03-08T09:59:30Z", "2026-03-08T10:01:30Z"] as const;
+
+for (const [zone, previousClock, previousTime, previousHeading, previousDay, beforeClock, afterClock] of zoneCases) {
+  for (const [clock, beforeRelative, afterRelative] of [
+    [clocks[0], "1 minute ago", "Mar 8"],
+    [clocks[1], "3 minutes ago", "1 minute ago"],
+  ] as const) test(`R20a console date words in ${zone} at ${clock}`, () => {
+    const now = Date.parse(clock);
+    const language = "en-US";
+    const unavailable = "Time not available";
+    const rejected = [unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable];
+    const missing = [unavailable, "", unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable];
+    const day = ["", "", "Today", "today", "Mar 8", "Mar 8", "Mar 8, 2026", "Sunday, March 8", ""];
+    const wall = ["02:30", "Mar 8, 2:30 AM", "Today", "today", "Mar 8", "Mar 8, 2:30 AM", unavailable, unavailable, "2:30 AM"];
+    // dayLabel takes a day key and falls back for older instants and wall times.
+    const isLosAngeles = zone === "America/Los_Angeles";
+    const before = [beforeClock, beforeRelative, "Today", "today", "Mar 8",
+      isLosAngeles ? "Mar 8, 1:58 AM" : "Mar 8, 6:58 PM", unavailable, unavailable, isLosAngeles ? "1:58 AM" : "6:58 PM"];
+    const after = [afterClock, afterRelative, "Today", "today", "Mar 8",
+      isLosAngeles ? "Mar 8, 3:00 AM" : "Mar 8, 7:00 PM", unavailable, unavailable, isLosAngeles ? "3:00 AM" : "7:00 PM"];
+    const previousDate = isLosAngeles ? "Mar 7" : "Mar 8";
+    const previous = [previousClock, isLosAngeles ? "yesterday" : "2 hours ago", previousHeading, previousDay,
+      previousDate, `${previousDate}, ${previousTime}`, unavailable, unavailable, previousTime];
+    const cases = [
+      ["2026-03-08", day],
+      [" 2026-03-08 ", day],
+      ["2026-03-08T02:30:00", wall],
+      [" 2026-03-08 02:30:00 ", wall],
+      ["2026-03-07T23:30:00-08:00", previous],
+      ["2026-03-08T09:58:00Z", before],
+      [" 2026-03-08T09:58:00Z ", before],
+      ["2026-03-08T03:00:00-07:00", after],
+      ["2026-02-30", rejected],
+      ["2026-02-30T12:20:00", rejected],
+      ["2026-02-30T12:20:00Z", rejected],
+      ["2026-02-30T12:20:00-08:00", rejected],
+      ["2026-03-08T25:20:00", rejected],
+      ["2026-03-08T25:20:00Z", rejected],
+      ["2026-03-08T25:20:00-08:00", rejected],
+      ["2026-03-08T24:00:00", rejected],
+      ["2026-03-08T24:00:00Z", rejected],
+      ["2026-03-08T24:00:00-08:00", rejected],
+      ["", missing],
+      [null, missing],
+      [undefined, missing],
+    ] as const;
+    for (const [raw, words] of cases) {
+      const at = raw as string; // Check absent runtime inputs for the string-only writers too.
+      const actual = {
+        clockLabel: history.clockLabel(at, zone),
+        personHistoryTime: history.personHistoryTime(at, zone, language, now),
+        dayLabel: history.dayLabel(at, zone, language, now),
+        sentenceDayLabel: history.sentenceDayLabel(at, zone, language, now),
+        personDate: history.personDate(at, zone, language, now),
+        personDateTime: history.personDateTime(at, zone, language, now),
+        personDateWithYear: history.personDateWithYear(at, language, true),
+        personDayHeading: history.personDayHeading(at, language, "2026"),
+        personTime: history.personTime(at, zone, language),
+      };
+      // Every export belongs to this matrix, the day-word cases below, or the explicit nonwriter list.
+      assert.deepEqual(Object.keys(history).sort(), [
+        ...Object.keys(actual), "relativeDayWord",
+        "DAY_COOKIE", "TIME_ZONE_COOKIE", "DEFAULT_LANGUAGE", "personTimeZone", "personOffsetAt",
+        "reportedPersonOffset", "reportedPersonClock", "personOffset", "personDay", "zoneOfClock",
+        "zoneName", "historyQueryZone", "historyRange", "visibleDays", "historyDayCount", "historyHref",
+        "personLanguage", "personDateSettings",
+      ].sort());
+      assert.deepEqual(Object.values(actual), words, `value ${JSON.stringify(raw)}; writers ${Object.keys(actual).join(", ")}`);
     }
+  });
+}
+
+test("the console uses shared day words in both cases", () => {
+  for (const [day, sentence, heading] of [
+    [-1, "yesterday", "Yesterday"], [0, "today", "Today"], [1, "tomorrow", "Tomorrow"],
+  ] as const) {
+    assert.equal(history.relativeDayWord(day, "en-US"), sentence);
+    assert.equal(history.relativeDayWord(day, "en-US", true), heading);
   }
 });

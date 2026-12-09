@@ -3,4 +3,5 @@ UPDATE tokens
 SET refresh_family_id = ?,
     expires_at = ?
 WHERE token_id = ?
+  AND revoked = FALSE
   AND refresh_family_id IS NULL

@@ -6,14 +6,15 @@
 import {
   formatCalendarDate,
   formatInstantAbsolute,
-  formatRelative,
+  formatRelativeTimestamp,
   formatTimestampTitle,
+  formatWallTimestamp,
   MINUTE,
   parseTimestampValue,
   RELATIVE_CUTOFF,
   type TimestampValueKind,
 } from "@pdpp/display";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { cn } from "./utils.ts";
 
@@ -68,11 +69,9 @@ function useNowTick(enabled: boolean): number | null {
   return now;
 }
 
-function useHasMounted(): boolean {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  return mounted;
-}
+const subscribeNever = () => () => {};
+const clientYear = () => new Date().getUTCFullYear();
+const serverYear = () => null;
 
 export function Timestamp({
   value,
@@ -82,8 +81,9 @@ export function Timestamp({
   className,
 }: TimestampProps) {
   const parsed = parseTimestampValue(value, valueKind);
-  const mounted = useHasMounted();
-  const now = useNowTick(mounted && mode !== "absolute");
+  const year = useSyncExternalStore(subscribeNever, clientYear, serverYear);
+  const mounted = year !== null;
+  const now = useNowTick(mounted && parsed?.kind === "instant" && mode !== "absolute");
 
   if (!parsed) {
     const raw = typeof value === "string" ? value : "";
@@ -117,6 +117,15 @@ export function Timestamp({
     );
   }
 
+  if (parsed.kind === "wall-time") {
+    const { label, title } = formatWallTimestamp(parsed, precision, "en-US", year === null ? NaN : Date.UTC(year, 0, 1));
+    return (
+      <time className={cn("tabular-nums", className)} dateTime={parsed.dateTime} title={title}>
+        {label}
+      </time>
+    );
+  }
+
   const iso = parsed.date.toISOString();
   const ageMs = Math.abs(Date.now() - parsed.date.getTime());
   const useRelative = mode === "relative" || (mode === "auto" && mounted && ageMs < RELATIVE_CUTOFF);
@@ -126,7 +135,7 @@ export function Timestamp({
   // (`mounted`, `now !== null`) are enforced together to keep SSR HTML and
   // first-client-render output identical (relative formatting is post-mount).
   if (mounted && useRelative && now !== null) {
-    label = formatRelative(parsed.date, now);
+    label = formatRelativeTimestamp(parsed.date, now);
   }
 
   return (

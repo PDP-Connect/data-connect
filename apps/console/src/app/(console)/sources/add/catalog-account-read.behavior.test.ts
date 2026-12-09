@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
 

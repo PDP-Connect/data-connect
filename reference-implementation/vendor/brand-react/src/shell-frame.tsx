@@ -27,6 +27,7 @@
 "use client";
 
 import { AppWindow, Compass, Database, Home, Menu, MessageSquare, Settings2 } from "lucide-react";
+import { NAV_BRAND_MARK } from "./approval-marks.ts";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -133,17 +134,10 @@ export function navSectionForPathname(pathname: string): NavSection | null {
 // brand package with no dependency on `@pdpp/operator-ui` (the console → shared
 // dependency direction is one-way). This keeps the package-boundary contract
 // intact while still shipping the real logo, not a placeholder shape.
-function BrandMark() {
+export function BrandMark() {
   return (
-    <svg aria-hidden="true" className="rr-side__mark" height="16" role="presentation" viewBox="120 190 606 452" width="22">
-      <path
-        d="M188.955 197.596C309.404 197.596 407.047 295.552 407.047 416C407.047 536.449 309.404 634.405 188.955 634.405C187.051 634.405 185.153 634.38 183.262 634.332C161.511 633.772 150.635 633.492 140.716 623.315C130.797 613.137 130.797 599.88 130.797 573.367V258.633C130.797 232.12 130.797 218.864 140.716 208.686C150.636 198.508 161.511 198.229 183.262 197.669C185.154 197.621 187.051 197.596 188.955 197.596Z"
-        fill="currentColor"
-      />
-      <path
-        d="M657.638 634.404C537.19 634.404 439.547 536.449 439.547 416.001C439.547 295.552 537.19 197.596 657.638 197.596C659.542 197.596 661.44 197.621 663.332 197.669C685.082 198.229 695.958 198.509 705.877 208.686C715.797 218.864 715.797 232.121 715.797 258.634L715.797 573.368C715.797 599.88 715.797 613.136 705.877 623.314C695.957 633.492 685.082 633.772 663.331 634.331C661.44 634.379 659.542 634.404 657.638 634.404Z"
-        fill="currentColor"
-      />
+    <svg aria-hidden="true" className="rr-side__mark" height={NAV_BRAND_MARK.height} role="presentation" viewBox={NAV_BRAND_MARK.viewBox} width={NAV_BRAND_MARK.width}>
+      {NAV_BRAND_MARK.paths.map((path) => <path key={path} d={path} fill="currentColor" />)}
     </svg>
   );
 }

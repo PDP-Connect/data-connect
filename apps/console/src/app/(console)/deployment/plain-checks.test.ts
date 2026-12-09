@@ -60,11 +60,16 @@ test("a search check that could not run is not reported as working", () => {
   assert.equal(checksHeadline(rows), "1 check needs attention.");
 });
 
+test("the checks headline groups a large count in the reader's language", () => {
+  const rows = Array.from({ length: 1234 }, () => ({ name: "Storage", sentence: "Check again.", status: "warn" as const }));
+  assert.equal(checksHeadline(rows, "de-DE"), "1.234 checks need attention.");
+});
+
 test("the headline is a status line, so no heading is left with only another heading under it", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
   // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
-  assert.match(source, /<p className="rr-g-verdict" role="status">\{checksHeadline\(rows\)\}<\/p>/);
+  assert.match(source, /<p className="rr-g-verdict" role="status">\{headline\}<\/p>/);
 });
 
 test("the headline does not say everything works while configured search is still getting ready", () => {
@@ -148,6 +153,8 @@ test("search catching up is not a warning and asks for nothing", () => {
 test("search behind names the sources and does not tell the owner to restart", () => {
   const row = storageRow({ behind_sources: ["Slack", "Codex"], cause: null, kind: "behind" })
   assert.equal(row.sentence, "Search is missing recent records from Slack and Codex.")
+  const three = storageRow({ behind_sources: ["Alpha", "Beta", "Gamma"], cause: null, kind: "behind" });
+  assert.equal(three.sentence, "Search is missing recent records from Alpha, Beta, and Gamma.");
   assert.equal(row.status, "warn")
   assert.equal(row.action, undefined)
 })
@@ -230,4 +237,16 @@ test("a search status that could not be read says so and is never ok", () => {
   const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Storage")!
   assert.match(row.sentence, /could not check the search index/)
   assert.equal(row.status, "warn")
+})
+
+test("Home excludes the browser probe even when a server check follows it", () => {
+  const model = buildServerPractice("fine")!
+  const rows = plainServerChecks(model.inputs, model.address, { state: "loading" })
+  const probe = rows.find(row => row.name === "Apps staying connected")!
+  const otherRows = rows.filter(row => row !== probe)
+  const reordered = [probe, ...otherRows]
+  assert.equal(checksHeadline(reordered), "Checking DataConnect…")
+  assert.equal(checksHeadline(reordered, undefined, { includeBrowserProbe: false }), "Everything is working.")
+  const failingServer = [...reordered, { name: "Storage", sentence: "Storage is blocked.", status: "error" as const }]
+  assert.match(checksHeadline(failingServer, undefined, { includeBrowserProbe: false }), /can’t work/)
 })

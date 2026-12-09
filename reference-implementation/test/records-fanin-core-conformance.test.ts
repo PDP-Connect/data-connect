@@ -291,8 +291,8 @@ async function traverse(
     if (between) {
       await between(i);
     }
-    const { changes_since: _ignored, ...rest } = next;
-    next = { ...rest, cursor: page.next_cursor };
+    next = { ...next, cursor: page.next_cursor };
+    delete next.changes_since;
   }
   assert.fail(`pagination did not terminate within ${maxPages} pages`);
 }
@@ -1775,7 +1775,11 @@ fanInCase("G2 a record that leaves a client filter is the single-connection tomb
   });
   const oneNext = await traverse(oneFeed, { ...params, changes_since: String(oneStart.at(-1)?.next_changes_since) });
   const strip = (record: Json): Json => {
-    const { connection_id: _c, connector_instance_id: _i, instance_id: _n, display_name: _d, ...rest } = record;
+    const rest = { ...record };
+    delete rest.connection_id;
+    delete rest.connector_instance_id;
+    delete rest.instance_id;
+    delete rest.display_name;
     return rest;
   };
   const single = oneNext.flatMap((page) => page.data).map(strip);

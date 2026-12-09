@@ -47,11 +47,11 @@ import {
   type DeclaredFieldTypes,
   formatRecordFieldValue,
   formatStructuredCell,
+  type RecordPreview,
 } from "@pdpp/display";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const LIST_PAGE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
-const RECORD_ROW = `${HERE}../../../data-sources/[connector]/[stream]/record-row.tsx`;
 
 // Source-pin regexes for the wiring tests, hoisted to module scope per the
 // project's `useTopLevelRegex` lint rule and the sibling
@@ -62,15 +62,12 @@ const LIST_IMPORTS_FORMAT = /formatRecordFieldValue[\s\S]*from "@pdpp\/display"/
 // structured-value tier for arrays/objects, `formatStructuredCell` from
 // `@pdpp/display`).
 const LIST_FORMATS_CELL_AMOUNT =
-  /formatRecordFieldValue\(value, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\], record\.data\)/;
+  /formatRecordFieldValue\(value, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\], record\.data, language\)/;
 const LIST_CELL_FALLS_BACK = /structured\.text : stringifyCell\(value\)/;
-const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldTypes\[c\], fieldSchemaTypes\[c\], record\.data\)/;
+const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldTypes\[c\], fieldSchemaTypes\[c\], record\.data, language\)/;
 // Grouping reads the JSON-Schema type; the declared presentation type never carries `integer`.
 const LIST_DERIVES_SCHEMA_TYPES = /fieldSchemaTypes = deriveFieldSchemaTypes\(streamMetadata\)/;
 const LIST_CARD_FALLS_BACK = /v = stringifyCell\(raw\)/;
-// The record row is the shared grid row: the preview amount rides in the row's
-// trailing slot (`.rr-g-row__time`, aligned at the row end) beside its time.
-const ROW_AMOUNT_AT_END = /time=\{\s*<span>\s*\{preview\?\.amount \? <span className="rr-g-record-figure">\{preview\.amount\}<\/span> : null\}\s*\{eventTime \? <time dateTime=\{eventTime\.dateTime\}>\{eventTime\.label\}<\/time> : row\.time\}\s*<\/span>\s*\}/;
 const JSON_SYNTAX_RE = /[{}[\]"]/;
 
 // Local mirror of `rs-client.ts`'s `stringifyCell` empty/plain contract. The real
@@ -177,8 +174,33 @@ test("BEHAVIOR a money record shows its declared amount at the end of the visibl
   const roles: DeclaredFieldRoles = { amount: "amount", merchant: "primary-title" };
   const { kind } = classifyRecordKind("transactions", data, fieldTypes, undefined, roles);
   const preview = buildRecordPreview(kind, data, fieldTypes, roles);
-  assert.equal(preview?.amount, "30.00");
+  assert.ok(preview);
+  assert.equal(preview.amount, "30.00");
 
-  const src = await readFile(RECORD_ROW, "utf8");
-  assert.match(src, ROW_AMOUNT_AT_END, "the preview amount is visible and aligned at the row end");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { StreamRecordRow } = await import("../../../data-sources/[connector]/[stream]/record-row.tsx");
+  const { RecordRow } = await import("../../../components/record-row.tsx");
+  for (const [kind, at] of [["saved", "2026-04-12T00:00:00.000Z"], ["added", "2026-04-11T00:00:00.000Z"]] as const) {
+    const placement = { kind, at };
+    const rawEventAt = "2026-03-01T00:00:00.000Z";
+    const datedPreview: RecordPreview = { ...preview, eventAt: rawEventAt };
+    const base = { displayAt: at, language: "en-US", now: Date.parse("2026-05-01T00:00:00Z"), zone: 0 };
+    const source = renderToStaticMarkup(createElement(StreamRecordRow, {
+      ...base, connectionDisplayName: "Fixture", href: "/data-sources/example/transactions/a",
+      placement, preview: datedPreview, stream: "transactions",
+    }));
+    const explore = renderToStaticMarkup(createElement(RecordRow, {
+      ...base, hideMark: true, entry: {
+        connectionDisplayName: "Fixture", connectionId: "example", connectorId: "fixture",
+        displayAt: at, displayIsSemantic: false, emittedAt: at, placement, preview: datedPreview,
+        recordId: "a", stream: "transactions",
+      },
+    }));
+    for (const html of [source, explore]) {
+      assert.ok(html.includes(`<time dateTime="${at}">${kind} `));
+      assert.ok(!html.includes(rawEventAt), "the raw preview date cannot override placement");
+    }
+    assert.match(source, /rr-g-row__time[^>]*>\s*<span>\s*<span class="rr-g-record-figure">30\.00<\/span>/);
+  }
 });

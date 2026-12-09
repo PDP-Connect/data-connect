@@ -6,5 +6,5 @@
 -- here lets DELETE /oauth/register/{client_id} cascade-revoke the bearer.
 -- Pre-DCR-per-token issuance still works: callers that pass NULL just
 -- behave the same as before.
-INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
-VALUES(?, NULL, ?, ?, 'owner', ?)
+INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, created_at)
+VALUES(?, NULL, ?, ?, 'owner', ?, ?)

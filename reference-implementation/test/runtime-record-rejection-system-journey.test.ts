@@ -1341,7 +1341,7 @@ test("runtime cancellation after a committed rejection response preserves the re
       // timer so CI load cannot relabel a promptly handled SIGTERM as forced.
       t.mock.timers.enable({ apis: ["setTimeout"] });
       fakeTimersEnabled = true;
-      cancellation.abort();
+      cancellation.abort("owner_cancelled");
       releaseResponse();
       const result = await runPromise;
 
@@ -1391,7 +1391,7 @@ test("runtime cancellation after a committed rejection response preserves the re
       assertOmitsPrivatePayload("cancelled spine timeline", spineEvidence, forbiddenPayloadNeedles);
     } finally {
       globalThis.fetch = nativeFetch;
-      cancellation.abort();
+      cancellation.abort("owner_cancelled");
       releaseResponse();
       if (fakeTimersEnabled) {
         t.mock.timers.tick(250);
@@ -1402,7 +1402,7 @@ test("runtime cancellation after a committed rejection response preserves the re
     }
   } finally {
     globalThis.fetch = nativeFetch;
-    cancellation.abort();
+    cancellation.abort("owner_cancelled");
     releaseResponse();
     if (server) {
       await closeServer(server);

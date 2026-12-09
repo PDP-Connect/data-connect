@@ -13,12 +13,13 @@ on:
   merge_group: {}
 
 concurrency:
-  group: merge-gate-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('merge-gate-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('merge-gate-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   actions: read
   contents: read
+  pull-requests: read
 
 jobs:
   merge-gate:
@@ -32,19 +33,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/merge-gate.mjs
+          sparse-checkout: |
+            scripts/merge-gate.mjs
+            scripts/merge-gate-triggers.json
           sparse-checkout-cone-mode: false
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
       - name: Wait for the other workflows
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          # Workflows that run on every pull request and merge-queue build (same
-          # triggers as this one). The gate waits until each has started.
-          MERGE_GATE_EXPECT: |
-            client-tests
-            package-verify
-            reference-implementation
-            reference-implementation postgres
-            scene-checks
-            SPDX headers
+          # The gate works out from these and scripts/merge-gate-triggers.json
+          # which workflows GitHub starts, and waits until each has a run.
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node scripts/merge-gate.mjs

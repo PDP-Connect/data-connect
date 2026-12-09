@@ -10,7 +10,7 @@ import { syncDayPractice, historyPracticeSources } from "../history/practice.ts"
 import { sourceAnswer } from "../lib/source-status-words.ts"
 import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts"
 Object.assign(globalThis, { React })
-test("round 5: current owner action leads history; recovered failures stay ordinary rows", () => {
+test("a failed run that needs you is listed once, in its day, with its action; there is no Needs you group", () => {
   const history = syncDayPractice("three", 0)
   if (history.mode !== "syncs") throw Error("mode")
   const sources = historyPracticeSources()
@@ -32,9 +32,22 @@ test("round 5: current owner action leads history; recovered failures stay ordin
   const html = renderToStaticMarkup(
     React.createElement(HistoryRuns, { language: "en-US", rows: history.data, sources, offset: 0 })
   )
-  assert.ok(html.indexOf("Needs you") < html.indexOf('data-row="sync"'))
-  assert.match(html, /href="\/data-sources\/practice-source-0"/)
-  assert.doesNotMatch(html, /<button|pdpp-btn|Your Venmo/)
+  const document = new JSDOM(html).window.document
+  assert.doesNotMatch(html, /Needs you/)
+  assert.equal(document.querySelectorAll('[data-row="sync"]').length, history.data.length, "each run is one row")
+  const steps = [...document.querySelectorAll('a[href="/data-sources/practice-source-0"]')]
+  assert.equal(steps.length, 1, "the source's step is offered once")
+  assert.match(steps[0]!.textContent ?? "", /^Open source to /)
+  assert.ok(steps[0]!.classList.contains("pdpp-btn"), "the step is a pressable navigation control")
+  assert.equal(steps[0]!.parentElement?.closest("a"), null, "not nested inside the run row's own link")
+  assert.ok(![...document.querySelectorAll('[data-tone="attention"]')].some((mark) => mark.textContent?.includes(steps[0]!.textContent ?? "")), "the step is not duplicated inside the warning")
+  assert.doesNotMatch(html, /<button|pdpp-btn--filled|Your Venmo/)
+  sources[0]!.lastRunId = "a-newer-run"
+  const older = renderToStaticMarkup(
+    React.createElement(HistoryRuns, { language: "en-US", rows: history.data, sources, offset: 0 })
+  )
+  assert.doesNotMatch(older, /href="\/data-sources\/practice-source-0"/, "only the source's newest run carries its step")
+  sources[0]!.lastRunId = undefined
   sources[0]!.currentAnswer = { ...answer, needsYou: false }
   const recovered = renderToStaticMarkup(
     React.createElement(HistoryRuns, { language: "en-US", rows: history.data, sources, offset: 0 })
@@ -51,18 +64,36 @@ test("finished history sentences start with a capital", () => {
   assert.match(html, /Copied 5 records/);
 });
 
-for (const [at, offset, expectedDay, expectedClock] of [
-  ["2026-11-29T00:30:00Z", -480, "2026-11-28", "16:30"],
-  ["2026-11-01T09:30:00Z", -420, "2026-11-01", "02:30"],
-  ["2026-11-01T09:30:00Z", -480, "2026-11-01", "01:30"],
-] as const) test(`history clock and destination share offset ${offset} at ${at}`, () => {
+for (const [at, offset, expectedDay, expectedWords] of [
+  ["2026-11-29T00:30:00Z", -480, "2026-11-28", "Nov 28"],
+  ["2026-11-01T09:30:00Z", -420, "2026-11-01", "Nov 1"],
+  ["2026-11-01T09:30:00Z", -480, "2026-11-01", "Nov 1"],
+] as const) test(`history date and destination share offset ${offset} at ${at}`, () => {
   const history = syncDayPractice("three", 0);
   if (history.mode !== "syncs") throw Error("mode");
   const row = {...history.data[0]!, id:null, at, outcome:"finished" as const};
-  const html = renderToStaticMarkup(React.createElement(HistoryRuns, { language: "en-US",rows:[row], sources:historyPracticeSources(), offset}));
-  assert.ok(html.includes(expectedClock), html);
+  const html = renderToStaticMarkup(React.createElement(HistoryRuns, { language: "en-US",rows:[row], sources:historyPracticeSources(), offset, now: Date.parse("2026-12-07T12:00:00Z")}));
+  assert.ok(html.includes(`>${expectedWords}<`), html);
   assert.ok(html.includes(`day=${expectedDay}`), html);
 });
+
+for (const [zone, now, at, offset, day, heading, words, records] of [
+  ["America/Los_Angeles", "2026-03-08T08:05:00Z", "2026-03-08T07:55:00Z", -480, "2026-03-07", "Yesterday", "10 minutes ago", 5],
+  ["America/Los_Angeles", "2026-03-08T08:05:00Z", "2026-03-08T08:15:00Z", -480, "2026-03-08", "Today", "Mar 8", 0],
+  ["America/New_York", "2026-03-08T16:00:00Z", "2026-03-08T04:30:00Z", -240, "2026-03-07", "Yesterday", "yesterday", 0],
+  ["America/Los_Angeles", "2026-11-01T16:00:00Z", "2026-11-01T07:30:00Z", -480, "2026-11-01", "Today", "8 hours ago", 0],
+] as const) test(`a sync at ${at} belongs under ${heading} in ${zone}`, () => {
+  const history = syncDayPractice("three", 0)
+  if (history.mode !== "syncs") throw Error("mode")
+  const props = {
+    language: "en-US", rows: [{ ...history.data[0]!, id: null, at, outcome: "finished" as const, records }],
+    sources: historyPracticeSources(), offset, zone, now: Date.parse(now),
+  }
+  const html = renderToStaticMarkup(React.createElement(HistoryRuns, props))
+  assert.match(html, new RegExp(`>${heading}<`))
+  assert.ok(html.includes(`day=${day}`), html)
+  assert.ok(html.includes(`>${words}<`), html)
+})
 
 test("the daily fold opens the source's separate syncs and identifies a partial count", () => {
   const history = syncDayPractice("three", 0)

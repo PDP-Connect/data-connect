@@ -3,9 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { APP_ACCESS_REMOVAL_FAILED } from "../app-action-words.ts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getAsInternalUrl, getOwnerToken } from "../../lib/owner-token.ts";
+import { getAsInternalUrl, getOwnerToken, referenceFetch } from "../../lib/owner-token.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { getGrantPackage, getGrantTimeline, listAppAccess, revokeGrantPackage } from "../../lib/ref-client.ts";
 
@@ -23,7 +24,7 @@ function formIds(formData: FormData, name: string): string[] {
 }
 
 function errorPath(path: string): string {
-  return `${path}${path.includes("?") ? "&" : "?"}remove_error=${encodeURIComponent("Access could not be removed. Try again.")}`;
+  return `${path}${path.includes("?") ? "&" : "?"}remove_error=${encodeURIComponent(APP_ACCESS_REMOVAL_FAILED)}`;
 }
 
 export async function revokeGrantAccessAction(formData: FormData) {
@@ -54,7 +55,7 @@ export async function revokeGrantAccessAction(formData: FormData) {
       }
     }
   } catch {
-    return { message: "Access could not be removed. Try again." };
+    return { message: APP_ACCESS_REMOVAL_FAILED };
   }
 
   try {
@@ -64,7 +65,7 @@ export async function revokeGrantAccessAction(formData: FormData) {
     }
     const token = grantIds.length ? await getOwnerToken() : "";
     for (const grantId of grantIds) {
-      const response = await fetch(
+      const response = await referenceFetch(
         `${getAsInternalUrl()}/grants/${encodeURIComponent(grantId)}/revoke`,
         {
           body: "{}",

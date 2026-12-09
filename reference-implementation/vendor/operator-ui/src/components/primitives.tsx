@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { StatusBadge as BrandStatusBadge, type StatusBadgeTone } from "@pdpp/brand-react/status-badge";
+import { isActiveRunStatus } from "@pdpp/display/run-status";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { RUN_LIFECYCLE_VOCABULARY, type StatusTone, type StatusVocabulary } from "./status-vocabularies.ts";
-import "./status-badge.css";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -250,21 +251,11 @@ export function MetaPill({ label, value, tone = "neutral" }: { label: string; va
 // `status-vocabularies.ts` module so this component file stays Fast-Refresh
 // clean (component-only exports).
 
-// The badge owns fill + label color + inset ring via unlayered tone classes in
-// status-badge.css (`pdpp-status-badge` + `pdpp-status-*`). Not @utility /
-// `dark:` / `text-*` here:
-//   1. Console Tailwind content scan only covers apps/console/src, so a
-//      `dark:` token that appears only in operator-ui never gets generated.
-//   2. `.pdpp-eyebrow { color: var(--muted-foreground) }` is unlayered and
-//      beats @layer utilities; tone presentation must stay unlayered too.
-// Rings live as --status-*-ring (transparent light, same-hue / border-strong
-// dark) so charcoal badges stay scannable.
-// Later home: @pdpp/brand-react (see status-badge.css).
-const STATUS_BADGE_TONE_CLASSES: Record<StatusTone, string> = {
-  danger: "pdpp-status-danger",
-  neutral: "pdpp-status-neutral",
-  success: "pdpp-status-success",
-  warning: "pdpp-status-warning",
+const BADGE_TONES: Record<StatusTone, StatusBadgeTone> = {
+  danger: "danger",
+  neutral: "none",
+  success: "none",
+  warning: "attention",
 };
 
 export function StatusBadge({
@@ -277,13 +268,13 @@ export function StatusBadge({
   inline?: boolean;
 }) {
   const entry = vocabulary[status] ?? { label: status.replace(/_/g, " "), tone: "neutral" as const };
-  const toneClass = STATUS_BADGE_TONE_CLASSES[entry.tone];
+  const tone = vocabulary === RUN_LIFECYCLE_VOCABULARY && isActiveRunStatus(status) && entry.tone === "warning"
+    ? "accent"
+    : BADGE_TONES[entry.tone];
   return (
-    <span
-      className={`pdpp-status-badge pdpp-eyebrow ${toneClass} ${inline ? "" : "inline-flex"} rounded-[3px] px-1.5 py-0.5 font-medium tabular-nums`}
-    >
+    <BrandStatusBadge className={inline ? "pdpp-eyebrow rr-g-state--inline" : "pdpp-eyebrow"} tone={tone}>
       {entry.label}
-    </span>
+    </BrandStatusBadge>
   );
 }
 

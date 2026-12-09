@@ -40,8 +40,10 @@ const React = await import("react");
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 // biome-ignore lint/correctness/noUndeclaredDependencies: The workspace root supplies the same React test tools used by the existing consent runtime tests.
 const { render, fireEvent, cleanup } = await import("@testing-library/react");
+const navigation = await import("next/navigation");
 mock.module("next/navigation", {
   namedExports: {
+    ...navigation,
     useRouter: () => ({
       refresh() {
         return 0;
@@ -60,10 +62,21 @@ mock.module("./remove-app-action.ts", {
     },
   },
 });
+mock.module("server-only", { namedExports: {} });
+mock.module("../components/recordroom-shell-with-palette.tsx", {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children },
+});
+mock.module("../history/server-day.ts", {
+  namedExports: { readPersonLanguage: async () => "en-US", readPersonZone: async () => 0 },
+});
+const refClient = await import("../lib/ref-client.ts");
+mock.module("../lib/ref-client.ts", {
+  namedExports: { ...refClient, listOwnerIssuedClients: async () => ({ data: [], has_more: false }) },
+});
 const { AppsGroups } = await import("./apps-groups.tsx");
 const { PendingApprovalRow } = await import("./pending-approval-row.tsx");
 const { buildAppPractice } = await import("./app-practice.ts");
-const { groupGrantAccessByApp } = await import("./app-access.ts");
+const { appsReadingConnection, groupGrantAccessByApp } = await import("./app-access.ts");
 type Registration = import("../lib/ref-client.ts").AppAccess;
 
 /** A raw registration shaped like the one the Apps page loads, as in the reference implementation's app-access read. */
@@ -226,7 +239,7 @@ test("merged waiting requests put Cancel and every request in the same question"
   assert.ok(view.getByText(THREE_REQUESTS_RE));
   assert.ok(view.getByRole("link",{name:"2 more requests"}));
   assert.equal(view.queryByRole("link",{name:"Review request 2"}),null);
-  fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+  fireEvent.click(view.getByRole("button", { name: "Don’t allow" }));
   const question = view.getByRole("alertdialog");
   assert.ok(question.contains(view.getByRole("button", { name: "Cancel" })));
   assert.equal(JSON.parse(question.querySelector<HTMLInputElement>('input[name="requests"]')!.value).length, 3);
@@ -266,16 +279,16 @@ test("one filter box sits above Full access and searches it as well as the apps"
   assert.ok(view.getByText("Backup script"));
 });
 
-test("the list never carries one warning over every app: only rows with nothing verifiable say it", () => {
+test("the list displays verified addresses without a general warning", () => {
   const { apps } = buildAppPractice("forty-eight");
   const mixed = apps.slice(0, 8).map((app, index) => index < 6
     ? { ...app, verified: false, verifiedHost: null }
     : { ...app, verified: true, verifiedHost: "chatgpt.com" });
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: mixed }));
   const text = view.container.textContent ?? "";
-  assert.equal(text.match(/not confirmed/g)?.length, 6);
+  assert.doesNotMatch(text, /not confirmed/);
   assert.doesNotMatch(text, /couldn.t confirm who runs these apps/);
-  assert.equal(text.match(/Connected through chatgpt\.com/g)?.length, 2);
+  assert.equal(text.match(/Connected through chatgpt\.com · verified/g)?.length, 2);
   assert.doesNotMatch(text, /not verified/i);
 });
 
@@ -295,4 +308,71 @@ test("No longer have access is folded by default and shows at most three when op
   assert.equal(view.container.querySelectorAll('a[href^="/apps/gone-"]').length, 3);
   assert.ok(view.getByText("Gone 4"));
   assert.equal(view.queryByText("Gone 0"), null);
+});
+
+test("the Apps page shows three readers for a known source and the ordinary list for an unknown one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-06T00:00:00Z") });
+  const inventory = new Map([["mail", "Gmail"], ["music", "Music"]]);
+  const registrations = [
+    registration("https://chatgpt.com/metadata/first"),
+    registration("https://chatgpt.com/metadata/second"),
+    registration("https://chatgpt.com/metadata/elsewhere", {
+      sources: [{
+        ...registration("https://chatgpt.com/metadata/elsewhere").sources[0]!,
+        source: { kind: "connector", id: "music-service", connector_id: "music-service", connection_id: "music" },
+        last_read_at: "2026-12-05T12:00:00Z",
+      }],
+    }),
+    registration("https://mail-reader.example/client.json", { client_name: "Mail Reader", return_host: "mail-reader.example" }),
+    registration("https://archive.example/client.json", { client_name: "Archive Reader", return_host: "archive.example" }),
+    registration("https://music-reader.example/client.json", {
+      client_name: "Music Reader",
+      return_host: "music-reader.example",
+      sources: [{
+        source: { kind: "connector", id: "music-service", connector_id: "music-service", connection_id: "music" },
+        kinds: ["records"], in_force: true, first_issued_at: "2026-01-01T00:00:00Z", expires_at: null,
+        stopped_at: null, stopped_reason: null, last_read_at: "2026-12-05T00:00:00Z",
+        grant_ids: ["music-grant"], active_grant_ids: ["music-grant"], package_ids: [],
+      }],
+    }),
+  ];
+  const apps = groupGrantAccessByApp(registrations, Date.now(), [], inventory);
+  t.mock.module("./load-apps.ts", {
+    namedExports: {
+      loadApps: async () => ({ apps, approvals: [], clock: null, connectorDetailsUnavailable: false, sourceNames: inventory }),
+      loadRefusedApp: async () => null,
+    },
+  });
+  const { default: AppsPage } = await import("./page.tsx");
+  const page = (source: string) => AppsPage({ searchParams: Promise.resolve({ source }) });
+  const view = render(await page("mail"));
+  assert.ok(view.getByRole("heading", { name: "Apps that can read Gmail" }));
+  assert.equal(view.getByRole("link", { name: "Show all apps" }).getAttribute("href"), "/apps");
+  for (const name of ["ChatGPT", "Mail Reader", "Archive Reader"]) assert.ok(view.getByText(name));
+  assert.equal(view.queryByText("Music Reader"), null);
+  const readerLinks = [...view.container.querySelectorAll('a[data-row="app"]')];
+  assert.equal(readerLinks.length, 3);
+  assert.ok(readerLinks.every((link) => !link.getAttribute("href")?.endsWith("elsewhere")));
+  view.rerender(await page("no-such-source"));
+  assert.equal(view.queryByRole("heading", { name: "Apps that can read Gmail" }), null);
+  assert.equal(view.queryByRole("link", { name: "Show all apps" }), null);
+  for (const name of ["ChatGPT", "Mail Reader", "Archive Reader", "Music Reader"]) assert.ok(view.getByText(name));
+});
+
+test("the source filter uses owner inventory and exact current connection rows, not a shared label", () => {
+  const inventory = new Map([["work", "Mail"], ["personal", "Mail"], ["empty", "Unused source"]]);
+  const [reader] = groupGrantAccessByApp([registration("synthetic-reader", { client_name: "Reader" })]);
+  assert.ok(reader);
+  const [row] = reader.sourceAccess;
+  assert.ok(row);
+  const work = { ...reader, name: "Work only", sourceAccess: [{ ...row, source: { ...row.source, connection_id: "work" } }] };
+  const personal = { ...reader, name: "Personal only", sourceAccess: [{ ...row, source: { ...row.source, connection_id: "personal" } }] };
+  const multiple = { ...reader, name: "Both", sourceAccess: [{ ...row, source: { ...row.source, connection_id: null }, connection_ids: ["work", "personal"] }] };
+  const ended = { ...work, name: "Ended work access", sourceAccess: [{ ...work.sourceAccess[0]!, in_force: false }] };
+  const outOfInventory = { ...work, name: "Outside inventory", sourceAccess: [{ ...row, source: { ...row.source, connection_id: "not-listed" } }] };
+  const applications = [work, personal, multiple, ended, outOfInventory];
+  assert.deepEqual(appsReadingConnection(applications, inventory, "work")?.apps.map(({ name }) => name), ["Work only", "Both"]);
+  assert.deepEqual(appsReadingConnection(applications, inventory, "personal")?.apps.map(({ name }) => name), ["Personal only", "Both"]);
+  assert.deepEqual(appsReadingConnection(applications, inventory, "empty"), { name: "Unused source", apps: [] });
+  assert.equal(appsReadingConnection(applications, inventory, "not-listed"), null);
 });

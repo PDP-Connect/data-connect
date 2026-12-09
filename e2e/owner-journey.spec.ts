@@ -10,7 +10,7 @@
  * public-URL remote-access posture, and a blocked-IPC error banner leaking
  * onto Settings. It asserts on the rendered page, not on component internals.
  *
- * Run npm run test:e2e to start a disposable console. See e2e/README.md.
+ * Run pnpm run test:e2e to start a disposable console. See e2e/README.md.
  */
 import { expect, test } from "@playwright/test"
 
@@ -91,7 +91,7 @@ async function loginAsOwner(
   page: import("@playwright/test").Page
 ): Promise<void> {
   if (!OWNER_PASSWORD) {
-    throw new Error("Run npm run test:e2e to start a disposable console.")
+    throw new Error("Run pnpm run test:e2e to start a disposable console.")
   }
   await page.goto(`${BASE_URL}/owner/login?return_to=%2F`)
   await page.getByLabel("Password", { exact: true }).fill(OWNER_PASSWORD)
@@ -108,6 +108,18 @@ async function loginAsOwner(
   ).toBeLessThan(400)
   await page.waitForLoadState("networkidle")
 }
+
+test("Explore starts at page one when the server refuses its scroll position", async ({ page }) => {
+  await loginAsOwner(page)
+  await page.goto(`${BASE_URL}/explore?order=oldest&stream=messages&cursors=expired-position`)
+  await expect(page).toHaveURL(url =>
+    url.pathname === "/explore" &&
+    url.searchParams.get("order") === "oldest" &&
+    url.searchParams.get("stream") === "messages" &&
+    !url.searchParams.has("cursors")
+  )
+  await expect(page.getByRole("heading", { name: "Explore" })).toBeVisible()
+})
 
 test("owner routes render resolved labels instead of login or skeleton shells", async ({
   page,

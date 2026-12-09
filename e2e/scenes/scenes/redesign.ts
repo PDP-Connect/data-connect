@@ -58,9 +58,9 @@ export const redesignScenes = [
     pages: assistantPage("See what it wants to read"),
   }),
   ...([
-    ["approved", "approved", "ChatGPT can read your data now"],
-    ["refused", "denied", "You did not allow ChatGPT"],
-    ["expired", "expired", "That request ran out"],
+    ["approved", "approved", "This app can read your data now"],
+    ["refused", "denied", "You did not allow this app"],
+    ["expired", "expired", "The request from an app ran out"],
   ] as const).map(([name, status, expect]) => defineScene({
     id: `assistant-outcome-${name}`,
     title: `Connect: a ${name} request`,
@@ -87,7 +87,7 @@ export const redesignScenes = [
     id: "app-request-refused-on-apps",
     title: "Apps confirms a request was refused",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don’t allow", expect: "You didn't allow Practice Notebook." }],
   }),
   defineScene({
     id: "assistant-existing-grant",
@@ -102,6 +102,33 @@ export const redesignScenes = [
     steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
     pages: [{ path: assistantPath, expect: "Field Journal Assistant can read your data now", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r" } }],
   }),
+  // Reuse the disposable account picker and one approval; explicit accounts make these distinct readable names.
+  ...([3, 4] as const).map(count => {
+    const accounts = [
+      { as: "studio", name: "Steam Studio", id: "76561190000000001" },
+      { as: "weekend", name: "Steam Weekend", id: "76561190000000002" },
+      { as: "travel", name: "Steam Travel", id: "76561190000000003" },
+      { as: "family", name: "Steam Family", id: "76561190000000004" },
+    ].slice(0, count)
+    return defineScene({
+      id: count === 3 ? "assistant-completion-three-sources" : "assistant-completion-four-sources",
+      title: count === 3 ? "Connect completion names all three readable sources" : "Connect completion names two of four readable sources and counts the rest",
+      advertisedOrigin: publicOrigin,
+      publicOrigin,
+      steps: [
+        ...accounts.map(account => steam(account.as, steamRun(2), account.name, account.id)),
+        { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], accounts: accounts.map(account => account.as), review: true } },
+        { approveRequest: "r" },
+      ],
+      pages: [{
+        path: `${assistantPath}&request={approval:r}`,
+        expect: "Field Journal Assistant can read your data now",
+        also: ["What it can read", ...(count === 3 ? accounts.map(account => account.name) : ["and 2 more"])],
+        absent: ["more data sources"],
+        expectedConsole: [missingBackgroundReachability],
+      }],
+    })
+  }),
   defineScene({
     id: "assistant-first-read",
     title: "The Connect page shows the first records an app read",
@@ -112,7 +139,7 @@ export const redesignScenes = [
     id: "app-latest-records",
     title: "The app page shows recent records above its daily reading activity",
     steps: [steam("a", steamRun(8)), { grant: { as: "g", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], readStream: "owned_games" } }],
-    pages: [{ path: "/apps/{grant:g}", expect: "Latest records it read" }],
+    pages: [{ path: "/apps/{grant:g}", expect: "What it has read lately" }],
   }),
   defineScene({
     id: "home-today-three-sources",

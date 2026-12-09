@@ -48,7 +48,7 @@ test("direct browser setup can show progress before the catalog establishes its 
       params: Promise.resolve({ connectorId: "example" }),
       searchParams: Promise.resolve({}),
     }));
-    assert.match(html, /Checking whether example can be added…/);
+    assert.match(html, /Checking whether Example can be added…/);
   } finally {
     support = previousSupport;
     failure = previousFailure;

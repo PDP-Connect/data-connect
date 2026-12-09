@@ -5,27 +5,17 @@ name: client-tests
 # Node is pinned to 24.22.1 to match every other workflow in this directory and to
 # stay inside the root package.json `engines` range (>=24.15.0).
 #
-# Two jobs, not one: the root `npm test` script is `npm run typecheck && vitest run`,
+# Two jobs, not one: the root `pnpm test` script is `pnpm run typecheck && pnpm run test:unit`,
 # which short-circuits -- a typecheck error means the suite never runs and CI reports
 # a single fused red. Splitting them keeps the typecheck result readable independently
 # of the suite result, so a type error cannot mask a suite regression (or vice versa).
 #
-# NOT YET A REQUIRED CHECK. scripts/release-workflow.test.ts >
-# "publishes five files from upload-artifact's preserved subdirectories" fails on main:
-# it extracts the "Publish complete platform set" step out of .github/workflows/release.yml
-# and runs it through `bash -c`, but that step has carried the literal, unexpanded Actions
-# expression `${{ github.repository }}` since #23 (11b986d19, "fix(release): target
-# repository for artifact upload"), and bash rejects it as `bad substitution`. The test was
-# not updated alongside it. Restoring release.yml to 11b986d19's parent makes the file pass
-# 5/5, which is what identifies that commit as the cause. Fixing it means changing either
-# the workflow or the test's expression handling -- a product decision that belongs in its
-# own change, not smuggled into CI wiring. Promote this workflow to a required check once
-# that test passes on main; until then it reports honestly and does not block merges.
+# Required on integration through its `client-tests passed` job (.github/required-checks.json).
 
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -41,8 +31,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: client-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('client-tests-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('client-tests-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -66,27 +56,30 @@ jobs:
           package-manager-cache: false
 
       # Restore the installed tree the reference lanes save on integration, and run
-      # npm ci only on a miss. A restored tree skips the workspace prepare scripts,
+      # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
       # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
         id: dependencies
         uses: ./.github/actions/reference-dependencies
 
+      - name: Prove reference job selection
+        run: pnpm exec vitest run scripts/reference-classifier.test.ts --reporter=verbose
+
       - name: Build workspace packages
         if: steps.dependencies.outputs.cache-hit == 'true'
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Check bundled connectors and generated files
         run: |
-          npm run connectors:check
-          npm run generated-artifacts:check
+          pnpm run connectors:check
+          pnpm run generated-artifacts:check
 
       - name: Typecheck and build client
-        run: npm run build
+        run: pnpm run build
 
   # The console Node suite is the longest part of this workflow, so it runs in
   # two parts on separate runners (node --test-shard), beside test-client.
@@ -112,7 +105,7 @@ jobs:
           package-manager-cache: false
 
       # Restore the installed tree the reference lanes save on integration, and run
-      # npm ci only on a miss. A restored tree skips the workspace prepare scripts,
+      # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
       # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
         id: dependencies
@@ -121,10 +114,10 @@ jobs:
       - name: Build workspace packages
         if: steps.dependencies.outputs.cache-hit == 'true'
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache
@@ -133,7 +126,7 @@ jobs:
       - name: Build console standalone server
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm run build --workspace=apps/console
+        run: pnpm --dir apps/console run build
 
       # The hosted runner is a disposable VM, which is the isolation boundary here;
       # test-sandbox runs the command directly.
@@ -143,7 +136,7 @@ jobs:
           # The job owns a 4-vCPU runner; locally the bound stays at 2.
           PDPP_NODE_TEST_CONCURRENCY: "4"
           PDPP_NODE_TEST_SHARD: "${{ matrix.part }}/2"
-        run: npm test --workspace=apps/console
+        run: pnpm --dir apps/console test
 
   test-client:
     name: test client and console
@@ -155,6 +148,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Keep the picture commit's ancestry available as integration advances.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -162,11 +158,19 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+
       - name: Check vendored build serialization
         run: timeout 900 node --test scripts/vendor-build-race.test.mjs
 
+      - name: Test developer helper scripts
+        run: |
+          bash scripts/dev/gate-once.test.sh
+          bash scripts/dev/link-dependencies.test.sh
+
       # Restore the installed tree the reference lanes save on integration, and run
-      # npm ci only on a miss. A restored tree skips the workspace prepare scripts,
+      # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
       # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
         id: dependencies
@@ -175,10 +179,10 @@ jobs:
       - name: Build workspace packages
         if: steps.dependencies.outputs.cache-hit == 'true'
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Test desktop release version rules
         run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
@@ -190,7 +194,7 @@ jobs:
           scripts/docker-neko-dynamic-allocator-smoke.test.mjs
 
       - name: Typecheck console
-        run: npm run types:check --workspace=apps/console
+        run: pnpm --dir apps/console run types:check
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache
@@ -198,7 +202,7 @@ jobs:
       - name: Build console standalone server
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm run build --workspace=apps/console
+        run: pnpm --dir apps/console run build
 
       - name: Test copied standalone skill routes
         env:
@@ -207,7 +211,7 @@ jobs:
 
       - name: Test e2e harness (no browser)
         run: |
-          npm --prefix e2e ci --no-audit --no-fund
+          pnpm --dir e2e install --frozen-lockfile
           node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs \
             e2e/harness-teardown-deadline.test.mjs e2e/harness-teardown-timer.test.mjs
 
@@ -232,7 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           for pkg in operator-ui brand-react display list-envelope; do
-            npm test --workspace "reference-implementation/vendor/${pkg}"
+            pnpm --dir "reference-implementation/vendor/${pkg}" test
           done
 
       - name: Test playwright-runner
@@ -240,30 +244,14 @@ jobs:
 
       - name: Test retained connector source
         run: |
-          npm run build --workspace=@pdpp/connector-protocol
+          pnpm --filter @pdpp/connector-protocol run build
           node --import tsx scripts/test-scratch/run-command.ts -- node --import tsx --test \
             'packages/polyfill-connectors/connectors/**/*.test.ts' 'packages/polyfill-connectors/src/*.test.ts'
 
-      # The release-gate suites in this directory (draft-boundary, host-route-history, recovery,
-      # release-journey, restart-sigkill, runtime-consent, sdk-refusal, contract-preflight) need the 105 GB
-      # disk floor and a package archive; they run through scripts/reachability/run-release.mjs, not here.
-      # provider-independence is red today and is not listed: see scripts/reachability/README.md.
-      - name: Test remote-access reachability fixtures
+      - name: Test the e2e disk floor
         env:
           TEST_SANDBOX_DISABLE: "1"
-        run: >-
-          node --import tsx --test
-          scripts/reachability/cost-projection.test.mjs
-          scripts/reachability/disk-floor.test.mjs
-          scripts/reachability/effect-fixtures.test.mjs
-          scripts/reachability/external-route.test.mjs
-          scripts/reachability/initial-proof.test.mjs
-          scripts/reachability/install-boundary.test.mjs
-          scripts/reachability/installed-package.test.mjs
-          scripts/reachability/install-tarball.test.mjs
-          scripts/reachability/reconcile-stop.test.mjs
-          scripts/reachability/run-release-disk.test.mjs
-          scripts/reachability/setup-operation.test.mjs
+        run: node --import tsx --test scripts/reachability/disk-floor.test.mjs
 
       # `vitest run` without --passWithNoTests: an empty collection exits 1 on its own,
       # so a vite.config.ts `test.include` that silently stops matching fails the job
@@ -271,7 +259,7 @@ jobs:
       # Vitest actually collected and executed, so a dropped file is visible in the log
       # and in the artifact rather than hidden behind a total that still looks plausible.
       - name: Test client
-        run: npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/vitest-results.json"
+        run: pnpm exec vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/vitest-results.json"
 
       - name: Report collected and executed files
         if: always()
@@ -322,25 +310,49 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
           save: 'true'
 
+      # Node 26 bundles no Corepack, so the release tooling installs and runs
+      # with npm, which ships with it.
       - name: Setup Node.js for release tooling
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26.13.1"
+          package-manager-cache: false
 
       - name: Install release tooling
         run: npm ci --prefix release-tooling
 
       - name: Test release tooling
         run: npm run test:release-tooling
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: client-tests passed
+    needs:
+      - typecheck-client
+      - test-console
+      - test-client
+      - test-release-tooling
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

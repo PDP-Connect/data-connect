@@ -56,7 +56,8 @@ export const previousGmail = {
   streams: (shippedGmail.streams as Record<string, unknown>[]).map((stream) => {
     if (stream.name !== "messages" && stream.name !== "message_bodies") return stream;
     const { query, ...rest } = stream as { query?: Record<string, unknown> } & Record<string, unknown>;
-    const { search: _search, ...otherQuery } = query ?? {};
+    const otherQuery = { ...query };
+    delete otherQuery.search;
     return {
       ...rest,
       ...(stream.name === "messages" ? { cursor_field: "date" } : {}),

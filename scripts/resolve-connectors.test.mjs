@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, generateKeyPairSync, sign, verify } from "node:crypto"
+import { loadAll } from "js-yaml"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { createServer } from "node:http"
@@ -28,6 +29,7 @@ import {
   authorOciProfile,
   checkInstalledLock,
   createReleaseAssetRetryFetch,
+  preferWindowsSystemTar,
   createRetryingReleaseFetch,
   urlForLog,
   installConnectorsAtomically,
@@ -52,7 +54,15 @@ const { buildSourceDeclaration, serializeSourceDeclaration } = await import(
 
 const lock = JSON.parse(readFileSync("connectors/lock.json", "utf8"))
 const npmPackage = JSON.parse(readFileSync("package.json", "utf8"))
-const npmLock = JSON.parse(readFileSync("package-lock.json", "utf8"))
+// pnpm writes two YAML documents (the pinned pnpm, then the project); the
+// project is last. `lockPackage(prefix)` returns the one `packages` entry whose
+// key starts with `prefix`, as `{ key, resolution }`.
+const pnpmLock = loadAll(readFileSync("pnpm-lock.yaml", "utf8")).at(-1)
+function lockPackage(prefix) {
+  const keys = Object.keys(pnpmLock.packages).filter(key => key.startsWith(prefix))
+  expect(keys).toHaveLength(1)
+  return { key: keys[0], resolution: pnpmLock.packages[keys[0]].resolution }
+}
 const legacyArtifacts = lock.connectors.filter(connector =>
   connector.artifactUrl?.startsWith("https://github.com/vana-com/")
 )
@@ -825,30 +835,37 @@ describe("signed release archive cache", () => {
 })
 
 describe("resolved connector-installer archive acceptance", () => {
-  it("requires package and lock commits to be a data-connectors-main ancestor without git ls-remote", () => {
+  it("installs the current installer core from its packed data-connectors-main commit without git or network", () => {
     const dependency = "@opendatalabs/data-connectors-tools"
     const packageSpec = npmPackage.devDependencies[dependency]
-    const lockResolution =
-      npmLock.packages[`node_modules/${dependency}`].resolved
-    const packageCommit = packageSpec.match(/#([0-9a-f]{40})$/)?.[1]
-    const lockCommit = lockResolution.match(/#([0-9a-f]{40})$/)?.[1]
+    const packageCommit = packageSpec.match(/-([0-9a-f]{40})\.tgz$/)?.[1]
+    const { key, resolution } = lockPackage(
+      `${dependency}@file:vendor/data-connectors-tools-`
+    )
 
     expect(installerCorePath).toContain(
       join("node_modules", "@opendatalabs", "data-connectors-tools")
     )
     expect(packageCommit).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
-    expect(lockCommit).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
+    expect(key.match(/-([0-9a-f]{40})\.tgz$/)?.[1]).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
+    expect(resolution.tarball).toBe(packageSpec)
+    expect(resolution.gitHosted).toBeUndefined()
+    expect(resolution.integrity).toBe(
+      "sha512-0J0LBwzLI3FcT/7bP1zwgzRnz5c41aVTEQEE9dhf5/EjP+DMx+gPb3GGDT9faO4MvjWQe0xc8rLSWEzeOi2gCQ=="
+    )
   })
 
   it("uses the packed earlier installer core from its pinned upstream commit", () => {
     const dependency = "data-connectors-legacy-installer"
     const packageSpec = npmPackage.devDependencies[dependency]
-    const lockPackage = npmLock.packages[`node_modules/${dependency}`]
+    const { resolution } = lockPackage(
+      "@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-"
+    )
     const upstreamCommit = packageSpec.match(/-([0-9a-f]{40})\.tgz$/)?.[1]
 
     expect(upstreamCommit).toBe(EARLIER_INSTALLER_CORE_ANCESTOR)
-    expect(lockPackage.resolved).toBe(packageSpec)
-    expect(lockPackage.integrity).toBe(
+    expect(resolution.tarball).toBe(packageSpec)
+    expect(resolution.integrity).toBe(
       "sha512-FOFkJkRFU173i9t1QFW4F5zcU2MwwM+4A9a6bnGnsuftCqF7p4xfmKxNI2Y0vRMB00V4hTItVjpWd/k8p5QtSQ=="
     )
   })
@@ -863,8 +880,12 @@ describe("resolved connector-installer archive acceptance", () => {
       read("packages/local-collector/package.json").dependencies?.[dependency] ??
         read("packages/local-collector/package.json").devDependencies?.[dependency],
     ]
-    for (const spec of specs) {
-      expect(spec).toMatch(new RegExp(`#${DATA_CONNECTORS_MAIN_ANCESTOR}$`))
+    // Each package names the same vendored file relative to its own folder.
+    const files = specs.map((spec, index) =>
+      join(["", "reference-implementation", "packages/local-collector"][index], spec.replace(/^file:/, ""))
+    )
+    for (const file of files) {
+      expect(file).toBe(`vendor/data-connectors-tools-${DATA_CONNECTORS_MAIN_ANCESTOR}.tgz`)
     }
   })
 
@@ -1836,4 +1857,40 @@ describe("connector publication recovery", () => {
         })
     )
   }
+})
+
+describe("preferWindowsSystemTar", () => {
+  const present = path => path === "C:\\Windows\\System32\\tar.exe"
+  const windowsEnv = () => ({ SystemRoot: "C:\\Windows", Path: "C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\System32;C:\\tools" })
+
+  it("puts the system tar's directory first on Windows, keeping the rest of PATH in order", () => {
+    const env = windowsEnv()
+    expect(preferWindowsSystemTar({ platform: "win32", env, exists: present })).toBe(true)
+    expect(env.Path).toBe("C:\\Windows\\System32;C:\\Program Files\\Git\\usr\\bin;C:\\tools")
+  })
+
+  it("does nothing when it is already first, so a second call changes nothing", () => {
+    const env = windowsEnv()
+    preferWindowsSystemTar({ platform: "win32", env, exists: present })
+    const once = env.Path
+    expect(preferWindowsSystemTar({ platform: "win32", env, exists: present })).toBe(false)
+    expect(env.Path).toBe(once)
+  })
+
+  it("finds PATH whatever its case, and does not create a second one", () => {
+    const env = { SYSTEMROOT: "C:\\Windows", PATH: "C:\\Git\\usr\\bin" }
+    preferWindowsSystemTar({ platform: "win32", env, exists: present })
+    expect(env.PATH).toBe("C:\\Windows\\System32;C:\\Git\\usr\\bin")
+    expect(env.Path).toBeUndefined()
+  })
+
+  it("does nothing off Windows, with no system root, or when the system tar is missing", () => {
+    const linux = windowsEnv()
+    expect(preferWindowsSystemTar({ platform: "linux", env: linux, exists: present })).toBe(false)
+    const noRoot = { Path: "C:\\Git" }
+    expect(preferWindowsSystemTar({ platform: "win32", env: noRoot, exists: present })).toBe(false)
+    const missing = windowsEnv()
+    expect(preferWindowsSystemTar({ platform: "win32", env: missing, exists: () => false })).toBe(false)
+    expect(missing.Path).toBe(windowsEnv().Path)
+  })
 })

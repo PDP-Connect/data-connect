@@ -55,7 +55,7 @@ for (const name of settingsPracticeNames) {
 			);
 			await act(async () => {});
 			assert.match(dom.window.document.body.textContent ?? "", practice.expect);
-      assert.deepEqual([...dom.window.document.querySelectorAll("details:not([aria-label='Choose a way'] details)")].filter((node) => node.querySelector("summary")?.textContent !== "Use a different way"), [], "no disclosure other than More ways and Use a different way");
+      assert.deepEqual([...dom.window.document.querySelectorAll("details")], [], "no disclosure on the page");
       assert.doesNotMatch(dom.window.document.body.textContent ?? "", /PDPP_|DATACONNECT_|Code:|host_runtime_unavailable|configuration_stale|provider_unavailable/);
 		} finally {
 			await act(async () => root.unmount());

@@ -4,7 +4,10 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { approvalCopies, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
+import { approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { zoneDayOfMs } from "@pdpp/display/zone";
+import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -56,7 +59,7 @@ globalThis.ResizeObserver = class {
 };
 const { ConsentScreen, ConsentUnavailable } = await import("./consent-screen-client.tsx");
 const { buildConsentDemoModel, resolveConsentDemoState } = await import("./consent-screen-demo.ts");
-const { buildHostedMcpConsentChallengeModel } = await import(
+const { buildHostedMcpAuthorizationDetailForConnector, buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
   "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts"
 );
 const { resolveStreamScopeSelection } = await import(
@@ -66,10 +69,19 @@ const { readShippedManifests } = await import(
   "../../../../../reference-implementation/test/helpers/shipped-manifests.ts"
 );
 const manifest = readShippedManifests().find((entry) => entry.file === "spotify.json").manifest;
-const model = await buildHostedMcpConsentChallengeModel(
-  "challenge",
-  "owner",
-  {
+/** The person's own steps to allow: tick "This is what I want to share." (Allow stays greyed without it), then press Allow. */
+function confirmShare(view) {
+  const tick = within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  if (!tick.checked) fireEvent.click(tick);
+}
+
+function pressAllow(view) {
+  confirmShare(view);
+  fireEvent.click(view.getByRole("button", { name: "Allow" }));
+}
+
+function pickerCapabilities() {
+  return {
     canonicalConnectorKey: () => "spotify",
     encodeHostedMcpSelection: () => "source",
     encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
@@ -78,12 +90,11 @@ const model = await buildHostedMcpConsentChallengeModel(
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
-  },
-  {},
-  null
-);
+  };
+}
+const model = await buildHostedMcpConsentChallengeModel("challenge", "owner", pickerCapabilities(), {}, null);
 
 afterEach(cleanup);
 after(() => dom.window.close());
@@ -121,19 +132,20 @@ test("verified state uses one trust line and plain consumer actions", () => {
   );
   assert.ok(view.getByRole("heading", { name: approvalHeadline(verifiedModel.client.name, ["Spotify"]) }));
   assert.ok(view.getByText("Anything you leave unticked stays private."));
-  assert.ok(view.getByText(/· Verified domain$/));
+  assert.ok(view.getByText(/· verified at /));
   assert.equal(view.queryByText("Verified"), null);
   assert.equal(view.queryByText("The name is what the app calls itself."), null);
   assert.equal(view.queryByRole("button", { name: "What does this mean?" }), null);
   assert.ok(view.getByRole("button", { name: "Allow" }));
-  assert.ok(view.getByRole("button", { name: "Don't allow" }));
+  assert.ok(view.getByRole("button", { name: "Don’t allow" }));
   assertPlainCopy(view.container);
 });
 
-test("not verified state names the website without a trust chip", () => {
+test("an unverified request names the callback without a trust chip", () => {
   const unverifiedModel = structuredClone(model);
   unverifiedModel.client.trust = "unverified";
-  unverifiedModel.client.domain = "spotify.example";
+  unverifiedModel.client.domain = "claimed.example";
+  unverifiedModel.client.returnTo = "spotify.example";
   const view = render(
     createElement(ConsentScreen, {
       acceptAction: async () => ({ ok: true, redirectUrl: "" }),
@@ -141,10 +153,9 @@ test("not verified state names the website without a trust chip", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  // The domain stays visible so a name that does not match it stands out. "not verified" is not said twice:
-  // the orange sentence below already says DataConnect could not confirm the app.
-  assert.ok(view.getByText((_, node) => node?.tagName === "P" && node.textContent === "spotify.example"));
-  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
+  assert.ok(view.getByText("After you approve, you go back to spotify.example."));
+
+  assert.doesNotMatch(view.container.textContent ?? "", /not verified/i);
   assert.doesNotMatch(view.container.textContent ?? "", /Verified domain/);
   assert.ok(view.getByText(unverifiedAppWarning));
   assertPlainCopy(view.container);
@@ -193,6 +204,7 @@ test("many-source state keeps search and filters the source rows", () => {
   fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
   assert.ok(view.getByRole("checkbox", { name: "person1@example.com" }).checked);
   assert.ok(view.getByRole("checkbox", { name: "person2@example.com" }).checked);
+  confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   const search = view.getByRole("searchbox", { name: "Find a data source" });
   fireEvent.change(search, { target: { value: "Source 12" } });
@@ -201,6 +213,61 @@ test("many-source state keeps search and filters the source rows", () => {
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   assert.ok(view.getByText("2 more ticked, not shown."));
   assertPlainCopy(view.container);
+});
+
+test("a tick stands only for the choice it was given for: any later edit needs a fresh tick before Allow works", async () => {
+  const template = model.sources[0];
+  const twoModel = structuredClone(model);
+  twoModel.sources = [1, 2].map((n) => ({
+    ...template,
+    id: `spotify:account-${n}`,
+    connectionId: `account-${n}`,
+    name: `Source ${n}`,
+    account: `Source ${n} - person${n}@example.com`,
+    accountLabel: `person${n}@example.com`,
+    streams: template.streams.map((stream) => ({ ...stream, id: `spotify:account-${n}:${stream.name}`, selected: false })),
+  }));
+  const decisions = [];
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async (decision) => {
+        decisions.push(decision);
+        return { ok: true, redirectUrl: "" };
+      },
+      model: twoModel,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const tick = () => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  const allow = () => view.getByRole("button", { name: "Allow" });
+  const edits = [
+    ["the sources", () => fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }))],
+    ["the length", () => fireEvent.click(view.getByRole("button", { name: "24 hours" }))],
+  ];
+  fireEvent.click(view.getByRole("checkbox", { name: "person1@example.com" }));
+  for (const [what, edit] of edits) {
+    fireEvent.click(tick());
+    assert.ok(tick().checked, "ticked for the choice on screen");
+    assert.equal(allow().disabled, false, "Allow is ready once ticked");
+    edit();
+    assert.equal(tick().checked, false, `editing ${what} after the tick clears it`);
+    assert.equal(allow().disabled, true, `Allow waits for a fresh tick after editing ${what}`);
+    fireEvent.click(allow());
+    assert.equal(decisions.length, 0, `pressing the greyed Allow after editing ${what} sends nothing`);
+  }
+  // Undoing an edit does not bring an old tick back: only a new tick counts.
+  fireEvent.click(tick());
+  assert.equal(allow().disabled, false);
+  fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
+  fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
+  assert.equal(tick().checked, false, "going back to an earlier choice still needs a new tick");
+  assert.equal(allow().disabled, true);
+  fireEvent.click(tick());
+  await act(async () => {
+    fireEvent.click(allow());
+  });
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].confirmed, true, "the tick sent is the one given for the choice that was allowed");
 });
 
 test("the demo model provides stable normal, trust, and many-source render states", () => {
@@ -250,8 +317,8 @@ test("demo decisions never call a server action", () => {
     })
   );
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
-  fireEvent.click(view.getByRole("button", { name: "Allow" }));
-  fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+  pressAllow(view);
+  fireEvent.click(view.getByRole("button", { name: "Don’t allow" }));
   assert.equal(accepted, false);
   assert.equal(rejected, false);
 });
@@ -285,6 +352,7 @@ test("normal state renders Spotify's declared record label and description", asy
   assert.ok(view.getByRole("checkbox", { name: "Your playlists" }));
   const playlists = manifest.streams.find((stream) => stream.name === "playlists");
   assert.ok(view.getByText(playlists.display.detail));
+  confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /1 data source/);
   assertPlainCopy(view.container);
 });
@@ -320,7 +388,7 @@ test("field titles label controls without exposing raw names", async () => {
   const source = view.getByRole("checkbox", { name: "Spotify" });
   fireEvent.click(source);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   const stream = titledModel.sources[0].streams[0];
   const panel = view.getByRole("checkbox", { name: stream.label }).parentElement;
@@ -349,7 +417,7 @@ async function journey() {
   const view = render(createElement(ConsentScreen, props));
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   const saved = model.sources[0].streams.find((stream) => stream.name === "saved_tracks");
   const panel = view.getByRole("checkbox", { name: saved.label }).parentElement;
@@ -364,7 +432,7 @@ async function journey() {
     },
     async submit() {
       await act(async () => {
-        fireEvent.click(view.getByRole("button", { name: "Allow" }));
+        pressAllow(view);
       });
       assert.ok(decision);
       return decision;
@@ -394,7 +462,7 @@ test("dates stay local to the chosen record kind and resolve against its declara
 test("until-only dates are summarized and preserved in the submitted decision", async () => {
   const { panel, submit } = await journey();
   fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
-  assert.ok(within(panel).getByText("Data through 31 Mar 2026"));
+  assert.ok(within(panel).getByText("Data through Mar 31, 2026"));
   assert.equal(within(panel).queryByText("All dates"), null);
   const range = (await submit()).streamRanges["spotify:account:saved_tracks"];
   assert.deepEqual(range, { until: "2026-03-31" });
@@ -461,11 +529,14 @@ test("older consent models without connector provenance keep the genuine fallbac
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.container.querySelector(".pdpp-connector-icon .pdpp-monogram"));
+  assert.ok(
+    view.container.querySelector(".pdpp-connector-icon[data-approval-source-stand-in] svg"),
+    "an unknown source shows the shared stand-in mark"
+  );
   assert.equal(
-    view.container.querySelector(".pdpp-connector-icon svg"),
+    view.container.querySelector(".pdpp-connector-icon .pdpp-monogram"),
     null,
-    "do not infer a brand from a source ID or account name"
+    "do not infer a brand or a letter from a source ID or account name"
   );
 });
 
@@ -484,7 +555,7 @@ function buildModelFor(connectorManifest) {
       isInternalConnectorId: () => false,
       listActiveBindingsForGrant: async () => [{ connectorInstanceId: "account" }],
       listRegisteredConnectorIds: async () => [manifest.connector_id],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
     },
     {},
@@ -519,7 +590,7 @@ async function kindAccessibilityFixture() {
   const label = description.closest("label");
   const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
+    fireEvent.click(view.getByRole("button", { name: /^Show types of data for/ }));
   });
   return { view, stream, sentence, description, tick };
 }
@@ -543,7 +614,7 @@ test("two accounts with the same kind keep unique accessibility targets within e
     isInternalConnectorId: () => false,
     listActiveBindingsForGrant: async () => ["alice", "bob"].map(connectorInstanceId => ({ connectorInstanceId })),
     listRegisteredConnectorIds: async () => [manifest.connector_id],
-    listStreamsWithRecords: async () => [],
+    listKnownEmptyStreams: async () => [],
     projectBindingForWire: binding => ({ display_name: binding.connectorInstanceId, connection_id: binding.connectorInstanceId }),
   }, {}, null);
   sample.sources = sample.sources.map(source => ({ ...source, streams: source.streams.slice(0, 1) }));
@@ -686,7 +757,7 @@ test("a kind's description shares its tick target while More remains a separate 
   const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
   assert.equal(tick.checked, false);
   assert.equal(view.queryByRole("button", { name: "Limit fields or dates" }), null);
-  fireEvent.click(view.getByRole("button", {name:/^Show kinds of data for/}));
+  fireEvent.click(view.getByRole("button", {name:/^Show types of data for/}));
   await act(async () => fireEvent.click(description));
   assert.equal(tick.checked, true);
   assert.ok(view.getByRole("button", { name: "Limit fields or dates" }));
@@ -776,14 +847,15 @@ test("the screen signs as DataConnect and shows the end date as plain text with 
     })
   );
   assert.ok(view.getByText("DataConnect"));
-  assert.ok(view.container.querySelector('img[src="/icon"]'));
+  assert.ok(view.container.querySelector("header svg.rr-side__mark"), "the header signs with the shared monochrome mark");
+  assert.equal(view.container.querySelector('img[src="/icon"]'), null, "blue is for the installed app icon only");
   assert.equal(view.container.querySelector('a[href="https://pdpp.dev"]'), null);
   assert.ok(view.getByText(approvalLabels.duration));
   assert.ok(view.getByRole("button", { name: "Until I remove it" }));
   assertPlainCopy(view.container);
 });
 
-for (const button of ["Allow", "Don't allow"]) {
+for (const button of ["Allow", "Don’t allow"]) {
   test(`a successful ${button} follows its own returned redirect`, async () => {
     const originalWindow = globalThis.window;
     let destination = null;
@@ -809,6 +881,7 @@ for (const button of ["Allow", "Don't allow"]) {
         })
       );
       fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+      if (button === "Allow") fireEvent.click(view.getByRole("checkbox", { name: /This is what I want to share/ }));
       await act(async () => {
         fireEvent.click(view.getByRole("button", { name: button }));
       });
@@ -844,13 +917,13 @@ test("a failed decision gives a plain next step and leaves both decisions usable
   );
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Allow" }));
+    pressAllow(view);
   });
   assert.equal(view.getByRole("alert").textContent, failure.message);
   assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false);
-  assert.equal(view.getByRole("button", { name: "Don't allow" }).disabled, false);
+  assert.equal(view.getByRole("button", { name: "Don’t allow" }).disabled, false);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+    fireEvent.click(view.getByRole("button", { name: "Don’t allow" }));
   });
   assert.equal(view.getByRole("alert").textContent, failure.message);
   assert.deepEqual({ accepted, rejected }, { accepted: 1, rejected: 1 });
@@ -869,6 +942,66 @@ test("no connected data sources says to connect one, then return to the app", ()
   );
   assert.ok(view.getByText(/You have no data sources yet/));
   assert.equal(view.queryByRole("button", { name: "Allow" }), null);
+  // Two ways on: add a source, or leave the request for Home.
+  assert.equal(view.getByRole("link", { name: "Add a data source" }).getAttribute("href"), "/data-sources/add");
+  assert.equal(view.getByRole("link", { name: "Go to Home" }).getAttribute("href"), "/");
+});
+
+test("Allow is greyed with its reason in plain words directly above the buttons until a data source is ticked", async () => {
+  let accepted = 0;
+  const view = render(
+    createElement(ConsentScreen, {
+      model: buildConsentDemoModel("normal"),
+      acceptAction: async () => {
+        accepted++;
+        return { ok: false, message: "unused" };
+      },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    })
+  );
+  const allow = () => view.getByRole("button", { name: "Allow" });
+  assert.equal(allow().disabled, true, "nothing ticked: Allow cannot be pressed");
+  const reason = view.getByText("Tick at least one data source.");
+  assert.equal(reason.tagName, "P");
+  assert.equal(reason.querySelector("a") ?? reason.closest("a"), null, "the reason is not a link");
+  assert.ok(reason.nextElementSibling?.contains(allow()), "the reason sits directly above the buttons");
+  await act(async () => fireEvent.click(allow()));
+  assert.equal(accepted, 0, "a greyed Allow posts nothing");
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+  assert.equal(allow().disabled, true, "one source ticked but not confirmed: Allow stays greyed");
+  assert.equal(view.queryByText("Tick at least one data source."), null);
+  const confirmReason = view.getByText("Tick the box above first.");
+  assert.ok(confirmReason.nextElementSibling?.contains(allow()), "the confirmation reason sits directly above the buttons");
+  await act(async () => fireEvent.click(allow()));
+  assert.equal(accepted, 0, "Allow alone posts nothing, and posts no confirmation");
+  fireEvent.click(view.getByRole("checkbox", { name: "This is what I want to share." }));
+  assert.equal(allow().disabled, false, "ticked: Allow can be pressed");
+  assert.equal(view.queryByText("Tick the box above first."), null);
+});
+
+test("the posted decision carries the confirmation only while the person's own tick is set", async () => {
+  const decisions = [];
+  const view = render(
+    createElement(ConsentScreen, {
+      model: buildConsentDemoModel("normal"),
+      acceptAction: async (decision) => {
+        decisions.push(decision.confirmed);
+        return { ok: false, message: "unused" };
+      },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    })
+  );
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
+  const tick = view.getByRole("checkbox", { name: "This is what I want to share." });
+  assert.equal(tick.checked, false, "the tick starts unticked");
+  fireEvent.click(tick);
+  fireEvent.click(tick);
+  assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "unticking greys Allow again");
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.deepEqual(decisions, [], "nothing is posted with the tick off");
+  fireEvent.click(tick);
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  assert.deepEqual(decisions, [true]);
 });
 
 test("Everything below posts the same decision as ticking each data source", async () => {
@@ -891,7 +1024,7 @@ test("Everything below posts the same decision as ticking each data source", asy
         fireEvent.click(view.getByRole("checkbox", { name: name }));
       }
     }
-    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    await act(async () => pressAllow(view));
     cleanup();
     return posted;
   }
@@ -911,9 +1044,9 @@ test("operator registration names the server as the verifier", () => {
     })
   );
   assert.equal(view.queryByText("Verified"), null);
-  assert.ok(view.getByText("Verified by this server", { exact: true }));
+  assert.ok(view.getByText(`${registered.client.name} · set up on this server`));
   assert.equal(view.queryByText(/return\.example · Verified by this server/), null);
-  assert.doesNotMatch(view.container.textContent ?? "", /could not confirm/);
+  assert.doesNotMatch(view.container.textContent ?? "", /Approve only if you started this yourself a moment ago/);
 });
 test("a missing retention promise is omitted instead of attributed to the app", () => {
   const missing = buildConsentDemoModel("normal");
@@ -945,7 +1078,7 @@ test("no data sources keeps denial and add-source actions without duration or a 
   assert.equal(view.queryByText("How long"), null);
   assert.equal(view.queryByText("Tick at least one data source."), null);
   assert.ok(view.getByRole("link", { name: "Add a data source" }).className.includes("pdpp-btn"));
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Don't allow" })));
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Don’t allow" })));
   assert.equal(denied, 1);
   assert.ok(view.getByText("DataConnect"));
 });
@@ -972,12 +1105,12 @@ test("Limit fields or dates hides narrowing until pressed and preserves the deci
   );
   const controls = view.getAllByRole("button", { name: "Limit fields or dates" });
   assert.equal(view.queryByText("Choose fields to share"), null);
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  await act(async () => pressAllow(view));
   await act(async () => fireEvent.click(controls[0]));
   assert.equal(view.queryByText("Choose fields to share"), null);
   assert.equal(view.queryByText("Each record’s id is always included."), null);
   assert.equal(view.getByRole("checkbox", {name:/Record identifier/}).disabled, true);
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+  await act(async () => pressAllow(view));
   assert.equal(JSON.stringify(decisions[0]), JSON.stringify(decisions[1]));
 });
 
@@ -991,7 +1124,7 @@ test("bulk search unticks only Alice and reports hidden Bob", async () => {
  fireEvent.change(view.getByRole("searchbox"),{target:{value:"Alice"}});
  fireEvent.click(view.getByRole("button",{name:"Clear shown"}));
  assert.ok(view.getByText("1 more ticked, not shown."));
- await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ await act(async()=>pressAllow(view));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-1"]);
  fireEvent.click(view.getByRole("button",{name:"Show all"}));
  assert.equal(view.getByRole("searchbox").value,"");
@@ -1025,17 +1158,23 @@ test("grouped accounts retain separate choices and account accessible names", as
  assert.ok(view.getByRole("checkbox", { name: "Second account" }));
  assert.ok(view.getByRole("checkbox", { name: first.account?.split(" - ").at(-1) }));
  fireEvent.click(view.getByRole("button",{name:"Select all"}));
- await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ await act(async()=>pressAllow(view));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),[first.id,"second"]);
  assert.equal(posted.reviewDigest,sample.reviewDigest);
 });
+test("the app's own purpose is quoted word for word, as the server-drawn page quotes it", () => {
+  // reference-implementation/test/hosted-mcp-picker-render.test.ts asserts this same sentence for the same words.
+  const view = pickerRegressionView({ ...buildConsentDemoModel("one"), purpose: { code: "assist.search", declared: true, description: "Rank my client streams, then tokens!" } });
+  assert.ok(view.getByText("ChatGPT says: “Rank my client streams, then tokens!”"));
+});
+
 test("only a declared purpose is attributed to the app", () => {
  const sample=structuredClone(buildConsentDemoModel("normal"));
  const props={acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})};
  const view=render(createElement(ConsentScreen,{...props,model:sample}));
  assert.equal(view.queryByText(/It says it will:/),null);
  view.rerender(createElement(ConsentScreen,{...props,model:{...sample,purpose:{...sample.purpose,declared:true,description:"Help me plan meals."}}}));
- assert.ok(view.getByText("ChatGPT says this is for: Help me plan meals."));
+ assert.ok(view.getByText("ChatGPT says: “Help me plan meals.”"));
 });
 
 test("unlabelled accounts keep IDs inside their disclosure, without a redundant browse count", () => {
@@ -1054,7 +1193,7 @@ test("unlabelled accounts keep IDs inside their disclosure, without a redundant 
   fireEvent.change(view.getByRole("searchbox"), {target:{value:"person-0"}});
   const bulk = view.getByRole("button", {name:"Select shown"});
   fireEvent.click(bulk);
-  await act(async () => fireEvent.click(view.getByRole("button", {name:"Allow"})));
+  await act(async () => pressAllow(view));
   assert.deepEqual(posted.sources.map(s=>s.sourceId), ["account-0"]);
  });
 
@@ -1161,8 +1300,8 @@ test("an unknown client trust value stays unverified", () => {
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
   assert.ok(view.getByText(unverifiedAppWarning));
-  assert.doesNotMatch(view.container.textContent ?? "", new RegExp(approvalLabels.unverified, "i"));
-  assert.match(view.container.textContent ?? "", /could not confirm/);
+  assert.doesNotMatch(view.container.textContent ?? "", /not verified/i);
+  assert.match(view.container.textContent ?? "", /Approve only if you started this yourself a moment ago/);
   assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
 });
 
@@ -1170,28 +1309,81 @@ function pickerRegressionModel() {
  const m=buildConsentDemoModel("one");
  m.retention="This app did not say how long it keeps your data.";
  m.sources[0].streams[0].fields.push({name:"id",label:"Optional id",required:false});
- m.sources[0].streams.push({...m.sources[0].streams[0],name:"backup_inventory",id:"hidden",selected:true});
+ m.sources[0].streams.push({...m.sources[0].streams[0],name:"archive_metadata",id:"hidden",selected:false,inventoryOnly:true,label:"Archive metadata"});
  return m;
 }
 function pickerRegressionView(m=pickerRegressionModel(), acceptAction=async()=>({ok:true,redirectUrl:""})) {
  return render(createElement(ConsentScreen,{model:m,openKinds:true,acceptAction,rejectAction:async()=>({ok:false,message:"This request has expired."})}));
 }
-test("B2 hidden record types cannot be selected or submitted",async()=>{
- let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:true,redirectUrl:""}});
+test("B2 a folded technical kind stays out of source ticks, Select all and Enter, and goes in only when ticked itself",async()=>{
+ let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:false,message:"captured"}});
  assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
+ assert.equal(v.getAllByRole("checkbox",{name:/Your saved tracks/}).length,1);
+ const fold=v.getByText("1 technical list",{selector:"summary"}).closest("details");
+ assert.equal(fold.open,false);
+ const tech=within(fold).getByRole("checkbox",{name:/Archive metadata/});
  fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
- await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
- assert.ok(!sent.sources[0].streamNames.includes("backup_inventory"));
+ assert.equal(tech.checked,false);
+ fireEvent.click(v.getByRole("button",{name:"Select all"}));
+ assert.equal(tech.checked,false);
+ assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,true);
+ await act(async()=>pressAllow(v));
+ assert.ok(sent.sources[0].streamNames.length>0);assert.ok(!sent.sources[0].streamNames.includes("archive_metadata"));
+ fireEvent.click(tech);
+ await act(async()=>pressAllow(v));
+ assert.ok(sent.sources[0].streamNames.includes("archive_metadata"));
+});
+test("Enter on a found source ticks its ordinary lists only, and the search still finds and clears them",async()=>{
+ const sample=structuredClone(buildConsentDemoModel("normal"));
+ sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:`Person ${i}`,streams:[...sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`,selected:false})),{...sample.sources[0].streams[0],name:"archive_metadata",label:"Archive metadata",id:`account-${i}:archive_metadata`,selected:false,inventoryOnly:true}]}));
+ let posted;
+ const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async d=>{posted=d;return {ok:false,message:"captured"}},rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ const box=view.getByRole("searchbox");
+ fireEvent.change(box,{target:{value:"Person 3"}});
+ fireEvent.keyDown(box,{key:"ArrowDown"});fireEvent.keyDown(box,{key:"Enter"});
+ assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,true);
+ await act(async()=>pressAllow(view));
+ assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-3"]);
+ assert.ok(!posted.sources[0].streamNames.includes("archive_metadata"));
+ fireEvent.keyDown(box,{key:"Enter"});
+ assert.equal(view.getByRole("checkbox",{name:"Person 3"}).checked,false);
+});
+test("Clear and unticking a source also take back a technical kind chosen on purpose; ticking adds ordinary kinds only",()=>{
+ const m=pickerRegressionModel();m.sources[0].streams.find(x=>x.name==="archive_metadata").selected=true;
+ const v=pickerRegressionView(m);
+ const tech=within(v.getByText("1 technical list",{selector:"summary"}).closest("details")).getByRole("checkbox",{name:/Archive metadata/});
+ assert.equal(tech.checked,true);
+ fireEvent.click(v.getByRole("button",{name:"Clear"}));
+ assert.equal(tech.checked,false,"Clear leaves nothing ticked, folded or not");
+ assert.equal(v.getByRole("checkbox",{name:"Spotify"}).checked,false);
+ fireEvent.click(v.getByRole("button",{name:"Select all"}));
+ assert.equal(tech.checked,false,"Select all never adds a technical kind");
+ fireEvent.click(tech);
+ fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ assert.equal(tech.checked,false,"unticking the source takes back the technical kind chosen on its own");
+});
+test("the picker still offers only what it offered before declarations: it leaves out bookkeeping and the named record lists, and review shows every kind",()=>{
+ const base=buildConsentDemoModel("one");
+ const stream=base.sources[0].streams[0];
+ const sourceWith=(connectorId,names)=>({...base.sources[0],id:`s-${connectorId}`,connectorId,streams:names.map(name=>({...stream,name,id:`s-${connectorId}:${name}`,label:name.replaceAll("_"," "),selected:false,inventoryOnly:undefined}))});
+ const model={...base,sources:[sourceWith("claude-code",["messages","usage","attachments","cache_inventory"]),sourceWith("codex",["sessions","history"]),sourceWith("other-source",["usage","history","coverage_diagnostics"])]};
+ const picker=render(createElement(ConsentScreen,{model,openKinds:true,acceptAction:async()=>({ok:true,redirectUrl:""}),rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ // "usage" and "history" stay on the source that is not named; every other bookkeeping or named list is gone.
+ for(const [kind,left] of [["usage",1],["history",1],["attachments",0],["cache inventory",0],["coverage diagnostics",0]]) assert.equal(picker.queryAllByText(kind).length,left,`${kind} in the picker`);
+ picker.unmount();
+ const review=render(createElement(ConsentScreen,{model,review:{facts:{approvalId:"fixture",requestUri:"fixture",accessMode:"continuous",expiresAt:null,limits:{}},approveAction:async()=>{},denyAction:async()=>{}}}));
+ const text=review.container.textContent??"";
+ for(const kind of ["usage","attachments","cache inventory","history","coverage diagnostics"]) assert.ok(text.includes(kind),`${kind} in review`);
 });
 test("B3 missing retention statement stays visible",()=>{
  const v=pickerRegressionView();assert.ok(v.getByText("This app did not say how long it keeps your data."));
 });
 test("B4 owner-safe server rejection stays visible",async()=>{
- const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don’t allow"})));
  assert.equal(v.getByRole("alert").textContent,"This request has expired.");
 });
 test("a failed approval is said in the page, above the bar, never inside it",async()=>{
- const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don’t allow"})));
  const alert=v.getByRole("alert");
  const bar=v.container.querySelector(".rr-g-page__submit");
  assert.ok(bar&&!bar.contains(alert),"the error is outside the pinned bar");
@@ -1211,7 +1403,7 @@ test("the bar is pinned only while it takes at most a third of the window, and t
  assert.equal(bar().dataset.bar,"flow");assert.equal(bar().hasAttribute("data-sticky"),false);
  // Same bar: the same summary and both buttons, now in the page's flow.
  assert.equal(bar().querySelector("p").textContent,summary);
- assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don't allow"})));
+ assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don’t allow"})));
  bar().getBoundingClientRect=()=>({...box(),height:was/3});
  act(()=>{window.dispatchEvent(new window.Event("resize"))});
  assert.equal(bar().dataset.bar,"pinned");
@@ -1243,7 +1435,7 @@ test("B6 reversed dates show a local error and prevent approval",()=>{
 test("separate expand button has aria wiring and never ticks the account",()=>{
  const v=pickerRegressionView(buildConsentDemoModel("one"));
  const tick=v.getByRole("checkbox",{name:"Spotify"});
- const expand=v.getByRole("button",{name:/Hide kinds of data for/});
+ const expand=v.getByRole("button",{name:/Hide types of data for/});
  const panel=document.getElementById(expand.getAttribute("aria-controls"));
  fireEvent.click(expand);assert.equal(tick.checked,false);assert.equal(panel.hidden,true);
  fireEvent.click(tick);assert.equal(expand.getAttribute("aria-expanded"),"false");
@@ -1256,14 +1448,14 @@ test("all parent selection actions preserve visible limits and explicit resets r
  fireEvent.click(v.getAllByRole("button",{name:"Limit fields or dates"})[0]);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.change(v.getByLabelText("Last updated since"),{target:{value:"2026-11-19"}});
- assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
- assert.ok(v.getByText("2 of 2 kinds · some limited"));
+ assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
+ assert.ok(v.getByText("2 of 2 types of data · some limited"));
  for (const action of [()=>fireEvent.click(account),()=>fireEvent.click(account),()=>fireEvent.click(v.getByRole("button",{name:"Clear"})),()=>fireEvent.click(v.getAllByRole("button",{name:"Select all"})[0])]) {
-  action();assert.ok(v.getAllByText("2 of 3 fields · from 19 Nov 2026").length);
+  action();assert.ok(v.getAllByText("2 of 3 fields · from Nov 19, 2026").length);
  }
  assert.ok(v.getByRole("button",{name:"Change limits"}));
  const removals=v.getAllByRole("button",{name:"Remove limits"});assert.equal(removals.length,1);
- fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from 19 Nov 2026"),null);
+ fireEvent.click(removals[0]);assert.equal(v.queryByText("2 of 3 fields · from Nov 19, 2026"),null);
  assert.equal(v.getByLabelText("Last updated since").value,"");assert.equal(v.getByRole("checkbox",{name:"Name"}).checked,true);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
  fireEvent.click(v.getByRole("button",{name:"Remove all limits"}));
@@ -1276,46 +1468,46 @@ test("every duration posts the displayed terms and custom dates enforce server b
   fireEvent.click(v.getByRole("button",{name:"Select all"}));
   fireEvent.click(v.getByRole("button",{name:label}));
   let date;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if(expiry==="custom") {
-   const input=v.getByLabelText("End date (UTC)");
-   assert.ok(v.getByText("End date (UTC)"));
-   const tomorrow=new Date();tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
-   assert.equal(input.min,tomorrow.toISOString().slice(0,10));
-   const max=new Date();max.setUTCDate(max.getUTCDate()+1824);assert.equal(input.max,max.toISOString().slice(0,10));
-   fireEvent.change(input,{target:{value:"2000-01-01"}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
-   date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
+   // The page knows the person's zone, so the day ends there and the field does not say UTC.
+   const input=v.getByLabelText("End date");
+   assert.ok(v.getByText("End date"));
+   const bounds=approvalEndDayBounds(Date.now(),zone,5*365);
+   assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field's bounds are the server's for the person's zone");
+   assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
+   const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
+   // Each edit needs a fresh tick, so tick after it: a refused day is greyed for the day, not for the missing tick.
+   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});confirmShare(v);assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
+   date=bounds.min;fireEvent.change(input,{target:{value:date}});confirmShare(v);
+   assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
-   assert.ok(v.getByText(/^If you allow now, access ends \d/u), "the preview names a prospective deadline");
+   assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
-  else if (expiry === "custom") {
-   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-   const cutoff = new Intl.DateTimeFormat("en-GB", {
-    day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: zone, year: "numeric",
-   }).format(new Date(date + "T23:59:59.999Z"));
-   assert.ok(v.getByText(`Until ${cutoff}${zone === "UTC" ? " UTC" : ""}.`));
-  }
-  else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
-  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
-  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
+  else if (expiry === "custom") assert.ok(v.getByText(approvalEndOfDay(date, false)));
+  else assert.ok(v.getByText(/^If you allow now, access ends [A-Z][a-z]{2} \d/u));
+  await act(async()=>pressAllow(v));
+  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);
+  assert.equal(sent.grantExpiryZone,expiry==="custom"?zone:undefined,"the zone goes with a picked day, and only with one");cleanup();
  }
 });
 
 test("N1 verified domain never describes a different return host",()=>{
  const m=buildConsentDemoModel("one");m.client.domain="verified.example";m.client.returnTo="return.example";
  const v=pickerRegressionView(m);
- assert.match(v.getByText("verified.example").parentElement.textContent,/verified.example · Verified domain/);
- assert.ok(v.getByText("Sends you back to return.example"));
+ assert.ok(v.getByText(`${m.client.name} · verified at verified.example`));
+ assert.ok(v.getByText("After you approve, you go back to return.example."));
  assert.equal(v.queryByText(/return.example · Verified domain/),null);
 });
 test("N2 a purpose shows only when the requester declared it",()=>{
  const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",declared:true,description:"Read your data to answer your questions."};
- const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says this is for: Read your data to answer your questions."));
+ const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says: “Read your data to answer your questions.”"));
  cleanup();
  m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
- assert.equal(pickerRegressionView(m).queryByText(/says this is for/),null);
+ assert.equal(pickerRegressionView(m).queryByText(/says: “|says it wants your data/),null);
 });
 test("N3 server-built held-data disclosure is complete on the console",()=>{
  assert.ok(model.afterGrant);
@@ -1345,8 +1537,10 @@ test("an unnamed app shows its missing-name notice beside its client ID", () => 
   const m = buildConsentDemoModel("one");
   m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "This app did not provide a name." };
   const v = pickerRegressionView(m);
-  assert.ok(v.getByRole("heading", { name: approvalHeadline("unnamed-client", ["Spotify"]) }));
-  assert.equal(v.getByText(m.client.nameNotice).closest("details"), null);
+  // The client ID is not a name the app gave, so the headline says "An app" and does not repeat it.
+  assert.ok(v.getByRole("heading", { name: "An app wants to read Spotify" }));
+  assert.equal(v.queryByRole("heading", { name: /unnamed-client/ }), null);
+  assert.equal(v.getByText(/^An app that gave no name/).closest("details"), null);
 });
 
 test("a named app has no missing-name notice", () => {
@@ -1429,7 +1623,7 @@ for (const selected of [false, true]) {
         .filter(input => input.id || input.getAttribute("aria-label"))
         .map(input => [input.id || input.getAttribute("aria-label"), input.checked]);
       const before = ticks();
-      if (selected) await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      if (selected) await act(async () => pressAllow(view));
       fireEvent.change(view.getByRole("searchbox"), { target: { value: "total" } });
       assert.ok(view.getByText("1 of 9 data sources match"));
       assert.equal(panel.hidden, false);
@@ -1439,14 +1633,14 @@ for (const selected of [false, true]) {
       assert.equal(field.checked, !(selected && previouslyOpen));
       assert.equal(within(panel).getByText("Grand total").closest("mark")?.textContent, "Grand total");
       assert.deepEqual(ticks(), before);
-      if (selected) await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      if (selected) await act(async () => pressAllow(view));
       fireEvent.click(view.getByRole("button", { name: "Clear search" }));
       assert.equal(panel.hidden, !previouslyOpen);
       assert.equal(disclosure.getAttribute("aria-expanded"), String(previouslyOpen));
       assert.equal(within(panel).queryByRole("checkbox", { name: "Grand total" }) !== null, selected && previouslyOpen);
       assert.deepEqual(ticks(), before);
       if (selected) {
-        await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+        await act(async () => pressAllow(view));
         assert.deepEqual(decisions[1], decisions[0]);
         assert.deepEqual(decisions[2], decisions[0]);
       }
@@ -1477,7 +1671,7 @@ test("picker shows the facts it states before Allow even when the selected data 
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
   await act(async () => {});
-  fireEvent.click(view.getByRole("button", { name: /^Hide kinds of data/ }));
+  fireEvent.click(view.getByRole("button", { name: /^Hide types of data/ }));
   fireEvent.click(view.getByRole("button", { name: "24 hours" }));
   const allow = view.getByRole("button", { name: "Allow" });
   const walker = document.createTreeWalker(view.container, window.NodeFilter.SHOW_TEXT);
@@ -1485,23 +1679,23 @@ test("picker shows the facts it states before Allow even when the selected data 
   for (let node = walker.nextNode(); node && (node.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING); node = walker.nextNode()) {
     if (!node.parentElement.closest("[hidden], details:not([open]), script, style")) visible += node.textContent + " ";
   }
-  assert.match(visible.replace(/\s+/g, " "), /1 of 7 kinds/);
+  assert.match(visible.replace(/\s+/g, " "), /1 of 7 types/);
   for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
-  assert.match(visible, /If you allow now, access ends \d/);
+  assert.match(visible, /If you allow now, access ends [A-Z][a-z]{2} \d/);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────
 const { buildConsentDemoReviewFacts } = await import("./consent-screen-demo.ts");
 
-function renderReview(state, edit = (reviewModel) => reviewModel) {
+function renderReview(state, edit = (reviewModel) => reviewModel, editFacts = (facts) => facts) {
   const reviewModel = edit(structuredClone(buildConsentDemoModel(state)));
   const form = async () => {};
   return render(
     createElement(ConsentScreen, {
       model: reviewModel,
-      review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null },
+      review: { approveAction: form, denyAction: form, facts: editFacts(buildConsentDemoReviewFacts(reviewModel), reviewModel), technical: null },
     })
   );
 }
@@ -1511,7 +1705,7 @@ test("a review pins the same decision bar as the picker, with the duration in it
   const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
   assert.ok(bar, "the bar is pinned");
   assert.ok(within(bar).getByRole("button", { name: /^Allow/ }));
-  assert.ok(within(bar).getByRole("button", { name: "Don't allow" }));
+  assert.ok(within(bar).getByRole("button", { name: "Don’t allow" }));
   const picker = render(
     createElement(ConsentScreen, {
       acceptAction: async () => ({ ok: true, redirectUrl: "" }),
@@ -1521,6 +1715,8 @@ test("a review pins the same decision bar as the picker, with the duration in it
   );
   const pickerBar = picker.container.querySelector(".rr-g-page__submit[data-sticky]");
   assert.ok(pickerBar);
+  confirmShare(view);
+  confirmShare(picker);
   // Both bars say how long, in the words of the "For how long" sentence.
   assert.match(bar.textContent ?? "", /1 data source · .+/);
   assert.match(pickerBar.textContent ?? "", /· /);
@@ -1535,10 +1731,10 @@ test("a review puts the terms above the sources, so a pinned Allow never comes b
   assert.ok(headings.indexOf(approvalLabels.after) < headings.indexOf(approvalLabels.read));
 });
 
-test("an unverified app's grey line says when it registered, not 'not verified' beside the warning", () => {
+test("an unverified app shows the safety reminder without a registration timestamp", () => {
   const view = renderReview("review-unverified");
   const grey = [...view.container.querySelectorAll("p.rr-g-second")].map((node) => node.textContent);
-  assert.ok(grey.some((line) => /Registered 2 days ago$/.test(line ?? "")), grey.join(" | "));
+  assert.ok(!grey.some((line) => /registered/i.test(line ?? "")));
   assert.ok(!grey.some((line) => /not verified/i.test(line ?? "")));
   assert.ok(view.getByText(unverifiedAppWarning));
 });
@@ -1550,7 +1746,7 @@ test("a review of one data source with one kind shows no kind count", () => {
   });
   assert.doesNotMatch(view.container.textContent ?? "", /\b1 kind\b/);
   const two = renderReview("review");
-  assert.match(two.container.textContent ?? "", /2 kinds/);
+  assert.match(two.container.textContent ?? "", /2 types of data/);
 });
 
 test("one service with two data sources says '2 data sources' once", () => {
@@ -1577,7 +1773,7 @@ test("the editable and the fixed request draw the same who-is-asking block, with
     const block = within(view.container).getByText("Who is asking").closest("section");
     assert.ok(block, "the block");
     assert.doesNotMatch(block.textContent ?? "", /not verified/i);
-    assert.match(block.textContent ?? "", /could not confirm who runs this app/);
+    assert.match(block.textContent ?? "", /Approve only if you started this yourself a moment ago/);
   }
 });
 
@@ -1588,7 +1784,8 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
     return root.textContent ?? "";
   };
   const declared = renderReview("review");
-  assert.match(shown(declared), /says this is for: /);
+  assert.match(shown(declared), /says(?:: “| it wants your data )/);
+  assert.doesNotMatch(shown(declared), /says this is for/);
   assert.doesNotMatch(shown(declared), /Used for:/);
   cleanup();
   const assigned = render(createElement(ConsentScreen, {
@@ -1599,10 +1796,93 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
     },
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  assert.doesNotMatch(shown(assigned), /Used for:|says this is for|context for your AI assistant/);
+  assert.doesNotMatch(shown(assigned), /Used for:|says: “|says it wants your data|context for your AI assistant/);
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
+
+test("Pick a date starts on the same calendar day in Console and hosted approval", async () => {
+  const hostedUi = await import("../../../../../reference-implementation/server/hosted-ui.ts");
+  const html = await renderHostedMcpSourceSelection("owner", null, "fixture", "DataConnect", pickerCapabilities(), hostedUi);
+  const savedZone = process.env.TZ;
+  const resolvedOptions = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "resolvedOptions");
+  try {
+    for (const [zone, now, expected, chooseYearFirst, unknownZone] of [
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-03", false],
+      ["Asia/Tokyo", "2026-12-03T15:05:00Z", "2027-03-04", true],
+      // The browser zone is unknown at an instant whose Phoenix day differs from
+      // its UTC day, so both pages must prefill the UTC day (2027-03-04), not
+      // the Phoenix day (2027-03-03) the first case pins.
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-04", false, true],
+    ]) {
+      const label = unknownZone ? "unknown zone" : zone;
+      const endDateLabel = unknownZone ? "End date (UTC)" : "End date";
+      process.env.TZ = zone;
+      if (unknownZone) {
+        Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", {
+          configurable: true,
+          value: function () { return { ...resolvedOptions.value.call(this), timeZone: "" }; },
+        });
+      }
+      mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+      const hosted = new JSDOM(html, {
+        pretendToBeVisual: true,
+        runScripts: "dangerously",
+        beforeParse(window) {
+          window.Date.now = () => Date.parse(now);
+          if (unknownZone && window.Intl) {
+            const hostedResolvedOptions = window.Intl.DateTimeFormat.prototype.resolvedOptions;
+            Object.defineProperty(window.Intl.DateTimeFormat.prototype, "resolvedOptions", {
+              configurable: true,
+              value: function () { return { ...hostedResolvedOptions.call(this), timeZone: "" }; },
+            });
+          }
+        },
+      });
+      try {
+        const view = pickerRegressionView(model);
+        await act(async () => {});
+        const hostedPicker = hosted.window.document;
+        const hostedDate = hostedPicker.querySelector('input[name="grant_end_date"]');
+        const hostedCustom = hostedPicker.querySelector('input[name="grant_duration"][value="custom"]');
+        const hostedYear = hostedPicker.querySelector('input[name="grant_duration"][value="1y"]');
+        assert.ok(hostedDate && hostedCustom && hostedYear);
+        assert.equal(hostedDate.getAttribute("aria-label"), endDateLabel, `${label}: hosted end date label`);
+        if (chooseYearFirst) {
+          hostedYear.click();
+          fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        }
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        const consoleDate = view.getByLabelText(endDateLabel);
+        assert.equal(hostedDate.value, expected, `${label}: hosted prefill`);
+        assert.equal(consoleDate.value, hostedDate.value, `${label}: Console displays the same day`);
+
+        const typed = "2027-04-08";
+        hostedDate.value = typed;
+        hostedDate.dispatchEvent(new hosted.window.Event("change", { bubbles: true }));
+        fireEvent.change(consoleDate, { target: { value: typed } });
+        hostedYear.click();
+        fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        assert.equal(hostedDate.value, typed, `${label}: hosted keeps the edited date`);
+        assert.equal(view.getByLabelText(endDateLabel).value, typed, `${label}: Console keeps the edited date`);
+      } finally {
+        hosted.window.close();
+        cleanup();
+        mock.timers.reset();
+        if (unknownZone && resolvedOptions) {
+          Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", resolvedOptions);
+        }
+      }
+    }
+  } finally {
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
 test("fixed duration previews show prospective local end dates in any time zone", async () => {
   const savedZone = process.env.TZ;
   try {
@@ -1614,8 +1894,9 @@ test("fixed duration previews show prospective local end dates in any time zone"
         await act(async () => {});
         fireEvent.click(view.getByRole("button", { name: "Select all" }));
         fireEvent.click(view.getByRole("button", { name: button }));
+        confirmShare(view);
         const sentence = durationMs
-          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-GB", {
+          ? "If you allow now, access ends " + new Intl.DateTimeFormat("en-US", {
             day: "numeric", month: "short", ...(durationMs < 2 * 24 * 60 * 60 * 1000 ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }), timeZone,
           }).format(new Date(Date.now() + durationMs)) + "."
           : fallback;
@@ -1649,6 +1930,7 @@ test("fixed duration previews keep the stated length when the browser time zone 
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "24 hours" }));
+    confirmShare(view);
     assert.ok(view.getByText("For 24 hours."));
     assert.ok(view.container.querySelector(".rr-g-page__submit")?.textContent?.includes("for 24 hours"));
     now += 60_000;
@@ -1671,6 +1953,7 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "24 hours" }));
+    confirmShare(view);
     const before = view.container.querySelector(".rr-g-page__submit")?.textContent;
     now += 60_000;
     act(() => window.dispatchEvent(new window.Event("focus")));
@@ -1681,20 +1964,156 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
   }
 });
 
-test("a custom date preview uses the saved end instant in the owner's time zone", async () => {
+test("a picked day ends at the end of that day in the owner's time zone, and the zone is sent with it", async () => {
   const savedZone = process.env.TZ;
   try {
+    // 12:00 UTC on 1 Mar is already 01:00 on 2 Mar in Auckland.
     process.env.TZ = "Pacific/Auckland";
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
-    const view = pickerRegressionView(buildConsentDemoModel("one"));
+    let sent;
+    const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent = decision; return { ok: false, message: "Captured." }; });
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
-    fireEvent.change(view.getByLabelText("End date (UTC)"), { target: { value: "2027-03-03" } });
-    assert.ok(view.getByText("End date (UTC)"));
-    assert.ok(view.getByText("Until 4 Mar 2027, 12:59."));
+    const input = view.getByLabelText("End date");
+    fireEvent.change(input, { target: { value: "2027-03-01" } });
+    confirmShare(view);
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "yesterday in Auckland, though still today in UTC");
+    fireEvent.change(input, { target: { value: "2027-03-02" } });
+    confirmShare(view);
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
+    fireEvent.change(input, { target: { value: "2027-03-03" } });
+    confirmShare(view);
+    assert.ok(view.getByText("Until the end of Mar 3, 2027."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until 4 Mar 2027, 12:59"));
+    assert.ok(bar?.textContent?.includes("until the end of Mar 3, 2027"));
+    await act(async () => pressAllow(view));
+    assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
+    // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
+    assert.deepEqual(resolveGrantExpiry(sent.grantExpiry, "continuous", Date.now(), sent.grantExpiryZone), { expiresAt: "2027-03-03T10:59:59.999Z", zone: "Pacific/Auckland" });
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("a time zone that changed after the day was chosen holds Allow, heard or not: the page shows the end in the new zone and asks again", async () => {
+  const savedZone = process.env.TZ;
+  try {
+    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 3 Mar is a day in both.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    // The page may hear the change (coming back to the window) or not at all. Either way the end of 3 Mar moved
+    // 21 hours earlier, and the words "Until the end of Mar 3, 2027." do not show it, so the person must be asked.
+    for (const heard of [false, true]) {
+      process.env.TZ = "America/Los_Angeles";
+      const sent = [];
+      const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent.push(decision); return { ok: false, message: "Captured." }; });
+      await act(async () => {});
+      fireEvent.click(view.getByRole("button", { name: "Select all" }));
+      fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+      fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } });
+      process.env.TZ = "Pacific/Auckland";
+      if (heard) act(() => window.dispatchEvent(new window.Event("focus")));
+      await act(async () => pressAllow(view));
+      assert.equal(sent.length, 0, `heard=${heard}: nothing is sent for a zone the day was not chosen in`);
+      assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), `heard=${heard}: the person is asked to check the end and press again`);
+      await act(async () => pressAllow(view));
+      assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], `heard=${heard}: the second press sends the zone the page now shows`);
+      cleanup();
+    }
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+// The tick is the person's word for the choice on screen. Each kind of edit moves the choice, so each needs its own proof
+// that the old tick is gone and Allow greys again: one field, a date that limits the data, the day access ends, and the
+// zone that day was chosen in.
+test("one field edit, one date edit and one zone edit each clear the tick and grey Allow until it is given again", async () => {
+  const savedZone = process.env.TZ;
+  const tickOf = (view) => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
+  const limitOneStream = (view) => {
+    fireEvent.click(view.getByRole("checkbox", { name: /Your saved tracks/ }));
+    fireEvent.click(view.getByRole("button", { name: "Limit fields or dates" }));
+  };
+  const pickDay = (view, day) => {
+    fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+    fireEvent.change(view.getByLabelText("End date"), { target: { value: day } });
+  };
+  // Each case sets up a choice, then returns the one edit to make after the tick.
+  const cases = [
+    ["a field", (accept) => {
+      const view = pickerRegressionView(undefined, accept);
+      limitOneStream(view);
+      return [view, () => fireEvent.click(view.getByRole("checkbox", { name: /Optional id/ }))];
+    }],
+    ["a date that limits the data", (accept) => {
+      const view = pickerRegressionView(undefined, accept);
+      limitOneStream(view);
+      return [view, () => fireEvent.change(view.getByLabelText("Last updated since"), { target: { value: "2026-11-20" } })];
+    }],
+    ["the day access ends", (accept) => {
+      const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
+      pickDay(view, "2027-03-02");
+      return [view, () => fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } })];
+    }],
+    ["the time zone the end day was chosen in", (accept) => {
+      const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
+      pickDay(view, "2027-03-03");
+      return [view, () => {
+        process.env.TZ = "Pacific/Auckland";
+        act(() => window.dispatchEvent(new window.Event("focus")));
+      }];
+    }],
+  ];
+  try {
+    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 2 and 3 Mar are days in both.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    for (const [what, setUp] of cases) {
+      process.env.TZ = "America/Los_Angeles";
+      const decisions = [];
+      const [view, edit] = setUp(async (decision) => { decisions.push(decision); return { ok: false, message: "Captured." }; });
+      await act(async () => {});
+      const allow = () => view.getByRole("button", { name: "Allow" });
+      assert.equal(tickOf(view).checked, false, `${what}: it starts unticked`);
+      fireEvent.click(tickOf(view));
+      assert.equal(tickOf(view).checked, true, `${what}: ticked for the choice on screen`);
+      assert.equal(allow().disabled, false, `${what}: Allow is ready once ticked`);
+      edit();
+      assert.equal(tickOf(view).checked, false, `after editing ${what} the tick is gone`);
+      assert.equal(allow().disabled, true, `after editing ${what} Allow is greyed again`);
+      fireEvent.click(allow());
+      assert.equal(decisions.length, 0, `after editing ${what} pressing the greyed Allow sends nothing`);
+      cleanup();
+    }
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("an approval review uses the same date style for the data limit and the access end", async () => {
+  const savedZone = process.env.TZ;
+  try {
+    process.env.TZ = "UTC";
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T12:00:00Z") });
+    const view = renderReview("review", (model) => model, (facts, model) => ({
+      ...facts,
+      expiresAt: "2027-03-04T12:00:00Z",
+      limits: {
+        [model.sources[0].streams[0].id]: approvalSelectionLimits({ time_constraint: { since: "2027-03-04" } }),
+      },
+    }));
+    await act(async () => {});
+    const screen = view.container.textContent;
+    assert.match(screen, /From Mar 4, 2027 onward/);
+    assert.match(screen, /Until Mar 4, 2027, 12:00\./, "the requested end keeps its time");
+    assert.doesNotMatch(screen, /4 Mar 2027/);
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
@@ -1716,4 +2135,210 @@ test("a review says its end date in the person's time zone once the browser know
     if (savedZone === undefined) delete process.env.TZ;
     else process.env.TZ = savedZone;
   }
+});
+
+test("the rendered consent picker uses the shared order before its decision controls", () => {
+  const view = pickerRegressionView(buildConsentDemoModel("one"));
+  const expected = APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]);
+  const headings = [...view.container.querySelectorAll("h2")].filter(element => expected.includes(element.textContent?.trim()));
+  assert.deepEqual(headings.map(element => element.textContent?.trim()), expected);
+  assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test("approval has one last counted technical fold; Select all leaves it out until its own box is ticked", async () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const technical = { ...stream, id: "example:technical", name: "archive_metadata", label: "Archive metadata", selectionValue: "fixture-archive", selected: false, inventoryOnly: true };
+  const ordinary = { ...stream, id: "example:daily", name: "daily_entries", label: "Daily entries", selectionValue: "fixture-daily", selected: false };
+  let posted;
+  const view = render(createElement(ConsentScreen, {
+    model: { ...model, sources: [{ ...source, streams: [technical, ordinary] }] },
+    openKinds: true,
+    acceptAction: async value => { posted = value; return { ok: false, message: "Captured for test" }; },
+    rejectAction: async () => ({ ok: false, message: "unused" }),
+  }));
+
+  const summary = view.getByText("1 technical list", { selector: "summary" });
+  const fold = summary.closest("details");
+  assert.ok(fold);
+  assert.equal(fold.open, false);
+  assert.equal(view.queryAllByText(/technical lists?/, { selector: "summary" }).length, 1);
+  assert.ok(view.getByText("Daily entries").compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(within(fold).getByText("Archive metadata"));
+  fireEvent.click(view.getByRole("button", { name: "Select all" }));
+  await act(async () => pressAllow(view));
+  assert.ok(posted);
+  assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["daily_entries"]);
+  fireEvent.click(within(fold).getByRole("checkbox", { name: /Archive metadata/ }));
+  await act(async () => pressAllow(view));
+  assert.deepEqual(posted.sources.flatMap(entry => entry.streamNames).sort(), ["archive_metadata", "daily_entries"]);
+});
+
+test("two technical kinds across sources share one plural fold in fixed review", () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const sources = [0, 1].map(index => ({
+    ...source, id: `example:${index}`, name: `Example ${index}`,
+    streams: [{ ...stream, id: `example:tech:${index}`, name: `technical_${index}`, label: `Archive metadata ${index}`, inventoryOnly: true }],
+  }));
+  const view = render(createElement(ConsentScreen, {
+    model: { ...model, sources },
+    review: { facts: { approvalId: "fixture", requestUri: "fixture", accessMode: "continuous", expiresAt: null, limits: {} }, approveAction: async () => {}, denyAction: async () => {} },
+  }));
+  const summaries = view.getAllByText("2 technical lists", { selector: "summary" });
+  assert.equal(summaries.length, 1);
+  const fold = summaries[0].closest("details");
+  assert.ok(fold);
+  assert.equal(fold.open, false);
+  for (let index = 0; index < 2; index += 1) {
+    assert.ok(within(fold).getByText(`Archive metadata ${index}`));
+  }
+});
+
+test("folding a technical list leaves the submitted approval unchanged", async () => {
+  const source = model.sources[0];
+  const stream = source.streams[0];
+  const streams = [
+    { ...stream, id: "example:technical", name: "archive_metadata", label: "Archive metadata", selectionValue: "fixture-archive", selected: true },
+    { ...stream, id: "example:daily", name: "daily_entries", label: "Daily entries", selectionValue: "fixture-daily", selected: true },
+  ];
+  const submit = async (presented, selectAll) => {
+    let posted;
+    const view = render(createElement(ConsentScreen, {
+      model: { ...model, sources: [{ ...source, streams: presented }] },
+      openKinds: true,
+      acceptAction: async value => { posted = value; return { ok: false, message: "Captured for test" }; },
+      rejectAction: async () => ({ ok: false, message: "unused" }),
+    }));
+    if (selectAll) fireEvent.click(view.getByRole("button", { name: "Select all" }));
+    await act(async () => pressAllow(view));
+    cleanup();
+    assert.ok(posted);
+    return posted;
+  };
+  const folded = streams.map(entry => entry.name === "archive_metadata" ? { ...entry, inventoryOnly: true } : entry);
+  for (const selectAll of [false, true]) {
+    assert.deepEqual(await submit(folded, selectAll), await submit(streams, selectAll));
+  }
+});
+
+/**
+ * The real chooser projection for Spotify, with these removed data sources' archived entries: their held kinds, what
+ * survives of each (`facts`) and the name each saved (`names`).
+ */
+async function archivedModel(archives, { live = true, facts = {}, names = {} } = {}) {
+  const archived = (id) => ({
+    connectorId: manifest.connector_id,
+    connectorInstanceId: id,
+    ownerSubjectId: "owner",
+    sourceBinding: { kind: "historical_archive", recovery_reason: "connection_metadata_missing" },
+    status: "paused",
+  });
+  return await buildHostedMcpConsentChallengeModel(
+    "challenge",
+    "owner",
+    {
+      canonicalConnectorKey: () => "spotify",
+      encodeHostedMcpSelection: ({ connectionId }) => connectionId ?? "source",
+      encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
+      getConnectorManifest: async () => manifest,
+      hostedMcpSourceKey: ({ connectionId }) => `spotify:${connectionId}`,
+      isInternalConnectorId: () => false,
+      listActiveBindingsForGrant: async () => (live ? [{ connectorInstanceId: "account" }] : []),
+      listBindingsForLabels: async () => [...(live ? [{ connectorInstanceId: "account" }] : []), ...Object.keys(archives).map(archived)],
+      listRegisteredConnectorIds: async () => [manifest.connector_id],
+      listKnownEmptyStreams: async () => [],
+      listStreamsWithRecords: async ({ connectorInstanceId }) => archives[connectorInstanceId] ?? ["top_artists"],
+      projectBindingForWire: (binding) => ({
+        display_name: binding.connectorInstanceId === "account" ? "Spotify - owner" : names[binding.connectorInstanceId] ?? manifest.connector_id,
+        connection_id: binding.connectorInstanceId,
+      }),
+      readArchivedEntryFacts: async (ids) => new Map(ids.flatMap((id) => (facts[id] ? [[id, facts[id]]] : []))),
+    },
+    {},
+    null
+  );
+}
+
+const renderChooser = (chooserModel) => render(createElement(ConsentScreen, {
+  acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+  model: chooserModel,
+  rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+}));
+
+const SAVED = (count, days) => `Saved from a data source that was removed. ${count}${days ? `, saved ${days}` : ""}.`;
+const span = (record_count, saved_from, saved_until) => ({ record_count, saved_from, saved_until });
+
+test("removed data sources of one service are told apart by what they saved, and each is offered with its line", async () => {
+  const chooserModel = await archivedModel(
+    { "removed-a": ["top_artists"], "removed-b": ["top_artists"] },
+    { facts: { "removed-a": span(1204, "2025-03-03T10:00:00Z", "2025-06-09T08:00:00Z"), "removed-b": span(88, "2025-06-09T09:00:00Z", "2025-06-09T10:00:00Z") } },
+  );
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
+  const view = renderChooser(chooserModel);
+  for (const [name, line] of [
+    ["Spotify", SAVED("1,204 records", "Mar 3, 2025 to Jun 9, 2025")],
+    ["Spotify", SAVED("88 records", "Jun 9, 2025")],
+  ]) {
+    assert.ok(view.getByRole("checkbox", { name: `${name}, ${line}` }), `the row reads ${name} with ${line}`);
+  }
+});
+
+test("identical archived captions are two independent choices, and the second selects only its connection", async () => {
+  // Held kinds can differ without changing either entry's name, saved count or saved day.
+  const same = span(7, "2025-06-09T08:00:00Z", "2025-06-09T09:00:00Z");
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"], "removed-b": ["top_artists", "top_tracks"] }, { facts: { "removed-a": same, "removed-b": same } });
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId).sort(), ["account", "removed-a", "removed-b"]);
+  const [first, second] = ["removed-a", "removed-b"].map((id) => chooserModel.sources.find((source) => source.connectionId === id));
+  assert.ok(first && second);
+  const line = SAVED("7 records", "Jun 9, 2025");
+  assert.deepEqual([first.name, first.accountLabel], [second.name, line]);
+  assert.equal(second.accountLabel, line);
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual([first.selectionValue, second.selectionValue], ["removed-a", "removed-b"]);
+  assert.deepEqual(chooserModel.sources.filter((source) => source.archived).map((source) => source.connectionId), ["removed-a", "removed-b"]);
+
+  let chosen;
+  const view = render(createElement(ConsentScreen, {
+    model: chooserModel,
+    acceptAction: async (decision) => { chosen = decision; return { ok: false, message: "Captured for test" }; },
+    rejectAction: async () => assert.fail("fixture never rejects or sends a live decision"),
+  }));
+  const twins = view.getAllByRole("checkbox", { name: `${second.name}, ${line}` });
+  assert.equal(twins.length, 2, "both twins have the same existing accessible name");
+  assert.deepEqual(twins.map((box) => box.checked), [false, false]);
+  fireEvent.click(twins[1]);
+  assert.deepEqual(twins.map((box) => box.checked), [false, true]);
+  await act(async () => pressAllow(view));
+  assert.ok(chosen);
+  assert.deepEqual(chosen.sources.map((source) => source.sourceId), [second.id]);
+
+  // A pure scope object, not an approval, grant or read: every chosen kind is pinned to the second connection.
+  const selected = chosen.sources[0];
+  const selectedSource = chooserModel.sources.find((source) => source.id === selected.sourceId);
+  assert.equal(selectedSource?.selectionValue, "removed-b");
+  assert.ok(selectedSource && selected.streamNames.length > 0);
+  const detail = buildHostedMcpAuthorizationDetailForConnector(selectedSource.connectorId, selected.streamNames, "continuous", selectedSource.connectionId);
+  assert.deepEqual(detail.streams.map((stream) => stream.instance_ids), selected.streamNames.map(() => ["removed-b"]));
+});
+
+test("a lone removed data source in the Console carries its line beside its service", async () => {
+  const chooserModel = await archivedModel({ "removed-a": ["top_artists"] }, { live: false, facts: { "removed-a": span(1, null, null) } });
+  const view = renderChooser(chooserModel);
+  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["removed-a"]);
+  const row = view.getByRole("checkbox", { name: /Spotify/ }).closest("section");
+  assert.match(row?.textContent ?? "", /Spotify.*Saved from a data source that was removed\. 1 record\./s);
+  // A screen reader hears the removed state on the checkbox too, not just the service.
+  assert.ok(view.getByRole("checkbox", { name: `Spotify, ${SAVED("1 record")}` }));
+});
+
+test("a removed data source with an account is named by its service and that account, with its line beneath and no \"(removed)\"", async () => {
+  const chooserModel = await archivedModel(
+    { "removed-a": ["top_artists"] },
+    { facts: { "removed-a": span(3, null, null) }, names: { "removed-a": "Spotify - scene-account" } },
+  );
+  const view = renderChooser(chooserModel);
+  // Among the live account of its service it keeps its whole name.
+  const checkbox = view.getByRole("checkbox", { name: `Spotify · scene-account, ${SAVED("3 records")}` });
+  assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
 });

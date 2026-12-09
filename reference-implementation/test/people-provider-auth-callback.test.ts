@@ -12,6 +12,7 @@ import test, { after, before } from "node:test";
 
 import { registerConnector } from "../server/auth.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 export const PROVIDER_CALLBACK_PROOF =
@@ -30,10 +31,10 @@ const MANIFEST = withFixtureSourceDeclaration(
         recommended_mode: "automatic",
       },
     },
-    connector_id: "test_provider",
-    connector_key: "test_provider",
+    connector_id: "test-provider",
+    connector_key: "test-provider",
     display_name: "Test Provider",
-    manifest_uri: "https://sources.example/test_provider",
+    manifest_uri: "https://sources.example/test-provider",
     protocol_version: "0.1.0",
     runtime_requirements: { bindings: { network: { required: true } } },
     setup: { modality: "provider_authorization" },
@@ -48,7 +49,7 @@ const MANIFEST = withFixtureSourceDeclaration(
     ],
     version: "1.0.0",
   },
-  { sourceId: "https://sources.example/test_provider" },
+  { sourceId: "https://sources.example/test-provider" },
 );
 
 const states: string[] = [];
@@ -77,15 +78,19 @@ const exchanger = {
 const ENV = { TEST_PROVIDER_CLIENT_ID: "test-provider-client-id", TEST_PROVIDER_CLIENT_SECRET: "test-provider-client-secret" };
 const previousEnv = new Map(Object.keys(ENV).map((key) => [key, process.env[key]]));
 let world: PeopleWorld;
+let uninstall: () => void = () => undefined;
 before(async () => {
   Object.assign(process.env, ENV);
+  // A provider sign-in reads the connector's installed release.
+  uninstall = await installReleasesForServer([MANIFEST as Record<string, unknown>]);
   world = await startPeopleWorld({
-    providerAuth: { configuredConnectorKeys: ["test_provider"], exchanger: exchanger as never },
+    providerAuth: { configuredConnectorKeys: ["test-provider"], exchanger: exchanger as never },
   });
   await registerConnector(MANIFEST);
 });
 after(async () => {
   await world?.close();
+  uninstall();
   for (const [key, value] of previousEnv) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -107,7 +112,7 @@ async function json(path: string, init: RequestInit = {}) {
 }
 
 const connectionsOf = async (who: "A" | "B") => {
-  const listed = await json("/_ref/connections?connector_id=test_provider", {
+  const listed = await json("/_ref/connections?connector_id=test-provider", {
     headers: { Cookie: world.people[who].sessionCookie },
   });
   assert.equal(listed.status, 200, JSON.stringify(listed.body));
@@ -119,7 +124,7 @@ const connectionsOf = async (who: "A" | "B") => {
 test(PROVIDER_CALLBACK_PROOF, async () => {
   const start = async (who: "A" | "B") => {
     const before = states.length;
-    const initiated = await json("/_ref/connectors/test_provider/provider-auth-initiate", {
+    const initiated = await json("/_ref/connectors/test-provider/provider-auth-initiate", {
       headers: { Cookie: world.people[who].sessionCookie },
       method: "POST",
     });

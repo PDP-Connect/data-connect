@@ -127,6 +127,30 @@ describe("tauri manual-install config", () => {
     )
   })
 
+  it("declares the shared libraries the bundled Chromium needs, with Ubuntu 24.04 t64 alternatives", () => {
+    const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
+    const document = JSON.parse(readFileSync(filePath, "utf-8")) as {
+      bundle?: { linux?: { deb?: { depends?: string[] } } }
+    }
+    const depends = document.bundle?.linux?.deb?.depends ?? []
+
+    // Names from Playwright's per-distro Chromium list (ubuntu22.04 and
+    // ubuntu24.04). Libraries renamed with a t64 suffix on 24.04 need an
+    // alternative so one .deb installs on both releases.
+    for (const name of ["libnss3", "libnspr4", "libgbm1", "libdrm2"]) {
+      expect(depends).toContain(name)
+    }
+    for (const name of [
+      "libasound2",
+      "libcups2",
+      "libatk1.0-0",
+      "libatk-bridge2.0-0",
+      "libatspi2.0-0",
+    ]) {
+      expect(depends).toContain(`${name} | ${name}t64`)
+    }
+  })
+
   it("disables updater artifacts and ships no updater endpoint", () => {
     const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
     const document = JSON.parse(readFileSync(filePath, "utf-8")) as {

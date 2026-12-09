@@ -7,6 +7,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { readSyncHistory } from "../lib/sync-history.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
@@ -46,7 +47,7 @@ async function check(backend: "sqlite" | "postgres") {
   const write: Write = backend === "sqlite" ? sqliteWrite : async (sql,values) => { let i=0; return postgresQuery(sql.replaceAll("?",()=>`$${++i}`), values); };
   await write("UPDATE run_history SET connector_error_json=? WHERE run_id='two'", [JSON.stringify({ code: "session_expired", message: "The authenticated session is no longer active." })]);
   await write("UPDATE run_history SET known_gaps_json=? WHERE run_id='one'", [JSON.stringify([{kind:"coverage",reason:"unavailable",stream:"messages",recovery_hint:{retryable:true}},{kind:"informational",reason:"empty",stream:"empty"}])]);
-  const input = { first: "2026-11-25", last: "2026-11-25", offset: 120, subject_id: "owner_local" };
+  const input = { first: "2026-11-25", last: "2026-11-25", offset: 120, scope: personScopeFromCheckedSubject("owner_local", "owner_session") };
   await assert.rejects(()=>readSyncHistory({...input,days:0},backend),RangeError);
   const east = await readSyncHistory(input, backend);
   assert.equal(east.mode, "days");
@@ -89,13 +90,13 @@ async function check(backend: "sqlite" | "postgres") {
   assert.equal(next.has_more, false);
   assert.equal((await readSyncHistory({ ...input, connection_id: "absent" }, backend)).data.length, 0);
   // Each person reads only the runs of connections they own.
-  const stranger = await readSyncHistory({ ...input, subject_id: "person_b" }, backend);
+  const stranger = await readSyncHistory({ ...input, scope: personScopeFromCheckedSubject("person_b", "owner_session") }, backend);
   if (stranger.mode !== "days") throw new Error("wrong response");
   assert.deepEqual(stranger.data.map((row) => [row.connection_id, row.records]), [["stranger_account", 99]]);
   assert.equal((await readSyncHistory({ ...input, run_id: "stranger_run" }, backend)).data.length, 0, "a run id from another person's connection finds nothing");
-  assert.equal((await readSyncHistory({ ...input, subject_id: "person_b", run_id: "one" }, backend)).data.length, 0);
+  assert.equal((await readSyncHistory({ ...input, scope: personScopeFromCheckedSubject("person_b", "owner_session"), run_id: "one" }, backend)).data.length, 0);
   assert.equal((await readSyncHistory({ ...input, connection_id: "stranger_account", day: input.first }, backend)).data.length, 0, "another person's connection has no syncs for this person");
-  assert.equal((await readSyncHistory({ ...input, first: "1970-01-01", days: 1, subject_id: "nobody" }, backend)).data.length, 0);
+  assert.equal((await readSyncHistory({ ...input, first: "1970-01-01", days: 1, scope: personScopeFromCheckedSubject("nobody", "owner_session") }, backend)).data.length, 0);
   const problems = await readSyncHistory({ ...input, only_problems: true }, backend);
   assert.equal(problems.data.length, 1);
 }
@@ -117,13 +118,13 @@ test("Postgres sync days and paging match the SQLite fixture", { skip: configure
     await check("postgres");
   });
 });
-const ownerDay = { first: "2026-11-25", last: "2026-11-25", offset: 0, subject_id: "owner_local" };
+const ownerDay = { first: "2026-11-25", last: "2026-11-25", offset: 0, scope: personScopeFromCheckedSubject("owner_local", "owner_session") };
 
 test("a day's newest stopped or interrupted sync carries its recorded reason, so the day line can word it", async () => {
   initDb();
   try {
     await seedHistoryConnections(sqliteWrite, [
-      ["stopped_account", ownerDay.subject_id], ["cut_account", ownerDay.subject_id],
+      ["stopped_account", ownerDay.scope.personId], ["cut_account", ownerDay.scope.personId],
     ]);
     for (const [id, status, time, reason] of [
       ["stop", "cancelled", "2026-11-25T01:00:00.000Z", "owner_cancelled"],
@@ -149,7 +150,7 @@ test("a legacy row with only raw error text keeps it out of the typed reason, in
   initDb();
   try {
     await seedHistoryConnections(sqliteWrite, [
-      ["legacy_a", ownerDay.subject_id], ["legacy_b", ownerDay.subject_id], ["structured_a", ownerDay.subject_id],
+      ["legacy_a", ownerDay.scope.personId], ["legacy_b", ownerDay.scope.personId], ["structured_a", ownerDay.scope.personId],
     ]);
     // No failure_reason or terminal_reason: only free text that happens to name typed codes.
     for (const [id, connection, text] of [

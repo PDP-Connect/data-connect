@@ -272,7 +272,7 @@ test("paused schedules keep Resume alone at the top and offer one-off sync below
 test("a paused schedule keeps its one primary server action and secondary sync control", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   const primary = src.slice(
-    src.indexOf("function ConnectorPrimaryHeaderAction"),
+    src.indexOf("function renderConnectorHeaderAction"),
     src.indexOf("function reauthActionPresentation")
   );
   const rendered = src.slice(
@@ -280,7 +280,7 @@ test("a paused schedule keeps its one primary server action and secondary sync c
     src.indexOf("function AcquisitionCoverageSection")
   );
   // DIRECTION.md: the server action is the one top action; optional sync stays in the main column.
-  assert.match(primary, /statusAction\?\.kind === "server_cta"/);
+  assert.match(primary, RENDERED_OWNER_ACTION_PRECEDES_SYNC);
   assert.match(src, /const scheduleSyncAvailable = !restoring && connectionPrimaryAction\?\.kind === "reattach_schedule" && primaryAction\.kind === "sync"/);
   assert.match(src, /scheduleSyncAvailable \? \([\s\S]*<SyncNowButton[\s\S]*variant="outline"/);
   assert.match(rendered, NON_OWNER_HEADER_ACTIONS_RETURN_NULL);
@@ -289,7 +289,8 @@ test("a paused schedule keeps its one primary server action and secondary sync c
   assert.match(button, /disabled=\{busy\}/);
 });
 
-test("a renamed source page identifies its connector", async () => {
+test("a renamed source page identifies its connector: the title is the source's own name", async () => {
   const src = await readFile(new URL("./source-page.tsx", import.meta.url), "utf8");
-  assert.match(src, /listKindForDisplayName\(displayName, serviceName\)/);
+  assert.match(src, /sourceHeaderLines\(\{ displayName, serviceName,/);
+  assert.match(src, /title=\{header\.title\}/);
 });

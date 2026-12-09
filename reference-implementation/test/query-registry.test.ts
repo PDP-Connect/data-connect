@@ -83,7 +83,7 @@ test("loads query artifacts deterministically with camelCase keys", () => {
     assert.equal(registry.nestedBetaQuery?.sql, "SELECT 2 AS value");
     // Sanity: the production registry's required keys are also present.
     assert.ok(registry.listRegisteredConnectors);
-    assert.ok(registry.spineListEventsByRunId);
+    assert.ok(registry.spineGetRunStartedEvent);
   });
 });
 
@@ -229,6 +229,16 @@ test("rejects terminator=exec_one without RETURNING clause", () => {
 
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.throws(() => loadReferenceQueries(dir), /requires a RETURNING clause/);
+  });
+});
+
+test("rejects terminator=exec_many without a bound on the mutation", () => {
+  withTempQueryDir((dir: string) => {
+    writeAllRequiredArtifacts(dir);
+    writeFileSync(join(dir, "unbounded-delete.sql"), "-- @terminator: exec\n-- @returning: bounded_many\nDELETE FROM records RETURNING record_id\n");
+
+    // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
+    assert.throws(() => loadReferenceQueries(dir), /requires a DELETE with a LIMIT/);
   });
 });
 

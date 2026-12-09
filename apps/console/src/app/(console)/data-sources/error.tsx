@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { relativeTime } from "@pdpp/display/relative-time";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { useEffect, useState } from "react";
 import { createReadErrorBoundary, type ReadErrorProps } from "../components/read-error-boundary.tsx";
 import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
@@ -10,26 +12,8 @@ import { ListLoadingSkeleton } from "../components/route-loading.tsx";
 import { readLastRecordsReadAt } from "../sources/last-known-read.ts";
 import { shouldRetrySourcesReadError } from "../sources/read-error-classification.ts";
 
-/** Quiet, second/minute-granularity "how long ago" — no day-scale rounding, this page polls every few seconds. */
-function formatUpdatedAgo(at: number | null, nowMs: number): string | null {
-  if (at === null) {
-    return null;
-  }
-  const deltaMs = nowMs - at;
-  if (!Number.isFinite(deltaMs) || deltaMs < 0) {
-    return null;
-  }
-  if (deltaMs < 5000) {
-    return "Updated just now";
-  }
-  if (deltaMs < 60_000) {
-    return `Updated ${Math.round(deltaMs / 1000)}s ago`;
-  }
-  const minutes = Math.round(deltaMs / 60_000);
-  return `Updated ${minutes}m ago`;
-}
-
 function SourcesRecovering() {
+  const { language, zone } = usePersonDate();
   const [updatedAgoLabel, setUpdatedAgoLabel] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,11 +22,16 @@ function SourcesRecovering() {
     if (lastKnownAt === null) {
       return;
     }
-    const tick = () => setUpdatedAgoLabel(formatUpdatedAgo(lastKnownAt, Date.now()));
+    const tick = () => {
+      const now = Date.now();
+      if (Number.isFinite(lastKnownAt) && lastKnownAt <= now) {
+        setUpdatedAgoLabel(`Updated ${relativeTime(lastKnownAt, { now, language, zone })}`);
+      }
+    };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [language, zone]);
 
   return (
     <div data-testid="sources-read-recovering">
@@ -80,7 +69,7 @@ function SourcesErrorContent({ error, retry }: ReadErrorProps) {
     return (
       <ErrorFrame>
         <ErrorPage
-          description="The server turned this request down. If DataConnect was just updated, reload the page."
+          description="The server turned this request down. If DataConnect was just updated, try again."
           error={error}
           onRetry={retry}
           pageName="Data sources"

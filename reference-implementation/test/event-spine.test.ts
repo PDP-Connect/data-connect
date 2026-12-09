@@ -157,7 +157,7 @@ async function approveReviewedConsent(asUrl: string, requestUri: string, subject
   return fetch(`${asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: reviewBody.approval_review_revision,
-      request_uri: requestUri,
+      confirm_reviewed_decision: "1", request_uri: requestUri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",

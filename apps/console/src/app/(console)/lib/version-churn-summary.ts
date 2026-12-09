@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Pure presentation logic for the dashboard's record version-churn notice.
  *
@@ -59,19 +62,6 @@ import type {
  *   non-removable signal). No command; carries guidance copy.
  */
 export type ChurnRemediation = RefRecordVersionDisposition;
-
-/**
- * Display-only descriptions of the real field that legitimately moves on each
- * point-in-time split residual stream. This is NOT used to classify a row — the
- * server already decided the disposition. It only supplies the human-readable
- * field name in the operator guidance for a row the server classified as
- * `point_in_time_retained_history`. Keyed by bare `connector/stream`.
- */
-const POINT_IN_TIME_REAL_FIELD_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
-  ["github/user", "follower / repo / gist counts"],
-  ["slack/channels", "num_members"],
-  ["ynab/accounts", "balance / cleared_balance / uncleared_balance"],
-]);
 
 /** Dispositions that are expected retained history (never "needs review"). */
 const EXPECTED_RETAINED_DISPOSITIONS: ReadonlySet<ChurnRemediation> = new Set<ChurnRemediation>([
@@ -214,7 +204,13 @@ export function remediationGuidance(row: RefRecordVersionStatsRow): string | nul
  * null for compaction candidates and reviewed residue (they get a dry-run
  * command instead).
  */
-export function pointInTimeGuidance(row: RefRecordVersionStatsRow): string | null {
+interface ChurnManifest {
+  connector_id?: string;
+  connector_key?: string;
+  streams?: readonly { name: string; compaction_class_note?: unknown }[];
+}
+
+export function pointInTimeGuidance(row: RefRecordVersionStatsRow, manifests: readonly ChurnManifest[] = []): string | null {
   const disposition = classifyChurnRow(row);
   if (disposition === "recurring_point_in_time_snapshot") {
     return (
@@ -225,8 +221,12 @@ export function pointInTimeGuidance(row: RefRecordVersionStatsRow): string | nul
   }
   if (disposition === "point_in_time_retained_history") {
     const connector = normalizeConnectorId(row.connector_id);
-    const realField = connector ? POINT_IN_TIME_REAL_FIELD_DESCRIPTIONS.get(`${connector}/${row.stream}`) : undefined;
-    const fieldClause = realField ? ` (${realField})` : "";
+    const manifest = connector
+      ? manifests.find((entry) => entry.connector_id === row.connector_id ||
+          normalizeConnectorId(entry.connector_id ?? entry.connector_key ?? null) === connector)
+      : undefined;
+    const note = manifest?.streams?.find((stream) => stream.name === row.stream)?.compaction_class_note;
+    const fieldClause = typeof note === "string" && note.trim() ? ` (${note.trim()})` : "";
     return (
       `Real-field point-in-time churn${fieldClause}. Not compactable — ` +
       "compaction would delete real history. The retained entity history is the " +
@@ -295,10 +295,6 @@ export function countChurnDispositions(rows: readonly RefRecordVersionStatsRow[]
   return { compactionCandidates, expectedRetained, needsReview: needsReviewCount, reviewedResidueCount };
 }
 
-function pluralStreams(n: number): string {
-  return n === 1 ? "stream" : "streams";
-}
-
 /**
  * Concise headline summarizing the non-normal churn rows. This is the
  * collapsed summary of the disclosure, so the highest-signal information is
@@ -336,22 +332,22 @@ export function summarizeVersionChurn(rows: readonly RefRecordVersionStatsRow[])
   const dispositions = countChurnDispositions(rows);
   const segments: string[] = [];
   if (dispositions.needsReview > 0) {
-    segments.push(`${dispositions.needsReview} ${pluralStreams(dispositions.needsReview)} need review`);
+    segments.push(`${countWords(dispositions.needsReview, { one: "stream", other: "streams" }, DEFAULT_LANGUAGE)} need review`);
   }
   if (dispositions.compactionCandidates > 0) {
     segments.push(
-      `${dispositions.compactionCandidates} compaction ${dispositions.compactionCandidates === 1 ? "candidate" : "candidates"}`
+      `${countWords(dispositions.compactionCandidates, { one: "compaction candidate", other: "compaction candidates" }, DEFAULT_LANGUAGE)}`
     );
   }
   if (dispositions.reviewedResidueCount > 0) {
     segments.push(
-      `${dispositions.reviewedResidueCount} reviewed ${dispositions.reviewedResidueCount === 1 ? "residue" : "residue streams"}`
+      `${countWords(dispositions.reviewedResidueCount, { one: "reviewed residue", other: "reviewed residue streams" }, DEFAULT_LANGUAGE)}`
     );
   }
   if (dispositions.expectedRetained > 0) {
-    segments.push(`${dispositions.expectedRetained} expected retained history`);
+    segments.push(`${formatCount(dispositions.expectedRetained, DEFAULT_LANGUAGE)} expected retained history`);
   }
-  const breakdown = segments.join(", ");
+  const breakdown = joinList(segments, DEFAULT_LANGUAGE);
 
   // The leading clause is the honest verdict. Only an unclassified row makes
   // the banner say "needs review"; otherwise the churn is already accounted
@@ -364,7 +360,7 @@ export function summarizeVersionChurn(rows: readonly RefRecordVersionStatsRow[])
   return {
     dispositions,
     headline,
-    highestSignal: `Highest signal: ${churnRowLabel(strongest)} retains ${strongest.versions_per_record.toLocaleString()} versions per current record.`,
+    highestSignal: `Highest signal: ${churnRowLabel(strongest)} retains ${formatCount(strongest.versions_per_record, DEFAULT_LANGUAGE)} versions per current record.`,
     needsReview: dispositions.needsReview > 0,
   };
 }
@@ -433,7 +429,7 @@ function countCell(value: number | null | undefined): ChurnRowCell {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return { label: "—", unknown: true };
   }
-  return { label: value.toLocaleString() };
+  return { label: formatCount(value, DEFAULT_LANGUAGE) };
 }
 
 function shellQuote(value: string): string {
@@ -461,7 +457,7 @@ export function churnDryRunCommand(row: RefRecordVersionStatsRow): string {
  * ground-truth source did not provide render as "—" rather than a misleading
  * zero, matching the honest-by-default rule used elsewhere in the dashboard.
  */
-export function buildChurnDrilldownRows(rows: readonly RefRecordVersionStatsRow[]): ChurnDrilldownRow[] {
+export function buildChurnDrilldownRows(rows: readonly RefRecordVersionStatsRow[], manifests: readonly ChurnManifest[] = []): ChurnDrilldownRow[] {
   return rows.map((row) => {
     const remediation = classifyChurnRow(row);
     const notCompactable = NOT_COMPACTABLE_DISPOSITIONS.has(remediation);
@@ -481,7 +477,7 @@ export function buildChurnDrilldownRows(rows: readonly RefRecordVersionStatsRow[
       keys: countCell(row.record_key_count),
       label: churnRowLabel(row),
       lastHistoryAt: row.last_history_at,
-      pointInTimeGuidance: notCompactable ? pointInTimeGuidance(row) : null,
+      pointInTimeGuidance: notCompactable ? pointInTimeGuidance(row, manifests) : null,
       reasons: row.risk_reasons.length > 0 ? row.risk_reasons.join("; ") : null,
       remediation,
       remediationAction: remediationForRow(row),

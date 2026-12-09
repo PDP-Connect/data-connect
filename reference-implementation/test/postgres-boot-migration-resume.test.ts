@@ -308,6 +308,77 @@ if (POSTGRES_URL) {
     });
   });
 
+  test("Postgres boot leaves an unchanged connection shared by two devices at the same source revision", async () => {
+    await withTempDb(POSTGRES_URL, async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = getPostgresPool();
+      const connectorId = "claude-code";
+      const instanceId = "cin_boot_shared";
+      const bindingName = "shared-fixture";
+      const now = "2026-01-01T00:00:00.000Z";
+      const bindingKey = makeConnectorInstanceSourceBindingKey({ kind: "local_device", local_binding_name: bindingName });
+      await pool.query(
+        `INSERT INTO connectors (connector_id, manifest, created_at)
+         VALUES ($1, '{"connector_id":"claude-code","streams":[]}'::jsonb, $2)`,
+        [connectorId, now]
+      );
+      await pool.query(
+        `INSERT INTO connector_instances
+           (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+            source_binding_key, source_binding_json, created_at, updated_at)
+         VALUES ($1, $2, $3, 'Existing connection', 'paused', 'local_device', $4, '{}'::jsonb, $5, $5)`,
+        [instanceId, OWNER, connectorId, bindingKey, now]
+      );
+      await pool.query(
+        `INSERT INTO device_exporters (device_id, owner_subject_id, display_name, created_at, updated_at)
+         VALUES ('shared-a', $1, 'First device', $2, $2), ('shared-b', $1, 'Second device', $2, $2)`,
+        [OWNER, now]
+      );
+      await pool.query(
+        `INSERT INTO device_source_instances
+           (source_instance_id, device_id, connector_id, connector_instance_id, local_binding_id,
+            source_kind, display_name, created_at, updated_at)
+         VALUES ('src-a', 'shared-a', $1, NULL, $2, 'local_device', 'First device', $3, $3),
+                ('src-b', 'shared-b', $1, NULL, $2, 'local_device', 'Second device', $3, $3)`,
+        [connectorId, bindingName, now]
+      );
+      await resetCanonicalizationReceipt(pool);
+
+      async function connectionAfterBoot() {
+        await bootstrapPostgresSchema();
+        const connections = await pool.query<{
+          connector_instance_id: string;
+          source_binding_json: { local_binding_name: string };
+          source_revision: string;
+          status: string;
+        }>(
+          `SELECT connector_instance_id, status, source_binding_json, source_revision::text AS source_revision
+             FROM connector_instances WHERE owner_subject_id = $1 AND connector_id = $2`,
+          [OWNER, connectorId]
+        );
+        assert.equal(connections.rows.length, 1);
+        const connection = connections.rows[0];
+        assert.ok(connection);
+        assert.equal(connection.connector_instance_id, instanceId);
+        assert.equal(connection.status, "paused");
+        assert.equal(connection.source_binding_json.local_binding_name, bindingName);
+        const sources = await pool.query(
+          `SELECT device_id, source_instance_id, connector_instance_id
+             FROM device_source_instances ORDER BY device_id`
+        );
+        assert.deepEqual(sources.rows, [
+          { connector_instance_id: instanceId, device_id: "shared-a", source_instance_id: "src-a" },
+          { connector_instance_id: instanceId, device_id: "shared-b", source_instance_id: "src-b" },
+        ]);
+        return connection;
+      }
+
+      const afterMigration = await connectionAfterBoot();
+      assert.equal((await readPostgresLocalDeviceCanonicalizationReceipt())?.status, "complete");
+      assert.deepEqual(await connectionAfterBoot(), afterMigration, "completed migration must not rewrite the shared connection");
+    });
+  });
+
   test("derived projections are queued for post-readiness repair, not rewritten inline", async () => {
     await withTempDb(POSTGRES_URL, async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
