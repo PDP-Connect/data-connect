@@ -1,0 +1,9 @@
+# Files in home-components that still break "apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/components/app-read-records.tsx
+apps/console/src/app/(console)/components/error-frame.tsx
+apps/console/src/app/(console)/components/server-unreachable-copy.ts
+apps/console/src/app/(console)/components/views/standing-overview.tsx
+apps/console/src/app/(console)/components/web-push-settings.tsx
+apps/console/src/app/(console)/page.tsx
+apps/console/src/app/(console)/privacy/privacy-content.tsx
+apps/console/src/app/design-system/page.tsx

@@ -30,7 +30,6 @@ import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from ".
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
-  TODAY_CHOICES_UNAVAILABLE,
   homeHasVisibleSource,
   homeActivityApps,
   homeSummaryFeedback,
@@ -47,7 +46,7 @@ import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
-import { todayHomeInputs, type HiddenTodayKind } from "./lib/today-choices.ts";
+import { TODAY_CHOICES_UNAVAILABLE, todayHomeInputs, type HiddenTodayKind } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
   type AppAccess,

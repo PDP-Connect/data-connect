@@ -22,7 +22,8 @@ import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
-import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { TODAY_CHOICES_UNAVAILABLE } from "../../lib/today-choices.ts";
+import { HOME_APP_LIMIT, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 

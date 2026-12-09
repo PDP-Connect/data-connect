@@ -33,8 +33,8 @@ test("the approval disclosure uses the supplied language and zone on first rende
     settings: { language: "de-DE", zone: "America/Chicago" },
     children: createElement(PlainDisclosure, { value: { summary: "Ends 2024-12-07T02:00:00Z" } }),
   }));
-  assert.match(markup, /Ends 6\. Dez\. 2024, 20:00/);
-  assert.doesNotMatch(markup, /Dec 7|2:00 AM/);
+  assert.match(markup, /Ends 6\.\u00a0Dez\.\u00a02024, 20:00/);
+  assert.doesNotMatch(markup, /Dec\u00a07|2:00\u00a0AM/);
 });
 
 const turnOnCard = (candidate: ReturnType<typeof projectCandidate>) =>

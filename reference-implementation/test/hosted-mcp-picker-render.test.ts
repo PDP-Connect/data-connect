@@ -391,7 +391,7 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   });
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
-  assert.deepEqual(names, ["added Mar 3", "practice@example.test"]);
+  assert.deepEqual(names, ["added Mar\u00a03", "practice@example.test"]);
 });
 
 test("a filtered review keeps the account label it had in the picker", async () => {
@@ -457,6 +457,18 @@ test("listHostedMcpPickerRows skips internal connectors and emits canonical owne
   // GitHub gets stable numbers; Spotify keeps its distinct name.
   const names = rows.map((r) => r.connectionName).filter(Boolean);
   assert.deepEqual(names.sort(), ["Account 1", "Account 2", "Account 3", "Personal listening"]);
+});
+
+// Sweep B row 117: the picker lists sources in the order a person reads them: numbers as numbers, case ignored.
+test("the picker lists accounts of one type with numbers read as numbers and case ignored", async () => {
+  const names = ["Library 10", "library 2", "Library 1", "Library 11", "Library 20"];
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async () =>
+      names.map((_display, index) => ({ _display, connectorInstanceId: `cin_library_${index}_abcd` })),
+    listRegisteredConnectorIds: async () => [SPOTIFY_ID],
+  });
+  const rows = await listHostedMcpPickerRows(caps, "owner_local");
+  assert.deepEqual(rows.map((row) => row.connectionName), ["Library 1", "library 2", "Library 10", "Library 11", "Library 20"]);
 });
 
 // ── Instances-not-catalog fix: an unheld connector renders no row at all ─────

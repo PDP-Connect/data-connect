@@ -25,7 +25,7 @@ test("seeded detail scenarios render the shared sentence and row for each status
     // DIRECTION.md §One data source: render the pure helper's sentence and status row on the page.
     assert.equal(status.row, row, `demo row ${row}`);
     // Brief decision 3: the row 8 sentence is split into attention and second-text spans.
-    assert.ok(visibleText.includes(sentence.text), `sentence for row ${row}`);
+    assert.ok(visibleText.includes(sentence.text.replace(/\s+/g, " ")), `sentence for row ${row}`);
     assert.ok(html.includes(`data-status-row="${row}"`), `status row attribute ${row}`);
     assert.ok(html.includes(`data-source-id="${model.connectionId}"`), `source id attribute ${row}`);
     assert.doesNotMatch(html, /<(?:a|button)\b/, `status sentence must not contain controls for row ${row}`);

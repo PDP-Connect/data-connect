@@ -98,7 +98,7 @@ test("Explore rows show one title, a human kind and data-source name, and a rela
     time: "3 hours ago",
     title: "Demo order D-1048",
   });
-  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct 1");
+  assert.equal(exploreRecordTime("2026-10-01T00:00:00.000Z", now, 0, "en-US"), "Oct\u00a01");
 });
 
 test("Explore rejects impossible stored dates and keeps a written clock as written", () => {
@@ -108,8 +108,8 @@ test("Explore rejects impossible stored dates and keeps a written clock as writt
   assert.equal(exploreRecordTime(invalid, now, zone, "en-US"), "");
   assert.equal(exploreRecordMoment(invalid, now, zone, "en-US"), "");
   assert.equal(exploreRecordCalendarDate(invalid, zone, "en-US", now), "");
-  assert.equal(exploreRecordMoment(" 2026-03-08T02:30:00 ", now, zone, "en-US"), "Mar 8, 2:30 AM");
-  assert.equal(exploreRecordTime("2026-03-08T02:30:00", now, zone, "en-US"), "Mar 8, 2:30 AM");
+  assert.equal(exploreRecordMoment(" 2026-03-08T02:30:00 ", now, zone, "en-US"), "Mar\u00a08, 2:30\u00a0AM");
+  assert.equal(exploreRecordTime("2026-03-08T02:30:00", now, zone, "en-US"), "Mar\u00a08, 2:30\u00a0AM");
   assert.equal(exploreRecordTime("2026-03-09T11:58:25Z", now, zone, "en-US"), "1 minute ago");
 });
 
@@ -162,9 +162,9 @@ test("empty and failed Explore demos contain no record decorations", () => {
 // round-4.md: raw identifiers and empty-name placeholders must fall back to the kind.
 test("record names reject placeholders, identifiers and field-name values", () => {
   for (const title of ["(no name)", "g-user_id", "550e8400-e29b-41d4-a716-446655440000"]) {
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user_stats", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", title} }), "User stat from Nov 30");
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user_stats", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", title} }), "User stat from Nov\u00a030");
   }
-  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User from Nov 30");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "user", displayAt: "2026-11-30T12:00:00Z", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User from Nov\u00a030");
 });
 
 test("exploreScopeWords names the chosen kind and source in words", () => {

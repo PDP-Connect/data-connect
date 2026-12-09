@@ -12,11 +12,12 @@ import { appNameSharedLine, localAppName } from "@pdpp/display";
 import { appAccessEndingSoon, appIdentityLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
 export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "name">>(apps: readonly T[]): T[] {
   return [...apps].sort(
-    (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name, "en", { numeric: true })
+    (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
   );
 }
 

@@ -75,6 +75,7 @@ import {
 import { ENTER_THE_CODE, manifestCredentialKind, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /**
  * The status flag rendered against each instance in the list and the passport.
@@ -916,7 +917,7 @@ export function orderSourcesForList(instances: readonly SourceInstanceView[]): S
   return [...instances].sort((a, b) => {
     const priority = (instance: SourceInstanceView) =>
       instance.statusWords.tone === "attention" ? 0 : instance.statusWords.row === 11 ? 1 : 2;
-    return priority(a) - priority(b) || a.displayName.localeCompare(b.displayName);
+    return priority(a) - priority(b) || compareNames(a.displayName, b.displayName);
   });
 }
 

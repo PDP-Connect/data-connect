@@ -688,11 +688,11 @@ test("an idle source that only syncs when asked is not broken", () => {
     last_run: { event_count: 0, failure_reason: null, finished_at: "2026-11-14T12:00:00Z", first_at: "2026-11-14T12:00:00Z", last_at: "2026-11-14T12:00:00Z", run_id: "run-test", started_at: "2026-11-14T12:00:00Z", status: "succeeded" } as never,
   });
   const manual = sourceStatusWords({ ...idle, schedule: null }, { now: NOW });
-  assert.equal(manual.words, "Last synced Nov 14. DataConnect checks Steam only when you ask.");
+  assert.equal(manual.words, "Last synced Nov\u00a014. DataConnect checks Steam only when you ask.");
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Sync now", filled: false });
   assert.equal(sourceStateSentence({ ...idle, schedule: null }, { now: NOW, name: "Steam" }).text, manual.words);
   const scheduled = sourceStatusWords({ ...idle, schedule: automaticSchedule }, { now: NOW });
-  assert.equal(scheduled.words, "Last synced Nov 14");
+  assert.equal(scheduled.words, "Last synced Nov\u00a014");
   assert.deepEqual(scheduled.action, { kind: "sync_now", label: "Sync now", filled: false });
 });
 
@@ -1092,7 +1092,7 @@ test("third scheduled failure after a sync yesterday names the day as well as th
   value.connection_health = { ...value.connection_health, last_success_at: yesterday };
   const answer = sourceAnswer(value, { now: NOW });
   assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { language: "en-US", now: NOW.getTime(), zone: 0 })}. The last 3 checks did not finish.`);
-  assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M\./);
+  assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2}\u00a0\d{1,2}, \d{1,2}:\d{2}\u00a0[AP]M\./);
   assert.equal(answer.action?.filled, true);
 });
 
@@ -1381,8 +1381,8 @@ test("Gmail with 3 attachments lost and 2 items waiting says only when it last s
   assert.equal(answer.action, null);
   assert.deepEqual(detailWords(value), [
     "3 attachments could not be copied.",
-    "1 text of your email was not copied on 5 Sept.",
-    "1 message was not copied on 17 Nov.",
+    "1 text of your email was not copied on 5\u00a0Sept.",
+    "1 message was not copied on 17\u00a0Nov.",
   ]);
 });
 
@@ -1396,7 +1396,7 @@ test("a tried item still failing after more than 30 days says since when, and is
   assert.deepEqual(detailWords(gmailCase(true)), [
     "3 attachments could not be copied.",
     "1 message is still being tried.",
-    "1 text of your email has not copied since 5 Sept. DataConnect still tries now and then.",
+    "1 text of your email has not copied since 5\u00a0Sept. DataConnect still tries now and then.",
   ]);
 });
 
@@ -1404,33 +1404,33 @@ test("the 30-day line is crossed only after 30 days, and 'still tries' needs a t
   const stale = (first: string, last: string | null, tried: boolean | null = true) => finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait(first, tried, last)] })], GMAIL_COUNTS);
   // NOW is 2026-11-24T12:00Z: 30 days back is 2026-10-25T12:00Z.
   assert.deepEqual(detailWords(stale("2026-10-25T12:00:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message is still being tried."], "exactly 30 days is not more than 30");
-  assert.deepEqual(detailWords(stale("2026-10-25T11:59:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message has not copied since 25 Oct. DataConnect still tries now and then."]);
-  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z")), ["1 message has not copied since 1 Sept."], "no try in 30 days: no promise");
-  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", null)), ["1 message was not copied on 1 Sept."], "a try with no time is unknown evidence: the neutral sentence, no promise");
+  assert.deepEqual(detailWords(stale("2026-10-25T11:59:00.000Z", "2026-11-20T00:00:00.000Z")), ["1 message has not copied since 25\u00a0Oct. DataConnect still tries now and then."]);
+  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z")), ["1 message has not copied since 1\u00a0Sept."], "no try in 30 days: no promise");
+  assert.deepEqual(detailWords(stale("2026-09-01T00:00:00.000Z", null)), ["1 message was not copied on 1\u00a0Sept."], "a try with no time is unknown evidence: the neutral sentence, no promise");
 });
 
 test("a row with no try evidence is not called never tried or tried", () => {
   const unknown = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17 Nov."]);
+  assert.deepEqual(detailWords(unknown), ["1 message was not copied on 17\u00a0Nov."]);
 });
 
 test("never-tried items are one sentence per kind: one day, several days, or no dates when the rows read do not cover the count", () => {
   const kind = (rows: ReturnType<typeof wait>[], pending = rows.length, extra: Entry = {}) =>
     finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: pending, waiting_items_complete: true, waiting_items: rows, ...extra })], { ...GMAIL_COUNTS, messages: 500_000 });
-  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false)])), ["1 message was not copied on 17 Nov."]);
-  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false), wait("2026-11-17T20:00:00.000Z", false)])), ["2 messages were not copied on 17 Nov."]);
+  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false)])), ["1 message was not copied on 17\u00a0Nov."]);
+  assert.deepEqual(detailWords(kind([wait("2026-11-17T09:12:00.000Z", false), wait("2026-11-17T20:00:00.000Z", false)])), ["2 messages were not copied on 17\u00a0Nov."]);
   const week = Array.from({ length: 7 }, (_, index) => wait(`2026-11-${String(10 + index).padStart(2, "0")}T12:00:00.000Z`, false));
-  assert.deepEqual(detailWords(kind(week)), ["7 messages were not copied between 10 Nov and 16 Nov."], "no list of days, only the range");
+  assert.deepEqual(detailWords(kind(week)), ["7 messages were not copied between 10\u00a0Nov and 16\u00a0Nov."], "no list of days, only the range");
   assert.deepEqual(detailWords(kind(week, 51)), ["51 messages were not copied."], "the rows read cannot see the whole range, so no dates are given");
   assert.deepEqual(detailWords(kind(week, 51, { pending_detail_gaps_is_floor: true })), [], "a count that is only a floor is not said");
 });
 
 test("waiting days are the owner's days, not UTC days", () => {
   const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items_complete: true, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31 Oct."]);
-  assert.deepEqual(gapDetailSentences(early, { now: NOW, language: "en-US", serviceName: "Gmail", streams: shippedStreams("gmail"), zone: 0 }), ["2 messages were not copied on Oct 31."]);
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30 Oct and 31 Oct."], "07:15Z is the evening before at UTC-8");
-  assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["2 messages were not copied between 30 Oct and 31 Oct."], "a named zone cuts the same days");
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31\u00a0Oct."]);
+  assert.deepEqual(gapDetailSentences(early, { now: NOW, language: "en-US", serviceName: "Gmail", streams: shippedStreams("gmail"), zone: 0 }), ["2 messages were not copied on Oct\u00a031."]);
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", -480), ["2 messages were not copied between 30\u00a0Oct and 31\u00a0Oct."], "07:15Z is the evening before at UTC-8");
+  assert.deepEqual(detailAt(early, "Gmail", "gmail", "Pacific/Honolulu"), ["2 messages were not copied between 30\u00a0Oct and 31\u00a0Oct."], "a named zone cuts the same days");
 });
 
 test("Up to date is never said while anything is still waiting", () => {
@@ -1511,9 +1511,9 @@ test("no gap fact makes no Details sentence", () => {
 
 test("Details dates use the source page's date helper, with the year only when it is not this year", () => {
   const old = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2025-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(old), ["1 message was not copied on 5 Sept 2025."]);
+  assert.deepEqual(detailWords(old), ["1 message was not copied on 5\u00a0Sept\u00a02025."]);
   const sept = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-09-05T08:00:00.000Z", false)] })], GMAIL_COUNTS);
-  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5 Sept."]);
+  assert.deepEqual(detailWords(sept), ["1 message was not copied on 5\u00a0Sept."]);
 });
 
 test("a count noun is the display helper's singular, without Your and lower-cased", () => {
@@ -1532,10 +1532,10 @@ test("waiting items are grouped by what is known of each before any word is chos
   // One of two old items was tried lately: only that one carries "still tries"; the other says since when, without the promise.
   assert.deepEqual(
     detailWords(entry([wait("2026-09-01T00:00:00.000Z", true, "2026-11-20T00:00:00.000Z"), wait("2026-09-02T00:00:00.000Z", true, "2026-10-01T00:00:00.000Z")])),
-    ["1 message has not copied since 2 Sept.", "1 message has not copied since 1 Sept. DataConnect still tries now and then."]
+    ["1 message has not copied since 2\u00a0Sept.", "1 message has not copied since 1\u00a0Sept. DataConnect still tries now and then."]
   );
   // A try with no time, and a row with no evidence at all, are unknown: the neutral sentence, never "still being tried".
-  assert.deepEqual(detailWords(entry([wait("2026-11-17T09:12:00.000Z", true, null), wait("2026-11-17T10:00:00.000Z", null)])), ["2 messages were not copied on 17 Nov."]);
+  assert.deepEqual(detailWords(entry([wait("2026-11-17T09:12:00.000Z", true, null), wait("2026-11-17T10:00:00.000Z", null)])), ["2 messages were not copied on 17\u00a0Nov."]);
   // An unreadable first-failure time is no day: no date is invented.
   assert.deepEqual(detailWords(entry([wait("not a time", null), wait("2026-11-17T10:00:00.000Z", false)])), ["2 messages were not copied."]);
   assert.ok(!detailWords(entry([wait("2026-11-10T00:00:00.000Z", true, null)])).some(sentence => /still being tried/.test(sentence)));
@@ -1546,12 +1546,12 @@ test("a kind said once on the main line is not repeated in Details, and is worde
   const value = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("2026-11-17T09:12:00.000Z", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
   const main = sourceAnswer(value, { now: NOW, streams: shippedStreams("gmail") });
   assert.match(main.words, /^1 of your 31 attachments is not copied yet\./);
-  assert.deepEqual(detailWords(value), ["1 attachment was not copied on 17 Nov."], "the date is new; the count is not said again as a count alone");
+  assert.deepEqual(detailWords(value), ["1 attachment was not copied on 17\u00a0Nov."], "the date is new; the count is not said again as a count alone");
   const undated = finishedSource("Gmail", [gapEntry("attachments", "retryable_gap", { pending_detail_gaps: 1, waiting_items_complete: true, waiting_items: [wait("not a time", null)] })], { ...GMAIL_COUNTS, attachments: 30 });
   assert.match(sourceAnswer(undated, { now: NOW, streams: shippedStreams("gmail") }).words, /^1 of your 31 attachments is not copied yet\./);
   assert.deepEqual(detailWords(undated), [], "no reason, no date, no split: nothing new, so nothing repeated");
   // Another status won the main line, so it never said the count: Details carries it, with its date.
-  assert.deepEqual(detailAt(value, "Gmail", "gmail", 0, NOW, new Set()), ["1 attachment was not copied on 17 Nov."]);
+  assert.deepEqual(detailAt(value, "Gmail", "gmail", 0, NOW, new Set()), ["1 attachment was not copied on 17\u00a0Nov."]);
   // Said on the main line, one item lost for a reason: the reason is new, so Details keeps it.
   const lost = finishedSource("Gmail", [gapEntry("attachments", "terminal_gap", { permanent_items: 1, permanent_reasons: [{ reason: "not_found", count: 1 }] })], { ...GMAIL_COUNTS, attachments: 30 });
   assert.deepEqual(detailWords(lost), ["1 attachment could not be copied. Gmail no longer has it."]);
@@ -1633,6 +1633,6 @@ test("coming times are worded in the page's language, and a past one in the view
   // A last sync more than a week old reads as the viewer's own day: 03:00Z on Nov 30 is still Nov 29 in Los Angeles.
   const oldSync = source({ ...fixture(17), connection_health: health({ last_success_at: "2026-11-30T03:00:00.000Z" }) });
   const later = new Date("2026-12-08T20:00:00Z");
-  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: "America/Los_Angeles" }).words, /Nov 29/);
-  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: 0 }).words, /Nov 30/);
+  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: "America/Los_Angeles" }).words, /Nov\u00a029/);
+  assert.match(sourceStatusWords(oldSync, { now: later, language: "en-US", zone: 0 }).words, /Nov\u00a030/);
 });

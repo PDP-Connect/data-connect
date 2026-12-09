@@ -35,7 +35,10 @@ test("source filter options include sources beyond the first 100", async () => {
 
   assert.deepEqual(requestedCursors, ["page-2"]);
   assert.equal(result.options.length, 102);
-  assert.equal(result.options.at(-1)?.value, "source-99");
+  // Numbers sort as numbers, so source-101 (read on page 2) comes after source-100 and source-99.
+  const numbers = result.options.map((option) => option.value).filter((value) => /^source-\d+$/.test(value)).map((value) => Number(value.slice(7)));
+  assert.deepEqual(numbers, [...numbers].sort((a, b) => a - b));
+  assert.equal(result.options.at(-1)?.value, "source-101");
   assert.equal(result.options.some((option) => option.value === "source-101"), true);
   assert.equal(result.note, null);
 });

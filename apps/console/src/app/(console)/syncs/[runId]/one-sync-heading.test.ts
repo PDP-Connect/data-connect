@@ -21,7 +21,7 @@ test("a sync heading renders full service and account, with independent time and
   }, 0, "en-US");
   assert.equal(heading.title, "Example Mail");
   assert.equal(heading.under, "casey.reader@example.test");
-  assert.match(heading.time ?? "", / at /);
+  assert.match(heading.time ?? "", /\u00a0at\u00a0/);
   const markup = renderToStaticMarkup(createElement(ThingPage, {
     title: heading.title, sourceHeading: { under: heading.under }, intro: heading.time,
   }));

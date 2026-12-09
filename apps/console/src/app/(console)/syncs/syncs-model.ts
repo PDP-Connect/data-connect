@@ -46,6 +46,7 @@ import {
   sourceAttentionHeadline,
   sourceWorkItemFromConnector,
 } from "../lib/source-actionability.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 // ─── Rhythm tick type (mirrors the kit's RhythmTick) ──────────────────────────
 //
@@ -774,7 +775,7 @@ function compareProjection(a: SyncProjection, b: SyncProjection): number {
   return (
     groupPriority(a) - groupPriority(b) ||
     b.lastAtMs - a.lastAtMs ||
-    a.group.name.localeCompare(b.group.name) ||
+    compareNames(a.group.name, b.group.name) ||
     a.group.connectionId.localeCompare(b.group.connectionId)
   );
 }

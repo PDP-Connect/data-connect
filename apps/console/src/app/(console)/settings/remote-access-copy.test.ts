@@ -223,7 +223,7 @@ test("the scanner flags each banned shape and ignores codes used only in logic",
   assert.deepEqual(bannedIn("installer.execute: false"), ["dotted flag"]);
   assert.deepEqual(bannedIn("2026-11-18T13:05:42.477Z"), ["ISO timestamp"]);
   assert.deepEqual(bannedIn("Reachability"), ["reachability"]);
-  assert.deepEqual(bannedIn("Works from the internet · checked 1:05 PM · 127.0.0.1:37807 · localhost.run"), []);
+  assert.deepEqual(bannedIn("Works from the internet · checked 1:05\u00a0PM · 127.0.0.1:37807 · localhost.run"), []);
 });
 
 // ---------- 2. display boundary and error table ----------
@@ -235,7 +235,7 @@ test("plain() removes codes, flags, ISO times and the old name from library text
   assert.equal(plain("installer.execute: false", options), "installer execute: false");
   assert.equal(plain("Reachability choices", options), "Remote access choices");
   assert.match(plain("seen 2026-11-18T13:05:42.477Z", options), /^seen 1:05.PM$/);
-  assert.match(plain("seen 2026-11-19T13:05:00Z", options), /^seen Nov 19, 1:05.PM$/);
+  assert.match(plain("seen 2026-11-19T13:05:00Z", options), /^seen Nov\u00a019, 1:05.PM$/);
   assert.equal(plain("Open https://owner.example.invalid/x and localhost.run", options), "Open https://owner.example.invalid/x and localhost.run");
   assert.equal(formatLocalTime("not a time", { language: "en-US", zone: 0 }), "Time not available");
 });
@@ -498,7 +498,7 @@ test("the main state, with library and server values full of codes, shows none",
     assert.match(text, /Needs you/);
     assert.match(text, /We lost track of the address\. It may still be on\./);
     assert.match(text, /has a path that is too long/);
-    assert.match(text, /Works from the internet · checked (just now|\d+ (minutes?|hours?|days?) ago|yesterday|[A-Z][a-z]{2} \d+)/);
+    assert.match(text, /Works from the internet · checked (just now|\d+ (minutes?|hours?|days?) ago|yesterday|[A-Z][a-z]{2}\u00a0\d+)/);
     assert.doesNotMatch(text, /Staged configuration|Reload draft|Commit and review route|Host settings/);
     // Host internals live under Details.
     const details = await copySupport(container);

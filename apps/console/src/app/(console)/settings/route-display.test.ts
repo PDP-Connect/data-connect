@@ -161,8 +161,8 @@ test("the first check reads Turning on even though the server calls the route un
 
 test("the one lifetime is the server's expiry, formatted local; nothing is computed from a label", () => {
   const session = { ...staleRoute, handle: { kind: "session" }, expiresAt: { known: true as const, value: "2026-11-18T15:05:00Z" } };
-  assert.equal(expiryLine(session, utc), "Turns off at 3:05 PM");
-  assert.equal(expiryLine({ ...session, expiresAt: { known: true, value: "2026-11-19T15:05:00Z" } }, utc), "Turns off at Nov 19, 3:05 PM");
+  assert.equal(expiryLine(session, utc), "Turns off at 3:05\u00a0PM");
+  assert.equal(expiryLine({ ...session, expiresAt: { known: true, value: "2026-11-19T15:05:00Z" } }, utc), "Turns off at Nov\u00a019, 3:05\u00a0PM");
   // Unknown expiry: a session says it is temporary and gives no number; a lasting route says nothing.
   const unknown = { ...session, expiresAt: { known: false as const, reason: "not-observed" } };
   assert.equal(expiryLine(unknown, utc), "Temporary address; it may turn off or change");
@@ -172,7 +172,7 @@ test("the one lifetime is the server's expiry, formatted local; nothing is compu
 
 test("a route that ended at its expiry says when", () => {
   const ended = { ...releasedRoute, expiresAt: { known: true as const, value: "2026-11-18T15:05:00Z" } };
-  assert.equal(routeSentence(ended, "Off", { ...utc, now: Date.parse("2026-11-18T16:00:00Z") }), "Your address turned off at 3:05 PM.");
+  assert.equal(routeSentence(ended, "Off", { ...utc, now: Date.parse("2026-11-18T16:00:00Z") }), "Your address turned off at 3:05\u00a0PM.");
   assert.equal(routeSentence(ended, "Off", { ...utc, now: Date.parse("2026-11-18T14:00:00Z") }), "Your address no longer works.");
 });
 
@@ -249,7 +249,7 @@ test("an address past its end time with a proof no longer verified needs the own
   const unverified = { ...ended, verification: { ...ended.verification, status: "unverified" } };
   assert.equal(routeAttention(unverified, base), "expired");
   assert.equal(routeAttention(ended, base), null);
-  assert.match(attentionSentence("expired", unverified, "Tunnel service", utc), /^Your address turned off at 7:08 AM\./);
+  assert.match(attentionSentence("expired", unverified, "Tunnel service", utc), /^Your address turned off at 7:08\u00a0AM\./);
 });
 
 test("a released route with confirmed cleanup reads Off, not unknown", () => {

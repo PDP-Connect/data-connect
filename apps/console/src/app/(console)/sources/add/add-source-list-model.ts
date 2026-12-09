@@ -11,6 +11,7 @@ import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardMo
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /** How a data source connects, from what its connector declares. The list is one A to Z list; only "computer" has its own block. */
 export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
@@ -248,7 +249,7 @@ export function existingSourceHref(connectorKey: string, connectionId: string): 
 
 /** Names in A to Z order, ignoring case and reading numbers as numbers ("Library 2" before "Library 10"). */
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
-  return a.displayName.localeCompare(b.displayName, "en", { numeric: true, sensitivity: "base" });
+  return compareNames(a.displayName, b.displayName);
 }
 
 /** One alias choice for the list and every route that opens a service. */

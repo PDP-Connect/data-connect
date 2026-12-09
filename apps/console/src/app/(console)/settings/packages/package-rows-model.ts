@@ -9,6 +9,7 @@ import {
   connectorInstallRowModel,
   connectorLookupKey,
 } from "../../lib/connector-install-presentation.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /** One row of "Data source packages": a service whose package is on this computer. */
 export interface PackageRow {
@@ -81,7 +82,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       version: model.installedVersion,
     });
   }
-  return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return rows.sort((a, b) => compareNames(a.displayName, b.displayName));
 }
 
 export function countPackageUpdates(input: PackageRowsInput): number {

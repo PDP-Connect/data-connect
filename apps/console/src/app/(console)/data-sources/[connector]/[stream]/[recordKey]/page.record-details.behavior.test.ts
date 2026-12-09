@@ -208,7 +208,7 @@ for (const [declared, expected] of [[undefined, "Your Garmin HRV status"], ["Ove
         object: "timeline_record", emitted_at: statusAt, semantic_time: statusData.date, data: statusData,
       }], [], { listConnectorManifests: async () => [statusManifest] } as never);
       assert.ok(row);
-      const title = `${expected} from Mar 2`;
+      const title = `${expected} from Mar\u00a02`;
       assert.deepEqual([/<h1 class="rr-g-page__title">([^<]+)<\/h1>/.exec(html)?.[1], exploreRecordTitle({ ...row, now, language: "en-US" })], [title, title]);
       assert.equal((breadcrumb(html).match(/>Your Garmin HRV status</g) ?? []).length, 1, "the trail names the kind once");
     } finally {
