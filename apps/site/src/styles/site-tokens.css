@@ -38,7 +38,6 @@
   --site-lede: clamp(1.125rem, 1.02rem + 0.45vw, 1.3125rem);
   --site-lede--line-height: 1.5;
   --site-body: 1rem;
-  --site-body--line-height: 1.6;
   --site-small: 0.875rem;
   --site-tiny: 0.8125rem;
   --site-moment: clamp(1.1875rem, 1.05rem + 0.6vw, 1.5rem);
@@ -85,13 +84,9 @@
   --site-shadow-float: 0 1px 1px rgb(40 30 20 / 5%), 0 10px 20px -8px rgb(40 30 20 / 14%), 0 36px 72px -24px rgb(40 30 20 / 26%);
   --site-shadow-tile: 0 1px 1px rgb(40 30 20 / 8%), 0 6px 14px -6px rgb(40 30 20 / 24%);
   --site-shadow-awake: 0 0 0 3px color-mix(in oklab, var(--card) 80%, transparent), 0 14px 28px -10px rgb(40 30 20 / 40%);
-  --site-shadow-cta: 0 10px 24px -10px color-mix(in oklab, var(--foreground) 50%, transparent);
   --site-thread: color-mix(in oklab, var(--foreground) 46%, transparent);
   --site-thread-width: 1.5px;
   --site-paper-shade: color-mix(in oklab, var(--muted) 55%, var(--background));
-
-  /* Focus: the app's double ring. */
-  --site-focus: var(--shadow-focus);
 
   /* The opening's stage. */
   /* The stage is shorter on a short screen, so the answer card shows without scrolling. */

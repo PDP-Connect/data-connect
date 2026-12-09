@@ -12,13 +12,13 @@
   overflow-x: clip;
   color: var(--foreground);
   font-size: var(--site-body);
-  line-height: var(--site-body--line-height);
+  line-height: var(--text-body--line-height);
 }
 
 .site-page a:focus-visible,
 .site-page button:focus-visible {
   outline: none;
-  box-shadow: var(--site-focus);
+  box-shadow: var(--shadow-focus);
 }
 
 /* ---------------------------------------------------------------- Top bar */
@@ -148,47 +148,16 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
 
 /* ---------------------------------------------------------------- Actions */
 
-.site-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+/* The main buttons are the app's button (buttonVariants in page.tsx); these rules set their size only. The app's
+   button styles load again in a later stylesheet, so the page's scope gives these the weight to win. */
+.site-page .site-cta {
   gap: var(--scale-10);
   min-height: var(--site-cta-height);
   padding-inline: var(--scale-24);
-  border: var(--site-hair) solid var(--foreground);
-  border-radius: var(--radius-pill);
-  background: var(--foreground);
-  color: var(--background);
   font-size: var(--site-body);
-  font-weight: var(--weight-label);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: translate 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.25s, background-color 0.2s;
 }
 
-.site-cta:hover {
-  box-shadow: var(--site-shadow-cta);
-  translate: 0 calc(var(--scale-2) * -1);
-}
-
-.site-cta:active {
-  translate: 0 0;
-}
-
-.site-cta--quiet {
-  border-color: var(--site-glass-line);
-  background: var(--site-glass);
-  color: var(--foreground);
-  -webkit-backdrop-filter: var(--site-blur);
-  backdrop-filter: var(--site-blur);
-}
-
-.site-cta--quiet:hover {
-  background: var(--card);
-  box-shadow: var(--site-shadow-tile);
-}
-
-.site-cta--small {
+.site-page .site-cta--small {
   min-height: var(--site-cta-height-small);
   padding-inline: var(--scale-16);
   font-size: var(--site-small);
@@ -1031,7 +1000,7 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
 
 .site-view:has(:focus-visible) {
   border-radius: var(--site-radius-small);
-  box-shadow: var(--site-focus);
+  box-shadow: var(--shadow-focus);
 }
 
 .site-view__title {
@@ -1272,7 +1241,7 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 }
 
 .site-add__app:has(:focus-visible) {
-  box-shadow: var(--site-focus);
+  box-shadow: var(--shadow-focus);
 }
 
 /* Every app's steps sit in one cell, so the card is as tall as the longest and never jumps. */

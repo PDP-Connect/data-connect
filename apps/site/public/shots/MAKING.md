@@ -10,7 +10,11 @@ for t in light dark; do
   magick <dir>/shots/site-person--03-explore--desktop-$t.png -resize 2400x -quality 86 -define webp:method=6 explore-$t.webp
   magick <dir>/shots/site-person--02-sources--desktop-$t.png -resize 2400x -quality 86 -define webp:method=6 sources-$t.webp
 done
+# Last: record the scene and the app commit the pictures show (the commit that holds the scene, in full).
+printf '{ "scene": "site-person", "app_commit": "%s", "taken": "%s" }\n' "$(git rev-parse HEAD)" "$(date +%F)" > shots.json
 ```
+
+`shots.json` says which commit of the app the pictures show; `src/app/shots.test.ts` fails when that commit is not in the branch's history or a picture the page shows is missing.
 
 Known gaps:
 - `shoot` ignores `--device-scale` at desktop size until PR #1379 lands; these were taken with a preload that forces the scale.

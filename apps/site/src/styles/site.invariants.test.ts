@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
+import ts from "typescript";
 
 const SRC = join(dirname(new URL(import.meta.url).pathname), "..");
 const TOKENS_FILE = "styles/site-tokens.css";
@@ -122,4 +123,132 @@ test("the scan catches what it is for", () => {
   assert.notDeepEqual(gridsWithoutColumns(".a { display: grid; gap: var(--scale-8); }"), []);
   assert.deepEqual(gridsWithoutColumns(".a { display: grid; grid-template-columns: minmax(0, 1fr); }"), []);
   assert.deepEqual(gridsWithoutColumns(".a { display: inline-grid; place-items: center; }"), []);
+});
+
+/* ------------------------------------------------------------------ The site follows the app's brand. */
+
+const REPO_ROOT = join(SRC, "..", "..", "..");
+const BRAND_TOKENS_DIR = join(REPO_ROOT, "reference-implementation", "vendor", "brand", "styles", "tokens");
+
+/** What a rule on the site's main button may set: its size. Its look is the app's button (buttonVariants). */
+const CTA_SIZE_PROPERTIES = new Set(["min-height", "padding-inline", "font-size", "gap"]);
+
+/** The declarations, other than size, in every rule whose selector names .site-cta: "line: selector: property". */
+export function ctaRuleViolations(source: string): string[] {
+  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+  const found: string[] = [];
+  for (const rule of stripped.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const [, selector = "", body = ""] = rule;
+    if (!/\.site-cta(?![\w-])|\.site-cta--/.test(selector)) continue;
+    const line = stripped.slice(0, (rule.index ?? 0) + selector.length).split("\n").length;
+    for (const declaration of body.matchAll(/(?:^|;)\s*(-?-?[a-z-]+)\s*:/g)) {
+      const property = declaration[1] ?? "";
+      if (!CTA_SIZE_PROPERTIES.has(property)) found.push(`${line}: ${selector.trim().replace(/\s+/g, " ")}: ${property}`);
+    }
+  }
+  return found;
+}
+
+/** Each place a TSX source names site-cta outside a buttonVariants(...) call: "line: text". */
+export function ctaWithoutButtonVariants(source: string, fileName = "source.tsx"): string[] {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const found: string[] = [];
+  const insideButtonVariants = (node: ts.Node): boolean => {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === "buttonVariants") return true;
+    }
+    return false;
+  };
+  const visit = (node: ts.Node) => {
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) && /(?<![\w-])site-cta(?![\w])/.test(node.text) && !insideButtonVariants(node)) {
+      found.push(`${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${node.getText()}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+/**
+ * Site tokens that hold a value of their own where the brand has a kind of value: a literal colour (a color-mix
+ * of brand tokens is not one), a font family, or a corner. Each is for something the app has no version of.
+ * A new entry is a deliberate, reviewed addition; a token that only reads brand tokens needs none.
+ */
+export const SITE_ONLY_VALUES: Readonly<Record<string, string>> = {
+  "--site-frame-radius": "corner of the browser-window frame drawn around a picture of the app",
+  "--site-radius-bubble": "corner of a chat bubble in the opening's moment cards",
+  "--site-radius-card": "corner of the opening's answer card and the wall's area cards",
+  "--site-radius-paint": "corner of a painted panel (opening picture, app frame, closing)",
+  "--site-radius-small": "corner of a mark in a card's 'From' row and of a page caption's focus ring",
+  "--site-radius-tile": "corner of a service tile floating on the painting, as a share of its size",
+  "--site-shadow-awake": "lift of a tile the opening's stage is drawing from",
+  "--site-shadow-float": "shadow of a card or frame floating on the painting",
+  "--site-shadow-tile": "shadow of a tile or chip resting on the painting",
+  "--site-swatch-radius": "corner of a legend swatch that shows a chip's two looks",
+};
+
+const LITERAL_COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb)\(|\b(?:black|white)\b/i;
+const FONT_FAMILY = /["']|\b(?:serif|sans-serif|monospace|system-ui|ui-sans-serif|ui-monospace)\b/;
+
+/** Custom properties declared in a CSS source: [name, value] in order, every block and media query included. */
+export function customProperties(source: string): [string, string][] {
+  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, " ");
+  return [...stripped.matchAll(/(?:^|[{;\s])(--[\w-]+)\s*:\s*([^;{}]*)/g)].map((match) => [match[1] ?? "", (match[2] ?? "").trim()]);
+}
+
+/** Why a site token needs an allowlist entry, or null when it only reads the brand. */
+export function ownValueKind(name: string, value: string): string | null {
+  const literal = value.replace(/var\([^()]*\)|url\([^()]*\)/g, "");
+  if (/radius/.test(name)) return "corner";
+  if (/font(?:-family)?$/.test(name) || FONT_FAMILY.test(literal)) return "font family";
+  if (LITERAL_COLOUR.test(literal)) return "colour";
+  return null;
+}
+
+test("every site-cta in the TSX gets its look from the app's button (buttonVariants)", () => {
+  for (const file of siteFiles(/\.tsx$/)) {
+    assert.deepEqual(ctaWithoutButtonVariants(readFileSync(file, "utf8"), file), [], relative(SRC, file));
+  }
+});
+
+test("every .site-cta rule sets size only; the look is the app's button", () => {
+  for (const file of siteFiles(/\.css$/)) {
+    assert.deepEqual(ctaRuleViolations(readFileSync(file, "utf8")), [], relative(SRC, file));
+  }
+});
+
+test("each site token with its own colour, font or corner is named, with what it is for", () => {
+  const declared = customProperties(readFileSync(join(SRC, TOKENS_FILE), "utf8"));
+  const needing = [...new Set(declared.filter(([name, value]) => ownValueKind(name, value) !== null).map(([name]) => name))].sort();
+  const unnamed = needing.filter((name) => !(name in SITE_ONLY_VALUES)).map((name) => `${name} (${declared.filter(([n]) => n === name).map(([, v]) => v).join(" | ")})`);
+  assert.deepEqual(unnamed, [], "add each to SITE_ONLY_VALUES with what site-only thing it is for, or make it read a brand token");
+  const stale = Object.keys(SITE_ONLY_VALUES).filter((name) => !needing.includes(name));
+  assert.deepEqual(stale, [], "these SITE_ONLY_VALUES entries no longer hold a value of their own: remove them");
+});
+
+test("the site declares no custom property the brand's tokens declare", () => {
+  const brandFiles = readdirSync(BRAND_TOKENS_DIR).filter((name) => name.endsWith(".css"));
+  assert.ok(brandFiles.length > 0, `no brand token files in ${BRAND_TOKENS_DIR}`);
+  const brand = new Set(brandFiles.flatMap((name) => customProperties(readFileSync(join(BRAND_TOKENS_DIR, name), "utf8")).map(([property]) => property)));
+  assert.ok(brand.has("--foreground") && brand.has("--radius-pill"), "brand token names were not read");
+  for (const file of [TOKENS_FILE, "styles/site.css"]) {
+    const redeclared = [...new Set(customProperties(readFileSync(join(SRC, file), "utf8")).map(([property]) => property))].filter((property) => brand.has(property));
+    assert.deepEqual(redeclared, [], `${file} redeclares the brand's own tokens`);
+  }
+});
+
+test("the brand checks catch what they are for", () => {
+  assert.notDeepEqual(ctaRuleViolations(".site-cta { min-height: var(--x); border-radius: var(--radius-pill); }"), []);
+  assert.notDeepEqual(ctaRuleViolations("@media (min-width: 560px) { .site-cta:hover { translate: 0 1px; } }"), []);
+  assert.notDeepEqual(ctaRuleViolations(".site-open .site-cta--small { background: var(--card); }"), []);
+  assert.deepEqual(ctaRuleViolations(".site-cta { gap: var(--a); min-height: var(--b); padding-inline: var(--c); font-size: var(--d); } .site-ctaish { color: red; }"), []);
+  assert.notDeepEqual(ctaWithoutButtonVariants('<a className="site-cta" />'), []);
+  assert.notDeepEqual(ctaWithoutButtonVariants("<a className={`site-cta ${x}`} />"), []);
+  assert.deepEqual(ctaWithoutButtonVariants('<a className={buttonVariants({ className: "site-cta", variant: "ghost" })} />'), []);
+  assert.equal(ownValueKind("--a", "0 1px 2px rgb(0 0 0 / 5%)"), "colour");
+  assert.equal(ownValueKind("--a", "color-mix(in oklab, var(--foreground) 12%, transparent)"), null);
+  assert.equal(ownValueKind("--a", "color-mix(in oklab, var(--foreground) 12%, #fff)"), "colour");
+  assert.equal(ownValueKind("--a-radius", "var(--radius)"), "corner");
+  assert.equal(ownValueKind("--a", '"Inter", sans-serif'), "font family");
+  assert.equal(ownValueKind("--a", "var(--shadow-raised)"), null);
 });

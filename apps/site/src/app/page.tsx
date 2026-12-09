@@ -6,7 +6,7 @@
 // shipped connector. The page is rendered on the server; the stage, the moving paint, the download label and the
 // copy button are the only script.
 
-import type { ConnectorIconLike } from "@pdpp/brand-react";
+import { buttonVariants, type ConnectorIconLike } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, approvalPickerNote } from "@pdpp/display";
 import { Check } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
@@ -215,7 +215,7 @@ export default async function Page() {
         </a>
         <nav aria-label="Site" className="site-bar__links">
           <a className="site-bar__link" href="#sources">
-            Sources
+            Data sources
           </a>
           <a className="site-bar__link" href="#app">
             The app
@@ -233,7 +233,7 @@ export default async function Page() {
             <GitHubMark />
             <span>GitHub</span>
           </a>
-          <DownloadLink className="site-cta site-cta--small" short />
+          <DownloadLink className={buttonVariants({ className: "site-cta site-cta--small", size: "sm" })} short />
         </div>
       </header>
 
@@ -248,8 +248,8 @@ export default async function Page() {
               you choose can finally work with all of it.
             </p>
             <p className="site-open__acts">
-              <DownloadLink className="site-cta" />
-              <a className="site-cta site-cta--quiet" href={REPO}>
+              <DownloadLink className={buttonVariants({ className: "site-cta" })} />
+              <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
                 <GitHubMark />
                 Star on GitHub
               </a>
@@ -278,7 +278,7 @@ export default async function Page() {
               <span className="site-legend__item">
                 <span aria-hidden="true" className="site-legend__swatch" data-tier="offered" />
                 <span>
-                  <Count tier="offered" /> sources today
+                  <Count tier="offered" /> data sources today
                 </span>
               </span>
               <span className="site-legend__item">
@@ -320,7 +320,7 @@ export default async function Page() {
             </li>
             <li className="site-area site-area--more">
               <h3 className="site-area__title">Yours next</h3>
-              <p className="site-area__line">A source is a small open-source connector. If a service shows you your data, one can be written for it.</p>
+              <p className="site-area__line">Every data source is a small open-source connector. If a service shows you your data, one can be written for it.</p>
               <a className="site-more" href={CONNECTORS_REPO}>
                 Build a connector
               </a>
@@ -381,7 +381,7 @@ export default async function Page() {
               Bring it to the AI you already use.
             </h2>
             <p className="site-lede">
-              DataConnect speaks MCP, the open standard AI apps use to reach tools and data. If an app can add an MCP server, it can use your life as context: the
+              DataConnect speaks MCP, the open standard assistants use to reach tools and data. If an app can add an MCP server, it can use your life as context: the
               parts you approve, and nothing else.
             </p>
           </div>
@@ -427,7 +427,7 @@ export default async function Page() {
                 </span>
                 <h3 className="site-step__title">Add it to your AI</h3>
                 <p className="site-step__body">
-                  DataConnect gets an address through Tailscale, ngrok or your own domain. Paste it into your AI app, approve what it may read, and ask anything
+                  DataConnect gets an address through Tailscale, ngrok or your own domain. Paste it into your assistant, approve what it may read, and ask anything
                   about your life.
                 </p>
               </li>
@@ -440,7 +440,7 @@ export default async function Page() {
                   <code>{EXAMPLE_ADDRESS}</code>
                 </p>
                 <fieldset className="site-add__apps">
-                  <legend className="sr-only">Your AI app</legend>
+                  <legend className="sr-only">Your assistant</legend>
                   {assistantInstructions.map((assistant, index) => (
                     <label className="site-add__app" key={assistant.name}>
                       <input className="sr-only" defaultChecked={index === 0} name="add-to" type="radio" value={index} />
@@ -523,7 +523,7 @@ export default async function Page() {
               </div>
               <ul className="site-facts">
                 <Fact title="It stays with you">Your records live on your computer or your server. There is no DataConnect cloud to trust or to breach.</Fact>
-                <Fact title="You approve each app">Choose the source, the kind of data and the dates. What you leave unticked stays private.</Fact>
+                <Fact title="You approve each app">Choose the data source, the kind of data and the dates. What you leave unticked stays private.</Fact>
                 <Fact title="Nothing is hidden">Every read is listed. Removing an app stops later reads; it cannot take back what the app already read.</Fact>
                 <Fact title="Open, all the way down">
                   Apache-2.0 code on GitHub, built on PDPP, an open standard for personal data.{" "}
@@ -572,8 +572,8 @@ export default async function Page() {
               Your AI is ready. Introduce it to your life.
             </h2>
             <p className="site-open__acts">
-              <DownloadLink className="site-cta" />
-              <a className="site-cta site-cta--quiet" href={REPO}>
+              <DownloadLink className={buttonVariants({ className: "site-cta" })} />
+              <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
                 <GitHubMark />
                 Star on GitHub
               </a>
