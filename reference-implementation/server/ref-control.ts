@@ -1270,6 +1270,8 @@ export interface ConnectorRetainedCountSummary {
   readonly connector_instance_id: string;
   readonly display_name: string;
   readonly revoked_at: string | null;
+  /** See {@link ConnectorSummary.source_visibility}: an archived entry is no connected account. */
+  readonly source_visibility: "active" | "archived" | "setup_failed";
   readonly status: string;
   readonly total_records: number;
   readonly total_records_state: "known" | "known_zero" | "unobserved" | "stale" | "unknown";
@@ -9379,6 +9381,7 @@ async function projectConnectorRetainedCountSummaryPage(
           storedDisplayName: instance.displayName,
         }),
         revoked_at: instance.revokedAt ?? null,
+        source_visibility: deriveSourceVisibility(instance),
         status: instance.status,
         total_records: totalRecords,
         total_records_state: totalRecordsState,

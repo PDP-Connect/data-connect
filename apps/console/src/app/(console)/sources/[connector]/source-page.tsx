@@ -31,10 +31,11 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
   formatRelative,
+  isArchivedSource,
   isFallbackConnectionLabel,
   isSetupFailedSource,
 } from "@pdpp/display";
-import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
+import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
@@ -820,7 +821,8 @@ export function ConnectorPageView({
     sourceInstances,
     source,
   } = model;
-  const serviceName = dataSourceServiceName(manifest, connectorId);
+  const archived = isArchivedSource(source);
+  const serviceName = archived ? archivedSourceName(manifest) : dataSourceServiceName(manifest, connectorId);
   const displayName = connectionDisplayName(source.display_name, serviceName, source.connector_id);
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
@@ -832,7 +834,6 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
-  const archived = source.source_visibility === "archived";
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
     (pill?.code === undefined ? pill?.label === "Import complete" : pill.code === "import_complete");
@@ -1002,7 +1003,7 @@ export function ConnectorPageView({
               label={sourceStatus.action?.kind === "repair_sign_in" ? sourceStatus.action.label : savedSecretUpdateLabel(manifestCredentialKind(manifest))}
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
             />
-            {!neverConnected && !revoked ? addAnotherAccountAction : null}
+            {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring ? <ConnectionDangerZone
               section="manage"
               connectorNotInstalled={connectorNotInstalled}
