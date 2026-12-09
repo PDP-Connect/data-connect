@@ -97,3 +97,14 @@ test("a field declared as plain text stays readable even when it looks like page
   );
   assert.deepEqual(recordFieldEntries(data, []), []);
 });
+
+test("the declared media type ignores case and parameters, and only plain text and markdown are exempt", () => {
+  const data = { a: "<div>hello</div>", b: "<div>hello</div>", c: "<div>hello</div>", d: "<div>hello</div>" };
+  const properties = {
+    a: { contentMediaType: "text/plain; charset=utf-8" },
+    b: { contentMediaType: "Text/Plain" },
+    c: { contentMediaType: "text/html" },
+    d: { contentMediaType: "text/html; charset=utf-8" },
+  };
+  assert.deepEqual(recordFieldEntries(data, [], properties).map(([name]) => name), ["a", "b"]);
+});
