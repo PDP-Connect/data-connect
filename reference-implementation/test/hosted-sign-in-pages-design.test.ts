@@ -14,6 +14,7 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { FORGOT_PASSWORD_WORDS } from "../server/forgot-password-words.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { NAV_BRAND_MARK } from "../vendor/brand-react/src/approval-marks.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 
@@ -97,7 +98,7 @@ async function pendingConsentUri(asUrl: string): Promise<string> {
 
 function assertSharedLook(html: string, where: string): void {
   assert.match(html, /data-console-style="true"/, `${where}: uses the shared product page style`);
-  assert.match(html, /<svg class="hosted-ui-mark" viewBox="0 0 832 832"/, `${where}: carries the app's logo mark`);
+  assert.ok(html.includes(`<svg class="hosted-ui-mark" viewBox="${NAV_BRAND_MARK.viewBox}"`), `${where}: carries the app's logo mark`);
   assert.match(html, /<h1 id="hosted-ui-page-title" class="pdpp-display"/, `${where}: uses the shared heading`);
   assert.doesNotMatch(html, /pdpp-eyebrow/, `${where}: no small label above the heading`);
   assert.doesNotMatch(html, /Secured by PDPP|hosted-ui-footer/, `${where}: no PDPP footer`);
