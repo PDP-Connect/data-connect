@@ -45,7 +45,9 @@ if (!diff) {
   process.exit(0)
 }
 
-if (GITHUB_EVENT_NAME === "pull_request") {
+// A pull request or a merge-queue group carries a change that has not merged yet,
+// so the pin cannot include it: report, don't fail. The repin follows the merge.
+if (GITHUB_EVENT_NAME === "pull_request" || GITHUB_EVENT_NAME === "merge_group") {
   console.log(
     `::notice::${REPO_ID} pin is stale: this pull request changed paths backed by data-connectors' drift jobs since ${PINNED_SHA}. The main automation will open or update data-connectors' repin PR after this change merges.`
   )

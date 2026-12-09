@@ -84,7 +84,7 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | Rule ID | What it forbids | One home | Scan rule | Status |
 | --- | --- | --- | --- | --- |
 | `rel-time` | Writing a separate relative-time phrase. | `reference-implementation/vendor/display/src/time/relative-time.ts` | `apps/console/src/app/scan-rules/rel-time.rule.ts` | pending |
-| `dates` | Formatting a human-facing date outside the date helper. | `reference-implementation/vendor/display/src/time/date-words.ts` | `apps/console/src/app/scan-rules/dates.rule.ts` | pending |
+| `dates` | Formatting a human-facing date outside the date helper or passing a locally parsed Date to it. The scan follows local initializers and direct calls. A parse inside another helper needs review. | `reference-implementation/vendor/display/src/time/date-words.ts` | `apps/console/src/app/scan-rules/dates.rule.ts` | pending |
 | `counts` | Writing number grouping, singular and plural counts, or lists by hand. | `reference-implementation/vendor/display/src/text/plain-words.ts` | `apps/console/src/app/scan-rules/counts.rule.ts` | pending |
 | `total-records` | Reading the raw record total outside the helper that knows when it is authoritative. | `reference-implementation/vendor/operator-ui/src/lib/total-records-label.ts` | `apps/console/src/app/scan-rules/total-records.rule.ts` | pending |
 | `needs-you` | Writing a separate version of “Needs you”. | `reference-implementation/vendor/display/src/identity/standing-words.ts` | `apps/console/src/app/scan-rules/needs-you.rule.ts` | pending |
