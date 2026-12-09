@@ -83,6 +83,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -3964,11 +3965,10 @@ function NekoSurface({
   const [clientConfig, setClientConfig] = useState<NekoClientConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorKind, setErrorKind] = useState<SurfaceErrorKind>("mount");
-  // The parent's callback is a fresh closure each render; a ref keeps this effect firing once per error.
-  const onMountFailureRef = useRef(onMountFailure);
-  onMountFailureRef.current = onMountFailure;
+  // Report a mount error to the latest parent callback without replaying it when that callback changes.
+  const reportMountFailure = useEffectEvent((error: string) => onMountFailure?.(plainBrowserTrouble(error)));
   useEffect(() => {
-    if (error && errorKind === "mount") onMountFailureRef.current?.(plainBrowserTrouble(error));
+    if (error && errorKind === "mount") reportMountFailure(error);
   }, [error, errorKind]);
   const [configLoadRetryEpoch, setConfigLoadRetryEpoch] = useState(0);
   const [mediaRefreshEpoch, setMediaRefreshEpoch] = useState(0);

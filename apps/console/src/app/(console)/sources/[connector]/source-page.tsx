@@ -480,8 +480,6 @@ export default async function ConnectorPage({
   } else {
     try {
       model = await loadConnectorPageModel(routeId, sp.connection_id ?? null);
-      otherAccounts = <Suspense fallback={null}><OtherAccounts connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
-      addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
         return (
@@ -494,6 +492,8 @@ export default async function ConnectorPage({
       }
       throw err;
     }
+    otherAccounts = <Suspense fallback={null}><OtherAccounts connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
+    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
   }
 
   // Capture the server render instant so the diagnostics recovery panel can arm

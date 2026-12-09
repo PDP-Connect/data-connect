@@ -82,12 +82,13 @@ export default async function WebhooksPage({
         listGrants({ limit: 200 }).catch((error) => { unstable_rethrow(error); return null; }),
         listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; }),
       ])
-      rows = await Promise.all(list.data.map(async row => {
+      const detailRows = await Promise.all(list.data.map(async row => {
         const detailRead = await readServerData(getClientEventSubscription(row.subscription_id));
-        if (!detailRead.available) scopesUnavailable = true;
         const detail = detailRead.available ? detailRead.data : null;
-        return { ...row, ...(detail ? { scope: detail.scope } : {}) };
+        return { row: { ...row, ...(detail ? { scope: detail.scope } : {}) }, scopeAvailable: detailRead.available };
       }))
+      rows = detailRows.map(detail => detail.row)
+      scopesUnavailable = detailRows.some(detail => !detail.scopeAvailable)
       labelsFailed = grants === null || clients === null;
       names = Object.fromEntries(appNamesByClientId(grants?.data ?? [], clients?.data ?? []))
       if (params.peek) {
