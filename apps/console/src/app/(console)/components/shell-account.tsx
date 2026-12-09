@@ -389,7 +389,7 @@ function FittedName({ name, className }: { name: string; className: string | und
   const [, first = name, rest = ""] = /^(\S+)(\s[\s\S]*)?$/u.exec(name.trim()) ?? [];
   return <span className={className} ref={element}>
     {first}
-    {rest ? <span className={firstOnly ? styles.hiddenRest : undefined}>{rest}</span> : null}
+    {rest ? <span data-first-only={firstOnly ? "" : undefined}>{rest}</span> : null}
   </span>;
 }
 

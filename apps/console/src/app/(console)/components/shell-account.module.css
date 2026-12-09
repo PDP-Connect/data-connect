@@ -50,7 +50,7 @@
 }
 
 /* What follows the first name when the whole name has no room: out of sight, still read aloud. */
-.hiddenRest {
+.name > [data-first-only] {
   position: absolute;
   width: 1px;
   height: 1px;

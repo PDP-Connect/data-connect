@@ -502,7 +502,7 @@ test("without a server-rendered scope, account data cannot unlock page content",
 function tenPixelsACharacter(window: JSDOM["window"]) {
   const visibleCharacters = (box: Element) => [...box.childNodes].reduce((count, node) => {
     if (node.nodeType === window.Node.TEXT_NODE) return count + (node.textContent?.length ?? 0);
-    const hidden = (node as Element).hasAttribute("class");
+    const hidden = (node as Element).hasAttribute("data-first-only");
     return count + (hidden ? 0 : (node.textContent?.length ?? 0));
   }, 0);
   Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 100; } });
@@ -522,7 +522,7 @@ for (const [name, firstOnly] of [
     assert.ok(summary, "the account control is drawn");
     // The whole name stays in the page for a screen reader either way.
     assert.equal(summary.textContent, name);
-    assert.equal(summary.querySelector("span span")?.hasAttribute("class") ?? false, firstOnly, `${firstOnly ? "the rest is moved out of sight" : "nothing is moved out of sight"}: ${summary.innerHTML}`);
+    assert.equal(summary.querySelector("span span")?.hasAttribute("data-first-only") ?? false, firstOnly, `${firstOnly ? "the rest is moved out of sight" : "nothing is moved out of sight"}: ${summary.innerHTML}`);
     assert.doesNotMatch(summary.textContent ?? "", /[….]/u);
   });
 }
