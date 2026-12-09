@@ -90,3 +90,29 @@ test("Storage with one person has no line about sizes adding up to more than the
   assert.deepEqual(people, ["Sam Rivera6.4 GB"]);
   assert.equal(note, null);
 });
+
+const unownedCases = [
+  [false, false, null],
+  [true, false, "Some of this total belongs to no one on this server, so it isn’t in any person’s size."],
+  [false, true, "Some data on this server belongs to no one and isn’t counted here."],
+  [true, true, "Some of this total belongs to no one on this server, so it isn’t in any person’s size. Other data that belongs to no one isn’t counted here at all."],
+] as const;
+
+for (const [countedWithoutPerson, uncountedWithoutSource, expected] of unownedCases) {
+  test(`Storage's unowned note matches its server flags (counted=${countedWithoutPerson}, uncounted=${uncountedWithoutSource})`, () => {
+    const storage = peopleStorage.parse({
+      serverStorageBytes: 128,
+      people: [],
+      countedWithoutPerson,
+      uncountedWithoutSource,
+    });
+    const { document } = render(storage);
+    const total = document.querySelector('[data-row="server-total"]');
+    const notes = document.querySelectorAll('[data-note="unowned-storage"]');
+    assert.equal(notes.length, expected === null ? 0 : 1);
+    assert.equal(notes[0]?.textContent ?? null, expected);
+    if (expected !== null) {
+      assert.equal(total?.nextElementSibling, notes[0], "one paragraph immediately after the total");
+    }
+  });
+}

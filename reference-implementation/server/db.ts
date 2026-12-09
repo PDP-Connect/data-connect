@@ -7393,6 +7393,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
     }
   }).immediate();
   migrateBlobOriginInstanceColumn(scope, raw, opts);
+  // The Storage read seeks blobs by the source that stored them, as PostgreSQL already does.
+  raw.exec("CREATE INDEX IF NOT EXISTS idx_blobs_instance_blob_id ON blobs(connector_instance_id, blob_id)");
   migrateSemanticSearchInstanceColumns(scope, raw, opts);
   // A legacy vector has no evidence that it was produced from the current
   // normalized input. NULL deliberately forces one guarded refresh.
