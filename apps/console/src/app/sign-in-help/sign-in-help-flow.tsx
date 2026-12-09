@@ -14,6 +14,7 @@ import {
   LINK_ENDS_SESSIONS,
   LINK_OTHER_BROWSER,
   LINK_OTHER_BROWSER_DETAIL,
+  LINK_USE_RECOVERY_CODE,
   LINK_SIGNED_IN,
   LINK_UNAVAILABLE,
 } from "../(console)/settings/sign-in-help/sign-in-help-words.ts";
@@ -141,6 +142,9 @@ export function SignInHelpFlow() {
       return (
         <TaskPage title={LINK_OTHER_BROWSER}>
           <p>{LINK_OTHER_BROWSER_DETAIL}</p>
+          <Link href="/owner/recover" prefetch={false}>
+            {LINK_USE_RECOVERY_CODE}
+          </Link>
         </TaskPage>
       );
     case "signed-in":

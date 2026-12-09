@@ -77,44 +77,74 @@ export async function loadPeople() {
   };
 }
 
+/** An address another device can open, and whether it reaches past the local network. */
+interface LinkAddress {
+  readonly origin: string;
+  readonly outside: boolean;
+}
+
 // On a desktop, the listener can be loopback-only even after a separate
 // public route has been verified. Use the same address proof as Remote access.
-export async function peopleInviteTarget() {
+/**
+ * Every address another device can open now, best first. `all: false` stops at the first, which is all an
+ * invitation needs; a help link needs them all, to find the one the person's browser used.
+ */
+async function linkAddresses({ all }: { all: boolean }): Promise<LinkAddress[]> {
   if (!isManagedDesktopHost(null)) {
-    // A server's invite link uses the address this console is reached at. One that works only on this
+    // A server's link uses the address this console is reached at. One that works only on this
     // computer (or no usable address) is a link nobody else can open, so none is made.
-    const reach = addressReach(await getReferencePublicOrigin()).kind;
-    if (reach !== "public" && reach !== "private-network") {
-      return { kind: "unavailable" as const };
-    }
-    return { kind: "server" as const, outside: reach === "public" };
+    const publicOrigin = await getReferencePublicOrigin();
+    const reach = addressReach(publicOrigin).kind;
+    const origin = URL.parse(publicOrigin)?.origin;
+    return origin && (reach === "public" || reach === "private-network") ? [{ origin, outside: reach === "public" }] : [];
   }
+  const found: LinkAddress[] = [];
   const configured = URL.parse(process.env.PDPP_REFERENCE_ORIGIN ?? "");
   if (configured && addressReach(configured.origin).kind === "private-network") {
     if (!configured.port && process.env.PORT) {
       configured.port = process.env.PORT;
     }
-    return { kind: "desktop" as const, origin: configured.origin, outside: false };
+    found.push({ origin: configured.origin, outside: false });
+  } else if (configured?.protocol === "https:" && addressReach(configured.origin).kind === "public") {
+    found.push({ origin: configured.origin, outside: true });
   }
-  if (configured?.protocol === "https:" && addressReach(configured.origin).kind === "public") {
-    return { kind: "desktop" as const, origin: configured.origin, outside: true };
+  if (found.length > 0 && !all) {
+    return found;
   }
   const { result } = await forwardReachability("/state");
   if (result.ok) {
-    const routes = (result.data as { routes?: ReturnType<typeof projectRoute>[] } | undefined)?.routes;
-    const route = routes?.find(
-      (candidate) =>
+    const routes = (result.data as { routes?: ReturnType<typeof projectRoute>[] } | undefined)?.routes ?? [];
+    for (const candidate of routes) {
+      if (
         candidate.origin &&
         candidate.presentation?.label === "Verified" &&
         hasCurrentRouteProof(candidate) &&
         candidate.verification.vantage === "public" &&
         addressReach(candidate.origin).kind === "public"
-    );
-    if (route?.origin) {
-      return { kind: "desktop" as const, origin: route.origin, outside: true };
+      ) {
+        found.push({ origin: candidate.origin, outside: true });
+        if (!all) {
+          break;
+        }
+      }
     }
   }
-  return { kind: "unavailable" as const };
+  return found;
+}
+
+export async function peopleInviteTarget() {
+  const [first] = await linkAddresses({ all: false });
+  if (!first) {
+    return { kind: "unavailable" as const };
+  }
+  return isManagedDesktopHost(null)
+    ? { kind: "desktop" as const, origin: first.origin, outside: first.outside }
+    : { kind: "server" as const, outside: first.outside };
+}
+
+/** The addresses the server answers at now, for a help link: it is made only on the one the person's browser used. */
+export async function helpLinkAddresses(): Promise<string[]> {
+  return (await linkAddresses({ all: true })).map((address) => address.origin);
 }
 
 /** Where a link made for another device can be opened, when there is such an address. */

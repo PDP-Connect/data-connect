@@ -157,6 +157,18 @@ function error(res: Res, status: number, code: string, message: string): void {
 		.json({ error: { code, message } });
 }
 
+/** The origin of an http(s) address, or null. */
+function originOf(value: string): string | null {
+	const parsed = URL.parse(value);
+	return parsed && (parsed.protocol === "https:" || parsed.protocol === "http:") ? parsed.origin : null;
+}
+
+/** The address the browser sent this request from (its Origin header), or null. */
+function requestOrigin(req: { readonly headers: Record<string, string | undefined> }): string | null {
+	const origin = req.headers.origin;
+	return typeof origin === "string" ? originOf(origin) : null;
+}
+
 /** What each action that waits on the people fence tells the person when the fence could not finish in time. */
 const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
 const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
@@ -750,10 +762,11 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			}
 			deps.loginRateLimiter.recordSuccess(req as never);
 		}
-		// A link will work only in this browser: it keeps the secret, the server keeps its hash.
+		// A link will work only in this browser: it keeps the secret, the server keeps its hash and the address the
+		// browser used (its Origin), so a link is made where that secret is sent.
 		const deviceSecret = on ? newSignInHelpDeviceSecret() : null;
 		const changed = await orBusy(res, SIGN_IN_HELP_BUSY_MESSAGE, () =>
-			setSignInHelp(person, deviceSecret ? { on: true, deviceSecret } : { on: false }));
+			setSignInHelp(person, deviceSecret ? { on: true, deviceSecret, origin: requestOrigin(req) } : { on: false }));
 		if (changed === null) return;
 		if (changed === "unavailable") {
 			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
@@ -873,20 +886,29 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			return;
 		}
 		// The fenced write checks again that the reader is an active admin and the person still has help on.
-		const issued = await orBusy(res, HELP_LINK_BUSY_MESSAGE, () => issueSignInHelpLink(helper, target));
+		const answersAt = Array.isArray(req.body?.answersAt)
+			? req.body.answersAt.flatMap((value) => (typeof value === "string" && originOf(value) ? [originOf(value) as string] : []))
+			: undefined;
+		const issued = await orBusy(res, HELP_LINK_BUSY_MESSAGE, () => issueSignInHelpLink(helper, target, answersAt));
 		if (issued === null) return;
+		if (issued.kind === "address_gone") {
+			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server no longer answers at. They can use their recovery code instead.");
+			return;
+		}
 		if (issued.kind !== "issued") {
 			res.sendNotFound();
 			return;
 		}
 		// Like an invitation, the token travels in the fragment, so it never reaches a server log.
-		const link = new URL("/sign-in-help", resolvePublicOrigin(req));
+		const link = new URL("/sign-in-help", issued.origin ?? resolvePublicOrigin(req));
 		link.hash = new URLSearchParams({ token: issued.token }).toString();
 		res.setHeader("Cache-Control", "no-store").status(201).json({
 			object: "sign_in_help_link",
 			expiresAt: issued.expiresAt,
 			link: link.href,
 			name: issued.name,
+			// True when the link is on the address the person's browser used, which the console must keep.
+			onPersonsAddress: issued.origin !== null,
 		});
 	});
 

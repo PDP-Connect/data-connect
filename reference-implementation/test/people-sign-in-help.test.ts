@@ -63,13 +63,14 @@ interface Answer {
 	readonly text: string;
 }
 
-async function call(cookie: string, path: string, body?: Record<string, unknown>): Promise<Answer> {
+async function call(cookie: string, path: string, body?: Record<string, unknown>, origin?: string): Promise<Answer> {
 	const response = await fetch(`${world.asUrl}${path}`, {
 		...(body ? { body: JSON.stringify(body), method: "POST" } : {}),
 		headers: {
 			Accept: "application/json",
 			...(body ? { "Content-Type": "application/json" } : {}),
 			...(cookie ? { Cookie: cookie } : {}),
+			...(origin ? { Origin: origin } : {}),
 		},
 		redirect: "manual",
 	});
@@ -135,7 +136,8 @@ async function spendLink(token: string, cookie = device.B ?? ""): Promise<Answer
 }
 
 async function setHelp(cookie: string, on: boolean, currentPassword?: string): Promise<Answer> {
-	const answer = await call(cookie, "/owner/sign-in-help", { on, ...(currentPassword === undefined ? {} : { currentPassword }) });
+	// From the browser's page, as a browser sends it: with its Origin.
+	const answer = await call(cookie, "/owner/sign-in-help", { on, ...(currentPassword === undefined ? {} : { currentPassword }) }, new URL(world.asUrl).origin);
 	const set = answer.cookies.find((value) => value.startsWith("pdpp_sign_in_help_device="));
 	if (answer.status === 204 && on) {
 		assert.match(set ?? "", /HttpOnly/, "turning help on leaves a secret in this browser");
@@ -188,7 +190,7 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 
 	const issued = await issueFor(a, ids.B);
 	assert.equal(issued.status, 201);
-	assert.deepEqual(Object.keys(issued.body ?? {}).sort(), ["expiresAt", "link", "name", "object"]);
+	assert.deepEqual(Object.keys(issued.body ?? {}).sort(), ["expiresAt", "link", "name", "object", "onPersonsAddress"]);
 	assert.deepEqual(issued.cookies.filter((cookie) => cookie.startsWith(`${OWNER_SESSION_COOKIE_NAME}=`)), [], "making a link signs nobody in");
 	for (const secret of [world.people.B.recordKey, world.people.B.connectionId, world.people.B.ownerToken]) {
 		assert.ok(!issued.text.includes(secret), "the admin's answer holds nothing of B's data");
@@ -281,6 +283,24 @@ test("the link alone sets nothing: only the browser where B turned help on can u
 	]);
 	assert.equal(link?.used_at, null, "the link is not spent");
 	assert.equal((await spendLink(token)).status, 200, "B's own browser still can");
+});
+
+test("a link is made on the address B's browser used, and not at all once the server no longer answers there", async () => {
+	const ids = await personIds();
+	const b = await signInB();
+	assert.equal((await setHelp(b, true, bPassword)).status, 204);
+	const linksBefore = (await sqlAll("SELECT link_id FROM people_sign_in_help_links WHERE person_id = ?", [ids.B])).length;
+	const gone = await call(a, `/owner/people/${encodeURIComponent(ids.B)}/sign-in-help`, { answersAt: ["https://a-new-address.example"] });
+	assert.equal(gone.status, 409);
+	assert.equal((gone.body?.error as { code?: string } | undefined)?.code, "sign_in_help_address_gone");
+	assert.match(String((gone.body?.error as { message?: string } | undefined)?.message), /recovery code/);
+	assert.equal((await sqlAll("SELECT link_id FROM people_sign_in_help_links WHERE person_id = ?", [ids.B])).length, linksBefore, "no link is made");
+
+	const here = new URL(world.asUrl).origin;
+	const made = await call(a, `/owner/people/${encodeURIComponent(ids.B)}/sign-in-help`, { answersAt: ["https://a-new-address.example", here] });
+	assert.equal(made.status, 201);
+	assert.equal(new URL(String(made.body?.link)).origin, here, "on the address B's browser used");
+	assert.equal(made.body?.onPersonsAddress, true);
 });
 
 test("turning help off ends an unused link at once, and both people see why", async () => {

@@ -3119,6 +3119,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_revision BIGINT NOT NULL DEFAULT 0;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_notice_link_id TEXT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_device_hash TEXT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_origin TEXT;
 
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),

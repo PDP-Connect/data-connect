@@ -22,7 +22,9 @@
  *
  * The link alone is not enough. The admin who made it holds it too, so a link works only in the browser where the
  * person turned help on: turning it on leaves a secret there (an HttpOnly cookie scoped to these routes) and keeps
- * only its SHA-256. Opened anywhere else, including the admin's own browser, a link sets nothing.
+ * only its SHA-256. Opened anywhere else, including the admin's own browser, a link sets nothing. The cookie
+ * belongs to the address that browser used, so the server keeps that address too and makes links on it; when
+ * the server no longer answers there, no link is made and the person's recovery code is the way back.
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -131,9 +133,15 @@ export type SetSignInHelpResult = "changed" | "unchanged" | "unavailable";
  * revision on, so a link made before cannot be used after. Turning it on binds links to the browser holding
  * `deviceSecret` (turning it on again moves them to the new browser); turning it off forgets the browser.
  */
-export async function setSignInHelp(person: PersonRecord, choice: { readonly on: true; readonly deviceSecret: string } | { readonly on: false }): Promise<SetSignInHelpResult> {
+export async function setSignInHelp(
+	person: PersonRecord,
+	choice:
+		| { readonly on: true; readonly deviceSecret: string; /** The address the browser used; null when it sent none. */ readonly origin: string | null }
+		| { readonly on: false },
+): Promise<SetSignInHelpResult> {
 	const { on } = choice;
 	const deviceHash = choice.on ? hashToken(choice.deviceSecret) : null;
+	const origin = choice.on ? choice.origin : null;
 	return await fence(async (tx) => {
 		const [row] = await tx.query<{ person_id: string; on: number | string; available: number | boolean }>(
 			`SELECT person_id, sign_in_help_on AS "on",
@@ -144,13 +152,13 @@ export async function setSignInHelp(person: PersonRecord, choice: { readonly on:
 		if (!row) { return "unavailable"; }
 		if (on && !row.available) { return "unavailable"; }
 		if ((Number(row.on) === 1) === on) {
-			await tx.exec("UPDATE people SET sign_in_help_device_hash = ? WHERE person_id = ?", [deviceHash, row.person_id]);
+			await tx.exec("UPDATE people SET sign_in_help_device_hash = ?, sign_in_help_origin = ? WHERE person_id = ?", [deviceHash, origin, row.person_id]);
 			return "unchanged";
 		}
 		const now = nowSeconds();
 		await tx.exec(
-			"UPDATE people SET sign_in_help_on = ?, sign_in_help_revision = sign_in_help_revision + 1, sign_in_help_device_hash = ? WHERE person_id = ?",
-			[on ? 1 : 0, deviceHash, row.person_id],
+			"UPDATE people SET sign_in_help_on = ?, sign_in_help_revision = sign_in_help_revision + 1, sign_in_help_device_hash = ?, sign_in_help_origin = ? WHERE person_id = ?",
+			[on ? 1 : 0, deviceHash, origin, row.person_id],
 		);
 		if (!on) {
 			await tx.exec(
@@ -169,14 +177,26 @@ export async function dismissSignInHelpNotice(person: PersonRecord): Promise<voi
 }
 
 export type IssueSignInHelpResult =
-	| { readonly kind: "issued"; readonly token: string; readonly expiresAt: number; readonly name: string }
-	| { readonly kind: "forbidden" | "not_found" | "unavailable" };
+	| {
+			readonly kind: "issued";
+			readonly token: string;
+			readonly expiresAt: number;
+			readonly name: string;
+			/** The address the person's browser used when they turned help on; null when it sent none. */
+			readonly origin: string | null;
+	  }
+	| { readonly kind: "forbidden" | "not_found" | "unavailable" | "address_gone" };
 
 /**
  * An active admin makes a link for another person who has help on. A new link ends the person's earlier
  * unused one, so at most one works at a time.
  */
-export async function issueSignInHelpLink(admin: PersonRecord, target: PersonRecord): Promise<IssueSignInHelpResult> {
+export async function issueSignInHelpLink(
+	admin: PersonRecord,
+	target: PersonRecord,
+	/** The addresses the server answers at now, when the caller knows them. A link is made only on one of them. */
+	answersAt?: readonly string[],
+): Promise<IssueSignInHelpResult> {
 	return await fence(async (tx) => {
 		// Both records may be stale: the fence reads them again.
 		const [helper] = await tx.query<{ person_id: string }>(
@@ -184,13 +204,15 @@ export async function issueSignInHelpLink(admin: PersonRecord, target: PersonRec
 			[admin.personId],
 		);
 		if (!helper) { return { kind: "forbidden" }; }
-		const [person] = await tx.query<{ name: string; can_be_helped: number | boolean; revision: number | string }>(
-			`SELECT p.name, (${CAN_BE_HELPED}) AS can_be_helped, p.sign_in_help_revision AS revision
+		const [person] = await tx.query<{ name: string; can_be_helped: number | boolean; revision: number | string; origin: string | null }>(
+			`SELECT p.name, (${CAN_BE_HELPED}) AS can_be_helped, p.sign_in_help_revision AS revision, p.sign_in_help_origin AS origin
 			 FROM people p WHERE p.person_id = ? AND p.purged_at IS NULL AND p.person_id <> ?`,
 			[target.personId, helper.person_id],
 		);
 		if (!person) { return { kind: "not_found" }; }
 		if (!person.can_be_helped) { return { kind: "unavailable" }; }
+		// The person's browser holds its secret for the address it used; a link anywhere else could not work.
+		if (person.origin && answersAt && !answersAt.includes(person.origin)) { return { kind: "address_gone" }; }
 		const now = nowSeconds();
 		await tx.exec(
 			`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'replaced' WHERE person_id = ? AND ${LIVE_HELP_LINK}`,
@@ -203,7 +225,7 @@ export async function issueSignInHelpLink(admin: PersonRecord, target: PersonRec
 			 VALUES(?, ?, ?, ?, ?, ?, ?)`,
 			[`hlp_${randomBytes(16).toString("base64url")}`, hashToken(token), target.personId, helper.person_id, Number(person.revision), now, expiresAt],
 		);
-		return { kind: "issued", token, expiresAt, name: person.name };
+		return { kind: "issued", token, expiresAt, name: person.name, origin: person.origin };
 	});
 }
 
