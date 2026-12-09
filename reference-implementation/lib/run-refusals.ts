@@ -10,3 +10,6 @@ export const RUN_REFUSED_BEFORE_LAUNCH = "refused_before_launch";
 
 /** The error code a launch guard throws for such a refusal; the controller turns it into the stored reason above. */
 export const RUN_REFUSED_BEFORE_LAUNCH_CODE = "run_refused_before_launch";
+
+/** The admitted implementation was replaced before launch; no code ran on either version. */
+export const RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH = "implementation_changed_before_launch";

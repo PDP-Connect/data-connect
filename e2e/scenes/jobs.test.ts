@@ -29,7 +29,7 @@ test("every job is complete: a sentence without interface words, real worlds, a 
 
 test("every job of the feature map is kept", { skip: false }, () => {
   const file = join(homedir(), ".tmp/dc-design/world/jobs/jobs-from-feature-map.md")
-  let mapped: string[] = []
+  let mapped: string[]
   try {
     mapped = (JSON.parse(readFileSync(file, "utf8").split("\n")[0]!) as { id: string }[]).map(item => item.id)
   } catch {

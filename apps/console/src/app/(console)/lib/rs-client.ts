@@ -10,6 +10,7 @@
  */
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { RecordPlacement } from "@pdpp/display";
+import { RECORD_ADDRESS_UNAVAILABLE } from "@pdpp/operator-ui/explore/peek-read-url";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
@@ -503,7 +504,7 @@ export async function listExploreRecordBuckets(opts: {
 /** The owner listing gave no handle for a live connection, so its records cannot be addressed right now. */
 export class OwnerRecordHandleUnavailableError extends Error {
   constructor() {
-    super("The record address is currently unavailable.");
+    super(RECORD_ADDRESS_UNAVAILABLE);
   }
 }
 

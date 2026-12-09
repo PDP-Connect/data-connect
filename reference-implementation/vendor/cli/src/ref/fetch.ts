@@ -28,7 +28,17 @@ export async function fetchJson(
     throw new PdppCliError(`Network request failed: ${(error as Error).message}`);
   }
 
-  const text = await resp.text();
+  let text: string;
+  try {
+    text = await resp.text();
+  } catch (error) {
+    if (resp.ok) {
+      // biome-ignore lint/style/useErrorCause: PdppCliError's constructor (message, exitCode, details) has no cause param; the original error's message is interpolated into the thrown message instead.
+      throw new PdppCliError(`Network request failed: ${(error as Error).message}`);
+    }
+    // An unreadable body does not erase an already received HTTP failure or its IDs.
+    text = "";
+  }
   let body: unknown = null;
   if (text) {
     try {
@@ -45,7 +55,10 @@ export async function fetchJson(
       errBody?.error?.message ||
       errBody?.message ||
       `HTTP ${resp.status} ${resp.statusText}`;
-    throw new PdppHttpError(message, resp.status, body);
+    throw new PdppHttpError(message, resp.status, body, {
+      reference_trace_id: resp.headers?.get?.("PDPP-Reference-Trace-Id") || null,
+      request_id: resp.headers?.get?.("Request-Id") || null,
+    });
   }
 
   return { status: resp.status, body, headers: resp.headers };

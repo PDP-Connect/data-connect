@@ -191,10 +191,14 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
 }
 
 function clientCursorContext(tokenInfo: TokenInfo, stream: string, params: Record<string, unknown>) {
-  const { cursor: _cursor, changes_since: _changes, limit: _limit, filter, ...query } = params;
+  const { filter, ...query } = params;
+  delete query.cursor;
+  delete query.changes_since;
+  delete query.limit;
   // Introspection derives this member from bearer expiry, which can vary
   // between tokens for the same immutable grant.
-  const { expires_at: _bearerExpiry, ...grant } = tokenInfo.grant ?? {};
+  const grant = { ...tokenInfo.grant };
+  delete grant.expires_at;
   return { filters: clientFilterBinding(filter), grant, query, stream };
 }
 

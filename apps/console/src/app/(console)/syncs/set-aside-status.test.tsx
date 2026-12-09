@@ -63,7 +63,7 @@ test("a set-aside item keeps the technical status and uses plain copy on person-
   const { OneSyncView } = await import("./[runId]/one-sync-view.tsx");
   const model = { ...oneSyncPractice("finished", Date.now()), missing: [{ name: "Messages", canRetry: false }], setAside: ["Messages"] };
   const run = textOf(renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true })));
-  assert.match(run, /Finished\. Some records weren(?:&#x27;|\x27)t copied\./);
+  assert.match(run, /finished\. Some records weren’t copied\./);
   assert.match(run, /1 message could not be copied after several tries, so DataConnect set it aside\./);
   assert.doesNotMatch(run, /The rest keeps syncing/);
   assert.doesNotMatch(run, /quarantined|not retriable|diagnosis|Retry/);

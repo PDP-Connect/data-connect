@@ -16,10 +16,12 @@
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
+import { NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
 	renderHostedDocument,
+	renderNewPasswordField,
 	renderPageIntro,
 } from "./hosted-ui.ts";
 import type { InstanceIdentity } from "./instance-identity.ts";
@@ -226,7 +228,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
   <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
-  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" required /></div>
+  ${renderNewPasswordField({ id: "r-pw", label: "New password", name: "newPassword" })}
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
 </form>`,
 		);
@@ -284,12 +286,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		const newPassword = field(req, "newPassword");
 		if (Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) {
-			error(
-				res,
-				400,
-				"owner_password_too_short",
-				`New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`,
-			);
+			error(res, 400, "owner_password_too_short", NEW_PASSWORD_TOO_SHORT);
 			return;
 		}
 		if (isBlockedOwnerPassword(newPassword)) {
@@ -836,7 +833,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			return;
 		}
 		if (Array.from(password).length < OWNER_PASSWORD_MIN_LENGTH) {
-			error(res, 400, "owner_password_too_short", `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`);
+			error(res, 400, "owner_password_too_short", NEW_PASSWORD_TOO_SHORT);
 			return;
 		}
 		if (isBlockedOwnerPassword(password)) {

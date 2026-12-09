@@ -59,9 +59,12 @@ COPY reference-implementation/vendor/*.tgz reference-implementation/vendor/
 # tarball (see vendor/data-connectors-legacy-installer.md); the full install
 # below resolves it, so it must be present too.
 COPY vendor/data-connectors-legacy-installer-*.tgz vendor/
+# @opendatalabs/data-connectors-tools is vendored the same way
+# (see vendor/data-connectors-tools.md).
+COPY vendor/data-connectors-tools-*.tgz vendor/
 
 # --frozen-lockfile installs exactly what pnpm-lock.yaml records, including
-# devDependencies (the git-sourced @opendatalabs/data-connectors-tools).
+# devDependencies (the vendored @opendatalabs/data-connectors-tools tarball).
 # --ignore-scripts here for the same reason as the Patchright env vars: native
 # rebuilds happen explicitly below, not against a manifest-only skeleton.
 RUN pnpm install --frozen-lockfile --ignore-scripts \
