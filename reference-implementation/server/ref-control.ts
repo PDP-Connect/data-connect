@@ -14,7 +14,8 @@
 
 import { isRecoveredFragmentBinding } from "./recovered-fragment.ts";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
-import { labelsForConnectionBindings } from "./account-labels.ts";
+import { archivesForConnectionBindings, labelsForConnectionBindings } from "./account-labels.ts";
+import type { ArchivedEntryFacts } from "@pdpp/display";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
@@ -1000,6 +1001,8 @@ export interface ConnectorSummary {
   readonly connection_added_at?: string | null;
   readonly connection_account_identity?: string | null;
   readonly connection_account_label?: string;
+  /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
+  readonly archive?: ArchivedEntryFacts;
   readonly connector_display_name: string;
   readonly connector_id: string;
   /**
@@ -1256,6 +1259,8 @@ export interface ConnectorSummary {
  * interchangeably — both carry the same five identity fields plus `streams`.
  */
 export interface ConnectorIdentityInventorySummary {
+  /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
+  readonly archive?: ArchivedEntryFacts;
   readonly connection_account_label: string;
   readonly connection_id: string;
   readonly connector_display_name: string;
@@ -9149,6 +9154,24 @@ function summaryAccountLabels(
   return labels;
 }
 
+/** The `archive` field: present only on an archived entry. */
+function archiveField(archive: ArchivedEntryFacts | undefined): { archive?: ArchivedEntryFacts } {
+  return archive ? { archive } : {};
+}
+
+/** Each archived entry's surviving facts among the person's `bindings`, told apart within its own service. */
+async function summaryArchives(
+  bindings: readonly ConnectorInstanceRow[],
+  serviceNames: ReadonlyMap<string, string>,
+  labels: ReadonlyMap<string, string>
+): Promise<Map<string, ArchivedEntryFacts>> {
+  const byService = new Map<string, ConnectorInstanceRow[]>();
+  for (const binding of bindings) byService.set(binding.connectorId, [...(byService.get(binding.connectorId) ?? []), binding]);
+  const archives = await Promise.all([...byService].map(([connectorId, accounts]) =>
+    archivesForConnectionBindings(serviceNames.get(connectorId) ?? connectorId, accounts, labels)));
+  return new Map(archives.flatMap((archive) => [...archive]));
+}
+
 async function projectConnectorIdentityInventoryPage(
   rows: readonly ConnectorInstanceRow[],
   scope: PersonScope,
@@ -9167,6 +9190,7 @@ async function projectConnectorIdentityInventoryPage(
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
   const serviceNames = new Map(serviceIds.map(id => [id, dataSourceServiceName(manifestsByConnectorId.get(id), id)]));
   const accountLabels = summaryAccountLabels(bindings, serviceNames);
+  const archives = await summaryArchives(bindings, serviceNames, accountLabels);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
     if (!manifest) {
@@ -9186,6 +9210,7 @@ async function projectConnectorIdentityInventoryPage(
     return [
       {
         connection_id: instance.connectorInstanceId,
+        ...archiveField(archives.get(instance.connectorInstanceId)),
         connection_account_label: accountLabels.get(instance.connectorInstanceId) ?? "",
         connector_display_name: connectorDisplayName,
         connector_id: instance.connectorId,
@@ -9706,11 +9731,17 @@ export async function listConnectorSourcesSummaryPage(
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
   const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, [...serviceNames.keys()]);
   const labels = summaryAccountLabels(bindings, serviceNames);
+  const archives = await summaryArchives(bindings, serviceNames, labels);
   const last = identityPage.rows.at(-1);
   return {
     data: data.map(row => {
       const accountLabel = labels.get(row.connection_id);
-      return accountLabel === undefined ? row : { ...row, connection_account_label: accountLabel };
+      const archive = archives.get(row.connection_id);
+      return {
+        ...row,
+        ...(accountLabel === undefined ? {} : { connection_account_label: accountLabel }),
+        ...(archive ? { archive } : {}),
+      };
     }),
     has_more: identityPage.hasMore,
     inventory: identityPage.rows,

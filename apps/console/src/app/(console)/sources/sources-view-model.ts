@@ -34,7 +34,8 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
+import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
+import type { PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -222,6 +223,8 @@ export interface SourceInstanceView {
   rowTitle: string;
   /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
   rowLabel: string | null;
+  /** An archived entry's line under its name: what it saved and over which days. Null for every other source. */
+  archiveLine: string | null;
   /**
    * The server's own honest sentence for WHY this setup failed — e.g. "This
    * setup attempt expired while waiting for you to finish signing in" for a
@@ -650,6 +653,8 @@ export function toSourceInstanceView(
     updateReadyFor?: (connectorId: string) => boolean | undefined;
     /** Whether the person reading may update connectors for everyone; absent means no (see `SourceStatusOptions`). */
     viewerCanUpdateConnectors?: boolean;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
@@ -811,8 +816,12 @@ export function toSourceInstanceView(
     setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
-    rowTitle: kind,
-    rowLabel: accountLabel || null,
+    // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
+    rowTitle: archived ? displayName : kind,
+    rowLabel: archived ? null : accountLabel || null,
+    archiveLine: archived
+      ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
+      : null,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
@@ -917,6 +926,8 @@ export function toSourcesView(
     offset?: number;
     updateReadyFor?: (connectorId: string) => boolean | undefined;
     viewerCanUpdateConnectors?: boolean;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();
