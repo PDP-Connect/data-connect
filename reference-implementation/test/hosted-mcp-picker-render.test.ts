@@ -324,7 +324,7 @@ test("the source picker keeps its posted field names and values", async () => {
   ]);
   // "Pick a date" posts its day in its own field, bounded as the server bounds it.
   const bounds = grantExpiryDateBounds();
-  assert.match(html, new RegExp(`<input type="date" name="grant_end_date" value="" min="${bounds.min}" max="${bounds.max}" />`));
+  assert.match(html, new RegExp(`<input type="date" class="hosted-ui-end-date" name="grant_end_date" value="" min="${bounds.min}" max="${bounds.max}" aria-label="End date \\(UTC\\)"`));
   assert.equal(namedInputs.some(([name]) => name === "access_mode" || name === "grant_expiry"), false);
   // Each radio names the pair the page script hashes; the server expands the same pair.
   assert.deepEqual(

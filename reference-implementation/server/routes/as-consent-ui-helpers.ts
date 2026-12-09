@@ -82,7 +82,7 @@ import {
 import { isConnectorKey } from "../connector-key.ts";
 import { base64UrlSha256 } from "../oauth-substrate/primitives.ts";
 
-/** Every value the "For how long" radios post, in the order they are shown: the fixed lengths, then "Pick a date". */
+/** Every value the length radios post, in the order they are shown: the fixed lengths, then "Pick a date". */
 const GRANT_DURATION_IDS = [...HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => choice.id), HOSTED_MCP_CUSTOM_GRANT_DURATION_ID];
 
 // Hosted-UI rendering surface (injected to avoid importing .js directly).
@@ -3805,16 +3805,16 @@ export async function renderHostedMcpSourceSelection(
             <span class="hosted-ui-access-mode-body">
               <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(approvalDurationChoiceLabels.custom)}</bdi></span>
             </span>
-          </label>
-          <label class="hosted-ui-end-date" data-hosted-mcp-end-date>
-            <span>${ui.escapeHtml(approvalEndDateLabel)}</span>
-            <input type="date" name="${GRANT_END_DATE_FIELD}" value="" min="${endDateBounds.min}" max="${endDateBounds.max}" />
           </label>`;
+  // The day sits in the "Pick a date" row, so choosing it adds no line above the facts that follow.
+  const customRow = `<div class="hosted-ui-custom-length">${customOption}
+          <input type="date" class="hosted-ui-end-date" name="${GRANT_END_DATE_FIELD}" value="" min="${endDateBounds.min}" max="${endDateBounds.max}" aria-label="${ui.escapeHtml(approvalEndDateLabel)}" title="${ui.escapeHtml(approvalEndDateLabel)}" />
+        </div>`;
   const accessModeControl = rows.length
     ? `
         <fieldset class="hosted-ui-access-mode" data-hosted-mcp-grant-duration aria-labelledby="picker-duration-heading">
           ${durationOptions}
-          ${customOption}
+          ${customRow}
         </fieldset>
       `
     : "";
@@ -3872,12 +3872,11 @@ export async function renderHostedMcpSourceSelection(
   margin: 0;
 }
 ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${id}"]:checked) [data-length-for="${id}"] { display: inline; }`).join("\n")}
-.hosted-ui-picker-duration .hosted-ui-end-date {
+.hosted-ui-picker-duration .hosted-ui-custom-length {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  margin: 4px 0 0;
+  column-gap: 0.75rem;
 }
 [data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}"]:not(:checked)) .hosted-ui-end-date {
   display: none;
