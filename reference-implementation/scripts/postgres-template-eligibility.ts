@@ -206,6 +206,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
   "test/people-live-open.test.ts",
+  // Console page guards over a fresh seeded install per page file; does not observe schema bootstrap.
+  "test/people-console-page-access.test.ts",
   "test/record-field-window-substrate.test.ts",
   "test/record-first-copied-time.test.ts",
   "test/record-live-counts.test.ts",

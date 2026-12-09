@@ -46,7 +46,7 @@ for (const file of ["admin-page-access.open.test.ts", "member-page-access.test.t
       return;
     }
     await withTemporaryPostgresDatabase(
-      { connectionString: postgresUrl, databaseName: `pdpp_console_page_${file.split(".")[0].replaceAll("-", "_")}_${process.pid}` },
+      { connectionString: postgresUrl, databaseName: `pdpp_console_page_${file.replace(/\..*$/u, "").replaceAll("-", "_")}_${process.pid}` },
       runFile,
     );
   });
