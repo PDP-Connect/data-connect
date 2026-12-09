@@ -12,12 +12,14 @@ const answer = z.union([
     // Both are required: the server leaves them out when nobody is signed in, and a missing answer must not
     // be read as "not linked" with a password form.
     linked: z.boolean(),
+    // A link made before links carried a client: not yet linked, and proven by the next sign-in through the service.
+    waiting: z.boolean().default(false),
     hasPassword: z.boolean(),
   }),
 ])
 
 export type ProviderRead =
-  | { label: string; csrfToken: string; linked: boolean; hasPassword: boolean }
+  | { label: string; csrfToken: string; linked: boolean; waiting: boolean; hasPassword: boolean }
   | "none"
   | "unreadable"
   | null
@@ -52,6 +54,7 @@ export function useProviderRead(readDeadlineMs: number = READ_DEADLINE_MS): { lo
                 label: body.data.provider.label,
                 csrfToken: body.data.csrfToken,
                 linked: body.data.linked,
+                waiting: body.data.waiting,
                 hasPassword: body.data.hasPassword,
               },
         )

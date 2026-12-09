@@ -1,0 +1,79 @@
+# A PR can have a passing aggregate while only selected tests ran. Main needs
+# successful verification of all memory shards on this PR's main merge checkout.
+# Reopening a retargeted PR starts the reference suite for that checkout.
+name: reference full run before main
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+
+concurrency:
+  group: reference-main-full-run-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  full-run:
+    name: full reference run before main
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for a passing full reference run on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MERGE_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Retry GitHub API reads so a transient error is not taken as a verdict.
+          api() {
+            local attempt
+            for attempt in 1 2 3 4 5; do
+              if gh api "$@"; then return 0; fi
+              sleep $((attempt * 10))
+            done
+            echo "::error::GitHub API read failed: $*"
+            exit 1
+          }
+          runs_file="$RUNNER_TEMP/reference-runs"
+          deadline=$((SECONDS + 85 * 60))
+          while true; do
+            # Newest first: "created id status" for every reference run on this head commit.
+            api --paginate "repos/$GH_REPO/actions/workflows/reference-implementation.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" \
+              --jq '.workflow_runs[] | "\(.created_at) \(.id) \(.status)"' | sort -r > "$runs_file"
+            verdict=""
+            pending=0
+            while read -r _ id status; do
+              if [[ "$status" != completed ]]; then
+                pending=1
+                continue
+              fi
+              proof=$(api -X GET "repos/$GH_REPO/actions/runs/$id/jobs" -f per_page=100 \
+                --jq "[.jobs[] | select(.name == \"test reference implementation\" and .conclusion == \"success\") | .steps[]? |
+                  select(.name == \"Verify complete file and skip coverage for main at $MERGE_SHA\" and .conclusion == \"success\")] | length")
+              if [[ "$proof" =~ ^[1-9][0-9]*$ ]]; then
+                verdict="$id"
+                break
+              fi
+            done < "$runs_file"
+            if [[ -n "$verdict" ]]; then
+              echo "Full reference run $verdict verified all shards on main checkout $MERGE_SHA."
+              exit 0
+            fi
+            # Give a newly-started run time to appear.
+            if (( pending == 0 && SECONDS > 300 )); then
+              echo "::error::No successful full reference run for main checkout $MERGE_SHA. Close and reopen the PR to run the full reference suite."
+              exit 1
+            fi
+            if (( SECONDS > deadline )); then
+              echo "::error::Timed out waiting for the reference run on this commit."
+              exit 1
+            fi
+            sleep 60
+          done

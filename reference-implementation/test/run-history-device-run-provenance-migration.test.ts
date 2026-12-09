@@ -15,6 +15,7 @@
 //   - the pass is ledgered: a later boot skips it;
 //   - on Postgres, the column default is false afterwards and the pass pages.
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -190,8 +191,8 @@ test("SQLite: the migration flips device runs only, is ledgered, and the spine w
       runId: "run-written-by-spine-writer",
       status: "started",
     };
-    writeSqliteRunHistoryForSpineEvent(started);
-    writeSqliteRunHistoryForSpineEvent({
+    writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), started);
+    writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
       ...started,
       eventType: "run.completed",
       runId: "run-finalized-by-spine-writer",

@@ -35,7 +35,17 @@ test("outcome route enforces its owner middleware and uses one not-found respons
   const owner = (req: { owner?: boolean }, res: { status: number }, next: () => void) => { if (req.owner) next(); else res.status = 401; };
   const ctx = { ownerPersonScope: ownPersonScope, requireOwnerSession: owner, requireReadAuthority: owner, getConsentRequestOutcome: async () => null, pdppError: (res: { status: number; body: unknown }, status: number, code: string, message: string) => { res.status = status; res.body = { code, message }; } };
   mountRefApprovals(app as never, ctx as never);
-  const [middleware, , handler] = routes.get("/_ref/approvals/:approvalId/outcome") as [(...args: any[]) => void, unknown, (...args: any[]) => Promise<void>];
+  type OutcomeRequest = {
+    params: { approvalId: string };
+    readAuthority: Awaited<ReturnType<typeof mintReadAuthority>>;
+  };
+  type OutcomeResponse = { status: number; body: unknown };
+  type OutcomeHandler = (request: OutcomeRequest, response: OutcomeResponse) => Promise<void>;
+  const outcomeRoute = routes.get("/_ref/approvals/:approvalId/outcome") as
+    | [typeof owner, unknown, OutcomeHandler]
+    | undefined;
+  assert.ok(outcomeRoute);
+  const [middleware, , handler] = outcomeRoute;
   const denied = { status: 200, body: null }; let called = false;
   middleware({}, denied, () => { called = true; });
   assert.equal(denied.status, 401); assert.equal(called, false);

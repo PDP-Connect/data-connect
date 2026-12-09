@@ -72,7 +72,12 @@ test("known_red that throws a non-assertion error is rejected as a broken harnes
 });
 
 test("known_red without failsWith is rejected", () => {
-	const { failsWith: _unused, ...withoutReason } = red;
+	const withoutReason: PeopleTestEntry = {
+		file: red.file,
+		reason: red.reason,
+		slice: red.slice,
+		status: red.status,
+	};
 	assert.match(
 		judge("t", withoutReason, failed(assertionFailure("x"))) ?? "",
 		/needs failsWith/,
@@ -114,11 +119,10 @@ test("the shipped manifest is well formed", () => {
  * reviewer edits them here. The JSON alone cannot move a place in or out of
  * the red set.
  */
-const KNOWN_RED_BASELINE = [
+const KNOWN_RED_BASELINE: string[] = [];
+const GREEN_GUARD_BASELINE = [
 	"sign-out-removes-this-browsers-push-registration",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
-];
-const GREEN_GUARD_BASELINE = [
 	"open-install-live-token-stops-when-a-second-person-joins",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"webhook-transport-removal-window",
@@ -158,6 +162,22 @@ const GREEN_GUARD_BASELINE = [
 	"adding-a-password-is-refused-when-the-provider-confirms-someone-else",
 	"an-add-password-request-works-once-and-a-replay-changes-nothing",
 	"an-add-password-request-is-short-lived",
+	"each-provider-route-acts-only-on-the-person-signed-in",
+	"a-new-client-at-the-same-provider-makes-members-link-again-and-keeps-the-admin-in",
+	"turning-the-provider-off-and-on-with-a-new-client-makes-members-link-again-but-the-same-client-keeps-links",
+	"links-made-before-they-carried-a-client-stay-unproven-at-upgrade-whoever-they-belong-to",
+	"an-unproven-link-is-proven-by-the-persons-own-sign-in-under-the-active-client-and-by-nothing-else",
+	"an-old-link-from-another-client-is-never-proven-by-a-sign-in-under-the-new-one",
+	"an-unproven-link-is-a-persons-way-in-until-it-is-proven-and-saving-the-same-client-keeps-it",
+	"settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service",
+	"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone",
+	"every-place-that-asks-whether-a-link-counts-gives-the-same-answer",
+	"a-link-with-no-client-is-its-persons-way-in-and-nobody-else-can-take-its-subject",
+	"a-removed-person-is-put-back-only-while-they-still-have-a-way-in",
+	"a-person-can-take-the-provider-out-only-while-their-password-works-at-the-sign-in-page",
+	"an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id",
+	"with-an-environment-password-the-server-command-resets-another-admin-but-not-the-first",
+	"unlinking-rechecks-the-live-session-inside-the-fence",
 	"adding-a-password-refuses-what-it-cannot-do-before-asking-the-provider",
 	"a-sign-in-name-taken-while-the-provider-is-asked-leaves-no-password-and-provider-sign-in-working",
 	"turning-the-provider-off-counts-a-person-the-password-page-cannot-find",
@@ -167,6 +187,7 @@ const GREEN_GUARD_BASELINE = [
 	"a-person-can-unlink-the-provider-only-while-they-keep-a-password",
 	"not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-someone-else",
 	"someone-the-provider-knows-but-nobody-invited-is-told-so-plainly",
+	"a-browser-back-from-the-service-too-late-gets-the-password-form-and-the-way-back",
 	"an-admin-who-only-signs-in-with-the-provider-gets-back-in-from-the-server-while-it-is-down",
 	"the-server-reset-command-can-be-run-from-the-pdpp-command-line",
 	"password-sign-in-works-while-the-provider-lookup-fails",

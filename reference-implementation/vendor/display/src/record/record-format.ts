@@ -8,9 +8,8 @@
  * A connector manifest may declare a field's presentation type via the
  * `x_pdpp_type` JSON-Schema extension, surfaced read-only on the read contract
  * as `field_capabilities[field].type`. This module turns that declared type into
- * a display string for a single field value — most importantly, rendering a
- * monetary minor-units field (chase `amount`, documented "signed amount in
- * cents") as `$30.00` rather than the raw integer `3000`.
+ * a display string for a single field value — most importantly, rendering a declared monetary minor-units field as `30.00` rather than
+ * the raw integer `3000`, with a symbol only when the currency is known.
  *
  * It is presentation metadata only: never written back, never sent to the
  * resource server, never treated as a manifest field. A field with no declared
@@ -67,10 +66,11 @@ export function declaredCurrency(declaration: unknown, data: Record<string, unkn
   const code = raw.trim().toUpperCase();
   return Intl.supportedValuesOf("currency").includes(code) ? code : undefined;
 }
-function formatMoney(n: number, currency?: string): FormattedAmount {
-  return { positive: n >= 0, text: currency
-    ? new Intl.NumberFormat("en-US", {style: "currency", currency}).format(n)
-    : n.toFixed(2) };
+function formatMoney(n: number, language: string, currency: string | undefined): FormattedAmount {
+  const options: Intl.NumberFormatOptions = currency
+    ? { style: "currency", currency }
+    : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  return { positive: n >= 0, text: new Intl.NumberFormat(language, options).format(n) };
 }
 
 /**
@@ -80,7 +80,7 @@ function formatMoney(n: number, currency?: string): FormattedAmount {
  * which case the caller keeps its plain rendering. No magnitude heuristic: an
  * undeclared field is never guessed at here.
  */
-export function formatDeclaredAmount(value: unknown, declaredType: unknown, data: Record<string, unknown> = {}): FormattedAmount | null {
+export function formatDeclaredAmount(value: unknown, declaredType: unknown, data: Record<string, unknown> = {}, language = "en-US"): FormattedAmount | null {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return null;
   }
@@ -88,12 +88,12 @@ export function formatDeclaredAmount(value: unknown, declaredType: unknown, data
   if (!declared) {
     return null;
   }
-  if (declared === "currency_major_units") return formatMoney(value, declaredCurrency(declaredType, data));
+  if (declared === "currency_major_units") return formatMoney(value, language, declaredCurrency(declaredType, data));
   if (MINOR_UNITS_TYPE_RE.test(declared)) {
-    return formatMoney(value / 100, declaredCurrency(declaredType, data));
+    return formatMoney(value / 100, language, declaredCurrency(declaredType, data));
   }
   if (MILLI_UNITS_TYPE_RE.test(declared)) {
-    return formatMoney(value / 1000, declaredCurrency(declaredType, data));
+    return formatMoney(value / 1000, language, declaredCurrency(declaredType, data));
   }
   return null;
 }
@@ -155,9 +155,10 @@ export function formatRecordFieldValue(
   fieldName: string,
   declaredType: unknown,
   schemaType?: unknown,
-  data: Record<string, unknown> = {}
+  data: Record<string, unknown> = {},
+  language = "en-US",
 ): FormattedRecordFieldValue | null {
-  const amount = formatDeclaredAmount(value, declaredType, data);
+  const amount = formatDeclaredAmount(value, declaredType, data, language);
   if (amount) {
     return { kind: "amount", positive: amount.positive, text: amount.text };
   }
@@ -173,7 +174,8 @@ export function formatRecordFieldValue(
     GROUPED_NUMBER_TYPES.has(normalizedSchemaType) &&
     !isIdentifierLikeField(fieldName)
   ) {
-    return { kind: "plain", text: WHOLE_NUMBER_FORMAT.format(value) };
+    const format = language === "en-US" ? WHOLE_NUMBER_FORMAT : new Intl.NumberFormat(language, { maximumFractionDigits: 0 });
+    return { kind: "plain", text: format.format(value) };
   }
   return null;
 }

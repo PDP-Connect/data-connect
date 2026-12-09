@@ -23,7 +23,7 @@
  * `cannot_drive` with a reason code from `CANNOT_DRIVE_CODES`.
  */
 
-import { issueOwnerToken, createCimdDocument, createHostedMcpGrantPackage } from "../../../server/auth.ts";
+import { issueOwnerToken, createCimdDocument, createHostedMcpGrantPackage, getPendingConsent } from "../../../server/auth.ts";
 import { emitSpineEvent } from "../../../lib/spine.ts";
 import {
 	createRequestManualUploadArtifactStore,
@@ -33,6 +33,7 @@ import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
+import { drainConnectorInstanceIndexWorkForTests } from "../../../server/records.ts";
 import { reconcilePersonalRetainedSize, rebuildPersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
 import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
@@ -588,6 +589,8 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 			is_admin: person.admin,
 			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
 			object: "owner_password",
+			// Each person's own sign-in name: the answer carries it so a person with no password can be asked to choose one.
+			sign_in_name: SIGN_IN_NAMES[person.id],
 			source: world.credentialSource[person.id],
 		}),
 		seen: (body) => body,
@@ -756,7 +759,12 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 	},
 	"AS GET /_ref/explore/records/buckets": {
 		expected: ({ person, request }) => hourlyBuckets(person.subject, request),
-		seen: (body) => body,
+		// The undated count is bounded and, on PostgreSQL, absent until its index is built; the chart is the rest.
+		seen: (body) => {
+			const chart = { ...(body as Record<string, unknown>) };
+			delete chart.undated_count;
+			return chart;
+		},
 	},
 };
 
@@ -1050,6 +1058,8 @@ async function seedPerson(
 		(subscription.body as { subscription_id?: string } | null)
 			?.subscription_id ?? `no-rs-subscription-${label}`;
 
+	// The seeded consent names this person's connection, so it joins their waiting list only once they review it from the link.
+	await getPendingConsent(P.pendingConsent.deviceCode, { finalizeReview: true, subjectId: P.subject });
 	const approvals = (await asCaller("/_ref/approvals")).body as {
 		data?: { approval_id?: string }[];
 	};
@@ -1149,13 +1159,12 @@ async function seedPerson(
 		snapshot: { defects: [], facts: [], truncated: false },
 	});
 	ids.challenge = `challenge_people_${Label}`;
-	await createConsentChallengeStore().create({
+	await createConsentChallengeStore().create(scopeFor(P.subject), {
 		authorizeParams: {},
 		client: {},
 		createdAt: Date.now(),
 		expiresAt: Date.now() + 600_000,
 		id: ids.challenge,
-		ownerSubjectId: P.subject,
 		renderModelInputs: {},
 	});
 	await emitSpineEvent({
@@ -1220,8 +1229,8 @@ async function seedTargets(
 	// Marking rewrote the rows the stored dataset figures are measured from, and the figure rows themselves. The
 	// figures are derived, so they are measured again from the marked rows: the answers the replay compares
 	// against what the seeded rows give then agree with them.
-	await rebuildPersonalRetainedSize(world.people.A.subject);
-	await rebuildPersonalRetainedSize(world.people.B.subject);
+	await rebuildPersonalRetainedSize(personScopeFromCheckedSubject(world.people.A.subject, "owner_session"));
+	await rebuildPersonalRetainedSize(personScopeFromCheckedSubject(world.people.B.subject, "owner_session"));
 	for (const person of [world.people.A, world.people.B])
 		await reconcilePersonalRetainedSize(personScopeFromCheckedSubject(person.subject, "owner_session"));
 	const witnessesA = witnessValues(markedA.skipped);
@@ -1652,6 +1661,9 @@ export async function driveRoutes(
 		const request = build(key, world, targets);
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
+		// A previous canonical write may be acknowledged before its index work
+		// settles. Finish those real jobs before attributing a change to B.
+		if (mutating) await drainConnectorInstanceIndexWorkForTests();
 		const rowsBefore = mutating ? await hashRows() : undefined;
 		// Each leg saves what it saw before the next one starts. A leg that fails
 		// makes only its own claim unobserved; it never erases what an earlier leg found.
@@ -1760,6 +1772,8 @@ export async function driveRoutes(
 		let changedA = false;
 		if (mutating) {
 			try {
+				// A change queued by B still belongs to B, not the next window.
+				await drainConnectorInstanceIndexWorkForTests();
 				changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows());
 			} catch {
 				unobserved.push("rows");
@@ -1818,7 +1832,9 @@ export async function driveRoutes(
 			let anonBefore: { pages: string; rows: Awaited<ReturnType<typeof hashRows>> } | undefined;
 			if (mutating) {
 				try {
-					anonBefore = { pages: await snapshotA(), rows: await hashRows() };
+					const pages = await snapshotA();
+					await drainConnectorInstanceIndexWorkForTests();
+					anonBefore = { pages, rows: await hashRows() };
 				} catch {
 					unobserved.push("rows");
 				}
@@ -1845,6 +1861,7 @@ export async function driveRoutes(
 			}
 			if (anonBefore) {
 				try {
+					await drainConnectorInstanceIndexWorkForTests();
 					const moved = changedTables(anonBefore.rows, await hashRows());
 					if (moved.length > 0) changedRows = [...(changedRows ?? []), ...moved.map((entry) => `${entry} [anonymous]`)];
 				} catch {

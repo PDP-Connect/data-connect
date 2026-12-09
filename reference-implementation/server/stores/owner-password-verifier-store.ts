@@ -6,7 +6,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../owner-session-constants.ts";
-import { createPeopleStore, type FenceTransaction, isUniqueViolation, newPersonId } from "./people-store.ts";
+import { ACTIVE_ADMIN, createPeopleStore, type FenceTransaction, isUniqueViolation, newPersonId, type PersonRecord } from "./people-store.ts";
 import { createOwnerPasswordVerifier, parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
   isPostgresStorageBackend,
@@ -40,6 +40,8 @@ export class SignInNameTakenError extends Error {
  * the write. `check` returns why the write must not happen, or null to go ahead.
  */
 export interface FirstPasswordFence {
+  /** The signed-in person the first password is for: the write is made for this person and no one else. */
+  readonly person: PersonRecord;
   readonly lockTables: readonly string[];
   check: (tx: FenceTransaction) => Promise<string | null>;
   /**
@@ -83,6 +85,21 @@ export interface OwnerPasswordVerifierStore {
      */
     fence?: FirstPasswordFence
   ) => Promise<boolean>;
+  /**
+   * The server's own way back in for an admin (people-admin-reset.ts). The write is made only while the person is
+   * still an active admin, checked in the same transaction as the write, so a person demoted, paused or removed
+   * after the command chose them is neither given a password or name nor signed out. The person's other sessions
+   * and owner tokens end with the write. `firstPassword` says whether they have no password yet; `signInName` is
+   * given to a person who has none.
+   */
+  resetAdminCredential: (input: {
+    readonly person: PersonRecord;
+    readonly verifier: OwnerPasswordVerifier;
+    readonly firstPassword: boolean;
+    /** The revision of the password the reset was decided on (`readPersonVerifierRevision`); null when they had none. */
+    readonly expectedRevision: string | null;
+    readonly signInName?: string | undefined;
+  }) => Promise<"written" | "changed" | "sign_in_name_taken">;
 }
 
 /** Set an app-managed owner password without persisting its plaintext. */
@@ -132,7 +149,6 @@ function withDurableSqliteWrite<T>(write: (database: ReturnType<typeof getDb>) =
  */
 async function writePasswordUnderFence(input: {
   serialized: string;
-  subjectId: string;
   keepSessionIdHash: string | null;
   signInName: string | undefined;
   fence: FirstPasswordFence;
@@ -140,7 +156,8 @@ async function writePasswordUnderFence(input: {
   /** Replace the password with this revision; undefined gives a first password to someone with none. */
   expectedRevision: string | undefined;
 }): Promise<boolean> {
-  const { serialized, subjectId, keepSessionIdHash, signInName, fence, now, expectedRevision } = input;
+  const { serialized, keepSessionIdHash, signInName, fence, now, expectedRevision } = input;
+  const { subjectId } = fence.person;
   const run = () =>
     createPeopleStore().withPeopleWriteFence(fence.lockTables, async (tx) => {
       if (isPostgresStorageBackend()) await tx.exec("SET LOCAL synchronous_commit = on");
@@ -198,6 +215,10 @@ async function writePasswordUnderFence(input: {
   }
 }
 
+function revisionOf(row: VerifierRow): string | null {
+  return row.verifier_json ? ownerPasswordVerifierRevision(row.verifier_json) : null;
+}
+
 /** The verifier revision the sign-in fence compares against; null when the person has none. */
 export async function readPersonVerifierRevision(subjectId: string): Promise<string | null> {
   const row = isPostgresStorageBackend()
@@ -205,7 +226,7 @@ export async function readPersonVerifierRevision(subjectId: string): Promise<str
         await postgresQuery<VerifierRow>("SELECT verifier_json FROM people WHERE subject_id = $1", [subjectId])
       ).rows[0]
     : getDb().prepare("SELECT verifier_json FROM people WHERE subject_id = ?").get<VerifierRow>(subjectId);
-  return row?.verifier_json ? ownerPasswordVerifierRevision(row.verifier_json) : null;
+  return row ? revisionOf(row) : null;
 }
 
 export function createOwnerPasswordVerifierStore(
@@ -318,7 +339,10 @@ export function createOwnerPasswordVerifierStore(
       const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
-      if (fence) return await writePasswordUnderFence({ serialized, subjectId, keepSessionIdHash, signInName, fence, now, expectedRevision });
+      if (fence) {
+        if (fence.person.subjectId !== subjectId) throw new Error("The fence checks a different person than the one written.");
+        return await writePasswordUnderFence({ serialized, keepSessionIdHash, signInName, fence, now, expectedRevision });
+      }
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {
           await lockOwnerPasswordVerifierRevision(client);
@@ -401,6 +425,67 @@ export function createOwnerPasswordVerifierStore(
           })
           .immediate()
       );
+    },
+    async resetAdminCredential({ person, verifier, firstPassword, expectedRevision, signInName }): Promise<"written" | "changed" | "sign_in_name_taken"> {
+      const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
+      const now = Math.floor(Date.now() / 1000);
+      const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
+      const name = signInName === undefined ? null : signInName.toLowerCase();
+      try {
+        if (isPostgresStorageBackend()) {
+          return await withPostgresTransaction(async (client) => {
+            await lockOwnerPasswordVerifierRevision(client);
+            await client.query("SET LOCAL synchronous_commit = on");
+            // A password changed since the reset was decided (the person changed it themself) is not overwritten.
+            const current = (
+              await client.query<VerifierRow>("SELECT verifier_json FROM people WHERE subject_id = $1 FOR UPDATE", [person.subjectId])
+            ).rows[0];
+            if (!current || revisionOf(current) !== expectedRevision) return "changed" as const;
+            const update = await client.query(
+              `UPDATE people SET verifier_json = $1, sign_in_name = COALESCE(sign_in_name, $3)
+               WHERE subject_id = $2 AND ${ACTIVE_ADMIN} AND verifier_json ${verifierState} RETURNING person_id`,
+              [serialized, person.subjectId, name]
+            );
+            if (update.rows.length !== 1) return "changed" as const;
+            await client.query(
+              "UPDATE owner_sessions SET revoked_at = $1 WHERE subject_id = $2 AND revoked_at IS NULL",
+              [now, person.subjectId]
+            );
+            await client.query(
+              "UPDATE tokens SET revoked = TRUE WHERE subject_id = $1 AND token_kind = 'owner' AND revoked = FALSE",
+              [person.subjectId]
+            );
+            return "written" as const;
+          });
+        }
+        return withDurableSqliteWrite((database) =>
+          database
+            .transaction((): "written" | "changed" => {
+              const current = database
+                .prepare("SELECT verifier_json FROM people WHERE subject_id = ?")
+                .get<VerifierRow>(person.subjectId);
+              if (!current || revisionOf(current) !== expectedRevision) return "changed";
+              const update = database
+                .prepare(
+                  `UPDATE people SET verifier_json = ?, sign_in_name = COALESCE(sign_in_name, ?)
+                   WHERE subject_id = ? AND ${ACTIVE_ADMIN} AND verifier_json ${verifierState}`
+                )
+                .run(serialized, name, person.subjectId);
+              if (update.changes !== 1) return "changed";
+              database
+                .prepare("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL")
+                .run(now, person.subjectId);
+              database
+                .prepare("UPDATE tokens SET revoked = 1 WHERE subject_id = ? AND token_kind = 'owner' AND revoked = 0")
+                .run(person.subjectId);
+              return "written";
+            })
+            .immediate()
+        );
+      } catch (error) {
+        if (name !== null && isUniqueViolation(error)) return "sign_in_name_taken";
+        throw error;
+      }
     },
   };
 }

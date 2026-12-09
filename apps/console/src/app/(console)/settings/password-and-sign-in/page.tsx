@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import Link from "next/link"
 import type { Metadata } from "next"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { RowGroup } from "../../components/row.tsx"
@@ -13,54 +14,54 @@ import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { settingsTrail } from "../settings-trail.ts"
+import { TurnOnServerSignIn } from "../turn-on-server-sign-in.tsx"
 
 export const metadata: Metadata = { title: "My sign-in" }
 
 export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string; link?: string | string[]; password?: string | string[] }> }) {
   const query = await searchParams
   const practice = settingsPracticeFor(query?.demo)
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordState, ownerPasswordSet] =
-    practice
-      ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true, signInName: null }, practice.passwordSet] as const
-      : await Promise.all([
-          hasValidLocalOwnerCredentialRevealProofCookie(),
-          loadOwnerSessionInventory(),
-          loadOwnerPasswordState(),
-          loadOwnerPasswordSet(),
-        ])
-  const ownerPasswordSource = ownerPasswordState.source
+  const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory("/settings/password-and-sign-in")
+  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
+    ? [practice.revealProof, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true, signInName: null }, practice.passwordSet] as const
+    : ownerSessions.enabled
+      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
+      : [false, null, false] as const
   const passwordOutcome = typeof query?.password === "string" ? query.password : undefined
   return (
-    <RecordroomShellWithPalette>
+    <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
-        {ownerPasswordSource ? (
+        {ownerPasswordState?.source ? (
           <RowGroup id="owner-password" label="Password">
-            {ownerPasswordSource === "provider" ? (
+            {ownerPasswordState.source === "provider" ? (
               <ProviderPasswordSetting outcome={passwordOutcome} signInName={ownerPasswordState.signInName} />
             ) : (
               <>
                 {passwordOutcome === "added" ? <p role="status">Password added. You can now sign in with it.</p> : null}
                 <OwnerPasswordSetting
-                  canReveal={ownerPasswordState.isAdmin && ownerPasswordSource === "desktop" && hasLocalRevealProof}
+                  canReveal={ownerPasswordState.isAdmin && ownerPasswordState.source === "desktop" && hasLocalRevealProof}
                   credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
                   passwordSet={ownerPasswordSet}
                   practice={!!practice}
-                  source={ownerPasswordSource}
+                  source={ownerPasswordState.source}
                 />
                 {/* Forgot it: the server replaces a password it keeps after a fresh sign-in with the linked service. */}
-                {ownerPasswordSource === "app" && !practice ? (
+                {ownerPasswordState.source === "app" && !practice ? (
                   <ProviderPasswordSetting mode="replace" outcome={passwordOutcome} signInName={ownerPasswordState.signInName} />
                 ) : null}
               </>
             )}
           </RowGroup>
         ) : null}
-        {practice ? null : <ProviderLinkSetting outcome={typeof query?.link === "string" ? query.link : undefined} />}
+        {/* Linking asks for this person’s password and their session: with sign-in off there is neither. */}
+        {practice || !ownerSessions.enabled ? null : <ProviderLinkSetting outcome={typeof query?.link === "string" ? query.link : undefined} />}
         {ownerSessions.enabled ? (
           <RowGroup label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
           </RowGroup>
-        ) : null}
+        ) : ownerSessions.isAdmin ? (
+          <p>Sign-in is off. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings to turn it on.</p>
+        ) : <TurnOnServerSignIn />}
       </ThingPage>
     </RecordroomShellWithPalette>
   )

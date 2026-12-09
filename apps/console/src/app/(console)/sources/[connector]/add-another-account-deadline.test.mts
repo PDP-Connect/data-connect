@@ -20,12 +20,12 @@ mock.module("../../lib/connector-install-client.ts", {
   namedExports: { getConnectorInstallSnapshot: () => Promise.resolve(null) },
 });
 const { AddAnotherAccount } = await import("./add-another-account.tsx");
-test("an optional catalog that never answers cannot keep the source page stream open", async () => {
-  const start = performance.now();
+// The catalog never settles, so returning at all proves the deadline fired; the
+// timeout fails a hang without racing a wall-clock bound against a busy runner.
+test("an optional catalog that never answers cannot keep the source page stream open", { timeout: 5_000 }, async () => {
   const result = await AddAnotherAccount({ connectorKey: "gmail", deadlineMs: 5 });
-  assert.ok(performance.now() - start < 250);
   assert.match(
     renderToStaticMarkup(result),
-    /<p role="alert">Could not check whether another account can be added\. Reload this page to try again\.<\/p>/
+    /<p role="alert">Could not check whether another account can be added\. <button[^>]*>Try again<\/button><\/p>/
   );
 });

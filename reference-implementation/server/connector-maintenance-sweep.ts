@@ -30,7 +30,9 @@
 
 import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
+import { systemScope } from "./person-scope.ts";
 import { runRecordDerivedRepairRound } from "./record-derived-repair.ts";
+import { runRecordLiveCountSeedRound } from "./record-live-count-seeding.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { createConsentChallengeStore } from "./stores/consent-challenge-store.ts";
@@ -98,6 +100,7 @@ export interface ConnectorMaintenanceSweepOptions {
       | "device_silence"
       | "evidence"
       | "record_derived_repair"
+      | "record_live_counts"
       | "run_history_backfill"
       | "search_snapshots"
       | "search_index_dirty"
@@ -126,6 +129,7 @@ export interface ConnectorMaintenanceSweepOptions {
    */
   readonly runHistoryBackfillStage?: ResumableRunHistoryBackfillStage;
   readonly recordDerivedRepairMaxDurationMs?: number;
+  readonly recordLiveCountSeedMaxDurationMs?: number;
   readonly searchIndexDirtyReconcileMaxDurationMs?: number;
   readonly searchIndexDirtyReconcilePageSize?: number;
 }
@@ -147,6 +151,9 @@ interface ResumableEvidenceSweepResult {
   readonly prunedComplete?: boolean;
   readonly resumeAfterId: string | null;
 }
+
+// The repair queue spans every connection on the install: a sweep resumes whatever a manifest publication left.
+const RECORD_DERIVED_REPAIR_SCOPE = systemScope("resume queued record-column repairs");
 
 const DEFAULT_CURSOR_LEASE_DURATION_MS = 30_000;
 
@@ -541,8 +548,16 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     }),
     // Resumes record-column repairs a manifest publication queued (for
     // example after the server stopped mid-repair), one bounded slice a tick.
-    runRecordDerivedRepairRound({ maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000 }).catch((err) => {
+    runRecordDerivedRepairRound(RECORD_DERIVED_REPAIR_SCOPE, {
+      maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000,
+    }).catch((err) => {
       onPhaseError?.("record_derived_repair", err);
     }),
+    // Seeds live record counts for connections that have none trusted yet.
+    runRecordLiveCountSeedRound({ maxDurationMs: options.recordLiveCountSeedMaxDurationMs ?? 2000, nowIso }).catch(
+      (err) => {
+        onPhaseError?.("record_live_counts", err);
+      }
+    ),
   ]);
 }

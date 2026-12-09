@@ -87,6 +87,9 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
   record_acquisition_provenance: "connector_instance_id",
   record_changes: "connector_instance_id",
   record_derived_repair_pending: "connector_instance_id",
+  record_live_count_offsets: "connector_instance_id",
+  record_live_count_seeds: "connector_instance_id",
+  record_live_counts: "connector_instance_id",
   records: "connector_instance_id",
   retained_size_connection: "connector_instance_id",
   retained_size_record_family: "connector_instance_id",
@@ -148,6 +151,7 @@ export const RETIRED: Readonly<Record<string, string>> = {
 };
 
 export const INSTALL_WIDE: Readonly<Record<string, string>> = {
+  retained_size_epoch: "one counter for the install: how many full recounts have replaced the retained-size rows",
   accepted_source_declaration_revisions: "accepted source declarations per source, not per person",
   as_issuance_cohort: "token issuance cutover state",
   as_issuance_cutover: "token issuance cutover state",

@@ -76,7 +76,7 @@ import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-stor
 import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
-import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
+import { openInstancePerson, openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
   createOwnerPasswordVerifier,
@@ -92,11 +92,12 @@ import {
   foundAtPasswordSignIn,
   type PeopleStore,
   type PersonRecord,
-  serverOwnerName,
+  personDisplayName,
   signInNameRequiredFor,
 } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
+import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
 
 const DEFAULT_RETURN_TO = "/owner/login";
 /** The sign-in page waits this long for the provider's settings, then shows the password form alone. */
@@ -194,6 +195,7 @@ export interface OwnerAuthPlaceholderOptions {
   hasOtherPersonPassword?: boolean;
   onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
   onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
+  onSessionSignedOut?: (subjectId: string, sessionIdHash: string) => Promise<void>;
   /**
    * When owner auth is DISABLED (no password), this controls whether
    * `requireOwnerSession` falls through to the open local-dev behavior
@@ -245,7 +247,7 @@ export interface OwnerAuthPlaceholderOptions {
   /** Reads the active provider's button label. Defaults to the stored settings; tests replace it. */
   readProviderLabel?: () => Promise<string | undefined>;
   /** The authorize request behind a pending approval, as a path, or null when this person has none by that id. */
-  resumeApproval?: (challengeId: string, subjectId: string) => Promise<string | null>;
+  resumeApproval?: (challengeId: string, person: PersonRecord) => Promise<string | null>;
   /** Whether an outside address was configured for invitation links. */
   hasOutsideAddress?: boolean;
   /**
@@ -390,7 +392,7 @@ function renderLoginPage({
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
   </div>
-  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p>` : ""}
+  ${askSignInName ? `<p class="pdpp-body">Forgot password? <a href="/owner/recover">Use your recovery code</a> to choose a new password. Need an invite? Ask the person who manages this DataConnect.</p>` : ""}
 </form>`;
 
   // With a sign-in service on, the page leads with it. The password form shows
@@ -412,7 +414,7 @@ function renderLoginPage({
     !providerSignInLabel && passwordRequested && providerLinkBack
       ? `<p class="pdpp-body"><a href="${hostedEscape(`/owner/login${safeReturnTo ? `?return_to=${encodeURIComponent(safeReturnTo)}` : ""}`)}">Use your sign-in service instead</a></p>`
       : "",
-    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">Use your recovery code to choose a new password. If you turned on help from the person who manages this DataConnect, ask them. Need an invite? Ask them too.</p></details>`,
+    showPassword ? form : `<details class="hosted-ui-details"><summary>Help signing in</summary><p class="pdpp-body">Use your recovery code to choose a new password. Need an invite? Ask the person who manages this DataConnect.</p></details>`,
   ].join("\n");
 
   return renderHostedDocument({
@@ -747,6 +749,7 @@ interface OwnerAuthRouteContext {
   /** Whether this address could offer a provider sign-in. Reads nothing, so it is safe on the password page. */
   readonly providerOffered: (req: AuthRequest) => boolean;
   readonly notifySessionLogout: (req: AuthRequest) => void;
+  readonly onSessionSignedOut: (subjectId: string, sessionIdHash: string) => Promise<void>;
   readonly passwordMatches: (person: PersonRecord, submitted: string) => Promise<OwnerPasswordMatch>;
   /** Burns the same time as a real check, so a wrong sign-in name answers like a wrong password. */
   readonly rejectUnknownPerson: (submitted: string) => Promise<OwnerPasswordMatch>;
@@ -976,6 +979,34 @@ function replyLogoutCsrfFailure(req: AuthRequest, res: AuthResponse, providerNam
     });
 }
 
+function replyLogoutSessionChanged(req: AuthRequest, res: AuthResponse, providerName: string): void {
+  if (wantsHtml(req)) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(409).send(
+      renderHostedDocument({
+        body: renderPageIntro({
+          eyebrow: "Owner approval UI",
+          lede: "This browser session changed. Reload the page before signing out.",
+          title: "Sign-out not done",
+        }),
+        providerName,
+        title: `${providerName} — Sign-out not done`,
+      })
+    );
+    return;
+  }
+  res
+    .status(409)
+    .setHeader("Content-Type", "application/json")
+    .json({
+      error: {
+        code: "session_changed",
+        message: "The session this sign-out was for is not the current session.",
+        type: "invalid_request",
+      },
+    });
+}
+
 function sendOwnerLoginPage(
   res: AuthResponse,
   providerName: string,
@@ -1190,7 +1221,24 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
     replyLogoutCsrfFailure(req, res, context.providerName);
     return;
   }
+  const endingSession = context.enabled ? await context.session.readSessionRecord(req) : null;
+  // Console forms name the session they were drawn for. Validate that binding
+  // before revocation or any cookie changes; older clients may omit it.
+  if (context.enabled && req.body && Object.hasOwn(req.body, "session_ref")) {
+    if (!endingSession || endingSession.publicId !== req.body.session_ref) {
+      replyLogoutSessionChanged(req, res, context.providerName);
+      return;
+    }
+  }
   await context.session.revokeSession(req);
+  if (endingSession) {
+    try {
+      await context.onSessionSignedOut(endingSession.sub, endingSession.idHash);
+    } catch {
+      // Sign-out still clears the session on a storage failure. Never log endpoints or session data.
+      console.warn("Could not revoke web push registrations during owner sign-out.");
+    }
+  }
   context.session.clearSession(res, req);
   context.rotateCsrfCookie(req, res);
   context.notifySessionLogout(req);
@@ -1482,6 +1530,7 @@ export function createOwnerAuthPlaceholder({
   peopleStore,
   onPersonAccessChanged,
   onPersonAdminAccessLost,
+  onSessionSignedOut = revokeWebPushForSignedOutSession,
 }: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
@@ -1759,6 +1808,11 @@ export function createOwnerAuthPlaceholder({
     return true;
   }
 
+  async function readOpenPersonRole() {
+    const person = await openInstancePerson(people);
+    return { person, isAdmin: isLiveAdmin(person) };
+  }
+
   function attachRoutes(app: AuthAppLike): void {
     const context: OwnerAuthRouteContext = {
       csrfPairValid,
@@ -1775,6 +1829,7 @@ export function createOwnerAuthPlaceholder({
       ensureCsrfToken,
       loginRateLimiter,
       notifySessionLogout,
+      onSessionSignedOut,
       passwordMatches,
       providerName,
       // The password page is the way in when the provider is down, so a failed
@@ -1986,28 +2041,24 @@ export function createOwnerAuthPlaceholder({
     app.get("/owner/sessions", async (req, res) => {
       // The shell reads account details and Explore's preference scope without the session inventory.
       const accountView = req.query?.view === "account";
-      if (accountView) res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Cache-Control", "private, no-store");
       if (!context.enabled) {
-        if (accountView) {
-          let admitted = false;
-          await requireOwnerSession(req, res, () => {
-            admitted = true;
+        let admitted = false;
+        await requireOwnerSession(req, res, () => { admitted = true; });
+        if (!admitted) return;
+
+        const { person, isAdmin } = await readOpenPersonRole();
+        if (accountView && person) {
+          res.status(200).json({
+            object: "owner_account",
+            name: personDisplayName(person),
+            csrfToken: null,
+            preferencesScope: accountPreferencesScope(person),
           });
-          if (!admitted) return;
-          const candidates = await people.list();
-          const current = await openInstanceSession({ list: () => Promise.resolve(candidates) }, () => {});
-          const person = candidates.find((candidate) => candidate.subjectId === current?.sub);
-          if (person) {
-            res.status(200).json({
-              object: "owner_account",
-              name: null,
-              csrfToken: null,
-              preferencesScope: accountPreferencesScope(person),
-            });
-            return;
-          }
+          return;
         }
         res.status(404).json({
+          isAdmin,
           error: {
             code: "owner_sessions_disabled",
             message: "Owner sessions are not enabled.",
@@ -2023,14 +2074,18 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
-        // A member also learns whose server this is (`serverOwnerName`); an admin's own account carries no such line.
-        const serverOwner = person.isAdmin ? null : serverOwnerName(await people.list());
+        const session = await context.session.readSessionRecord(req);
+        if (!session || session.sub !== current.sub) {
+          denyOwnerAccess(req, res);
+          return;
+        }
         res.status(200).json({
           object: "owner_account",
-          name: person.name,
+          // An admin who has not chosen a name yet has none to show.
+          name: personDisplayName(person),
+          sessionRef: session.publicId,
           csrfToken: ensureCsrfToken(req, res),
           preferencesScope: accountPreferencesScope(person),
-          ...(serverOwner ? { serverOwner } : {}),
         });
         return;
       }
@@ -2105,6 +2160,7 @@ export function createOwnerAuthPlaceholder({
 
     attachPeopleRoutes(app, {
       credentialSourceFor,
+      passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
       csrfAuthorized: (req, res) => isCsrfAuthorized(req, res, context),
       enabled,
       ensureCsrfToken,
@@ -2117,6 +2173,14 @@ export function createOwnerAuthPlaceholder({
       ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
+      // Only the two roster-page reads may use the open administrator.
+      // Writes and invite acceptance still use the signed-in session reader.
+      ...(!enabled && allowUnauthenticatedWhenDisabled ? {
+        readOpenAdministrator: async () => {
+          const { person, isAdmin } = await readOpenPersonRole();
+          return person && isAdmin ? { sub: person.subjectId } : null;
+        },
+      } : {}),
       providerSignInLabel: context.providerSignInLabel,
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
@@ -2165,13 +2229,13 @@ export function createOwnerAuthPlaceholder({
           return source === "provider" ? "first" : passwordKeptByDataConnect(source) ? "replace" : null;
         },
         passwordRevision: readPersonVerifierRevision,
-        async setPasswordThroughProvider(subjectId, verifier, sessionIdHash, signInName, proof, replacing) {
+        async setPasswordThroughProvider(person, verifier, sessionIdHash, signInName, proof, replacing) {
           if (!passwordVerifierStore || !passwordVerifierStore.isDurable()) return false;
           const written = await passwordVerifierStore.writeAndRevokeAccess(
-            verifier, subjectId, replacing === null ? sessionIdHash : null, replacing ?? undefined, replacing === null, signInName,
-            providerPasswordFence({ ...proof, subjectId, sessionHash: sessionIdHash }),
+            verifier, person.subjectId, replacing === null ? sessionIdHash : null, replacing ?? undefined, replacing === null, signInName,
+            providerPasswordFence(person, { ...proof, sessionHash: sessionIdHash }),
           );
-          if (written && subjectId === resolvedSubjectId) activePasswordVerifier = verifier;
+          if (written && person.subjectId === resolvedSubjectId) activePasswordVerifier = verifier;
           return written;
         },
       });

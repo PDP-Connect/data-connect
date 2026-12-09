@@ -197,13 +197,14 @@ function csrfField(html: string): string {
 }
 
 /** Issue a session cookie value through the real AS login route. */
-export async function issueSessionCookie(asUrl: string, password: string): Promise<string> {
+export async function issueSessionCookie(asUrl: string, password: string, signInName?: string): Promise<string> {
   const loginPage = await fetch(`${asUrl}/owner/login`, { headers: { Accept: "text/html" }, redirect: "manual" });
   const csrfCookie = findCookiePair(getSetCookies(loginPage), "pdpp_owner_csrf");
   const body = new URLSearchParams({
     _csrf: csrfField(await loginPage.text()),
     password,
     return_to: "/",
+    ...(signInName ? { signInName } : {}),
   });
   const login = await fetch(`${asUrl}/owner/login`, {
     body: body.toString(),

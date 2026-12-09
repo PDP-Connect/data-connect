@@ -190,6 +190,10 @@ export async function prepareTurnOn(
   const entry = state.services?.find((item) => item.providerId === choice.providerId);
   let draft: Draft | null = null;
   let committed = false;
+  // The service's own setup is complete. The library lists its setup steps whatever their state, and the
+  // host keeps one setup per service and hands that same finished setup back for any step, so no owner
+  // step stops the chain once it is set: stopping would leave "Ready to turn on" with nothing to press.
+  let setupComplete = false;
   try {
     if (entry?.draftId) {
       draft = await send<Draft>(
@@ -225,7 +229,9 @@ export async function prepareTurnOn(
         });
         const holding = (ended.resources ?? []).some((item) => item.removal === "required" || item.removal === "unconfirmed");
         if (ended.state !== "cancelled" || holding) return { kind: "setup-pending", draft };
-      } else if (setup.state !== "complete" && setup.state !== "cancelled") {
+      } else if (setup.state === "complete") {
+        setupComplete = true;
+      } else if (setup.state !== "cancelled") {
         return { kind: "setup-pending", draft };
       }
     }
@@ -239,7 +245,10 @@ export async function prepareTurnOn(
         // An input the owner already gave stays in the draft's action list, and so does the
         // action that would forget it. Neither is a step of turning on; asking again would never end.
         if (action.kind === "clear-input" || (field && inputGiven(draft.configuration, field))) continue;
-        if (action.step) return { kind: "sign-in", draft, action };
+        if (action.step) {
+          if (setupComplete) continue;
+          return { kind: "sign-in", draft, action };
+        }
         if (hasEffects(action, needsInput)) return { kind: "allow", draft, action };
         draft = await runAction(send, draft, action);
       }

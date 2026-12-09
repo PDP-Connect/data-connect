@@ -16,11 +16,13 @@ import { buildAsApp, startServer } from "../server/index.ts";
 import { OWNER_CSRF_COOKIE_NAME } from "../server/owner-csrf.ts";
 import { purgeExpiredPeople } from "../server/people-purge.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { parseReachabilityContract } from "../server/reachability-contract.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { enableOidc, isOidcIdentityLinked, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
-import { changePersonAccess, createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, previewPeopleInvite, setPersonAdmin } from "../server/stores/people-store.ts";
+import { enableOidc, hasActiveOidcLink, isOidcIdentityLinked, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
+import { changePersonAccess, createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, previewPeopleInvite, setPersonAdmin, sqlAll } from "../server/stores/people-store.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { whileFenceCommit, whileFenceIsBlocked } from "./helpers/people/fence-faults.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -61,9 +63,50 @@ function location(response: Response): string {
 	return url;
 }
 
+async function verifyBundledConsoleProviderOrigin() {
+	const configured = "https://vault.example";
+	const reachabilityContract = parseReachabilityContract({
+		env: {},
+		bindHost: "127.0.0.1",
+		referenceOrigin: configured,
+		trustedHosts: "other.example",
+	});
+	const app = buildAsApp({
+		asPublicUrl: configured,
+		reachabilityContract,
+		ownerAuthPassword: OWNER_PASSWORD,
+		ownerAuthSubjectId: ownerSubject,
+		...TEST_INTROSPECTION_SERVER_OPTS,
+	});
+	try {
+		const provider = (host: string) => app.fastify.inject({
+			method: "GET",
+			url: "/owner/provider",
+			remoteAddress: "127.0.0.1",
+			headers: { host: "127.0.0.1", "x-forwarded-host": host, "x-forwarded-proto": "https" },
+		});
+		const canonical = await provider("vault.example");
+		assert.equal(canonical.statusCode, 200);
+		// With no active provider the answer still hands the invite page the CSRF token it posts with.
+		const answer = canonical.json();
+		assert.equal(answer.provider, null);
+		assert.equal(typeof answer.csrfToken, "string");
+		assert.deepEqual(Object.keys(answer).sort(), ["csrfToken", "provider"]);
+		const otherAddress = await provider("other.example");
+		assert.equal(otherAddress.statusCode, 400);
+		assert.deepEqual(otherAddress.json().error, {
+			code: "provider_origin_mismatch",
+			configured_origin: configured,
+		});
+	} finally {
+		await app.fastify.close();
+	}
+}
+
 async function providerJourney(dbPath: string, databaseUrl?: string) {
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
+	await verifyBundledConsoleProviderOrigin();
 	const port = await loopbackPort();
 	const origin = `http://127.0.0.1:${port}`;
 	const app = buildAsApp({ asPublicUrl: origin, ownerAuthPassword: OWNER_PASSWORD, ownerAuthSubjectId: ownerSubject, ...TEST_INTROSPECTION_SERVER_OPTS });
@@ -122,6 +165,21 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 
 		const revision = (await body<{ draft: { revision: string } }>(await get("/owner/provider/config", admin))).draft.revision;
 		assert.equal((await post("/owner/provider/enable", { revision }, admin)).status, 409);
+		if (databaseUrl) {
+			// The fence giving up answers 503 with Retry-After: busy when it never reached COMMIT, unknown when the
+			// COMMIT was sent and its answer never came (the page shows its own "try again" words for both).
+			const code = async (response: Response) => {
+				assert.equal(response.status, 503);
+				assert.ok(Number(response.headers.get("retry-after")) > 0);
+				return (await body<{ error: { code: string } }>(response)).error.code;
+			};
+			assert.equal(await code(await whileFenceIsBlocked(databaseUrl, () => post("/owner/provider/enable", { revision }, admin))), "people_busy");
+			assert.equal(
+				await code(await whileFenceCommit("reset before it arrives", () => post("/owner/provider/enable", { revision }, admin))),
+				"people_outcome_unknown",
+			);
+			assert.equal((await post("/owner/provider/enable", { revision }, admin)).status, 409);
+		}
 		const browserConfig = await get("/owner/provider/config", admin);
 		const { csrfToken: setupCsrfToken, canConfirmWithProvider } = await body<{
 			csrfToken?: string;
@@ -183,7 +241,16 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal((await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, secondAdminSession)).status, 409);
 		assert.equal((await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, admin)).status, 204);
 		assert.equal(await people.count(), 1, "the no-email admin identity links to the existing person");
-		const adminMethods = await body<{ canConfirmWithProvider: boolean }>(await get("/owner/provider/config", admin));
+		const adminMethods = await body<{ active: { revision: string }; draft: null; canConfirmWithProvider: boolean }>(
+			await get("/owner/provider/config", admin),
+		);
+		assert.equal(adminMethods.active.revision, currentDraft.draft.revision, "another tab now reads the active settings");
+		assert.equal(adminMethods.draft, null, "the tested draft has moved out of setup");
+		// A repeat from the session that enabled it (its answer was lost) finds it on; another session is stale.
+		assert.equal((await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, admin)).status, 204);
+		const repeatEnable = await post("/owner/provider/enable", { revision: currentDraft.draft.revision }, secondAdminSession);
+		assert.equal(repeatEnable.status, 409);
+		assert.deepEqual(await repeatEnable.json(), { error: { code: "stale" } });
 		assert.equal(adminMethods.canConfirmWithProvider, true, "the currently linked provider can confirm this admin");
 
 		const login = await authorize(await post("/owner/provider/login", {}), "sam");
@@ -191,6 +258,24 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal(loggedIn.status, 303);
 		const adminByProvider = cookie(loggedIn, "pdpp_owner_session");
 		assert.equal((await body<{ isAdmin: boolean }>(await get("/owner/sessions", adminByProvider))).isAdmin, true);
+
+		const nameOf = async () => (await people.findBySubject(ownerSubject))?.name;
+		assert.equal(await nameOf(), "Sam Rivera", "linking the service named the owner who was still called Admin");
+		const roster = await body<{ people: Array<{ name: string; signInContact: string | null; signInMethod: string }> }>(
+			await get("/owner/people", adminByProvider));
+		assert.deepEqual(roster.people.map(({ name, signInContact, signInMethod }) => ({ name, signInContact, signInMethod })),
+			[{ name: "Sam Rivera", signInContact: "sam", signInMethod: "Password and Household" }],
+			"People shows the service's username when it gave no email, and the method is the service's own name");
+		const signInAgain = async () => {
+			const again = await authorize(await post("/owner/provider/login", {}), "sam");
+			assert.equal((await get(again.callback, again.browser)).status, 303);
+		};
+		await sqlAll("UPDATE people SET name = 'Sam Typed', name_source = 'typed' WHERE subject_id = ? RETURNING person_id", [ownerSubject]);
+		await signInAgain();
+		assert.equal(await nameOf(), "Sam Typed", "a name typed in DataConnect survives a sign-in through the service");
+		await sqlAll("UPDATE people SET name = 'Sam Before', name_source = 'provider' WHERE subject_id = ? RETURNING person_id", [ownerSubject]);
+		await signInAgain();
+		assert.equal(await nameOf(), "Sam Rivera", "a name from the service follows the service on the next sign-in");
 
 		const uninvited = await authorize(await post("/owner/provider/login", {}), "maya");
 		const uninvitedJson = await get(uninvited.callback, uninvited.browser);
@@ -389,7 +474,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal((await body<{ isAdmin: boolean }>(await get("/owner/sessions", member))).isAdmin, false);
 		assert.equal((await get("/owner/provider/config", member)).status, 404);
 		const replacementWarning = await body<{ providerOnlyPeople: string[] }>(await get("/owner/provider/config", admin));
-		assert.deepEqual(replacementWarning.providerOnlyPeople, ["Maya"]);
+		assert.deepEqual(replacementWarning.providerOnlyPeople, ["Maya Rivera"]);
 		assert.equal((await post("/owner/provider/config", {}, member)).status, 404);
 		assert.equal((await post("/owner/provider/test", {}, member)).status, 404);
 		assert.equal((await post("/owner/provider/enable", {}, member)).status, 404);
@@ -446,7 +531,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			// The fixture supports one client. Seed the successful admin proof at
 			// the persistence boundary to test activation for a second registration.
 			assert.ok(await recordOidcTest({
-				...testedBy, revision, identity: { issuer: fixture.issuer, subject, email: null },
+				...testedBy, revision, identity: { issuer: fixture.issuer, subject, email: null, name: null, contact: null },
 				testedUntil: Date.now() + 60_000,
 			}));
 			return await enableOidc(people, { ...testedBy, revision, passwordBackedInstallOwner: ownerSubject });
@@ -494,10 +579,36 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.deepEqual(await pausedMachinePage.json(), { error: { code: "provider_person_unavailable" } });
 		assert.equal((await post(mayaAccess, { action: "restore" }, admin)).status, 204);
 		assert.equal(await tryReplacement(fixture.clientId, "household-sam-replaced"), "enabled");
-		assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-sam", email: null }), false,
+		assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-sam" }), false,
 			"changing the tested subject replaces the old hidden sign-in");
-		assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-sam-replaced", email: null }), true);
+		assert.equal(await isOidcIdentityLinked({ issuer: fixture.issuer, subject: "household-sam-replaced" }), true);
 		assert.equal(await tryReplacement(fixture.clientId), "enabled");
+		// An Enable that committed but whose answer was lost: the repeat finds this admin's revision active.
+		const repeated = await saveOidcDraft(ownerSubject, {
+			issuer: fixture.issuer, clientId: fixture.clientId, clientSecret: "", label: "Updated household label",
+		});
+		assert.ok(repeated);
+		assert.ok(await recordOidcTest({
+			...testedBy, revision: repeated, identity: { issuer: fixture.issuer, subject: "household-sam", email: null, name: null, contact: null },
+			testedUntil: Date.now() + 60_000,
+		}));
+		const enableRepeated = { ...testedBy, revision: repeated, passwordBackedInstallOwner: ownerSubject };
+		assert.equal(await enableOidc(people, enableRepeated), "enabled");
+		assert.equal(await enableOidc(people, enableRepeated), "enabled", "a repeat after a lost answer is done, not stale");
+		assert.equal(await enableOidc(people, { ...enableRepeated, revision: "not-the-active-revision" }), "stale");
+		// Another admin, already linked to the active service, does not find it enabled by someone else.
+		assert.equal((await setPersonAdmin(ownerSubject, memberPerson.personId, true)).kind, "changed");
+		try {
+			assert.equal(await hasActiveOidcLink(repeated, memberPerson.subjectId), true, "the other admin is linked to it");
+			assert.equal(
+				await enableOidc(people, { ...enableRepeated, personId: memberPerson.personId, sessionHash: sessionHash(returningMember) }),
+				"stale",
+				"only the admin and session that enabled it find it enabled",
+			);
+			assert.equal(await enableOidc(people, { ...enableRepeated, personId: memberPerson.personId }), "stale");
+		} finally {
+			assert.equal((await setPersonAdmin(ownerSubject, memberPerson.personId, false)).kind, "changed");
+		}
 
 		await app.fastify.close();
 		await closePostgresStorage();
@@ -550,7 +661,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 			revision: (await body<{ revision: string }>(candidateResult)).revision,
 		}, providerAdmin)).status, 204);
 
-		const mayaIdentity = { issuer: fixture.issuer, subject: "household-maya", email: null };
+		const mayaIdentity = { issuer: fixture.issuer, subject: "household-maya", email: null, name: null, contact: null };
 		assert.equal((await changePersonAccess({ action: "remove", actorSubject: ownerSubject, targetPersonId: memberPerson.personId })).kind, "changed");
 		assert.equal(await isOidcIdentityLinked(mayaIdentity), true, "reversible removal keeps the link");
 		assert.equal((await changePersonAccess({ action: "restore", actorSubject: ownerSubject, targetPersonId: memberPerson.personId })).kind, "changed");

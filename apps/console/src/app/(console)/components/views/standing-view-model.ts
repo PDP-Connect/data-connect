@@ -4,8 +4,8 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../apps/app-access-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
@@ -103,14 +103,14 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
+  /** How this app identified itself, as sentences, separate from its name and the Review label. */
+  identity?: ReturnType<typeof pendingClientIdentity> | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
   /** The age of the oldest source when it exceeds a week. */
   syncNote: string | null;
-  /** Who a nameless app is (domain or return host, and when it registered); null when it gave a name. */
-  who?: string | null;
 }
 
 interface HomeNeedGroup {
@@ -213,8 +213,6 @@ export type HomeInputs = HomeReads & {
   reloadHref: string;
   offset?: number | null;
   clock?: PersonClock | null;
-  /** Whose server this is, for a person who joined it by invitation. */
-  serverOwner?: string | null;
 };
 
 interface PreparedSource extends HomeSourceRow {
@@ -266,7 +264,7 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, language: string, offset?:number): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
@@ -277,7 +275,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
-    status: sourceStatusWords(source, { now,offset }),
+    status: sourceStatusWords(source, { language, now, offset }),
   }));
 }
 
@@ -287,11 +285,12 @@ function approvalRow(
   hrefs: HomeHrefs,
   knownNames: ReadonlyMap<string, string>,
 ): HomeNeedItem {
-  const name = pendingApprovalAppName(knownNames.get(approval.client_id ?? "") ?? approval.client?.display_name);
+  const name = pendingApprovalAppName(approval.client ? approval.client.display_name : knownNames.get(approval.client_id ?? ""));
   const when = relativeWhen(approval.created_at, now);
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
+  const identity = pendingClientIdentity(name, approval.client);
   return {
     actionHref: review,
     actionLabel: "Review",
@@ -301,10 +300,10 @@ function approvalRow(
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
+    identity: damaged ? null : identity,
     kind: "approval",
     name,
     syncNote: null,
-    who: name === UNKNOWN_APP_NAME ? pendingClientLine(approval.client, now.getTime()) : null,
   };
 }
 
@@ -395,9 +394,10 @@ export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedAp
   return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed || reads.tracesHaveMore ? null : homeAppGroups(reads, now);
 }
 
-export function buildHomeViewModel(input: HomeInputs): HomeData {
+/** `language` is the person's own, for every date Home writes. */
+export function buildHomeViewModel(input: HomeInputs & { language: string }): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.language, input.offset ?? undefined);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
@@ -447,7 +447,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
-      const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime());
+      const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime(), input.language);
       return {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,

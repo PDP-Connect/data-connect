@@ -7,11 +7,11 @@ import { Steps } from "../steps.tsx";
 import { buttonClass } from "../button.tsx";
 import { ConnectorMark } from "../connector-mark.tsx";
 import type { HomeData } from "./standing-view-model.ts";
-import { addSourceIntro } from "./home-copy.ts";
+import { ADD_SOURCE_INTRO, INVITED_ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { NeedsBlock } from "./standing-overview.tsx";
 import { SkipSetup } from "./skip-setup.tsx";
 /** Home for a person with no data source yet. With one source Home is Today; see `needsHomeSetup`. */
-export function HomeSetup({ data, offeredSourcesSlot, serverOwner }: { data: HomeData; offeredSourcesSlot?: ReactNode; serverOwner?: string | null }) {
+export function HomeSetup({ data, offeredSourcesSlot, invited = false }: { data: HomeData; offeredSourcesSlot?: ReactNode; invited?: boolean }) {
   return (
     <TaskPage
       title="Set up DataConnect"
@@ -26,7 +26,7 @@ export function HomeSetup({ data, offeredSourcesSlot, serverOwner }: { data: Hom
             content: (
               <>
                 <p className="rr-g-second">
-                  {addSourceIntro(serverOwner)}
+                  {invited ? INVITED_ADD_SOURCE_INTRO : ADD_SOURCE_INTRO}
                 </p>
                 {offeredSourcesSlot ?? <div className="rr-g-buttons">
                   {data.offeredSources.map((source) => (

@@ -21,7 +21,7 @@ import {
   rebuildRetainedSize,
   reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { retainedTotals } from "./helpers/retained-size-totals.ts";
 
@@ -423,9 +423,10 @@ test("listRetainedSizeStreamsByInstanceIds: exact-id page grouping dedupes ids a
     });
     await rebuildRetainedSize();
 
-    assert.deepEqual(await listRetainedSizeStreamsByInstanceIds([]), new Map());
+    const scope = personScopeFromCheckedSubject("test-owner", "owner_session");
+    assert.deepEqual(await listRetainedSizeStreamsByInstanceIds(scope, []), new Map());
 
-    const grouped = await listRetainedSizeStreamsByInstanceIds([
+    const grouped = await listRetainedSizeStreamsByInstanceIds(scope, [
       alpha.connector_instance_id,
       alpha.connector_instance_id,
       "",
@@ -940,7 +941,7 @@ async function cleanupRetainedSizePostgres(connectorId = PG_CONNECTOR_ID) {
 }
 
 test("Postgres retained-size top rows preserve rejection byte and count measures after reconcile", {
-  skip: !configuredPostgresTestUrl,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   const payloadBytes = 17_000;
   const databaseUrl = mustExist(
@@ -1029,7 +1030,7 @@ async function readAllRetainedSizeGrains(ids: RetainedSizeFixtureIds = {}) {
 }
 
 test("Postgres retained-size reads shape identically to SQLite for connection/stream/record-family/top grains", {
-  skip: !configuredPostgresTestUrl,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   const connectorId = `pg_retained_size_parity_${process.pid}_${Date.now()}`;
   const instanceId = `cin_${connectorId}_a`;

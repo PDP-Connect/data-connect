@@ -23,22 +23,22 @@ async function cutOffModel(overrides: Record<string, unknown> = {}) {
 
 test("a cut-off sync's page says the cut-off sentence once", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model: await cutOffModel(), offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: await cutOffModel(), offset: 0, practice: true }));
   assert.equal(times(textOf(html), CUT_OFF_BY_CLOSE), 1, textOf(html));
 });
 
 test("a cut-off sync's page still shows a different current line", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const model = await cutOffModel({ currentSource: { currentState: "Now: Sync again to copy the rest. See Northwind for the next step.", currentAnswer: { action: null } } });
-  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   assert.match(textOf(html), /Sync again to copy the rest/);
 });
 
 test("the count line is hidden when there is no true count to say", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
-  const none = renderToStaticMarkup(React.createElement(OneSyncView, { model: await cutOffModel({ total: 0, kinds: null }), offset: 0, practice: true }));
+  const none = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: await cutOffModel({ total: 0, kinds: null }), offset: 0, practice: true }));
   assert.doesNotMatch(textOf(none), /Nothing to copy|Copied/);
-  const some = renderToStaticMarkup(React.createElement(OneSyncView, { model: await cutOffModel({ total: 7000, kinds: null }), offset: 0, practice: true }));
+  const some = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model: await cutOffModel({ total: 7000, kinds: null }), offset: 0, practice: true }));
   assert.match(textOf(some), /Copied at least 7,000 records\./);
 });
 
@@ -48,4 +48,23 @@ test("the day view says the cut-off sentence once, across rows", async () => {
   const sources = [{ id: "conn_1", name: "Northwind", serviceName: "Northwind", currentState: NOW_LINE, currentAnswer: { action: null } }];
   const html = renderToStaticMarkup(React.createElement(SyncDayRows, { name: "Northwind", day: "2026-12-01", offset: 0, rows: [entry(1), entry(2), entry(3)] as never, sources: sources as never }));
   assert.equal(times(textOf(html), CUT_OFF_BY_CLOSE), 1, textOf(html));
+});
+
+test("a syncing page shows the source's stored total beneath Syncing now, but not when only a copy receipt exists", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const base = oneSyncPractice("syncing");
+  const source = { id: "fixture-source", connector: "northwind", name: "Northwind" };
+  const kind = { copied: 0, count: 12_400, held: 12_400, line: "12,400 records", missing: false };
+  const rendered = (storedTotal: number | null) => textOf(renderToStaticMarkup(React.createElement(OneSyncView, {
+    language: "en-US", model: { ...base, total: null, kindNames: { messages: "Messages" }, currentSource: {
+      ...source, storedTotal, currentKinds: { messages: kind },
+    } }, offset: 0, practice: true,
+  })));
+  const known = rendered(12_400);
+  assert.match(known, /Syncing now\.[\s\S]*12,400 records in Northwind\./);
+  assert.doesNotMatch(known, /so far/);
+  const unknown = rendered(null);
+  assert.match(unknown, /Syncing now\./);
+  assert.doesNotMatch(unknown, /12,400 records in Northwind/);
 });

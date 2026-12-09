@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Link from "next/link";
-import { HouseholdPrivacy } from "../components/household-privacy.tsx";
+import { HouseholdDetail, HouseholdPrivacy } from "../components/household-privacy.tsx";
 
 const overview = [
   "DataConnect keeps a copy of the records it syncs. Where that copy is stored depends on your setup.",
@@ -45,11 +45,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
       <HouseholdPrivacy>
         <details className="rr-g-stack">
           <summary>What that means</summary>
-          <p>Someone who controls the server could get at what it stores.</p>
-          <p>
-            The server backup key can unlock everyone’s saved sign-ins for their data sources.
-            A backup kit can also include the key that opens a copy of an encrypted database file.
-          </p>
+          <HouseholdDetail />
         </details>
       </HouseholdPrivacy>
       <section className="rr-g-prose" id="shared-devices">

@@ -7,8 +7,9 @@ import { type ReactNode, useState } from "react";
 import { Button } from "../components/button.tsx";
 import type { Inventory } from "./prepare-remote-access.ts";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { plain } from "./plain-text.ts";
-import { expiryLine, expiryTime, proofLine, type RouteDisplayInput } from "./route-display.ts";
+import { expiryLine, expiryTime, proofLine, routePortNote, type RouteDisplayInput } from "./route-display.ts";
 
 /** Copies text and says so, including when it cannot. */
 export function CopyButton({
@@ -80,7 +81,7 @@ function shortCost(facts: OnRouteFact[]): string | null {
 }
 
 /** The way a live route runs through, from the route's own provider. */
-export type OnWay = { title: string; provider: string; reach: Inventory["providers"][number]["reach"] };
+export type OnWay = { title: string; provider: string; reach: Inventory["providers"][number]["reach"]; /** The way's own note about a port in this address, as written. */ portNote?: string | null };
 
 type AccessStatus = { status: string; sentence: string; tone: "available" | "attention" | "quiet" };
 
@@ -172,10 +173,14 @@ export function OnCard({
 }) {
   const facts = route.facts ?? [];
   const end = expiryTime(route);
-  const ends = expiryLine(route);
+  const dates = usePersonDate();
+  const ends = expiryLine(route, { ...dates, now });
   const cost = shortCost(facts);
   const readers = trafficReaders(facts);
-  const through = way ? `Through ${way.title}${cost ? ` · ${cost}` : ""}` : null;
+  // Once the route reports the port, its answer takes precedence over the catalog.
+  const routeNote = routePortNote(route);
+  const portNote = routeNote === undefined ? way?.portNote : routeNote;
+  const through = way ? `Through ${way.title}${cost ? ` · ${cost}` : ""}${portNote ? `. ${portNote}` : ""}` : portNote;
   const access = accessStatuses(route, way?.reach);
   return (
     <section aria-label="On" className="grid">

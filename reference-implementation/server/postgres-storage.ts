@@ -32,6 +32,9 @@ import {
   ConnectorInstanceAdmissionError,
   connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
+  connectorInstanceWriteHoldLimitMs,
+  ConnectorInstanceStalledError,
+  currentConnectorInstanceWriteSignal,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
@@ -56,7 +59,9 @@ import {
   claimAlreadyAdmittedTestDatabaseChildAttachment,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
+import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
@@ -402,7 +407,7 @@ const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HIST
 /** One read-path index built after start-up: `table(columns) INCLUDE (include)`, partial when `where` is set. */
 interface ReadPathIndex {
   readonly name: string;
-  readonly table: "run_history" | "spine_events";
+  readonly table: "records" | "run_history" | "spine_events";
   readonly columns: string;
   readonly include?: string;
   readonly where?: string;
@@ -475,7 +480,54 @@ export const SPINE_HOME_READ_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
-const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+/** The index the PostgreSQL Explore reads order by when they place a record by event time, else first-copy time. */
+export const PLACEMENT_TIME_INDEX_NAME = "idx_pg_records_placement_time";
+
+/** The partial index of live records with no placement. `rs.explore.record_buckets` counts undated records only once it is valid. */
+export const PLACEMENT_MISSING_INDEX_NAME = "idx_pg_records_placement_missing";
+
+export const EXPLORE_PLACEMENT_READ_INDEXES = [
+  {
+    name: PLACEMENT_TIME_INDEX_NAME,
+    table: "records",
+    columns: "connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC",
+    where: "COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL",
+  },
+  // Live records with no placement: the bounded undated count (UNDATED_COUNT_CAP) reads this index, never the table.
+  // Expected plan: Limit -> Index Only Scan using idx_pg_records_placement_missing, ending at the cap + 1st row.
+  {
+    name: PLACEMENT_MISSING_INDEX_NAME,
+    table: "records",
+    columns: "connector_instance_id, stream",
+    where: "deleted = FALSE AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
+/**
+ * The record list's own order, for streams that order by `emitted_at` (those with no `cursor_field`): newest first,
+ * then primary key, over the rows that are not deleted (postgres-records.ts, `queryPostgresRecordPage`). Without it
+ * the list reads and sorts every row of the stream to return one page (5.7 s for 1.3 million rows). `emitted_at` is
+ * NOT NULL, so the list asks for no NULLS placement and this index serves both directions: a backward scan gives
+ * `order=asc`. The list text is the same with or without the index, so a read needs no check that it is valid. Built
+ * after start-up with CREATE INDEX CONCURRENTLY, never in schema setup.
+ */
+export const RECORDS_LIST_ORDER_INDEX_NAME = "idx_pg_records_list_order";
+export const RECORDS_LIST_ORDER_INDEXES = [
+  {
+    name: RECORDS_LIST_ORDER_INDEX_NAME,
+    table: "records",
+    columns: "connector_instance_id, stream, emitted_at DESC, primary_key_text DESC",
+    where: "deleted = FALSE",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
+// The existing after-listen maintenance owns concurrent build, cancellation and invalid-index repair.
+const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
+  ...RUN_HISTORY_INSTANCE_INDEXES,
+  ...SPINE_HOME_READ_INDEXES,
+  ...RECORDS_LIST_ORDER_INDEXES,
+  ...EXPLORE_PLACEMENT_READ_INDEXES,
+];
 // The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
 // connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
 // ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
@@ -483,7 +535,10 @@ const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_IND
 const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
   ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
   ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
-  ignoredTableIndexPatterns: [{ namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" }],
+  ignoredTableIndexPatterns: [
+    { namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" },
+    { namePattern: "^records_child_key_idx$", table: "records" },
+  ],
 };
 
 /** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
@@ -699,6 +754,11 @@ export function isPostgresStorageBackend() {
   return activeBackend === "postgres";
 }
 
+/** Test seam: a fake pool lets a test drive `withPostgresTransaction` without a database. Pass null to undo. */
+export function __setPostgresPoolForTest(fake: PgPool | null): void {
+  pool = fake;
+}
+
 export function getPostgresPool(): PgPool {
   if (!pool) {
     throw new Error("Postgres storage has not been initialized.");
@@ -840,7 +900,8 @@ function quotePostgresIdentifier(identifier: string): string {
  * deliberately narrower than a text search: application-owned compound checks
  * remain untouched, and a current schema takes no priority DDL path at all.
  */
-async function migratePostgresBrowserSurfaceLeasePriority(client: PoolClient): Promise<void> {
+async function migratePostgresBrowserSurfaceLeasePriority(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   await client.query("BEGIN");
   try {
     await client.query("SELECT pg_advisory_xact_lock($1, $2)", POSTGRES_LEASE_PRIORITY_MIGRATION_LOCK);
@@ -998,7 +1059,19 @@ async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolCli
   }
 }
 
-async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolClient): Promise<void> {
+/**
+ * Links made before they carried a client id keep none (see `migratePeopleOidcIdentityClient` in db.ts): each is proven
+ * by its person signing in through the service under the active client.
+ */
+async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Promise<void> {
+  await client.query("ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS client_id TEXT");
+}
+
+async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(
+  scope: SystemScope,
+  client: PoolClient
+): Promise<void> {
+  requireSystemScope(scope);
   const column = await client.query(`
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'browser_surface_leases'
@@ -1095,6 +1168,9 @@ async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS blob_owned_bytes BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS initialised INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_at TEXT;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_bytes BIGINT;
+    ALTER TABLE retained_size_connection ADD COLUMN IF NOT EXISTS measured_generation BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_ingested_at TEXT;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS latest_ingested_at TEXT;
     ALTER TABLE retained_size_stream ADD COLUMN IF NOT EXISTS earliest_record_time TEXT;
@@ -1105,7 +1181,8 @@ async function migratePostgresRetainedSizeStoredFigureColumns(client: PoolClient
   `);
 }
 
-async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): Promise<void> {
+async function migratePostgresRetainedSizeRejectionColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   const existingColumn = await client.query(
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema()
@@ -1179,7 +1256,8 @@ export async function postgresQueryWithoutJit<Row extends QueryResultRow = Query
   }
 }
 
-async function migratePostgresRecordRejectionBytePayload(client: PoolClient): Promise<void> {
+async function migratePostgresRecordRejectionBytePayload(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   await client.query("BEGIN");
   try {
     await client.query(`
@@ -1548,8 +1626,10 @@ async function acquireConnectorInstanceXactLock(client: PoolClient, connectorIns
       // connector-instance-write-coordinator.ts), so the original
       // lock_timeout error is not chained via `cause` — it carries no
       // information beyond the SQLSTATE already checked above.
+      // The advisory lock is the cross-process form of the writer gate: a live transaction holds it, and every
+      // transaction inside a write is bounded by the hold limit (see `withPostgresTransaction`), so this is busy.
       // biome-ignore lint/style/useErrorCause: matches ConnectorInstanceAdmissionError's existing no-arg constructor contract.
-      throw new ConnectorInstanceAdmissionError();
+      throw new ConnectorInstanceAdmissionError("gate_held");
     }
     throw err;
   }
@@ -1608,8 +1688,26 @@ export async function withPostgresTransaction<T>(
     bounds?: PostgresTransactionBounds | undefined;
   }
 ): Promise<T> {
+  // Inside a connector-instance write the transaction shares that write's liveness bound (see
+  // `runPostgresTransaction`). Outside a write nothing changes.
+  const writeSignal = currentConnectorInstanceWriteSignal();
   return await runPostgresTransaction(getPostgresPool(), fn, {
     bounds: options?.bounds,
+    liveness: writeSignal
+      ? {
+          boundMs: connectorInstanceWriteHoldLimitMs(),
+          commitInDoubt: (cause) => {
+            // What happened is not known, so this is never reported as "not saved": the caller replays the same
+            // write, and a replay of work already committed changes nothing (every durable write here is keyed by
+            // its record identity and compared with what is stored).
+            console.error(
+              `[postgres-transaction] commit outcome unknown after the write was cancelled ${JSON.stringify({ connector_instance_id: options?.lockConnectorInstanceId ?? null })}`
+            );
+            return new ConnectorInstanceStalledError({ cause, outcome: "unknown" });
+          },
+          signal: writeSignal,
+        }
+      : undefined,
     prepare: async (client) => {
       if (options?.lockConnectorInstanceId) {
         await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
@@ -1969,7 +2067,7 @@ export async function closePostgresStorage() {
  * acquisition and client checkout -- after a detected deadlock, rather than
  * resuming mid-batch against a client Postgres may have already aborted.
  */
-async function bootstrapPostgresSchemaOnce({
+async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
   log = (() => {
     /* no-op */
   }) as StorageLog,
@@ -1978,6 +2076,7 @@ async function bootstrapPostgresSchemaOnce({
   log?: StorageLog;
   bootstrapLockTimeoutMs?: number;
 } = {}): Promise<void> {
+  requireSystemScope(scope);
   const client = await getPostgresPool().connect();
   let bootstrapLockHeld = false;
   try {
@@ -3011,6 +3110,7 @@ async function bootstrapPostgresSchemaOnce({
         person_id TEXT PRIMARY KEY,
         subject_id TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
+        name_source TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider')),
         sign_in_name TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
         verifier_json TEXT,
         recovery_code_hash TEXT,
@@ -3030,6 +3130,7 @@ async function bootstrapPostgresSchemaOnce({
         inviting_allowed_at BIGINT
       );
 
+
       CREATE TABLE IF NOT EXISTS people_invites (
         invite_id  TEXT PRIMARY KEY,
         token_hash TEXT NOT NULL UNIQUE,
@@ -3048,16 +3149,51 @@ async function bootstrapPostgresSchemaOnce({
         tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
         tested_oidc_subject TEXT,
         tested_session_id_hash TEXT,
-        tested_until BIGINT
+        tested_until BIGINT,
+        tested_name TEXT,
+        tested_contact TEXT
       );
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_name TEXT;
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_contact TEXT;
 
       CREATE TABLE IF NOT EXISTS people_oidc_identities (
         issuer TEXT NOT NULL,
         oidc_subject TEXT NOT NULL,
         person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        client_id TEXT,
+        contact TEXT,
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
       );
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS contact TEXT;
+
+      -- Existing names: the install owner's placeholder is the default (the person the install was adopted with,
+      -- or before adoption its earliest person, while still called "Admin"). A person with no password of their
+      -- own who signs in through a service was made by an invitation, whose name an admin typed ('invite').
+      -- Everyone else is 'typed': the invitation record is gone, so a person who joined with a password and kept
+      -- the invited name cannot be told from one who typed it, and keeping it is the safe side. Runs once, when
+      -- the column is added.
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'people' AND column_name = 'name_source'
+        ) THEN
+          ALTER TABLE people ADD COLUMN name_source TEXT NOT NULL DEFAULT 'default'
+            CHECK (name_source IN ('default', 'invite', 'typed', 'provider'));
+          UPDATE people SET name_source = CASE
+            WHEN name = 'Admin' AND subject_id = COALESCE(
+              (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+              (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+            ) THEN 'default'
+            WHEN verifier_json IS NULL AND EXISTS (SELECT 1 FROM people_oidc_identities i WHERE i.person_id = people.person_id)
+              AND subject_id <> COALESCE(
+                (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+                (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+              ) THEN 'invite'
+            ELSE 'typed' END;
+        END IF;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
@@ -3082,7 +3218,7 @@ async function bootstrapPostgresSchemaOnce({
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS owner_session_hash TEXT;
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS registration_revision TEXT NOT NULL DEFAULT '';
       ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
-      DO $ BEGIN
+      DO $$ BEGIN
         IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
           ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
         END IF;
@@ -3688,6 +3824,7 @@ async function bootstrapPostgresSchemaOnce({
         record_key TEXT NOT NULL,
         record_json JSONB NOT NULL,
         emitted_at TEXT NOT NULL,
+        first_copied_at TEXT,
         -- Record SEMANTIC time (manifest consent_time_field/cursor_field from
         -- record_json, coerced/epoch-aware, fallback emitted_at). Drives the
         -- Explore merged-timeline SORT; pagination/membership stays anchored on
@@ -3970,6 +4107,9 @@ async function bootstrapPostgresSchemaOnce({
         record_rejection_count    BIGINT NOT NULL DEFAULT 0,
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
+        measured_at               TEXT,
+        measured_bytes            BIGINT,
+        measured_generation       BIGINT NOT NULL DEFAULT 0,
         blob_owned_bytes          BIGINT NOT NULL DEFAULT 0,
         generation                BIGINT NOT NULL DEFAULT 0,
         initialised               INTEGER NOT NULL DEFAULT 0
@@ -4017,6 +4157,13 @@ async function bootstrapPostgresSchemaOnce({
         dirty                     INTEGER NOT NULL DEFAULT 1,
         computed_at               TEXT,
         PRIMARY KEY(connector_instance_id, stream, record_family)
+      );
+
+      -- One row. A full rebuild replaces every row it measures, so the row generations restart; this counter does
+      -- not. A refresh pass reads it before it reads anything and publishes only if it is unchanged.
+      CREATE TABLE IF NOT EXISTS retained_size_epoch (
+        id    INTEGER PRIMARY KEY CHECK (id = 1),
+        epoch BIGINT NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS retained_size_top_rows (
@@ -4511,29 +4658,31 @@ async function bootstrapPostgresSchemaOnce({
       );
     `);
 
-    await ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client);
+    await ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(scope, client);
     await migratePostgresBrowserSurfaceLeaseLifecycleChecks(client);
-    await migratePostgresBrowserSurfaceLeasePriority(client);
-    await migratePostgresRecordRejectionBytePayload(client);
+    await migratePostgresBrowserSurfaceLeasePriority(scope, client);
+    await migratePostgresRecordRejectionBytePayload(scope, client);
+    await migratePostgresPeopleOidcIdentityClient(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
-    await migratePostgresRetainedSizeRejectionColumns(client);
+    await migratePostgresRetainedSizeRejectionColumns(scope, client);
     await migratePostgresRetainedSizeStoredFigureColumns(client);
     await migratePostgresSpineSourceColumns(client);
-    await migratePostgresDeviceExporterColumns(client);
-    await migratePostgresManifestWriteViolations(client);
+    await migratePostgresDeviceExporterColumns(scope, client);
+    await migratePostgresManifestWriteViolations(scope, client);
     await migratePostgresBlobBindingsJsonPath(client);
-    await migratePostgresConnectorSyncStateInstanceColumns(client);
-    await migratePostgresConnectorDetailGapInstanceColumns(client);
-    await migratePostgresSchedulerInstanceColumns(client);
-    await migratePostgresRunHistoryRename(client);
+    await migratePostgresConnectorSyncStateInstanceColumns(scope, client);
+    await migratePostgresConnectorDetailGapInstanceColumns(scope, client);
+    await migratePostgresSchedulerInstanceColumns(scope, client);
+    await migratePostgresRunHistoryRename(scope, client);
     await migratePostgresRunHistoryCompletedAtNullable(client);
     await migratePostgresRunHistorySchedulerManagedDefault(client, { log });
     await migratePostgresConnectorMaintenanceCursorNameCheck(client);
-    await migratePostgresRecordsBlobSearchInstanceColumns(client);
+    await ensurePostgresRecordsPlacementColumns(client, { log });
+    await migratePostgresRecordsBlobSearchInstanceColumns(scope, client);
     // Legacy blob tables gain connector_instance_id in the migration above.
     await client.query(`CREATE INDEX IF NOT EXISTS idx_blobs_instance_blob_id
       ON blobs(connector_instance_id, blob_id)`);
-    await migratePostgresClientEventSubscriptionAuthority(client);
+    await migratePostgresClientEventSubscriptionAuthority(scope, client);
     // Install the ledger BEFORE the first data migration that consults it.
     // A migration that reads a missing ledger table would have to guess its
     // own completion, which is the defect the ledger exists to remove.
@@ -4548,8 +4697,8 @@ async function bootstrapPostgresSchemaOnce({
         WHERE artifact_sha256 IS NOT NULL AND superseded_by_batch_id IS NULL`);
     }
     await migratePostgresRenamedConnectorIds(client, { log });
-    await migratePostgresLocalDeviceConnectorInstances(client, { log });
-    await migratePostgresRunHistoryDeviceRunProvenance(client, { log });
+    await migratePostgresLocalDeviceConnectorInstances(scope, client, { log });
+    await migratePostgresRunHistoryDeviceRunProvenance(scope, client, { log });
     // After the rename/rebuild migrations and the scheduler_managed repairs
     // above (the rename/rebuild can swap run_history for the legacy table). A nullable ADD COLUMN with no default is
     // catalog-only (no table rewrite), but it still needs a momentary
@@ -4566,12 +4715,12 @@ async function bootstrapPostgresSchemaOnce({
       await client.query("ROLLBACK");
       throw error;
     }
-    await migratePostgresLegacyConnectorInstancesToDefaultAccount(client);
+    await migratePostgresLegacyConnectorInstancesToDefaultAccount(scope, client);
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
     await migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client);
     await migratePostgresStreamEvidenceRunRegistry(client);
     await migratePostgresOwnerDeviceAuthWrongAttempts(client);
-    await migratePostgresSemanticEmbeddingToVector(client, log);
+    await migratePostgresSemanticEmbeddingToVector(scope, client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);
     await ensurePostgresClientReadTimeIndex(client, log);
@@ -4579,6 +4728,7 @@ async function bootstrapPostgresSchemaOnce({
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
     await ensurePostgresConnectorSummarySourceRevisionPrimitive(client);
+    await installPostgresRecordLiveCounts(scope, client);
     await enforcePostgresBloatControlAutovacuumPolicy(client);
     await ensurePostgresDerivedIndexMaintenanceReceiptTable(client);
   } finally {
@@ -4634,7 +4784,7 @@ export async function bootstrapPostgresSchema({
   log = NOOP_STORAGE_LOG,
   bootstrapLockTimeoutMs,
   sleep = (delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)),
-  runOnce = bootstrapPostgresSchemaOnce,
+  runOnce = (options) => bootstrapPostgresSchemaOnce(systemScope("PostgreSQL schema setup and migrations"), options),
 }: BootstrapDeadlockRetryOptions = {}): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -5225,7 +5375,13 @@ function semanticHotHnswIndexName(connectorId: string, connectorInstanceId: stri
   return `${SEMANTIC_HOT_HNSW_INDEX_PREFIX}${connector}_${instance}`.slice(0, 63);
 }
 
-async function ensureSemanticHotHnswIndexes(client: PoolClient, log: StorageLog, deadline: number): Promise<void> {
+async function ensureSemanticHotHnswIndexes(
+  scope: SystemScope,
+  client: PoolClient,
+  log: StorageLog,
+  deadline: number
+): Promise<void> {
+  requireSystemScope(scope);
   if (!(await hasPgvectorExtension(client))) {
     return;
   }
@@ -5342,6 +5498,7 @@ export async function runPostgresSemanticHnswMaintenance({
   if (!isPostgresStorageBackend()) {
     return;
   }
+  const scope = systemScope("rank hot semantic index candidates across the installation");
   const client = await getPostgresLockPool().connect();
   let lockHeld = false;
   let sessionSettingsApplied = false;
@@ -5371,7 +5528,7 @@ export async function runPostgresSemanticHnswMaintenance({
     sessionSettingsApplied = true;
     await client.query(`SET lock_timeout = ${POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS}`);
     await ensureSemanticEmbeddingHnswIndex(client, log, deadline);
-    await ensureSemanticHotHnswIndexes(client, log, deadline);
+    await ensureSemanticHotHnswIndexes(scope, client, log, deadline);
     await updateSemanticHnswBuildState(client, {
       completedAt: new Date().toISOString(),
       lastError: null,
@@ -5956,11 +6113,13 @@ export function __schedulePostgresSemanticHnswMaintenanceForTest(options: {
  * Spec: openspec/changes/migrate-postgres-semantic-index-to-pgvector/
  */
 async function migratePostgresSemanticEmbeddingToVector(
+  scope: SystemScope,
   client: PoolClient,
   log: StorageLog = () => {
     /* no-op */
   }
 ): Promise<void> {
+  requireSystemScope(scope);
   if (!(await hasPgvectorExtension(client))) {
     semanticEmbeddingColumnMode = "jsonb";
     semanticIterativeScanSupported = false;
@@ -6068,7 +6227,8 @@ async function hasPostgresColumn(client: PoolClient, table: string, column: stri
   return (result.rowCount ?? 0) > 0;
 }
 
-async function migratePostgresClientEventSubscriptionAuthority(client: PoolClient): Promise<void> {
+async function migratePostgresClientEventSubscriptionAuthority(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   await client.query(
     `ALTER TABLE client_event_subscriptions
        ADD COLUMN IF NOT EXISTS authority_kind TEXT NOT NULL DEFAULT 'client_grant'`
@@ -6106,12 +6266,12 @@ async function migratePostgresClientEventSubscriptionAuthority(client: PoolClien
   );
 }
 
-function makeDefaultAccountConnectorInstanceId(ownerSubjectId: string, connectorId: string): string {
-  const hash = hashKey(`${ownerSubjectId}\n${connectorId}\naccount\ndefault`);
-  return `cin_${hash.slice(0, 24)}`;
-}
-
-async function defaultConnectorInstanceIdForBackfill(client: PoolClient, connectorId: string): Promise<string> {
+async function defaultConnectorInstanceIdForBackfill(
+  scope: SystemScope,
+  client: PoolClient,
+  connectorId: string
+): Promise<string> {
+  requireSystemScope(scope);
   const result = await client.query(
     `SELECT connector_instance_id
        FROM connector_instances
@@ -6127,10 +6287,11 @@ async function defaultConnectorInstanceIdForBackfill(client: PoolClient, connect
   if (multiplePeople) {
     return `cin_unattributed_${hashKey(connectorId).slice(0, 24)}`;
   }
-  return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
+  return makeConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId, "account", "default");
 }
 
-async function migratePostgresConnectorSyncStateInstanceColumns(client: PoolClient): Promise<void> {
+async function migratePostgresConnectorSyncStateInstanceColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   const hasOwnerColumn = await hasPostgresColumn(client, "connector_state", "connector_instance_id");
   const hasGrantColumn = await hasPostgresColumn(client, "grant_connector_state", "connector_instance_id");
   if (hasOwnerColumn && hasGrantColumn) {
@@ -6156,7 +6317,7 @@ async function migratePostgresConnectorSyncStateInstanceColumns(client: PoolClie
     const instanceIds = new Map();
     const resolveInstanceId = async (connectorId: string): Promise<string> => {
       if (!instanceIds.has(connectorId)) {
-        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(client, connectorId));
+        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(scope, client, connectorId));
       }
       return instanceIds.get(connectorId);
     };
@@ -6206,7 +6367,8 @@ async function migratePostgresConnectorSyncStateInstanceColumns(client: PoolClie
   }
 }
 
-async function migratePostgresConnectorDetailGapInstanceColumns(client: PoolClient): Promise<void> {
+async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   // A pre-lease schema can contain interrupted in_progress rows with no owner
   // tuple. Bootstrap is the bounded recovery point: deployment requires zero
   // active runs and a single-version restart, not mixed-version operation.
@@ -6253,7 +6415,7 @@ async function migratePostgresConnectorDetailGapInstanceColumns(client: PoolClie
     const instanceIds = new Map();
     const resolveInstanceId = async (connectorId: string): Promise<string> => {
       if (!instanceIds.has(connectorId)) {
-        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(client, connectorId));
+        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(scope, client, connectorId));
       }
       return instanceIds.get(connectorId);
     };
@@ -6352,7 +6514,8 @@ async function migratePostgresConnectorDetailGapInstanceColumns(client: PoolClie
   }
 }
 
-async function migratePostgresSchedulerInstanceColumns(client: PoolClient): Promise<void> {
+async function migratePostgresSchedulerInstanceColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   // A fresh install's run_history table (created directly by the CREATE
   // TABLE IF NOT EXISTS above) already has connector_instance_id NOT NULL
   // from the start — this legacy scheduler_run_history-specific backfill
@@ -6373,7 +6536,7 @@ async function migratePostgresSchedulerInstanceColumns(client: PoolClient): Prom
     const instanceIds = new Map();
     const resolveInstanceId = async (connectorId: string): Promise<string> => {
       if (!instanceIds.has(connectorId)) {
-        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(client, connectorId));
+        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(scope, client, connectorId));
       }
       return instanceIds.get(connectorId);
     };
@@ -6497,7 +6660,8 @@ async function migratePostgresSchedulerInstanceColumns(client: PoolClient): Prom
 // idempotency marker needed — no persisted provenance marker on
 // run_history rows, and no run_id-IS-NULL special case: a rolled-back
 // attempt leaves nothing partially merged to re-guard against.
-async function reconcilePostgresLegacySchedulerRunHistory(client: PoolClient): Promise<void> {
+async function reconcilePostgresLegacySchedulerRunHistory(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   // Snapshot run_history's OWN pre-existing run_id-IS-NULL row count
   // before the merge — needed below to isolate exactly how many NULL rows
   // this merge itself added, since run_history may already carry its own
@@ -6628,7 +6792,8 @@ async function reconcilePostgresLegacySchedulerRunHistory(client: PoolClient): P
   }
 }
 
-async function migratePostgresRunHistoryRename(client: PoolClient): Promise<void> {
+async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   const legacyExists = await hasPostgresTable(client, "scheduler_run_history");
   if (!legacyExists) {
     return;
@@ -6651,7 +6816,7 @@ async function migratePostgresRunHistoryRename(client: PoolClient): Promise<void
         // are needed here, not the ALTER/ADD COLUMN/index-rename steps
         // the fresh-rename branch below performs on a table that just
         // became run_history for the first time.
-        await reconcilePostgresLegacySchedulerRunHistory(client);
+        await reconcilePostgresLegacySchedulerRunHistory(scope, client);
         await client.query("DROP TABLE scheduler_run_history");
       } else {
         await client.query("DROP TABLE run_history");
@@ -6829,7 +6994,8 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
   operationName: string,
   timeouts: PostgresMigrationTimeouts,
   log: StorageLog,
-  operation: () => Promise<T>
+  operation: () => Promise<T>,
+  blocked: { readonly data: string; readonly tables: string } = { data: "run_history ownership data", tables: "run_history or spine_events" }
 ): Promise<T> {
   for (let attempt = 1; attempt <= PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS; attempt += 1) {
     try {
@@ -6841,7 +7007,7 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
       }
       if (attempt === PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS) {
         throw new Error(
-          `Postgres boot migration ${operationName} timed out after ${attempt} attempts (${timeoutKind}; lock_timeout=${timeouts.lockTimeoutMs}ms; statement_timeout=${timeouts.statementTimeoutMs}ms). The timed-out transaction rolled back and the last committed migration cursor remains intact. Bootstrap stopped to avoid serving with incomplete run_history ownership data. Resolve transactions blocking run_history or spine_events (inspect pg_stat_activity/pg_locks), then restart.`,
+          `Postgres boot migration ${operationName} timed out after ${attempt} attempts (${timeoutKind}; lock_timeout=${timeouts.lockTimeoutMs}ms; statement_timeout=${timeouts.statementTimeoutMs}ms). The timed-out transaction rolled back and the last committed migration cursor remains intact. Bootstrap stopped to avoid serving with incomplete ${blocked.data}. Resolve transactions blocking ${blocked.tables} (inspect pg_stat_activity/pg_locks), then restart.`,
           { cause: err }
         );
       }
@@ -6853,6 +7019,43 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
     }
   }
   throw new Error(`Postgres boot migration ${operationName} exhausted its retry loop unexpectedly.`);
+}
+
+/**
+ * The columns Explore places a record by: `records.semantic_time` (DEFAULT '', so O(1): no mass UPDATE on the live
+ * table; the chunked backfill fills real values) and `records.first_copied_at` (nullable, no default, so existing rows
+ * stay NULL). Both ADD COLUMNs are catalog-only (no rewrite), but each needs ACCESS EXCLUSIVE on `records`, and
+ * `ADD COLUMN IF NOT EXISTS` takes that lock even when the column is already there. A request for it queues every
+ * later read and write on `records` behind it, so with a long transaction on `records` an unbounded wait keeps the
+ * service from starting. So the ALTER runs only when the column is missing, and then under the bounded lock wait and
+ * retry of the run_history repairs: a contended `records` stops boot with a typed, resumable error. Ingest and the
+ * placement reads need the columns, so boot does not serve without them.
+ */
+async function ensurePostgresRecordsPlacementColumns(
+  client: PoolClient,
+  { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
+): Promise<void> {
+  const columns = [
+    { column: "semantic_time", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''" },
+    { column: "first_copied_at", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS first_copied_at TEXT" },
+  ] as const;
+  for (const { column, ddl } of columns) {
+    // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
+    if (await hasPostgresColumn(client, "records", column)) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
+    await retryPostgresRunHistoryMigrationTimeout(
+      `records ${column} column`,
+      PG_RUN_HISTORY_DEFAULT_TIMEOUTS,
+      log,
+      () =>
+        withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_DEFAULT_TIMEOUTS, async () => {
+          await client.query(ddl);
+        }),
+      { data: "the records placement columns", tables: "records" }
+    );
+  }
 }
 
 async function migratePostgresRunHistorySchedulerManagedDefault(
@@ -6900,9 +7103,11 @@ async function migratePostgresRunHistorySchedulerManagedDefault(
  * still-true row; a COMPLETE receipt skips the whole pass on later boots.
  */
 async function migratePostgresRunHistoryDeviceRunProvenance(
+  scope: SystemScope,
   client: PoolClient,
   { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
 ): Promise<{ changedRows: number; skippedByReceipt: boolean }> {
+  requireSystemScope(scope);
   const claim = await claimPostgresMigration(client, RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID, {
     leaseDurationMs: PG_RUN_HISTORY_PROVENANCE_LEASE_MS,
     leaseOwner: `${process.pid}@${POSTGRES_MIGRATION_LEASE_OWNER_NONCE}`,
@@ -7017,7 +7222,8 @@ async function migratePostgresConnectorMaintenanceCursorNameCheck(client: PoolCl
   );
 }
 
-async function migratePostgresRecordsBlobSearchInstanceColumns(client: PoolClient): Promise<void> {
+async function migratePostgresRecordsBlobSearchInstanceColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   const checks: boolean[] = [];
   await sequentially(
     [
@@ -7038,7 +7244,7 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(client: PoolClien
   );
   await client.query("ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS fields_fingerprint TEXT");
   if (checks.every(Boolean)) {
-    await ensurePostgresChangesFloor(client);
+    await ensurePostgresChangesFloor(scope, client);
     await ensurePostgresRecordsBlobSearchInstanceIndexes(client);
     return;
   }
@@ -7048,7 +7254,7 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(client: PoolClien
     const instanceIds = new Map();
     const resolveInstanceId = async (connectorId: string): Promise<string> => {
       if (!instanceIds.has(connectorId)) {
-        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(client, connectorId));
+        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(scope, client, connectorId));
       }
       return instanceIds.get(connectorId);
     };
@@ -7174,7 +7380,7 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(client: PoolClien
     }
     throw err;
   }
-  await ensurePostgresChangesFloor(client);
+  await ensurePostgresChangesFloor(scope, client);
   await ensurePostgresRecordsBlobSearchInstanceIndexes(client);
 }
 
@@ -7185,7 +7391,8 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(client: PoolClien
 // transaction, so an interrupted seed cannot leave a column that makes the next
 // startup skip it. Runs after the instance-namespace migration so both tables
 // carry connector_instance_id.
-async function ensurePostgresChangesFloor(client: PoolClient): Promise<void> {
+async function ensurePostgresChangesFloor(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   if (await hasPostgresColumn(client, "version_counter", "changes_floor")) {
     return;
   }
@@ -7220,13 +7427,10 @@ async function ensurePostgresChangesFloor(client: PoolClient): Promise<void> {
 
 async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient): Promise<void> {
   await withPostgresAdvisoryLock(client, RECORDS_BLOB_SEARCH_INDEX_LOCK_ID, async () => {
-    // semantic_time on EXISTING records tables: add (idempotent), DEFAULT '' so the
-    // boot migration is O(1) (no mass UPDATE on the live multi-million-row table —
-    // that bloat/lock is avoided). Existing rows keep ''; the substrate read
-    // COALESCEs '' -> emitted_at, so the merged-timeline sort is no worse than the
-    // prior order until the chunked per-record semantic backfill (Step B) populates
-    // the real values. New writes set semantic_time at ingest.
-    await client.query("ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''");
+    // semantic_time and first_copied_at are added by `ensurePostgresRecordsPlacementColumns`, under a bounded lock wait.
+    // Existing rows keep semantic_time ''; the substrate read COALESCEs '' -> emitted_at, so the merged-timeline sort is
+    // no worse than the prior order until the chunked per-record semantic backfill (Step B) populates the real values.
+    // New writes set semantic_time at ingest.
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)",
@@ -7702,11 +7906,13 @@ function legacyLocalDeviceConnectorId(connectorId: string, sourceInstanceId: str
 }
 
 async function mergeEquivalentPostgresConnectorInstances(
+  scope: SystemScope,
   client: PoolClient,
   legacyId: string,
   canonicalId: string,
   { skipDeviceSourceInstanceRewrite = false }: { skipDeviceSourceInstanceRewrite?: boolean } = {}
 ): Promise<void> {
+  requireSystemScope(scope);
   if (legacyId === canonicalId) {
     return;
   }
@@ -7850,6 +8056,7 @@ async function mergeEquivalentPostgresConnectorInstances(
 }
 
 async function resolveLocalDeviceMigrationIdentity(
+  scope: SystemScope,
   client: PoolClient,
   row: LocalDeviceMigrationRow,
   connectorKey: string,
@@ -7857,6 +8064,7 @@ async function resolveLocalDeviceMigrationIdentity(
   sourceBinding: Record<string, string>,
   sourceBindingKey: string
 ): Promise<{ existingBindingInstanceId: string | null; legacyInstanceId: string | null } | null> {
+  requireSystemScope(scope);
   const legacyIds = await client.query<{ connector_instance_id: string }>(
     `SELECT DISTINCT connector_instance_id
        FROM (
@@ -7901,7 +8109,7 @@ async function resolveLocalDeviceMigrationIdentity(
     ) {
       throw new Error(`Conflicting local-device connector instance migration for ${oldConnectorId}`);
     }
-    await mergeEquivalentPostgresConnectorInstances(client, legacyBindingInstanceId, existingBindingInstanceId);
+    await mergeEquivalentPostgresConnectorInstances(scope, client, legacyBindingInstanceId, existingBindingInstanceId);
     if (row.connector_instance_id === legacyBindingInstanceId) {
       row.connector_instance_id = existingBindingInstanceId;
     }
@@ -8101,6 +8309,7 @@ async function rewritePostgresAuthoritativeConnectorId(
  * a scope whose canonical identity does not exist yet.
  */
 async function enqueuePostgresLocalDeviceProjectionRepair(
+  scope: SystemScope,
   client: PoolClient,
   {
     connectorInstanceId,
@@ -8122,6 +8331,7 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
     scopeConnectorInstanceIds?: readonly string[];
   }
 ): Promise<number> {
+  requireSystemScope(scope);
   const scopes = new Set<string>();
   await sequentially(PG_LOCAL_DEVICE_DERIVED_PROJECTION_TABLES, async (table) => {
     if (!(await hasPostgresColumn(client, table, "connector_instance_id"))) {
@@ -8177,9 +8387,11 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
 }
 
 async function migratePostgresLocalDeviceConnectorRow(
+  scope: SystemScope,
   client: PoolClient,
   row: LocalDeviceMigrationRow & Record<string, unknown>
 ): Promise<LocalDeviceRowOutcome> {
+  requireSystemScope(scope);
   // The live enrollment path keys this binding by its stable collector
   // name. device_id/source_instance_id are per-enrollment facts, so using
   // them here makes a completed enrollment look like a conflicting second
@@ -8204,6 +8416,7 @@ async function migratePostgresLocalDeviceConnectorRow(
   const oldConnectorId = legacyLocalDeviceConnectorId(row.connector_id, row.source_instance_id);
 
   const identity = await resolveLocalDeviceMigrationIdentity(
+    scope,
     client,
     row,
     connectorKey,
@@ -8283,7 +8496,7 @@ async function migratePostgresLocalDeviceConnectorRow(
     });
   });
 
-  const repairScopes = await enqueuePostgresLocalDeviceProjectionRepair(client, {
+  const repairScopes = await enqueuePostgresLocalDeviceProjectionRepair(scope, client, {
     connectorInstanceId,
     newConnectorId,
     nowIso: now,
@@ -8584,7 +8797,11 @@ async function assertPostgresConnectorInstanceClassCanMerge(
  * supported writer changes the class after discovery, this loop either sees
  * that newer shape before mutation or rolls back and retries from scratch.
  */
-async function coalesceExactPostgresLocalDeviceBindingDuplicates(client: PoolClient): Promise<number> {
+async function coalesceExactPostgresLocalDeviceBindingDuplicates(
+  scope: SystemScope,
+  client: PoolClient
+): Promise<number> {
+  requireSystemScope(scope);
   let repairScopesEnqueued = 0;
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: each completed class changes the next class discovery and must commit independently.
@@ -8609,7 +8826,7 @@ async function coalesceExactPostgresLocalDeviceBindingDuplicates(client: PoolCli
       await assertPostgresConnectorInstanceClassCanMerge(client, revalidated);
       for (const legacyId of revalidated.legacyIds) {
         // biome-ignore lint/performance/noAwaitInLoops: each generic merger operates on the same locked class transaction.
-        repairScopesEnqueued += await enqueuePostgresLocalDeviceProjectionRepair(client, {
+        repairScopesEnqueued += await enqueuePostgresLocalDeviceProjectionRepair(scope, client, {
           connectorInstanceId: legacyId,
           deleteProjectionRows: false,
           newConnectorId: revalidated.connectorId,
@@ -8622,7 +8839,7 @@ async function coalesceExactPostgresLocalDeviceBindingDuplicates(client: PoolCli
         // points at the stable identity. This branch may not even inspect
         // that unbounded migration input; ordinary/blocked/resume claims use
         // the default path above and keep its source-row rewrite intact.
-        await mergeEquivalentPostgresConnectorInstances(client, legacyId, revalidated.canonicalId, {
+        await mergeEquivalentPostgresConnectorInstances(scope, client, legacyId, revalidated.canonicalId, {
           skipDeviceSourceInstanceRewrite: true,
         });
       }
@@ -8816,9 +9033,11 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
 }
 
 async function migratePostgresLocalDeviceConnectorInstances(
+  scope: SystemScope,
   client: PoolClient,
   { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
 ): Promise<LocalDeviceCanonicalizationReceipt> {
+  requireSystemScope(scope);
   const skipped: LocalDeviceCanonicalizationReceipt = {
     changedRows: 0,
     processedSourceRows: 0,
@@ -8838,7 +9057,7 @@ async function migratePostgresLocalDeviceConnectorInstances(
     await assertNoUnresolvedPostgresLocalDeviceBindingCollision(client);
     return {
       ...skipped,
-      repairScopesEnqueued: await coalesceExactPostgresLocalDeviceBindingDuplicates(client),
+      repairScopesEnqueued: await coalesceExactPostgresLocalDeviceBindingDuplicates(scope, client),
     };
   }
 
@@ -8894,7 +9113,7 @@ async function migratePostgresLocalDeviceConnectorInstances(
       let batchChangedRows = 0;
       let batchRepairScopes = 0;
       await sequentially(page.rows, async (row) => {
-        const outcome = await migratePostgresLocalDeviceConnectorRow(client, row);
+        const outcome = await migratePostgresLocalDeviceConnectorRow(scope, client, row);
         batchChangedRows += outcome.changedRows;
         batchRepairScopes += outcome.repairScopes;
       });
@@ -9073,7 +9292,11 @@ function pgIdentifier(identifier: string): string {
   return `"${String(identifier).replaceAll('"', '""')}"`;
 }
 
-async function migratePostgresLegacyConnectorInstancesToDefaultAccount(client: PoolClient): Promise<void> {
+async function migratePostgresLegacyConnectorInstancesToDefaultAccount(
+  scope: SystemScope,
+  client: PoolClient
+): Promise<void> {
+  requireSystemScope(scope);
   await client.query("BEGIN");
   try {
     // Relax/replace the source_kind CHECK constraint inside the same
@@ -9113,7 +9336,7 @@ async function migratePostgresLegacyConnectorInstancesToDefaultAccount(client: P
 
     await sequentially(legacyRows.rows, async (legacy) => {
       const oldId = legacy.connector_instance_id;
-      const newId = makeDefaultAccountConnectorInstanceId(legacy.owner_subject_id, legacy.connector_id);
+      const newId = makeConnectorInstanceId(legacy.owner_subject_id, legacy.connector_id, "account", "default");
       const now = new Date().toISOString();
       const dest = await client.query(
         `SELECT connector_instance_id
@@ -9398,7 +9621,8 @@ async function migratePostgresBlobBindingsJsonPath(client: PoolClient): Promise<
   }
 }
 
-async function migratePostgresManifestWriteViolations(client: PoolClient): Promise<void> {
+async function migratePostgresManifestWriteViolations(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   const column = await client.query(
     `SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema()
@@ -9439,7 +9663,8 @@ async function migratePostgresManifestWriteViolations(client: PoolClient): Promi
   }
 }
 
-async function migratePostgresDeviceExporterColumns(client: PoolClient): Promise<void> {
+async function migratePostgresDeviceExporterColumns(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
   await client.query(`
     ALTER TABLE device_exporters
       ADD COLUMN IF NOT EXISTS agent_version TEXT,

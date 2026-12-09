@@ -56,6 +56,14 @@ test("draws nothing when the household has no sign-in service", async () => {
   await withSetting({ provider: null }, undefined, (root) => assert.equal(root.textContent, ""))
 })
 
+test("an older link no sign-in has proven yet is not called linked, and reads as waiting for the next sign-in", async () => {
+  await withSetting({ ...available, linked: false, waiting: true, hasPassword: true }, undefined, (root) => {
+    assert.match(root.textContent ?? "", /Pocket ID[\s\S]*Waiting for your next sign-in/u)
+    assert.doesNotMatch(root.textContent ?? "", /Not linked|\bLinked\b/u)
+    assert.ok([...root.querySelectorAll("button")].some((button) => button.textContent === "Link Pocket ID"), "they can still link it with their password")
+  })
+})
+
 test("a person without the service asks for their password before adding it", async () => {
   await withSetting({ ...available, linked: false, hasPassword: true }, undefined, async (root, dom) => {
     assert.match(root.textContent ?? "", /Pocket ID[\s\S]*Not linked/u)
