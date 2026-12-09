@@ -52,6 +52,8 @@ export function createAutoUpdateStateRows() {
       ].map((row) => ({ json: row.json, key: row.key, version: Number(row.version) }));
     },
     async put(key: string, json: string | null, expectedVersion: number): Promise<boolean> {
+      // A zoned time written by the server, not a SQL clock turned into text.
+      const writtenAt = new Date().toISOString();
       if (isPostgresStorageBackend()) {
         if (json === null) {
           const result = await postgresQuery(
@@ -63,12 +65,12 @@ export function createAutoUpdateStateRows() {
         const result =
           expectedVersion === 0
             ? await postgresQuery(
-                "INSERT INTO connector_auto_update_state(state_key, state_json, version, updated_at) VALUES ($1, $2, 1, clock_timestamp()::text) ON CONFLICT(state_key) DO NOTHING",
-                [key, json]
+                "INSERT INTO connector_auto_update_state(state_key, state_json, version, updated_at) VALUES ($1, $2, 1, $3) ON CONFLICT(state_key) DO NOTHING",
+                [key, json, writtenAt]
               )
             : await postgresQuery(
-                "UPDATE connector_auto_update_state SET state_json = $2, version = version + 1, updated_at = clock_timestamp()::text WHERE state_key = $1 AND version = $3",
-                [key, json, expectedVersion]
+                "UPDATE connector_auto_update_state SET state_json = $2, version = version + 1, updated_at = $4 WHERE state_key = $1 AND version = $3",
+                [key, json, expectedVersion, writtenAt]
               );
         return (result.rowCount ?? 0) > 0;
       }
@@ -85,13 +87,13 @@ export function createAutoUpdateStateRows() {
           execDynamicSqlAcknowledged("DELETE FROM connector_auto_update_state WHERE state_key = ?", [key]);
         } else if (row) {
           execDynamicSqlAcknowledged(
-            "UPDATE connector_auto_update_state SET state_json = ?, version = version + 1, updated_at = datetime('now') WHERE state_key = ?",
-            [json, key]
+            "UPDATE connector_auto_update_state SET state_json = ?, version = version + 1, updated_at = ? WHERE state_key = ?",
+            [json, writtenAt, key]
           );
         } else {
           execDynamicSqlAcknowledged(
-            "INSERT INTO connector_auto_update_state(state_key, state_json, version, updated_at) VALUES (?, ?, 1, datetime('now'))",
-            [key, json]
+            "INSERT INTO connector_auto_update_state(state_key, state_json, version, updated_at) VALUES (?, ?, 1, ?)",
+            [key, json, writtenAt]
           );
         }
         return true;
