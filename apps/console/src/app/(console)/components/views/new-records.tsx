@@ -9,6 +9,7 @@ import { entryDay } from "../../explore/explore-feed-grouping.ts";
 import { recordClockLabel, recordTimeValue, writtenRecordDay } from "../../explore/record-calendar-day.ts";
 import { RecordRow, RecordRunRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
+import { NO_NAME_FALLBACK } from "../../lib/connection-display-name.ts";
 import { readSourceName, type HistorySource } from "../../history/source-names.ts";
 import { HOME_RECORD_ROW_LIMIT, homeMoreRecords } from "./home-copy.ts";
 
@@ -28,19 +29,22 @@ function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKi
 }
 
 /**
- * How many of the newest records are dated today, and from how many data sources. The count is exact only when
- * the read returned every record (`hasMore` false); with more behind the page it is a floor (`partial`), because
- * the page is not known to be ordered by the timestamp counted here, so an older row on it does not prove today's
- * records ended. Null when the person's day is not known.
+ * How many of today's records the rows on Home account for (each row's own records plus its "and N more"), and
+ * from how many data sources. A count printed over rows is the count of those rows. It is exact only when the read
+ * returned every record (`hasMore` false) and no row was cut by Home's row limit; otherwise it is a floor
+ * (`partial`), because the page is not known to be ordered by the timestamp counted here, so an older row on it
+ * does not prove today's records ended. Null when the person's day is not known.
  */
 export function homeTodayRecords(entries: ExplorerFeedEntry[], { offset, timeZone, hiddenKinds = [], hasMore, now }: { offset: number | null; timeZone?: string; hiddenKinds?: HiddenKinds; hasMore: boolean; now: number }): { records: number; sources: number; partial: boolean } | null {
   if (offset === null) return null;
   const today = personDay(now, offset);
-  const todays = eligibleHomeEntries(entries, hiddenKinds).filter(entry => entryDay(entry, timeZone ?? offset) === today);
+  const eligibleToday = eligibleHomeEntries(entries, hiddenKinds).filter(entry => entryDay(entry, timeZone ?? offset) === today).length;
+  const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone).filter(row => row.day === today);
+  const records = rows.reduce((sum, row) => sum + ("run" in row && row.run ? row.run.run.length : 1) + row.more, 0);
   return {
-    partial: hasMore,
-    records: todays.length,
-    sources: new Set(todays.map(entry => entry.connectionId ?? entry.connectorId)).size,
+    partial: hasMore || records < eligibleToday || rows.some(row => row.partial),
+    records,
+    sources: new Set(rows.map(row => row.entry.connectionId ?? row.entry.connectorId)).size,
   };
 }
 
@@ -88,11 +92,17 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | nu
   });
 }
 
-/** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. */
-function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string {
+/** A source name the read really carries: the "this data source" stand-in is not a name. */
+function carriedSourceName(entry: ExplorerFeedEntry): string | null {
+  const name = entry.sourceName ?? entry.connectionDisplayName;
+  return name && name !== NO_NAME_FALLBACK ? name : null;
+}
+
+/** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. Null when no name is known; the line then says only "and N more". */
+function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string | null {
   if (entry.sourceName) return twice ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") : entry.sourceName;
   const known = entry.connectionId !== undefined && sources.some((source) => source.id === entry.connectionId);
-  return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : entry.connectionDisplayName ?? "this data source";
+  return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : carriedSourceName(entry);
 }
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
@@ -117,7 +127,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
   const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone);
   // The account is named beside the source only for a source the person has twice.
   const twice = new Set(sources.filter((source, index) => sources.findIndex(other => other.connector === source.connector) !== index).map(source => source.connector));
-  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") || undefined : undefined;
+  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") || undefined : carriedSourceName(entry);
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
