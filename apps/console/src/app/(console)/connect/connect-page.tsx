@@ -28,6 +28,7 @@ import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import type { PasswordStatus } from "../settings/password-gate.ts";
+import { ProviderSignInHint } from "./provider-sign-in-hint.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
@@ -366,6 +367,7 @@ export function ConnectView({
       <>
         <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
         <p className="rr-g-second">This page updates when {inlineName} asks.</p>
+        <ProviderSignInHint />
       </>
     );
   }

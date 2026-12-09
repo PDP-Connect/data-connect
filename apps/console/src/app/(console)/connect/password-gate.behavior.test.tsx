@@ -14,7 +14,10 @@ test("failed password read can be retried and the native window keeps the Connec
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   let reads = 0;
   let openedAt = "";
-  globalThis.fetch = async () => new Response(JSON.stringify(++reads === 1 ? { ok: false } : { ok: true, data: { passwordSet: false } }));
+  // The page also asks whether a sign-in service is on (to name its button): not a password read.
+  globalThis.fetch = async (input) => String(input).startsWith("/owner/provider")
+    ? new Response(JSON.stringify({ provider: null }))
+    : new Response(JSON.stringify(++reads === 1 ? { ok: false } : { ok: true, data: { passwordSet: false } }));
   const open = async () => { openedAt = dom.window.location.pathname + dom.window.location.search + dom.window.location.hash; return { ok: true as const }; };
   function Screen() {
     const gate = usePasswordGate(true, open);

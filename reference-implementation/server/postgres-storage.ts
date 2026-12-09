@@ -1058,6 +1058,14 @@ async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolCli
   }
 }
 
+/**
+ * Links made before they carried a client id keep none (see `migratePeopleOidcIdentityClient` in db.ts): each is proven
+ * by its person signing in through the service under the active client.
+ */
+async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Promise<void> {
+  await client.query("ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS client_id TEXT");
+}
+
 async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolClient): Promise<void> {
   const column = await client.query(`
     SELECT 1 FROM information_schema.columns
@@ -3144,6 +3152,7 @@ async function bootstrapPostgresSchemaOnce({
         issuer TEXT NOT NULL,
         oidc_subject TEXT NOT NULL,
         person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        client_id TEXT,
         contact TEXT,
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
@@ -4645,6 +4654,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresBrowserSurfaceLeaseLifecycleChecks(client);
     await migratePostgresBrowserSurfaceLeasePriority(client);
     await migratePostgresRecordRejectionBytePayload(client);
+    await migratePostgresPeopleOidcIdentityClient(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
     await migratePostgresRetainedSizeRejectionColumns(client);
     await migratePostgresRetainedSizeStoredFigureColumns(client);

@@ -589,6 +589,8 @@ export const EXACT_ANSWER: Record<string, ExactSpec> = {
 			is_admin: person.admin,
 			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
 			object: "owner_password",
+			// Each person's own sign-in name: the answer carries it so a person with no password can be asked to choose one.
+			sign_in_name: SIGN_IN_NAMES[person.id],
 			source: world.credentialSource[person.id],
 		}),
 		seen: (body) => body,

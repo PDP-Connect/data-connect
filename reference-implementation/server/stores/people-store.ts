@@ -39,6 +39,29 @@ export function personDisplayName(person: Pick<PersonRecord, "name" | "nameSourc
 /** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
 export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
 
+/**
+ * THE RULE for who the password page can let in, kept in one place so the
+ * sign-in path and the check made before the provider is turned off cannot
+ * drift apart. With one person, the page finds them whatever was typed. From
+ * two people on, it finds only the person whose sign-in name was typed, so a
+ * person with no sign-in name cannot be found at all.
+ */
+export function signInNameRequiredFor(peopleCount: number): boolean {
+	return peopleCount > 1;
+}
+
+export function foundAtPasswordSignIn(person: { readonly signInName: string | null }, peopleCount: number): boolean {
+	return !signInNameRequiredFor(peopleCount) || person.signInName !== null;
+}
+
+/** Can this person sign in with a password of their own right now? Not for the install owner's environment password. */
+export function canSignInWithPassword(
+	person: { readonly hasVerifier: boolean; readonly signInName: string | null },
+	peopleCount: number,
+): boolean {
+	return person.hasVerifier && foundAtPasswordSignIn(person, peopleCount);
+}
+
 export interface PersonRecord {
 	readonly createdAt: number;
 	readonly hasRecoveryCode: boolean;
@@ -96,7 +119,7 @@ function toPerson(row: PersonRow): PersonRecord {
 }
 
 /** SQL is written with `?` placeholders; PostgreSQL wants `$n`. */
-function forPostgres(sql: string): string {
+export function forPostgres(sql: string): string {
 	let index = 0;
 	return sql.replace(/\?/gu, () => `$${++index}`);
 }
@@ -304,6 +327,12 @@ export interface PeopleStore {
 		lockTables: readonly string[],
 		body: (tx: FenceTransaction) => Promise<T>,
 	) => Promise<T>;
+	/**
+	 * SQLite only: the same fence as `withPeopleWriteFence`, for a body that is synchronous, so the process cannot
+	 * run anything else between its reads and its writes. It comes from the store, not from the module, so a test
+	 * that wraps the store sees the statements a write makes on either backend.
+	 */
+	withSqliteWriteFence: <T>(body: (tx: SqliteFenceTransaction) => T) => Promise<T>;
 	setRecoveryCodeHash: (
 		subjectId: string,
 		recoveryCodeHash: string,
@@ -313,7 +342,7 @@ export interface PeopleStore {
 	touchSignedIn: (personId: string) => Promise<void>;
 }
 
-function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation(error: unknown): boolean {
 	const code = (error as { code?: string } | null)?.code;
 	return (
 		code === "23505" ||
@@ -328,7 +357,8 @@ const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 export const PERSON_REMOVAL_RETENTION_SECONDS = 7 * 24 * 60 * 60;
 const ACTIVE_PERSON = "removed_at IS NULL AND paused_at IS NULL";
-const ACTIVE_ADMIN = `is_admin = 1 AND ${ACTIVE_PERSON}`;
+/** The one definition of "an admin who can act now": every write that needs one checks this, in its own transaction. */
+export const ACTIVE_ADMIN = `is_admin = 1 AND ${ACTIVE_PERSON}`;
 const LIVE_INVITE = "token_hash = ? AND expires_at > ?";
 
 async function hasOtherActiveAdmin(tx: FenceTransaction, personId: string): Promise<boolean> {
@@ -673,7 +703,11 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	const providerCurrent = `SELECT 1 FROM people_oidc_config
 		WHERE slot = 'active' AND revision = ? AND issuer = ?
 		AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`;
-	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact) VALUES (?, ?, ?, ?)
+	// A link made under another client names no one under the active one, so it does not hold the subject.
+	const dropStaleLink = `DELETE FROM people_oidc_identities WHERE issuer = ? AND oidc_subject = ?
+		AND (client_id IS NULL OR client_id <> (SELECT client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ?))`;
+	const linkIdentity = `INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, contact, client_id)
+		SELECT ?, ?, ?, ?, client_id FROM people_oidc_config WHERE slot = 'active' AND revision = ? AND issuer = ?
 		ON CONFLICT(issuer, oidc_subject) DO NOTHING`;
 
 	try {
@@ -700,8 +734,9 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				)).rows[0];
 				if (!claimed) return undefined;
 				const person = (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
+				if (provider) await client.query(forPostgres(dropStaleLink), [provider.issuer, provider.subject, provider.revision]);
 				if (provider && !(await client.query(forPostgres(linkIdentity),
-					[provider.issuer, provider.subject, personId, provider.contact ?? null])).rowCount) throw new InviteProviderConflict("identity_taken");
+					[provider.issuer, provider.subject, personId, provider.contact ?? null, provider.revision, provider.issuer])).rowCount) throw new InviteProviderConflict("identity_taken");
 				return person;
 			})
 			: getDb().transaction(() => {
@@ -715,7 +750,8 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 				).get<{ name: string }>(tokenHash);
 				if (!claimed) return undefined;
 				const person = db.prepare(insert).get<PersonRow>(...values(claimed.name));
-				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId, provider.contact ?? null).changes) {
+				if (provider) db.prepare(dropStaleLink).run(provider.issuer, provider.subject, provider.revision);
+				if (provider && !db.prepare(linkIdentity).run(provider.issuer, provider.subject, personId, provider.contact ?? null, provider.revision, provider.issuer).changes) {
 					throw new InviteProviderConflict("identity_taken");
 				}
 				return person;
@@ -1046,6 +1082,7 @@ export function createPeopleStore(): PeopleStore {
 			);
 			return await turn;
 		},
+		withSqliteWriteFence: withSqlitePeopleFence,
 		async setRecoveryCodeHash(subjectId, recoveryCodeHash) {
 			const changed = await run(
 				"UPDATE people SET recovery_code_hash = ? WHERE subject_id = ?",

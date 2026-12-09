@@ -305,7 +305,7 @@ async function runShoot() {
   checkStaleOrExit(root)
   const sizes = (flags.get("size") ?? ["phone", "desktop"]) as SizeName[]
   const themes = (flags.get("theme") ?? ["light", "dark"]) as Theme[]
-  if (sizes.some(size => !(size in SIZES))) fail("usage", `Unknown size in ${sizes.join(",")}`, "Use --size phone,desktop")
+  if (sizes.some(size => !(size in SIZES))) fail("usage", `Unknown size in ${sizes.join(",")}`, "Use --size phone,narrow,desktop")
   if (themes.some(theme => theme !== "light" && theme !== "dark")) fail("usage", `Unknown theme in ${themes.join(",")}`, "Use --theme light,dark")
   const deviceScaleFactor = Number(flag("device-scale") ?? 1)
   if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0) fail("usage", "Device scale must be positive", "Use --device-scale 2")

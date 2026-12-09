@@ -9,12 +9,13 @@ import { mock, test } from "node:test"
 // A stand-in RI that answers GET /owner/password with `riSource`.
 let riSource = "app"
 let riAdmin = true
+let riSignInName: string | null = null
 let riRequests = 0
 const ri = createServer((request, response) => {
   riRequests += 1
   assert.equal(request.url, "/owner/password")
   response.setHeader("Content-Type", "application/json")
-  response.end(JSON.stringify({ object: "owner_password", source: riSource, is_admin: riAdmin }))
+  response.end(JSON.stringify({ object: "owner_password", source: riSource, is_admin: riAdmin, sign_in_name: riSignInName }))
 })
 
 let loaded: Promise<typeof import("./owner-password-data.ts")> | null = null
@@ -87,6 +88,17 @@ test("the console accepts the RI's desktop source without any desktop flags of i
   const { loadOwnerPasswordSource } = await loadOwnerPasswordData()
   riSource = "desktop"
   assert.equal(await loadOwnerPasswordSource(), "desktop")
+})
+
+test("a person who signs in only through the provider is told so, with the sign-in name they have or none", async () => {
+  const { loadOwnerPasswordState } = await loadOwnerPasswordData()
+  riSource = "provider"
+  riSignInName = null
+  assert.deepEqual(await loadOwnerPasswordState(), { source: "provider", isAdmin: true, credentialRevealPeopleAllowed: false, signInName: null })
+  riSignInName = "maya"
+  assert.equal((await loadOwnerPasswordState()).signInName, "maya")
+  riSignInName = null
+  riSource = "app"
 })
 
 test("the console uses the RI's current-person admin status", async () => {

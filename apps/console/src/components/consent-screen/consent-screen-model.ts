@@ -78,6 +78,8 @@ export function clientPublishedLinks(
 
 export interface ConsentScreenModel {
   readonly accessMode: { readonly supported: readonly string[]; readonly value: string };
+  /** Whose approval this is. Present only where several people share the install. */
+  readonly approver?: { readonly name: string };
   readonly challenge: string;
   readonly client: {
     /** The origin the client PROVED it controls, or null when it proved none. */

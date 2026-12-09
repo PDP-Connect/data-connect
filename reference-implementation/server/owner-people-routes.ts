@@ -22,6 +22,7 @@ import {
 	renderPageIntro,
 } from "./hosted-ui.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
+import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
 import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
 import {
 	isBlockedOwnerPassword,
@@ -86,7 +87,7 @@ export interface PeopleRouteApp<R, S> {
 export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly credentialSourceFor: (
 		person: PersonRecord,
-	) => "app" | "env" | "desktop" | "disabled";
+	) => "app" | "env" | "desktop" | "provider" | "disabled";
 	readonly csrfAuthorized: (req: R, res: S) => boolean;
 	readonly enabled: boolean;
 	readonly ensureCsrfToken: (req: R, res: S) => string;
@@ -112,6 +113,12 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<OwnerSessionPayload | null>;
 	readonly resolvePublicOrigin?: ((req: R) => string) | undefined;
 	readonly signInNameRequired: () => Promise<boolean>;
+}
+
+/** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
+function providerMethod(link: { readonly proven: boolean } | undefined, label: string | undefined): string | null {
+	if (link === undefined || label === undefined) return null;
+	return link.proven ? label : `${label} (waiting for their next sign-in)`;
 }
 
 function wantsHtml(req: Req): boolean {
@@ -409,7 +416,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		]);
 		const providerContacts = activeProvider
 			? await listActiveOidcSubjects(activeProvider.revision, rosterScope)
-			: new Map<string, string | null>();
+			: new Map<string, { contact: string | null; proven: boolean }>();
 		const actor = people.find((person) => person.subjectId === subjectId);
 		const now = Math.floor(Date.now() / 1000);
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
@@ -421,10 +428,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			name: personDisplayName(person) ?? UNNAMED_ACCOUNT_LABEL,
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
-			signInContact: providerContacts.get(person.subjectId) ?? null,
+			signInContact: providerContacts.get(person.subjectId)?.proven ? providerContacts.get(person.subjectId)?.contact ?? null : null,
 			signInMethod: [
-				deps.credentialSourceFor(person) === "disabled" ? null : "Password",
-				providerContacts.has(person.subjectId) ? activeProvider?.label ?? null : null,
+				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
+				providerMethod(providerContacts.get(person.subjectId), activeProvider?.label),
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
@@ -709,7 +716,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			unavailableInvite(res);
 			return;
 		}
-		res.status(200).json(invite);
+		// What the server's recovery kit could unlock: nothing, the saved sign-ins, or those and the stored data.
+		// The invite page words what the admin's backup key can do from this; a scope name, never a key.
+		res.status(200).json({ ...invite, recoveryKit: recoveryKitScope() });
 	});
 
 	post("/owner/invite/accept", async (req, res) => {
