@@ -24,7 +24,7 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 
 import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
-import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis } from "@pdpp/display";
+import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis, formatRelative } from "@pdpp/display";
 import type {
   DeviceSourceInstance,
   RefCollectionRateSnapshot,
@@ -1089,13 +1089,31 @@ export function deriveAutoPausedBanner(
   };
 }
 
+/**
+ * What the server's refusal of a manual start says, in plain words and the shared relative date: its own reason and the
+ * time it gives. Null for an answer that is not a refusal and for a reason these pages have no plain words for. A
+ * cooldown with no time promises nothing about a retry.
+ */
+export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date): string | null {
+  if (answer?.admitted !== false) return null;
+  if (answer.reason === "run_already_active") return "A sync is already running.";
+  if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
+  const until = answer.until ? new Date(answer.until) : null;
+  return until && until.getTime() > now.getTime()
+    ? `DataConnect can sync it again ${formatRelative(until, now.getTime())}.`
+    : "DataConnect can’t start a sync yet.";
+}
+
 export function derivePrimaryRowAction(input: {
   connectorId: string | null | undefined;
   /**
    * The server's own admission answer (`ConnectorSummary.manual_start`). This helper infers nothing about a cooldown
-   * from health, backlog or time: it words the refusal the server gave. Absent or `null` is unknown and refuses nothing.
+   * from health, backlog or time: it words the refusal the server gave. Absent or `null` is unknown: not a refusal, and
+   * not a promise that a start will work.
    */
   manualStart?: RefManualStartAdmission | null;
+  /** The time the refusal's words are said relative to. */
+  now?: Date;
   /** True when the reference has a push-mode local-device progress row for this connection. */
   hasLocalDeviceProgress: boolean;
 }): PrimaryRowAction {
@@ -1111,9 +1129,7 @@ export function derivePrimaryRowAction(input: {
 
   if (manualStart?.admitted === false && manualStart.reason === PROVIDER_PRESSURE_REFUSAL) {
     return {
-      detail: manualStart.until
-        ? `This source is throttling PDPP, so the next ordinary sync waits until ${manualStart.until}. Captured progress is retained.`
-        : "This source is throttling PDPP, so ordinary sync is paused until the next scheduled retry. Captured progress is retained.",
+      detail: manualStartRefusalSentence(manualStart, input.now ?? new Date()) ?? "DataConnect can’t start a sync yet.",
       kind: "cooldown_wait",
       label: "Cooling off",
     };

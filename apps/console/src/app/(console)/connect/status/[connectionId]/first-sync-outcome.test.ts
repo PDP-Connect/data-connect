@@ -623,7 +623,7 @@ test("a first sync that stops on a hinted reason keeps the shared sentence, and 
     ["retry_by_runtime", "Amazon asked DataConnect to try again later."],
   ];
   for (const [action, note] of noButton) {
-    for (const manualStart of [undefined, null, { admitted: true as const }]) {
+    for (const manualStart of [undefined, { admitted: true as const }]) {
       const outcome = hinted(action, { manualStart });
       assert.equal(outcome.note, note, action);
       assert.deepEqual(outcome.primary, ordinary, `${action}: the retry stays`);
@@ -631,9 +631,14 @@ test("a first sync that stops on a hinted reason keeps the shared sentence, and 
     }
     // The server refused: no retry anywhere, and the person goes to the source's page, for every stop.
     const refused = hinted(action, { manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: null } });
-    assert.equal(refused.note, note, action);
+    assert.equal(refused.note, `${note} DataConnect can’t start a sync yet.`, action);
     assert.equal("action" in refused.primary!, false, `${action}: no retry action`);
     assert.equal(refused.primary!.label, "View data source", action);
+    // No answer is not an admission: no retry, no promise of one, and the page says it cannot tell yet.
+    const unknown = hinted(action, { manualStart: null });
+    assert.equal(unknown.note, `${note} DataConnect can’t tell yet whether a sync can start.`, `${action}: unknown`);
+    assert.equal("action" in unknown.primary!, false, `${action}: unknown offers no retry`);
+    assert.equal(unknown.primary!.label, "View data source", action);
   }
   assert.equal("action" in hinted("upstream_unblock", { manualStart: { admitted: false, reason: "run_already_active", until: null } }).primary!, false, "a blocked stop's retry also follows the answer");
 });
@@ -681,12 +686,22 @@ test("the server's refusal removes the retry from a stopped, a verified-empty, a
   for (const label of labels) {
     assert.equal(startsASync(outcomeWith(label, refused)), false, `${label}: refused, no retry`);
     assert.equal(startsASync(outcomeWith(label, { admitted: true })), true, `${label}: admitted, the retry stays`);
-    assert.equal(startsASync(outcomeWith(label, undefined)), true, `${label}: unknown refuses nothing`);
-    assert.equal(startsASync(outcomeWith(label, null)), true, `${label}: no answer refuses nothing`);
+    assert.equal(startsASync(outcomeWith(label, undefined)), true, `${label}: nothing asked (sample data) withholds nothing`);
+    // The server could not say (the read failed, or it left the check for later): nothing promises a start.
+    assert.equal(startsASync(outcomeWith(label, null)), false, `${label}: no answer, no retry`);
+    assert.match(outcomeWith(label, null).note ?? "", /DataConnect can’t tell yet whether a sync can start\./, `${label}: unknown says so`);
+    // The current refusal's own words and time, from the server's answer, not an older stop's explanation.
+    const timed = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+    const facts: FirstSyncFacts = { ...noCounts, manualStart: timed, now: new Date("2026-12-01T13:10:00Z") };
+    const said = (label === "stopped by the person" ? firstSyncOutcome(failed, "Amazon", { ...facts, failureReason: "owner_cancelled" })
+      : label === "verified empty" ? firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", facts)
+      : label === "unverified zero" ? firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", facts)
+      : firstSyncOutcome(failed, "Amazon", facts)).note ?? "";
+    assert.match(said, /DataConnect can sync it again in 20 minutes\./, `${label}: the refusal's own time`);
   }
 });
 
-test("a slow-down on the last try hides no retry once the server admits a manual start, and only the refusal hides it", () => {
+test("a slow-down on the last try hides no retry once the server admits a manual start, and only the refusal or no answer hides it", () => {
   const slowed = (manualStart: FirstSyncFacts["manualStart"]) => firstSyncOutcome(failed, "Amazon", {
     ...noCounts,
     failureReason: "connector_reported_failed",
@@ -696,4 +711,5 @@ test("a slow-down on the last try hides no retry once the server admits a manual
   assert.deepEqual(slowed({ admitted: true }).primary, { action: "retry", label: "Try again" });
   assert.deepEqual(slowed(undefined).primary, { action: "retry", label: "Try again" });
   assert.notDeepEqual(slowed({ admitted: false, reason: "run_already_active", until: null }).primary, { action: "retry", label: "Try again" });
+  assert.notDeepEqual(slowed(null).primary, { action: "retry", label: "Try again" }, "no answer is not an admission");
 });
