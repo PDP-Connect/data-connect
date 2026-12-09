@@ -6,9 +6,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { CollectorRunConfig } from "./collector-runner.ts";
 import {
   buildCollectorGapPayload,
-  type CollectorRunConfig,
   DEFAULT_COLLECTOR_OUTBOX_POLICY,
   runCollectorConnector,
 } from "./collector-runner.ts";
@@ -16,8 +16,8 @@ import { LocalDeviceClient } from "./local-device-client.ts";
 import { LocalDeviceOutbox } from "./local-device-outbox.ts";
 
 const CAP_SETTING = "PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN";
-const CAP_SETTING_ERROR = /PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN must be a positive integer/;
-const STATE_READ_REACHED = /fixture reached state read after scan admission/;
+const CAP_SETTING_ERROR = /PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN must be a positive integer/u;
+const STATE_READ_REACHED = /fixture reached state read after scan admission/u;
 
 test("only a larger configured enqueue cap lets a run past an acknowledged scan-budget gap", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "collector-enqueue-cap-"));
@@ -31,14 +31,12 @@ test("only a larger configured enqueue cap lets a run past an acknowledged scan-
     await rm(root, { force: true, recursive: true });
   });
 
-  t.mock.method(globalThis, "fetch", async () => {
-    throw new Error("unexpected network call from the cap fixture");
-  });
+  t.mock.method(globalThis, "fetch", () => Promise.reject(new Error("unexpected network call from the cap fixture")));
   const heartbeat = t.mock.method(LocalDeviceClient.prototype, "heartbeat", async () => ({ ok: true as const }));
   // Stop between scan admission and the connector spawn; this fixture never scans or ingests.
-  const stateRead = t.mock.method(LocalDeviceClient.prototype, "getSourceInstanceState", async () => {
-    throw new Error("fixture reached state read after scan admission");
-  });
+  const stateRead = t.mock.method(LocalDeviceClient.prototype, "getSourceInstanceState", () =>
+    Promise.reject(new Error("fixture reached state read after scan admission"))
+  );
   const sourceInstanceId = "cap-test-source";
   const connectorId = "cap-test-connector";
   const queuePath = join(root, "outbox.sqlite");

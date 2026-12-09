@@ -965,6 +965,24 @@ export class LocalDeviceOutbox {
    *   updated on error.
    */
   pruneSent(input: LocalDeviceOutboxPruneSentInput = {}): LocalDeviceOutboxPruneSentResult {
+    this.#validatePruneSent(input);
+    const { whereClause, params } = this.#pruneSentWhere(input);
+
+    const countRow = this.#db
+      .prepare(`SELECT COUNT(*) AS total FROM local_device_outbox WHERE ${whereClause}`)
+      .get(...params);
+    const matched = isRecord(countRow) ? numberFrom(countRow.total) : 0;
+
+    if (input.dryRun !== false || matched === 0) {
+      return { matched, pruned: 0 };
+    }
+
+    const ids = this.#selectPruneSentIds(whereClause, params);
+    const pruned = ids.length === 0 ? 0 : this.#deletePruneSentIds(ids);
+    return { matched, pruned };
+  }
+
+  #validatePruneSent(input: LocalDeviceOutboxPruneSentInput): void {
     if (input.keepCount !== undefined && (!Number.isSafeInteger(input.keepCount) || input.keepCount < 0)) {
       throw new Error("pruneSent keepCount must be a non-negative safe integer");
     }
@@ -974,7 +992,9 @@ export class LocalDeviceOutbox {
     if (input.keepBytes !== undefined && input.keepCount === undefined) {
       throw new Error("pruneSent keepBytes requires keepCount");
     }
+  }
 
+  #pruneSentWhere(input: LocalDeviceOutboxPruneSentInput): { whereClause: string; params: (string | number)[] } {
     // A delivered gap is still open for its lane until recovery deletes it (see
     // `deleteSucceeded`). Pruning it would close a failure barrier the server
     // still holds open, so gap rows are never prune candidates.
@@ -992,61 +1012,55 @@ export class LocalDeviceOutbox {
     }
 
     if (input.keepCount !== undefined) {
-      // Retain the most-recent `keepCount` succeeded rows per source instance.
-      // Rows NOT in that retained set (ordered by insertion rowid descending)
-      // are candidates for pruning. Scoped per-source when sourceInstanceId is
-      // set, otherwise applied across all source instances.
-      const scopeClause = input.sourceInstanceId
-        ? "source_instance_id = ? AND status = 'succeeded'"
-        : "status = 'succeeded'";
-      const scopeParams = input.sourceInstanceId ? [input.sourceInstanceId] : [];
-      const byteCutoff =
-        input.keepBytes === undefined
-          ? null
-          : this.#sentByteCutoff(input.keepBytes, input.keepCount, input.sourceInstanceId);
-      const byteClause = byteCutoff === null ? "" : " AND rowid > ?";
-      clauses.push(
-        `id NOT IN (
+      const retention = this.#sentRetention(input.keepCount, input.keepBytes, input.sourceInstanceId);
+      clauses.push(retention.clause);
+      params.push(...retention.params);
+    }
+
+    return { whereClause: clauses.join(" AND "), params };
+  }
+
+  #sentRetention(
+    keepCount: number,
+    keepBytes: number | undefined,
+    sourceInstanceId: string | undefined
+  ): { clause: string; params: (string | number)[] } {
+    // Retain the most-recent `keepCount` succeeded rows, scoped per-source
+    // when sourceInstanceId is set, otherwise across all source instances.
+    const scopeClause = sourceInstanceId ? "source_instance_id = ? AND status = 'succeeded'" : "status = 'succeeded'";
+    const params: (string | number)[] = sourceInstanceId ? [sourceInstanceId] : [];
+    const byteCutoff = keepBytes === undefined ? null : this.#sentByteCutoff(keepBytes, keepCount, sourceInstanceId);
+    const byteClause = byteCutoff === null ? "" : " AND rowid > ?";
+    if (byteCutoff !== null) {
+      params.push(byteCutoff);
+    }
+    params.push(keepCount);
+    return {
+      clause: `id NOT IN (
            SELECT id FROM local_device_outbox
             WHERE ${scopeClause}${byteClause}
             ORDER BY rowid DESC
             LIMIT ?
-         )`
-      );
-      params.push(...scopeParams);
-      if (byteCutoff !== null) {
-        params.push(byteCutoff);
-      }
-      params.push(input.keepCount);
-    }
+         )`,
+      params,
+    };
+  }
 
-    const whereClause = clauses.join(" AND ");
-
-    const countRow = this.#db
-      .prepare(`SELECT COUNT(*) AS total FROM local_device_outbox WHERE ${whereClause}`)
-      .get(...params);
-    const matched = isRecord(countRow) ? numberFrom(countRow.total) : 0;
-
-    if (input.dryRun !== false || matched === 0) {
-      return { matched, pruned: 0 };
-    }
-
+  #selectPruneSentIds(whereClause: string, params: readonly (string | number)[]): string[] {
     // Collect the ids to delete so we can cascade to the observed-stream
     // index in the same transaction without a declared foreign key.
     const idRows = this.#db
       .prepare(`SELECT id FROM local_device_outbox WHERE ${whereClause} ORDER BY rowid`)
       .all(...params);
-    const ids = idRows.map((row) => {
+    return idRows.map((row) => {
       if (!isRecord(row) || typeof row.id !== "string") {
         throw new Error("local outbox prune-sent id query returned an invalid row");
       }
       return row.id;
     });
+  }
 
-    if (ids.length === 0) {
-      return { matched, pruned: 0 };
-    }
-
+  #deletePruneSentIds(ids: readonly string[]): number {
     // Delete in bounded id-chunks. A single `DELETE ... WHERE id IN (...)`
     // over the full set would exceed SQLite's per-statement variable limit
     // (~32k) — the exact failure an operator hits pruning the live 169k-row
@@ -1066,7 +1080,7 @@ export class LocalDeviceOutbox {
         pruned += Number(result.changes);
       }
       this.#db.exec("COMMIT");
-      return { matched, pruned };
+      return pruned;
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;

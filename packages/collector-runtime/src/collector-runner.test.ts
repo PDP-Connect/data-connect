@@ -2011,10 +2011,15 @@ test("runCollectorConnector auto-prunes over-retention succeeded rows after a cl
 });
 
 test("a skipped capped backfill compacts only when its outbox qualifies", async (t) => {
-  const fetchFixture = t.mock.method(globalThis, "fetch", async (url: Parameters<typeof fetch>[0]) => {
-    assert.equal(String(url), "https://collector.invalid/_ref/device-exporters/fixture/heartbeat");
-    return Response.json({ ok: true });
-  });
+  const fetchFixture = t.mock.method(
+    globalThis,
+    "fetch",
+    (url: Parameters<typeof fetch>[0]) =>
+      new Promise<Response>((resolve) => {
+        assert.equal(String(url), "https://collector.invalid/_ref/device-exporters/fixture/heartbeat");
+        resolve(Response.json({ ok: true }));
+      })
+  );
   const connectorId = "fixture-skip-compact";
   const sourceInstanceId = "src-skip-compact";
   async function checkCompaction(shouldCompact: boolean): Promise<void> {
