@@ -50,11 +50,11 @@ test("a gap the run recorded still counts when the persisted missing list is pre
   };
   status = { ...base, known_gaps: [setAside] } as unknown as RunStatusEnvelope;
   const empty = await text("gap-sync");
-  assert.match(empty.text, /finished\. Some records weren(?:&#x27;|')t copied\./, "an empty persisted list does not hide the run's own gap");
+  assert.match(empty.text, /finished\. Some records weren’t copied\./, "an empty persisted list does not hide the run's own gap");
   assert.match(empty.text, /set it aside/);
   status = { ...base, known_gaps: [{ ...setAside, stream: undefined }] } as unknown as RunStatusEnvelope;
   const noStream = await text("gap-sync");
-  assert.match(noStream.text, /finished\. Some records weren(?:&#x27;|')t copied\./, "a gap with no stream counts");
+  assert.match(noStream.text, /finished\. Some records weren’t copied\./, "a gap with no stream counts");
   assert.match(noStream.text, /Not copied this time/);
   status = { ...base, known_gaps: [] } as unknown as RunStatusEnvelope;
   assert.doesNotMatch((await text("gap-sync")).text, /Some records weren|set it aside/);
@@ -82,7 +82,7 @@ test("finished sync fixtures place a kind exactly once and say only what its sch
   const terminal = { ...thirteen, knownGaps: [setAside], kinds: [{ kind: "messages", count: 1 }] };
   const ended = html(terminal);
   assert.match(ended, /copied 1 record(?:<|\s)/);
-  assert.match(ended, /finished\. Some records weren(?:&#x27;|')t copied\./);
+  assert.match(ended, /finished\. Some records weren’t copied\./);
   assert.match(ended, /set it aside/);
   const { SYNC_DETAIL_STATES } = await import("../../history/practice.ts");
   const fixtures = SYNC_DETAIL_STATES.map(state => oneSyncPractice(state));
@@ -104,7 +104,7 @@ test("each finished-run place and both finished headlines read in the ruled word
   const clean = text(base);
   assert.match(clean, /It finished\. It took /);
   assert.match(clean, /What it copied/);
-  assert.doesNotMatch(clean, /weren't copied|Still to come|Not copied this time|Needs you/);
+  assert.doesNotMatch(clean, /weren’t copied|Still to come|Not copied this time|Needs you/);
   const needsYou = text({ ...base, missing: [{ name: "Messages", stream: "messages", canRetry: false }],
     currentSource: { id: "practice-source-4", connector: "northwind", name: "Northwind", lastRunId: base.id, latestGapClasses: [{ stream: "messages", kind: "needs_person" }] } });
   assert.match(needsYou, /Needs you/);
@@ -112,7 +112,7 @@ test("each finished-run place and both finished headlines read in the ruled word
   const partial = text({ ...base, kinds: [{ kind: "messages", count: 13 }], knownGaps: [{ kind: "detail_gap", reason: "upstream_error", stream: "messages", recovery_hint: { action: "not_retriable", retryable: false } }] });
   assert.match(partial, /What it copied/);
   assert.match(partial, /Some could not be copied\./);
-  assert.match(partial, /finished\. Some records weren't copied\./);
+  assert.match(partial, /finished\. Some records weren’t copied\./);
   const pendingNone = text({ ...base, kinds: [], total: 0, retryArmed: true, knownGaps: [{ kind: "detail_gap", reason: "rate_limited", stream: "messages", recovery_hint: { retryable: true } }] });
   assert.match(pendingNone, /Still to come/);
   assert.match(pendingNone, /It finished\. It took /, "a kind still to come does not make the run incomplete");

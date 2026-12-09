@@ -59,7 +59,7 @@ test("finished: who started it and that it finished, what it copied, and one lin
 
 test("finished with some kinds not copied: each kind says why, or says DataConnect does not know", async () => {
   const page = await render({ outcome: "finished", trigger: "manual", kinds: KINDS, total: 3, missing: [{ name: "Messages", canRetry: false, reason: null }, { name: "Photos", canRetry: true, reason: "Northwind asked for a new sign-in." }], currentSource: undefined });
-  assert.match(page.sentence, /^You started this sync\. It finished\. Some records weren't copied\./);
+  assert.match(page.sentence, /^You started this sync\. It finished\. Some records weren’t copied\./);
   assert.match(page.body, /Not copied/);
   assert.match(page.body, /Messages\s*DataConnect doesn’t know why\./);
   assert.match(page.body, /Photos\s*Northwind asked for a new sign-in\./);

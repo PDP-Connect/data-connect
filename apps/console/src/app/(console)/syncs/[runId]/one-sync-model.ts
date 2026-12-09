@@ -87,7 +87,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
   const then = (ending: string) => (starter ? `${starter}. ${ending}` : ending);
   switch (f.outcome) {
     case "finished":
-      return then(f.finishedWithGaps ? `${it} finished. Some records weren't copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
+      return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
       return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
     case "needs_you":
