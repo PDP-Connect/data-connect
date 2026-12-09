@@ -32,6 +32,7 @@ export {
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
   approvalEndDayBounds,
+  approvalEndDayPrefill,
   approvalEndOfDay,
   approvalConfirmFirst,
   approvalZoneChanged,

@@ -469,6 +469,11 @@ export function approvalEndDayBounds(nowMs: number, timeZone: string, maxDays: n
   return { min: days[0] ?? "", max: last.toISOString().slice(0, 10) };
 }
 
+/** Prefill "Pick a date" with the person's calendar day at the end of the default 90-day length. */
+export function approvalEndDayPrefill(nowMs: number, timeZone: string): string {
+  return approvalEndDayBounds(nowMs + 90 * 86_400_000, timeZone || "UTC", 0).min;
+}
+
 /** {@link approvalEnd} as a sentence: "Until Mar 3, 2027." */
 export function approvalEndSentence(end: string | number | null | undefined, clock: ApprovalClock = {}): string {
   const phrase = approvalEnd(end, clock);

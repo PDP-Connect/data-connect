@@ -170,7 +170,7 @@ export interface ConnectorManifest {
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
   icon?: ConnectorIconLike | null;
   /** Server-side enrichment provenance; never read from or written to a manifest. */
-  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
+  resolvedIconSource?: "manifest" | "bundled";
   /**
    * Shipped manifests declare their brand glyph here as a relative path
    * under the connector-manifests directory (e.g. "icons/amazon.svg"), not

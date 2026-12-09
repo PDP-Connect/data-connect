@@ -22,7 +22,7 @@ import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
-import { SourceApps, SourceAppsList } from "./source-apps.tsx";
+import { presentSourceApps, readSourceApps, SourceAppRows, SourceApps, sourceRemovalAppNames } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { buildAppPractice } from "../../apps/app-practice.ts";
 // Copyright The PDP-Connect Contributors
@@ -528,6 +528,17 @@ export default async function ConnectorPage({
   const updateReady = updates
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
     : practiceModel ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
+  const [offset, zone, language] = await Promise.all([
+    practiceModel ? 0 : readPersonOffset(),
+    practiceModel ? 0 : readPersonZone(),
+    readPersonLanguage(),
+  ]);
+  const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
+  const archived = isArchivedSource(model.source);
+  const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
+  const sourceApps = practiceApps !== null
+    ? Promise.resolve(practiceApps)
+    : sourceNeverConnected(model.source) ? Promise.resolve(null) : readSourceApps(appsConnectionId, offset);
   return (
     <ConnectorPageView
       addAnotherAccountAction={addAnotherAccountAction}
@@ -535,12 +546,19 @@ export default async function ConnectorPage({
       dangerError={sp.error}
       dangerMessage={sp.message}
       model={model}
-      apps={practiceModel ? <SourceAppsList apps={sp.demo === "apps-some" ? groupGrantAccessByApp(buildAppPractice("one").registrations.map((app) => ({ ...app, sources: app.sources.map((row) => ({ ...row, source: { ...row.source, connection_id: model.connectionId, connector_id: model.connectorId, id: model.connectorId } })) }))) : []} archived={isArchivedSource(model.source)} connectionId={model.connectionId} language={await readPersonLanguage()} /> : <Suspense fallback={null}><SourceApps archived={isArchivedSource(model.source)} connectionId={model.connectorInstanceId ?? model.connectionId} /></Suspense>}
+      apps={practiceApps !== null ? (
+        <SourceAppRows allowed={practiceApps} archived={archived} connectionId={model.connectionId} offset={offset} language={language} />
+      ) : (
+        <Suspense fallback={null}>
+          <SourceApps archived={archived} connectionId={appsConnectionId} rows={sourceApps} offset={offset} language={language} />
+        </Suspense>
+      )}
+      removalAppNames={sourceApps.then(sourceRemovalAppNames)}
       otherAccounts={otherAccounts}
       now={now}
-      offset={practiceModel ? 0 : await readPersonOffset()}
-      zone={practiceModel ? 0 : await readPersonZone()}
-      language={await readPersonLanguage()}
+      offset={offset}
+      zone={zone}
+      language={language}
       updateDemo={updateDemo}
       updates={updates}
       updateReady={updateReady}
@@ -548,6 +566,17 @@ export default async function ConnectorPage({
       practiceState={practiceModel ? sp.demo : undefined}
     />
   );
+}
+
+function practiceSourceApps(demo: string | undefined, { connectionId, connectorId }: ConnectorPageModel) {
+  const registrations = demo === "apps-some" ? buildAppPractice("one").registrations.map((app) => ({
+    ...app,
+    sources: app.sources.map((row) => ({
+      ...row,
+      source: { ...row.source, connection_id: connectionId, connector_id: connectorId, id: connectorId },
+    })),
+  })) : [];
+  return presentSourceApps(groupGrantAccessByApp(registrations), connectionId);
 }
 
 function isSourceSettingsUnavailable(error: unknown): boolean {
@@ -772,6 +801,7 @@ export function ConnectorPageView({
   model,
   otherAccounts,
   apps,
+  removalAppNames,
   dangerActiveRunId,
   dangerMessage,
   dangerError,
@@ -789,6 +819,7 @@ export function ConnectorPageView({
   model: ConnectorPageModel;
   otherAccounts?: ReactNode;
   apps?: ReactNode;
+  removalAppNames?: Promise<readonly string[] | null>;
   /** The run that blocked a delete, forwarded from the delete action redirect. */
   dangerActiveRunId?: string;
   dangerMessage?: string;
@@ -1027,6 +1058,7 @@ export function ConnectorPageView({
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring ? <ConnectionDangerZone
               section="manage"
+              appNames={removalAppNames}
               connectorNotInstalled={connectorNotInstalled}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
@@ -1043,6 +1075,7 @@ export function ConnectorPageView({
           </SourceManage>
           {<ConnectionDangerZone
             section="remove"
+            appNames={removalAppNames}
             dataHome={dataHome()}
             connectorNotInstalled={connectorNotInstalled}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
