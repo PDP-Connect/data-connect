@@ -611,7 +611,12 @@ test("scheduled runs inject store credentials env-absent for every static-secret
       const { connectorPath, snapshotPath } = writeEnvSnapshotConnector(tmpDir, connectorId, envVarNames);
       const completedRuns: RunRecord[] = [];
       const interactions: EscalationInteraction[] = [];
-      const resolverCalls: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string }[] = [];
+      const resolverCalls: {
+        connectorId: string;
+        connectorInstanceId: string;
+        ownerSubjectId: string;
+        scope: typeof STATIC_SECRET_USER_SCOPE;
+      }[] = [];
 
       const scheduler = createScheduler({
         admitRunConnection: (input) =>
@@ -666,7 +671,7 @@ test("scheduled runs inject store credentials env-absent for every static-secret
       assert.equal(record.status, "succeeded", `${connectorId}: scheduled run must succeed from the store row`);
       assert.deepEqual(interactions, [], `${connectorId}: no credentials_required interaction may surface`);
       assert.deepEqual(resolverCalls, [
-        { connectorId, connectorInstanceId, ownerSubjectId: "scheduler_static_secret_user" },
+        { connectorId, connectorInstanceId, ownerSubjectId: "scheduler_static_secret_user", scope: STATIC_SECRET_USER_SCOPE },
       ]);
 
       const childEnv = JSON.parse(readFileSync(snapshotPath, "utf8"));

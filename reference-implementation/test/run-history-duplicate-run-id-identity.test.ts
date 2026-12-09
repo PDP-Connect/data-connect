@@ -53,7 +53,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emitSpineEvent } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { runRunHistoryBackfillRound } from "../server/stores/run-history-backfill-stage.ts";
 import { createPostgresSchedulerStore, createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
@@ -61,6 +61,8 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const RUN_HISTORY_BACKFILL_SCOPE = systemScope("run history backfill test");
 
 const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
@@ -248,7 +250,12 @@ test("SQLite: backfill discovers two connections sharing a run_id as two separat
     getDb().prepare("DELETE FROM run_history WHERE run_id = ?").run(runId);
     assert.equal(sqliteRowsForRunId(runId).length, 0, "precondition: no run_history rows, spine-only");
 
-    const result = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const result = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(result.attempted, 2, "two distinct (run_id, connector_instance_id) candidates were discovered");
     assert.equal(result.backfilled, 2, "both candidates backfilled into two separate rows");
 
@@ -264,7 +271,12 @@ test("SQLite: backfill discovers two connections sharing a run_id as two separat
     );
 
     // Idempotency: a second round finds nothing left to backfill.
-    const secondRound = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const secondRound = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(secondRound.attempted, 0, "both candidates already have rows — excluded from rediscovery");
     assert.equal(sqliteRowsForRunId(runId).length, 2, "still exactly two rows after the idempotent second round");
   } finally {

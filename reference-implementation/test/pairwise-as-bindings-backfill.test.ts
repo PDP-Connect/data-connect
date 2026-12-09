@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { readPairwiseAsInstanceAuthority, recordPairwiseAsInstanceAuthority } from "../server/pairwise-as-context.ts";
 import {
   createPairwiseBindingProducer,
@@ -105,7 +106,7 @@ test("one grant instance whose declaration is empty does not stop the repair of 
   initDb(":memory:");
   try {
     const context = new PairwiseAsIdentityContextSlot();
-    await context.initializeFromStorage("https://as.example");
+    await context.initializeFromStorage(systemScope("pairwise bindings backfill test"), "https://as.example");
     const errors: string[] = [];
     const { sources: s } = sources({
       context,
@@ -269,7 +270,7 @@ test("one owner instance whose source cannot be resolved is left out and reporte
   initDb(":memory:");
   try {
     const context = new PairwiseAsIdentityContextSlot();
-    await context.initializeFromStorage("https://as.example");
+    await context.initializeFromStorage(systemScope("pairwise bindings backfill test"), "https://as.example");
     const errors: string[] = [];
     const { sources: s } = sources({
       context,
@@ -433,7 +434,7 @@ test("an attach hook that throws does not drop the bindings after the failed ins
   initDb(":memory:");
   try {
     const context = new PairwiseAsIdentityContextSlot();
-    await context.initializeFromStorage("https://as.example");
+    await context.initializeFromStorage(systemScope("pairwise bindings backfill test"), "https://as.example");
     const { sources: s } = sources({
       context,
       declaredSource: async (connectorId) => {

@@ -319,6 +319,7 @@ export type IsManagedConnectorHandler = (connectorId: string) => boolean;
  * provider-account secret.
  */
 export type ResolveStaticSecretRunEnv = (args: {
+  scope: PersonScope;
   connectorId: string;
   connectorInstanceId: string;
   ownerSubjectId: string;

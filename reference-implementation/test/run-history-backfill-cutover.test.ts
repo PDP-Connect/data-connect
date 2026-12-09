@@ -21,11 +21,14 @@ import { emitSpineEvent } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { SqliteDriver } from "../server/sqlite-driver.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
+import { systemScope } from "../server/person-scope.ts";
 import {
   createResumableRunHistoryBackfillStage,
   runRunHistoryBackfillRound,
 } from "../server/stores/run-history-backfill-stage.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+const RUN_HISTORY_BACKFILL_SCOPE = systemScope("run history backfill test");
 
 const SPINE_EVENTS_STATEMENT_PATTERN = /\bspine_events\b/i;
 
@@ -261,7 +264,12 @@ test("backfill round: candidate discovery + fold lands scheduled/manual/browser/
     }
     assert.equal(countRunHistoryRows("run_bf_legacy"), 0, "run_bf_legacy: spine-only precondition");
 
-    const result = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const result = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(result.backfilled, 5, "all five candidate runs backfilled in one bounded round");
 
     for (const testCase of cases) {
@@ -312,7 +320,12 @@ test("backfill preserves nested browser-surface terminal facts for a pre-launch 
     // writer rather than the live run-history hook.
     getDb().prepare("DELETE FROM run_history WHERE run_id = ?").run(runId);
 
-    const result = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 25, maxDurationMs: 5000 });
+    const result = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 25,
+      maxDurationMs: 5000,
+    });
     assert.equal(result.backfilled, 1);
     const row = readRunHistoryRow(runId);
     assert.equal(row?.status, "surface_failed");
@@ -349,7 +362,12 @@ test("legacy connector-wide run with 0 or >1 active instances is skipped (unattr
       status: "succeeded",
     });
 
-    const zeroResult = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const zeroResult = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(zeroResult.backfilled, 0, "zero active instances: unattributable, skipped");
     assert.equal(countRunHistoryRows("run_bf_legacy_zero"), 0, "no row inserted for the unattributable run");
 
@@ -372,6 +390,7 @@ test("legacy connector-wide run with 0 or >1 active instances is skipped (unattr
     });
 
     const ambigResult = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
       afterSeq: zeroResult.resumeAfterSeq ?? 0,
       batchSize: 50,
       maxDurationMs: 5000,
@@ -393,14 +412,24 @@ test("idempotency: rerunning the backfill round from the same checkpoint inserts
     await emitSpineEvent(terminalEvent("run_bf_idem", "cin_idem", "run.completed", "succeeded"));
     getDb().prepare("DELETE FROM run_history WHERE run_id = ?").run("run_bf_idem");
 
-    const first = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const first = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(first.backfilled, 1, "first round backfills the one run");
     assert.equal(countRunHistoryRows("run_bf_idem"), 1);
 
     // Rerun from checkpoint 0 (simulating a re-delivered/duplicated tick):
     // candidate discovery excludes run_ids already in run_history, so this
     // finds zero candidates regardless of checkpoint value.
-    const second = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const second = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(second.backfilled, 0, "second round from the same checkpoint inserts zero rows");
     assert.equal(countRunHistoryRows("run_bf_idem"), 1, "still exactly one row, no duplicate");
   } finally {
@@ -423,7 +452,7 @@ test("crash-resume: cursor advances only after the batch lands; a resumed stage 
       getDb().prepare("DELETE FROM run_history WHERE run_id = ?").run(runId);
     }
 
-    const stage = createResumableRunHistoryBackfillStage();
+    const stage = createResumableRunHistoryBackfillStage(RUN_HISTORY_BACKFILL_SCOPE);
     // Batch size 2 forces multiple ticks across the 6-run corpus.
     const tick1 = await stage.run({ batchSize: 2, maxDurationMs: 5000 });
     assert.ok(tick1, "first tick acquires the lease and runs");
@@ -432,7 +461,7 @@ test("crash-resume: cursor advances only after the batch lands; a resumed stage 
     // Simulate a crash-resume: a fresh stage instance sharing the same
     // durable cursor row must pick up exactly where the last committed
     // tick left off — no skip, no re-process.
-    const resumedStage = createResumableRunHistoryBackfillStage();
+    const resumedStage = createResumableRunHistoryBackfillStage(RUN_HISTORY_BACKFILL_SCOPE);
     const tick2 = await resumedStage.run({ batchSize: 2, maxDurationMs: 5000 });
     assert.equal(tick2?.backfilled, 2, "resumed tick backfills the next batch, no overlap");
     const tick3 = await resumedStage.run({ batchSize: 2, maxDurationMs: 5000 });
@@ -464,7 +493,12 @@ test("race: concurrent live terminal write vs backfill insert on the same run_id
     const liveRow = readRunHistoryRow(runId);
     assert.ok(liveRow, "live write landed the row first");
 
-    const result = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const result = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(result.backfilled, 0, "backfill finds no eligible candidate — the live row already exists");
     assert.equal(countRunHistoryRows(runId), 1, "exactly one row; live terminal write wins by construction");
     const finalRow = readRunHistoryRow(runId);
@@ -484,8 +518,8 @@ test("race: two concurrent sweep owners fence to exactly one via the cursor stor
     await emitSpineEvent(terminalEvent("run_bf_fence", "cin_fence", "run.completed", "succeeded"));
     getDb().prepare("DELETE FROM run_history WHERE run_id = ?").run("run_bf_fence");
 
-    const ownerA = createResumableRunHistoryBackfillStage();
-    const ownerB = createResumableRunHistoryBackfillStage();
+    const ownerA = createResumableRunHistoryBackfillStage(RUN_HISTORY_BACKFILL_SCOPE);
+    const ownerB = createResumableRunHistoryBackfillStage(RUN_HISTORY_BACKFILL_SCOPE);
     const [resultA, resultB] = await Promise.all([
       ownerA.run({ batchSize: 50, maxDurationMs: 5000 }),
       ownerB.run({ batchSize: 50, maxDurationMs: 5000 }),
@@ -519,7 +553,12 @@ test("boundedness: batchSize caps rows backfilled per round; a zero-budget round
       getDb().prepare("DELETE FROM run_history WHERE run_id = ?").run(runId);
     }
 
-    const result = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 3, maxDurationMs: 5000 });
+    const result = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 3,
+      maxDurationMs: 5000,
+    });
     assert.equal(result.attempted, 3, "candidate discovery is bounded by batchSize");
     assert.equal(result.backfilled, 3, "at most batchSize rows land per round");
     assert.equal(result.incomplete, true, "a full batch reports incomplete — more candidates remain");
@@ -532,7 +571,12 @@ test("boundedness: batchSize caps rows backfilled per round; a zero-budget round
 
     // A zero time budget must yield before landing any partial insert, and
     // must not commit a cursor position past a run it never attempted.
-    const zeroBudget = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 0 });
+    const zeroBudget = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 0,
+    });
     assert.equal(zeroBudget.backfilled, 0, "zero duration budget yields without inserting");
     assert.equal(zeroBudget.incomplete, true, "reports incomplete rather than silently completing");
   } finally {
@@ -551,7 +595,12 @@ test("LIST route (getConnectorSummaryForRoute) performs zero spine_events statem
     await emitSpineEvent(terminalEvent(runId, "cin_zero_spine", "run.completed", "succeeded"));
     getDb().prepare("DELETE FROM run_history WHERE run_id = ?").run(runId);
 
-    const backfillResult = await runRunHistoryBackfillRound({ afterSeq: 0, batchSize: 50, maxDurationMs: 5000 });
+    const backfillResult = await runRunHistoryBackfillRound({
+      system: RUN_HISTORY_BACKFILL_SCOPE,
+      afterSeq: 0,
+      batchSize: 50,
+      maxDurationMs: 5000,
+    });
     assert.equal(backfillResult.backfilled, 1, "the run is backfilled before the GET under test");
 
     const observedSql: string[] = [];

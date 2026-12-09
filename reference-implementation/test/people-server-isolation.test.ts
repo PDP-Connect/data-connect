@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -37,6 +37,8 @@ import {
 import { type PeopleWorld, type PeopleWorldOptions, startPeopleWorld } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const RUN_HISTORY_BACKFILL_SCOPE = systemScope("run history backfill test");
 
 const manifest = JSON.parse(
   readFileSync(new URL("./fixtures/people/access-manifest.json", import.meta.url), "utf8")
@@ -268,7 +270,7 @@ test("spine reads use the same result for foreign and unknown runs", async (t) =
         getDb().prepare("DELETE FROM run_history WHERE run_id = ? AND connector_instance_id = ?")
           .run(A.runs.running, A.connectionId);
       }
-      const backfill = await runRunHistoryBackfillRound({ afterSeq: 0 });
+      const backfill = await runRunHistoryBackfillRound({ system: RUN_HISTORY_BACKFILL_SCOPE, afterSeq: 0 });
       assert.equal(backfill.backfilled, 0, "the backfill leaves the leased run to its live writer");
       assert.equal(backfill.incomplete, true, "the backfill can retry once the lease ends");
     });

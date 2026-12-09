@@ -6,6 +6,7 @@ import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { declaredSourceForConnector } from "../server/index.ts";
 import { createPairwiseBindingProducer } from "../server/pairwise-as-bindings.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { PairwiseAsIdentityContextSlot } from "../server/pairwise-as-context.ts";
 
 const manifest = { source_declaration: { declaration_version: "v1", source: { id: "source-a" } } };
@@ -72,7 +73,7 @@ test("owner introspection issues a handle under the retained source, without mov
   initDb(":memory:");
   try {
     const context = new PairwiseAsIdentityContextSlot();
-    await context.initializeFromStorage(issuer);
+    await context.initializeFromStorage(systemScope("pairwise declared source test"), issuer);
     const producer = createPairwiseBindingProducer({
       context,
       declaredSource: async (id) => declaredSourceForConnector(
