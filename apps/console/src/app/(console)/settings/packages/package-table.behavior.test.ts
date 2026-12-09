@@ -22,6 +22,12 @@ mock.module(new URL("../../sources/add/connector-install-actions.ts", import.met
       asked.push([connectorId, digest]);
       return { ok: true, version: "9.9.9" };
     },
+    // Update all runs on the server: the table sends each row with the release it shows, the server runs them.
+    startConnectorUpdateBatchAction: async (targets: readonly { connector_id: string; digest?: string }[]) => {
+      for (const { connector_id, digest } of targets) asked.push([connector_id, digest ?? ""]);
+      return { ok: true, batch: { id: "batch", rows: targets.map(({ connector_id, digest }) => ({ connector_id, digest, status: "done" })) } };
+    },
+    readConnectorUpdateBatchAction: async () => ({ ok: true, batch: null }),
   },
 });
 const table = import("./package-table.tsx");
@@ -34,6 +40,7 @@ const withUpdate = (key: string, digest: string, version: string) => ({
 const lifecycles = { chase: withUpdate("chase", "sha256:bbbb", "1.3.0"), ynab: withUpdate("ynab", "sha256:cccc", "2.0.0") };
 const rows = buildPackageRows({
   catalog: [entry("chase"), entry("ynab")],
+  autoUpdate: { connectors: new Map(), enabled: false },
   existingConnectionCounts: {},
   lifecycleFor: (e: { connectorKey: string }) => lifecycles[e.connectorKey as keyof typeof lifecycles],
 } as never);
@@ -45,7 +52,7 @@ async function mounted(run: (container: HTMLElement) => Promise<void>) {
   dom.window.document.body.append(container);
   const root = createRoot(container);
   try {
-    await act(async () => root.render(createElement(PackageTable, { rows })));
+    await act(async () => root.render(createElement(PackageTable, { initialBatch: null, rows })));
     await run(container);
   } finally {
     await act(async () => root.unmount());
