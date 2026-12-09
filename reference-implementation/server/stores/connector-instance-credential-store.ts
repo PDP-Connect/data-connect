@@ -3,6 +3,12 @@
 
 import { exec, getOne, type MutationQuery, type RegisteredQuery, referenceQueries } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
+import {
+  type PersonScope,
+  type SystemScope,
+  requirePersonScope,
+  requireSystemScope,
+} from "../person-scope.ts";
 import { type PostgresTransactionClient, postgresQuery } from "../postgres-storage.ts";
 import {
   CredentialEncryptionError as CredentialEncryptionErrorClass,
@@ -105,20 +111,25 @@ interface CredentialStoreRead {
 }
 
 interface CredentialStoreRun {
-  delete: (connectorInstanceId: string) => Promise<void>;
+  delete: (connectorInstanceId: string, scope: PersonScope) => Promise<void>;
   markRejected: (args: {
     connectorInstanceId: string;
+    scope: PersonScope;
     rejectedAt: string;
     reason: string | null;
     stateChange: CredentialStateChange;
   }) => Promise<void>;
-  markActiveRejectedForLostCredentialKey: (args: {
-    rejectedAt: string;
-    reason: string;
-    stateChange: CredentialStateChange;
-  }) => Promise<number>;
+  markActiveRejectedForLostCredentialKey: (
+    scope: SystemScope,
+    args: {
+      rejectedAt: string;
+      reason: string;
+      stateChange: CredentialStateChange;
+    }
+  ) => Promise<number>;
   revoke: (args: {
     connectorInstanceId: string;
+    scope: PersonScope;
     revokedAt: string;
     stateChange: CredentialStateChange;
   }) => Promise<void>;
@@ -137,26 +148,29 @@ export async function revokePostgresConnectorInstanceCredentialsWithClient(
   client: PostgresTransactionClient,
   {
     connectorInstanceId,
+    scope,
     revokedAt,
     stateChange,
   }: {
     connectorInstanceId: string;
+    scope: PersonScope;
     revokedAt: string;
     stateChange: CredentialStateChange;
   }
 ): Promise<void> {
+  requirePersonScope(scope);
   await client.query(
     `UPDATE connector_instance_credentials
      SET status = 'revoked', revoked_at = $1, rejected_at = NULL, rejection_reason = NULL,
          state_change_json = $2::jsonb
-     WHERE connector_instance_id = $3 AND status <> 'revoked'`,
-    [revokedAt, serializeCredentialStateChange(stateChange), connectorInstanceId]
+     WHERE connector_instance_id = $3 AND owner_subject_id = $4 AND status <> 'revoked'`,
+    [revokedAt, serializeCredentialStateChange(stateChange), connectorInstanceId, scope.personId]
   );
 }
 
 export interface ConnectorInstanceCredentialStore {
   capture: (args: CaptureCredentialArgs) => Promise<CredentialMetadata | null>;
-  delete: (connectorInstanceId: string) => Promise<boolean>;
+  delete: (scope: PersonScope, connectorInstanceId: string) => Promise<boolean>;
   /**
    * Non-secret, key-derived fingerprint of a candidate plaintext, for proving
    * "is this the exact same credential already stored" without sealing or
@@ -168,12 +182,14 @@ export interface ConnectorInstanceCredentialStore {
   getMetadataByInstanceIds: (connectorInstanceIds: readonly string[]) => Promise<Map<string, CredentialMetadata>>;
   hasActiveCredential: (connectorInstanceId: string) => Promise<boolean>;
   markRejected: (args: {
+    scope: PersonScope;
     connectorInstanceId: string;
     rejectedAt: string;
     reason: string | null;
     stateChange?: CredentialStateChange;
   }) => Promise<CredentialMetadata | null>;
   markActiveRejectedForLostCredentialKey: (args: {
+    scope: SystemScope;
     now: string;
     reason?: string;
   }) => Promise<number>;
@@ -182,6 +198,7 @@ export interface ConnectorInstanceCredentialStore {
     ownerSubjectId: string;
   }) => Promise<{ credentialKind: string; secret: string }>;
   revoke: (args: {
+    scope: PersonScope;
     connectorInstanceId: string;
     now: string;
     stateChange?: CredentialStateChange;
@@ -500,9 +517,10 @@ function buildStore({
      * Delete the stored credential entirely so no orphaned secret survives. Used
      * by the connection-delete cascade. Returns true when a row was removed.
      */
-    async delete(connectorInstanceId: string) {
+    async delete(scope: PersonScope, connectorInstanceId: string) {
+      requirePersonScope(scope);
       const existed = Boolean(await read.getRaw(connectorInstanceId));
-      await run.delete(connectorInstanceId);
+      await run.delete(connectorInstanceId, scope);
       return existed;
     },
 
@@ -548,18 +566,22 @@ function buildStore({
      * connection, but stale bytes must not be retried indefinitely.
      */
     async markRejected({
+      scope,
       connectorInstanceId,
       rejectedAt,
       reason,
       stateChange = { cause: "provider_rejected" },
     }: {
+      scope: PersonScope;
       connectorInstanceId: string;
       rejectedAt: string;
       reason: string | null;
       stateChange?: CredentialStateChange;
     }) {
+      requirePersonScope(scope);
       await run.markRejected({
         connectorInstanceId,
+        scope,
         reason: typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null,
         rejectedAt,
         stateChange,
@@ -568,13 +590,16 @@ function buildStore({
     },
 
     async markActiveRejectedForLostCredentialKey({
+      scope,
       now,
       reason = "Credential-vault key was not present in the legacy recovery kit. Reconnect this connector to capture a new credential.",
     }: {
+      scope: SystemScope;
       now: string;
       reason?: string;
     }) {
-      return run.markActiveRejectedForLostCredentialKey({
+      requireSystemScope(scope);
+      return run.markActiveRejectedForLostCredentialKey(scope, {
         rejectedAt: now,
         reason,
         stateChange: { cause: "credential_key_lost" },
@@ -640,15 +665,18 @@ function buildStore({
      * credential ever existed).
      */
     async revoke({
+      scope,
       connectorInstanceId,
       now,
       stateChange = { cause: "credential_revoked" },
     }: {
+      scope: PersonScope;
       connectorInstanceId: string;
       now: string;
       stateChange?: CredentialStateChange;
     }) {
-      await run.revoke({ connectorInstanceId, revokedAt: now, stateChange });
+      requirePersonScope(scope);
+      await run.revoke({ connectorInstanceId, scope, revokedAt: now, stateChange });
       return store.getMetadata(connectorInstanceId);
     },
   };
@@ -689,17 +717,19 @@ export function createSqliteConnectorInstanceCredentialStore({
       },
     },
     run: {
-      delete(connectorInstanceId: string): Promise<void> {
-        exec(referenceQueries.connectorInstanceCredentialsDeleteByInstance, [connectorInstanceId]);
+      delete(connectorInstanceId: string, scope: PersonScope): Promise<void> {
+        exec(referenceQueries.connectorInstanceCredentialsDeleteByInstance, [connectorInstanceId, scope.personId]);
         return Promise.resolve();
       },
       markRejected({
         connectorInstanceId,
+        scope,
         rejectedAt,
         reason,
         stateChange,
       }: {
         connectorInstanceId: string;
+        scope: PersonScope;
         rejectedAt: string;
         reason: string | null;
         stateChange: CredentialStateChange;
@@ -708,18 +738,14 @@ export function createSqliteConnectorInstanceCredentialStore({
         if (!(query && isMutationQuery(query))) {
           throw new Error("connectorInstanceCredentialsMarkRejectedByInstance query is not registered");
         }
-        exec(query, [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId]);
+        exec(query, [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId, scope.personId]);
         return Promise.resolve();
       },
-      markActiveRejectedForLostCredentialKey({
-        rejectedAt,
-        reason,
-        stateChange,
-      }: {
-        rejectedAt: string;
-        reason: string;
-        stateChange: CredentialStateChange;
-      }): Promise<number> {
+      markActiveRejectedForLostCredentialKey(
+        scope: SystemScope,
+        { rejectedAt, reason, stateChange }: { rejectedAt: string; reason: string; stateChange: CredentialStateChange }
+      ): Promise<number> {
+        requireSystemScope(scope);
         const result = getDb()
           .prepare(
             `UPDATE connector_instance_credentials
@@ -735,10 +761,12 @@ export function createSqliteConnectorInstanceCredentialStore({
       },
       revoke({
         connectorInstanceId,
+        scope,
         revokedAt,
         stateChange,
       }: {
         connectorInstanceId: string;
+        scope: PersonScope;
         revokedAt: string;
         stateChange: CredentialStateChange;
       }): Promise<void> {
@@ -746,6 +774,7 @@ export function createSqliteConnectorInstanceCredentialStore({
           revokedAt,
           serializeCredentialStateChange(stateChange),
           connectorInstanceId,
+          scope.personId,
         ]);
         return Promise.resolve();
       },
@@ -800,18 +829,21 @@ export function createPostgresConnectorInstanceCredentialStore({
       },
     },
     run: {
-      async delete(connectorInstanceId: string): Promise<void> {
-        await postgresQuery("DELETE FROM connector_instance_credentials WHERE connector_instance_id = $1", [
-          connectorInstanceId,
-        ]);
+      async delete(connectorInstanceId: string, scope: PersonScope): Promise<void> {
+        await postgresQuery(
+          "DELETE FROM connector_instance_credentials WHERE connector_instance_id = $1 AND owner_subject_id = $2",
+          [connectorInstanceId, scope.personId]
+        );
       },
       async markRejected({
         connectorInstanceId,
+        scope,
         rejectedAt,
         reason,
         stateChange,
       }: {
         connectorInstanceId: string;
+        scope: PersonScope;
         rejectedAt: string;
         reason: string | null;
         stateChange: CredentialStateChange;
@@ -824,19 +856,16 @@ export function createPostgresConnectorInstanceCredentialStore({
                revoked_at = NULL,
                state_change_json = $3::jsonb
            WHERE connector_instance_id = $4
+             AND owner_subject_id = $5
              AND status <> 'revoked'`,
-          [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId]
+          [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId, scope.personId]
         );
       },
-      async markActiveRejectedForLostCredentialKey({
-        rejectedAt,
-        reason,
-        stateChange,
-      }: {
-        rejectedAt: string;
-        reason: string;
-        stateChange: CredentialStateChange;
-      }): Promise<number> {
+      async markActiveRejectedForLostCredentialKey(
+        scope: SystemScope,
+        { rejectedAt, reason, stateChange }: { rejectedAt: string; reason: string; stateChange: CredentialStateChange }
+      ): Promise<number> {
+        requireSystemScope(scope);
         const result = await postgresQuery(
           `UPDATE connector_instance_credentials
            SET status = 'rejected',
@@ -851,10 +880,12 @@ export function createPostgresConnectorInstanceCredentialStore({
       },
       async revoke({
         connectorInstanceId,
+        scope,
         revokedAt,
         stateChange,
       }: {
         connectorInstanceId: string;
+        scope: PersonScope;
         revokedAt: string;
         stateChange: CredentialStateChange;
       }): Promise<void> {
@@ -862,8 +893,8 @@ export function createPostgresConnectorInstanceCredentialStore({
           `UPDATE connector_instance_credentials
            SET status = 'revoked', revoked_at = $1, rejected_at = NULL, rejection_reason = NULL,
                state_change_json = $2::jsonb
-           WHERE connector_instance_id = $3 AND status <> 'revoked'`,
-          [revokedAt, serializeCredentialStateChange(stateChange), connectorInstanceId]
+           WHERE connector_instance_id = $3 AND owner_subject_id = $4 AND status <> 'revoked'`,
+          [revokedAt, serializeCredentialStateChange(stateChange), connectorInstanceId, scope.personId]
         );
       },
       async upsert(record: CredentialWriteRecord): Promise<void> {
