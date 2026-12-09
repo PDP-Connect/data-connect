@@ -15,6 +15,9 @@ import { createDeviceSilenceStage } from "../server/stores/device-silence-stage.
 import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const SILENCE_SCOPE = systemScope("device silence test census");
 
 const NOW = "2040-01-03T00:00:00.000Z";
 const OLD = "2040-01-01T00:00:00.000Z";
@@ -201,7 +204,7 @@ test("device-silence sweep writes and reports only the silent device's owner and
   assert.equal(setHeartbeat(people.B, NOW).changes, 1);
   const before = attentionRows();
   // Direct round has no notification dispatcher and makes no external delivery.
-  const result = await createDeviceSilenceStage().run({ maxInstances: 1, nowIso: NOW });
+  const result = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, maxInstances: 1, nowIso: NOW });
   assert.equal(result.detected, 1);
   assert.equal(result.opened.length, 1);
   const opened = result.opened[0];

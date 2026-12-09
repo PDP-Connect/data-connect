@@ -32,6 +32,9 @@ import {
   deviceSilenceAttentionId,
 } from "../server/stores/device-silence-stage.ts";
 import { buildEscalationPushPayload, type WebPushConfig } from "../server/web-push-notifications.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const SILENCE_SCOPE = systemScope("device silence test census");
 
 const NOW_MS = Date.parse("2026-05-19T12:00:00.000Z");
 const SWEEP_INTERVAL_MS = 60_000;
@@ -102,7 +105,7 @@ function harness() {
   let failNextLookup = false;
 
   async function tick(nowMs: number, quietWindow?: Record<string, unknown>) {
-    const result = await stage.run({ nowIso: new Date(nowMs).toISOString() });
+    const result = await stage.run({ scope: SILENCE_SCOPE, nowIso: new Date(nowMs).toISOString() });
     if (result.opened.length === 0) {
       return 0;
     }
@@ -238,7 +241,7 @@ test("each silent collector uses its own owner for the name, push, and durable a
       });
     }
 
-    const result = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS).toISOString() });
+    const result = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS).toISOString() });
     const names = new Map([
       ["owner_a:cin_a", "A's Claude Code"],
       ["owner_b:cin_b", "B's Claude Code"],
@@ -435,7 +438,7 @@ test("a resolved notice is not reopened, and its late push does not undo the own
   try {
     await seedSilentDevice();
     const attentionStore = getDefaultConnectorAttentionStore();
-    const result = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS).toISOString() });
+    const result = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS).toISOString() });
     const attentionId = result.opened[0]?.attentionId ?? "";
     const pushes: SentPush[] = [];
 
@@ -462,7 +465,7 @@ test("a resolved notice is not reopened, and its late push does not undo the own
 
     // And the next tick does not select it again, so the lateness is bounded to
     // the one tick that had already chosen the row.
-    const next = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const next = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     assert.equal(next.detected, 0, "a resolved notice is not selected again");
   } finally {
     closeDb();
@@ -480,13 +483,13 @@ test("an outcome that was never recorded is retried on a later tick", async () =
     const attentionId = deviceSilenceAttentionId("dsi_1", SILENT_AT);
 
     // A tick selects and opens the record, and nothing records an outcome.
-    const first = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS).toISOString() });
+    const first = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS).toISOString() });
     assert.equal(first.opened.length, 1);
     assert.equal((await attentionStore.getAttentionById(attentionId))?.notification_updated_at, null);
 
     // A fresh stage over the same database still sees it, and delivers.
     const pushes: SentPush[] = [];
-    const second = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const second = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     assert.equal(second.opened.length, 1, "an unrecorded outcome leaves the notice selectable");
     await notifyDeviceSilenceOpened(second, {
       config: CONFIG,
@@ -512,7 +515,7 @@ test("a recorded outcome is not replaced by a later one", async () => {
   try {
     await seedSilentDevice();
     const attentionStore = getDefaultConnectorAttentionStore();
-    const result = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS).toISOString() });
+    const result = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS).toISOString() });
     const attentionId = result.opened[0]?.attentionId ?? "";
 
     await attentionStore.recordNotificationOutcomeById({
@@ -548,7 +551,7 @@ test("an owner decision taken while a send is in flight is not overwritten by th
   try {
     await seedSilentDevice();
     const attentionStore = getDefaultConnectorAttentionStore();
-    const result = await createDeviceSilenceStage().run({ nowIso: new Date(NOW_MS).toISOString() });
+    const result = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS).toISOString() });
     const attentionId = result.opened[0]?.attentionId ?? "";
 
     // Force the gap the guard exists to close: the owner's transition has to

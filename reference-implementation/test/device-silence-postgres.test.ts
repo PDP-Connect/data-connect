@@ -30,6 +30,9 @@ import {
   deviceSilenceAttentionId,
 } from "../server/stores/device-silence-stage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const SILENCE_SCOPE = systemScope("device silence test census");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const NOW = "2026-05-19T12:00:00.000Z";
@@ -123,7 +126,7 @@ test(
     const attentionStore = getDefaultConnectorAttentionStore();
     const stage = createDeviceSilenceStage();
 
-    const first = await stage.run({ nowIso: NOW });
+    const first = await stage.run({ scope: SILENCE_SCOPE, nowIso: NOW });
     assert.equal(first.detected, 1);
     const attentionId = deviceSilenceAttentionId("dsi_pg_1", SILENT_AT);
     assert.equal(first.opened[0]?.attentionId, attentionId);
@@ -131,7 +134,7 @@ test(
     // The `->>` exclusion only works if the id PostgreSQL rebuilds in SQL matches
     // the one the writer built — the same coupling the SQLite test pins.
     await attentionStore.recordNotificationOutcomeById({ attentionId, outcome: "sent", reason: null });
-    const second = await stage.run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const second = await stage.run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     assert.equal(second.detected, 0, "a delivered episode is excluded by the JSONB accessor");
   })
 );
@@ -141,7 +144,7 @@ test(
   { skip: !POSTGRES_URL },
   withPostgres(async () => {
     await seedPeople();
-    const result = await createDeviceSilenceStage().run({ nowIso: NOW });
+    const result = await createDeviceSilenceStage().run({ scope: SILENCE_SCOPE, nowIso: NOW });
     assert.deepEqual(
       result.opened.map(({ ownerSubjectId, connectionId }) => [ownerSubjectId, connectionId]).sort(),
       [
@@ -168,7 +171,7 @@ test(
     const attentionStore = getDefaultConnectorAttentionStore();
     const stage = createDeviceSilenceStage();
 
-    const first = await stage.run({ nowIso: NOW });
+    const first = await stage.run({ scope: SILENCE_SCOPE, nowIso: NOW });
     assert.equal(first.detected, 2);
 
     // Neither was delivered. One is left alone; the owner resolves the other.
@@ -177,7 +180,7 @@ test(
       to: "resolved",
     });
 
-    const second = await stage.run({ nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const second = await stage.run({ scope: SILENCE_SCOPE, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     const ids = second.opened.map((entry) => entry.attentionId);
     assert.deepEqual(
       ids,
@@ -202,11 +205,11 @@ test(
     const stage = createDeviceSilenceStage();
 
     // One instance per tick, so ordering decides which.
-    const first = await stage.run({ maxInstances: 1, nowIso: NOW });
+    const first = await stage.run({ scope: SILENCE_SCOPE, maxInstances: 1, nowIso: NOW });
     const firstId = first.opened[0]?.attentionId;
     assert.ok(firstId);
 
-    const second = await stage.run({ maxInstances: 1, nowIso: new Date(NOW_MS + 60_000).toISOString() });
+    const second = await stage.run({ scope: SILENCE_SCOPE, maxInstances: 1, nowIso: new Date(NOW_MS + 60_000).toISOString() });
     assert.notEqual(
       second.opened[0]?.attentionId,
       firstId,
