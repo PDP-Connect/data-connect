@@ -21,9 +21,9 @@ export const HELP_LINK_ADDRESS_GONE =
 export function joinHelpLabel(admin: string): string {
   return `Also let ${admin} help if I lose this code.`;
 }
-export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under Password and sign-in.";
+export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under My sign-in.";
 
-/** Settings › Password and sign-in. */
+/** Settings › My sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
 /**
  * What help does once on (design lead, #1418), in Settings after "On." and on the invite step's recovery-code
@@ -48,9 +48,13 @@ export const SETTING_OFF_DETAIL =
   "If you lose your password, an admin can make a one-use link that lets you choose a new one. The link works only in this browser, for whoever is using it. Turn this on only in a browser that is yours alone.";
 export const SETTING_PASSWORD_PROMPT = "Enter your password to turn this on.";
 
-/** The notice at the top of Home after a link was used. */
+/**
+ * The notice at the top of Home after a link was used. The server knows the link was used in the person's
+ * browser, not who used it, so it names who made the link and says nothing of who set the password.
+ */
 export function noticeSentence(helperName: string, date: string): string {
-  return `${helperName || "An admin"} reset your sign-in on ${date}. If this wasn’t you, change your password and turn off admin help.`;
+  const link = helperName ? `The sign-in help link ${helperName} made` : "A sign-in help link";
+  return `${link} was used to set a new password on ${date}. If this wasn’t you, change your password and turn off admin help.`;
 }
 
 /** People, the admin's side. */
@@ -70,6 +74,10 @@ export const LINK_OTHER_BROWSER =
 export const LINK_ADDRESS_CHANGED =
   "This link no longer works, because this server’s address has changed. Use your recovery code to sign in.";
 export const LINK_USE_RECOVERY_CODE = "Use your recovery code";
+/** The same two pages for a person with no recovery code: the Forgot password page lists what works for them. */
+export const LINK_OTHER_BROWSER_NO_CODE = "This link works only in the browser where you turned on sign-in help. Open it there.";
+export const LINK_ADDRESS_CHANGED_NO_CODE = "This link no longer works, because this server’s address has changed.";
+export const LINK_OTHER_WAYS = "Other ways back in";
 export const LINK_ENDS_SESSIONS = "This signs you out on every device and ends access for your scripts and tools.";
 
 export const signInHelpState = z.object({
@@ -110,7 +118,7 @@ function endWords(event: SignInHelpEvent): string {
   }
 }
 
-/** One Activity line, from the reader's side of the link. */
+/** One Activity line, from the reader's side of the link. A used link says it was used, never by whom. */
 export function activitySentence(event: SignInHelpEvent): string {
   const other = event.otherName || "someone who was removed";
   if (event.role === "person") {
@@ -118,7 +126,7 @@ export function activitySentence(event: SignInHelpEvent): string {
       case "issued":
         return `${other} made a link for you to choose a new password.`;
       case "used":
-        return `You chose a new password with ${other}’s link. You were signed out everywhere.`;
+        return `The sign-in help link ${other} made was used to set a new password. You were signed out everywhere.`;
       case "expired":
         return `${other}’s link expired unused.`;
       default:
@@ -129,7 +137,7 @@ export function activitySentence(event: SignInHelpEvent): string {
     case "issued":
       return `You made a link for ${other} to choose a new password.`;
     case "used":
-      return `${other} chose a new password with your link.`;
+      return `The sign-in help link you made for ${other} was used to set a new password.`;
     case "expired":
       return `Your link for ${other} expired unused.`;
     default:

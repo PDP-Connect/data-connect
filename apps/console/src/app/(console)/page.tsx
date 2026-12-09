@@ -326,7 +326,7 @@ async function HomeActivityLine({ apps, records, counts, now, offset, clock, per
   return <>{homeActivityLine({ apps: appGroups, records: today, counts, now, offset, clock, person })}</>;
 }
 
-/** "Sam reset your sign-in on 3 Dec…": shown after an admin's link was used, until dismissed. Home does not wait for it. */
+/** "The sign-in help link Sam made was used…": shown after a help link was used, until dismissed. Home does not wait for it. */
 async function HomeSignInHelpNotice() {
   const [signInHelp, dateSettings] = await Promise.all([loadSignInHelp(), readPersonDateSettings()]);
   if (!signInHelp?.notice) return null;
