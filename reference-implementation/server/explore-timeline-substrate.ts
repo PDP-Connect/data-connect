@@ -81,7 +81,7 @@ function nowMs(): number {
 // URL. The blob is INERT data we already produced; storing it changes nothing
 // about the merge/snapshot contract. Handles are single-snapshot-scoped and
 // disposable: a stale/expired/unknown handle resolves to null and the operation
-// returns a typed invalid_cursor 400, prompting a page reload.
+// returns a typed invalid_cursor 400, the console then restarts Explore from the top.
 
 const CURSOR_HANDLE_PREFIX = "ecr1_";
 const EXPLORE_PLACEMENT_SQL = "COALESCE(NULLIF(semantic_time, ''), first_copied_at)";
@@ -110,7 +110,7 @@ async function postgresPlacementSql(pinned?: PlacementMode): Promise<string> {
   return placementSqlFor(pinned ?? (await postgresPlacementMode()));
 }
 // Retain cursor blobs for a generous browsing session. A handle older than this
-// is treated as expired; the owner simply reloads to anchor a fresh snapshot.
+// is treated as expired; the console restarts Explore from the top to anchor a fresh snapshot.
 const CURSOR_TTL_SECONDS = 24 * 60 * 60;
 
 function newCursorHandle(): string {

@@ -27,6 +27,8 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const stamp = "2026-12-01T00:00:00.000Z";
 const NOW = "2026-12-08T00:00:00.000Z";
 const person = personScopeFromOwnerToken({});
+/** The index the older placement key `COALESCE(NULLIF(semantic_time, ''), emitted_at)` is read through. */
+const OLDER_KEY_INDEX_NAME = "idx_pg_records_semantic_time";
 
 test("PostgreSQL: Explore reads use the older key until the placement index is valid, then the placement key", {
   skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated",
@@ -111,6 +113,7 @@ test("PostgreSQL: Explore reads use the older key until the placement index is v
 interface PlanNode {
   readonly "Node Type": string;
   readonly "Relation Name"?: string;
+  readonly "Index Name"?: string;
   readonly "Index Cond"?: string;
   readonly Plans?: readonly PlanNode[];
 }
@@ -212,12 +215,18 @@ test("PostgreSQL: a cursor opened before the placement index is valid is refused
             await client.query("SET LOCAL enable_seqscan = off");
             const plan = await client.query<{ "QUERY PLAN": { Plan: PlanNode }[] }>(`EXPLAIN (FORMAT JSON) ${read.sql}`, read.params);
             await client.query("ROLLBACK");
-            const onRecords = planNodes(plan.rows[0]?.["QUERY PLAN"][0]?.Plan as PlanNode).filter((node) => node["Relation Name"] === "records");
-            assert.ok(onRecords.length > 0, `${name}: the plan reads records`);
-            for (const node of onRecords) {
-              assert.notEqual(node["Node Type"], "Seq Scan", `${name}: no scan of records before the placement index`);
-              assert.match(node["Index Cond"] ?? "", /connector_instance_id/, `${name}: the index range is bounded by the connection`);
-            }
+            const root = plan.rows[0]?.["QUERY PLAN"][0]?.Plan as PlanNode;
+            const nodes = planNodes(root);
+            const shown = JSON.stringify(nodes.map((node) => [node["Node Type"], node["Relation Name"], node["Index Name"], node["Index Cond"]]));
+            assert.ok(nodes.some((node) => node["Relation Name"] === "records"), `${name}: the plan reads records: ${shown}`);
+            assert.ok(nodes.every((node) => node["Node Type"] !== "Seq Scan"), `${name}: no scan of a table: ${shown}`);
+            // The index that serves the older key, by name; never the placement index, which is not valid yet.
+            const named = nodes.filter((node) => node["Index Name"] !== undefined).map((node) => node["Index Name"]);
+            assert.ok(named.includes(OLDER_KEY_INDEX_NAME), `${name}: the placement range is read through ${OLDER_KEY_INDEX_NAME}: ${shown}`);
+            assert.ok(!named.includes(PLACEMENT_TIME_INDEX_NAME), `${name}: the placement index is not used before it is valid: ${shown}`);
+            // That index's own range: the connection and the stream, then the older key's expression.
+            const range = nodes.find((node) => node["Index Name"] === OLDER_KEY_INDEX_NAME);
+            assert.match(range?.["Index Cond"] ?? "", /connector_instance_id/, `${name}: the range is bounded by the connection: ${shown}`);
           } finally {
             client.release();
           }

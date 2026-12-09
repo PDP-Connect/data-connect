@@ -601,11 +601,18 @@ export function requireCursorPlacement(cursor: { readonly placementMode: Placeme
   if (cursor.placementMode === current) {
     return;
   }
-  const typed = new Error(
-    "Explore was just updated, so this page's position no longer applies. Open Explore again to continue."
-  ) as Error & { code: string };
+  throw staleExploreCursor();
+}
+
+/**
+ * The one typed refusal for a cursor whose position no longer applies: expired, unknown, or cut in the other
+ * placement mode. The console restarts Explore from the top on this code and never shows the sentence; it is here
+ * for other callers of the route.
+ */
+function staleExploreCursor(): Error & { code: string } {
+  const typed = new Error("This page of Explore is out of date. Open Explore again to start from the top.") as Error & { code: string };
   typed.code = "invalid_cursor";
-  throw typed;
+  return typed;
 }
 
 /** Resolve the placement mode once and pin it into every read the operation makes. */
@@ -1026,11 +1033,7 @@ export async function executeExploreTimeline(
     if (isCursorHandle(input.cursor)) {
       const loaded = deps.loadCursorBlob ? await deps.loadCursorBlob(input.cursor) : null;
       if (loaded === null) {
-        const typed = new Error(
-          "Explore cursor has expired or is unknown. Reload the page to start a fresh view."
-        ) as Error & { code: string };
-        typed.code = "invalid_cursor";
-        throw typed;
+        throw staleExploreCursor();
       }
       cursorBlob = loaded;
     }
@@ -1386,16 +1389,12 @@ export async function executeExploreUpcoming(
   }
   // Resolve the incoming cursor: a short opaque handle (`ecr1_…`) is loaded from the
   // server-side store; a raw base64url blob is accepted directly (in-flight URLs /
-  // unit tests). An unknown/expired handle is a typed invalid_cursor (reload).
+  // unit tests). An unknown/expired handle is a typed invalid_cursor (the console restarts Explore).
   let upcomingBlob: string = input.upcomingCursor;
   if (isCursorHandle(input.upcomingCursor)) {
     const loaded = deps.loadCursorBlob ? await deps.loadCursorBlob(input.upcomingCursor) : null;
     if (loaded === null) {
-      const typed = new Error(
-        "Upcoming cursor has expired or is unknown. Reload the page to start a fresh view."
-      ) as Error & { code: string };
-      typed.code = "invalid_cursor";
-      throw typed;
+      throw staleExploreCursor();
     }
     upcomingBlob = loaded;
   }
