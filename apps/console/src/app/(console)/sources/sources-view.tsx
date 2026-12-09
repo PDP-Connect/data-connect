@@ -234,7 +234,7 @@ function SourceRow({
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row href={instance.detailHref} showChevron={false} name={instance.rowTitle}
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={<>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />

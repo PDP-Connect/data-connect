@@ -126,6 +126,7 @@ import {
   type RunAutomationMode,
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
+import { MANUAL_START_ADMITTED, type ManualStartAdmission, manualStartRefusal } from "./manual-start-admission.ts";
 import { type SatisfactionEvidenceBag, satisfiedOwnerActions } from "./satisfaction-watcher.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from "../server/schedule-generation.ts";
 import { admitAutomaticStart } from "./scheduler/admission.ts";
@@ -1013,6 +1014,11 @@ export interface Controller {
   inspectConnectorImplementations?: (
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
   ) => Promise<ReadonlyMap<string, ConnectorImplementationState>>;
+  /**
+   * Whether an ordinary manual start of one connection would be admitted now, from the same preconditions
+   * `runNow` runs, without starting or writing anything. See `ManualStartAdmission`.
+   */
+  manualStartAdmission?: (connectorId: string, connectorInstanceId: string) => Promise<ManualStartAdmission>;
   respondToInteraction: (runId: string, input?: RunInteractionResponseInput) => RunInteractionAck;
   runNow: (connectorId: string, options?: RunNowOptions) => Promise<RunNowResult>;
   setScheduleEnabled: (
@@ -3733,13 +3739,17 @@ export function createController(opts: ControllerOptions = {}): Controller {
    * - If live: throws 409 run_already_active.
    * - If absent: returns (no conflict).
    */
-  function assertNoConflictingActiveRun(key: string): void {
+  function assertNoConflictingActiveRun(key: string, inspect = false): void {
     const existing = activeRuns.get(key);
     if (!existing) {
       return;
     }
     const isStale = settledRunIds.has(existing.run_id) || !activeRunPromises.has(existing.run_id);
     if (isStale) {
+      // An inspection reads the answer `runNow` would reach; reclaiming the entry is `runNow`'s own write.
+      if (inspect) {
+        return;
+      }
       log.warn?.(
         `[controller] reclaiming stale activeRuns entry for ${existing.connector_id} (run_id=${existing.run_id}); allowing new run`
       );
@@ -3784,13 +3794,16 @@ export function createController(opts: ControllerOptions = {}): Controller {
    *   still impossible.
    * - If absent: returns (no conflict).
    */
-  async function assertNoConflictingDurableActiveRun(connectorInstanceId: string): Promise<void> {
+  async function assertNoConflictingDurableActiveRun(connectorInstanceId: string, inspect = false): Promise<void> {
     const existing = await getPersistedActiveRun(connectorInstanceId);
     if (!existing) {
       return;
     }
     const existingConnectorInstanceId = existing.connector_instance_id ?? existing.connector_id;
     if (await runAlreadyTerminal(existing.run_id, existingConnectorInstanceId)) {
+      if (inspect) {
+        return;
+      }
       log.warn?.(
         `[controller] reclaiming stale controller_active_runs row for ${existing.connector_id} ` +
           `(run_id=${existing.run_id}, connector_instance_id=${existingConnectorInstanceId}); ` +
@@ -4281,6 +4294,23 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
+  /**
+   * Whether an ordinary manual start of this connection would be admitted now: `runNow`'s own preconditions
+   * (provider-pressure cooldown, a runnable implementation, no active run), run in inspect mode. The refusal is
+   * the one `runNow` would throw. Anything else that throws is not an answer and is left to the caller.
+   */
+  async function manualStartAdmission(connectorId: string, connectorInstanceId: string): Promise<ManualStartAdmission> {
+    try {
+      await validateRunNowPreconditions(connectorId, { connectorInstanceId }, runtimeKey(connectorId, connectorInstanceId), true);
+      return MANUAL_START_ADMITTED;
+    } catch (err) {
+      if (err instanceof ControllerError) {
+        return manualStartRefusal(err.code, err.nextEligibleAt);
+      }
+      throw err;
+    }
+  }
+
   async function inspectConnectorImplementations(
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
   ): Promise<ReadonlyMap<string, ConnectorImplementationState>> {
@@ -4332,7 +4362,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function validateRunNowPreconditions(
     connectorId: string,
     options: RunNowOptions,
-    key: string
+    key: string,
+    // An inspection runs the same checks in the same order and reaches the same refusal, but writes nothing:
+    // it does not record the manifest and does not reclaim a stale active-run entry.
+    inspect = false
   ): Promise<{ readonly connectorPath: string; readonly manifest: ConnectorManifest; readonly runSource?: ConnectorRunSource }> {
     await assertNotSourcePressureCoolingOff(connectorId, options);
 
@@ -4340,10 +4373,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     if (!manifest) {
       throw new ControllerError(`Unknown connector: ${connectorId}`, "not_found");
     }
-    opts.browserSurfaceManifestManagedConnectors?.observe(connectorId, manifest);
+    if (!inspect) {
+      opts.browserSurfaceManifestManagedConnectors?.observe(connectorId, manifest);
+    }
     if (!options.sourceWebhookEvent) {
-      assertNoConflictingActiveRun(key);
-      await assertNoConflictingDurableActiveRun(key);
+      assertNoConflictingActiveRun(key, inspect);
+      await assertNoConflictingDurableActiveRun(key, inspect);
     }
     if (!connectorPath) {
       throw new ControllerError(
@@ -5438,6 +5473,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     isNeedsHuman: (connectorId: string, options: ConnectorInstanceOptions = {}) =>
       needsHumanAttention.has(runtimeKey(connectorId, options.connectorInstanceId)),
     inspectConnectorImplementations,
+    manualStartAdmission,
     issueRuntimeOwnerToken,
     listBrowserSurfaceRunProjections,
     listSchedules,

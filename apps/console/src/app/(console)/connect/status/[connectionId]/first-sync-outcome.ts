@@ -9,12 +9,12 @@
 import type { StreamManifestEntry } from "@pdpp/display";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
-import type { ConnectionSetupStatus, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
+import type { ConnectionSetupStatus, RefManualStartAdmission, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
-import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopRulesOutManualStart } from "../../../lib/sync-cause.ts";
+import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
+import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
 
@@ -67,6 +67,13 @@ export interface FirstSyncFacts {
    * no sentence is better than a wrong one.
    */
   readonly schedule: FirstSyncSchedule | null | undefined;
+  /** When the facts were read: a retry is promised only while a next run is ahead of it. Unknown promises none. */
+  readonly now?: Date;
+  /**
+   * The server's answer to "would a manual start be admitted now?" (`manual_start` on the connection's summary): the
+   * only fact that hides the retry. `undefined`: it was not read, or the read failed; that is unknown and hides nothing.
+   */
+  readonly manualStart?: RefManualStartAdmission | null;
 }
 
 export interface OutcomeLink {
@@ -221,6 +228,18 @@ export function getArrivedSoFar(events: readonly SpineEvent[], complete: boolean
   return kinds.length ? kinds : null;
 }
 
+/**
+ * The cause's words with the retry promise the schedule backs: the same rule every page reads (`stopRetriesByItself`). A
+ * page that cannot tell when the facts were read, or what started the run, promises only the stops that need neither.
+ */
+function retryWorded(cause: ReturnType<typeof resolveSyncCause>, name: string | null, facts: FirstSyncFacts): ReturnType<typeof resolveSyncCause> {
+  const { stop } = cause;
+  if (!stop || !facts.now || !stopRetriesByItself(facts.schedule, undefined, stop, facts.now)) {
+    return cause;
+  }
+  return { ...cause, sentence: stopSentence(stop, name ?? "the service", { copied: null, retryByItself: true }) };
+}
+
 function describeCause(
   status: ConnectionSetupStatus,
   cause: ReturnType<typeof resolveSyncCause>,
@@ -274,10 +293,9 @@ function partialResult(status: ConnectionSetupStatus, name: string | null, facts
     missingByStream.set(null, new Set([words.unknownGaps]));
   }
   const { schedule } = facts;
-  // A cadence alone is owner intent. The server publishes a next run only when the schedule can run.
+  // A cadence alone is owner intent: the same armed-schedule rule every page reads (a next run still ahead of `now`).
   const willRetry = retryable && !needsPerson && !facts.gapsTruncated && rejected === 0 && status.status === "active" &&
-    schedule?.effective_mode === "automatic" && schedule.enabled === true && !schedule.ineligibility_reason &&
-    schedule.human_attention_needed === false && Boolean(schedule.next_due_at);
+    facts.now !== undefined && scheduleIsArmed(schedule, facts.now);
   return {
     missing: [...missingByStream].map(([stream, messages]): MissingKind => ({
       label: stream ? sourceRecordLabel(stream, facts.streams) : words.unknownType,
@@ -296,7 +314,7 @@ function failurePresentation(
   view: OutcomeLink,
   copiedRecords: boolean,
   copiedCount: number,
-): Pick<FirstSyncOutcome, "title" | "primary" | "note"> | null {
+): Pick<FirstSyncOutcome, "title" | "primary" | "secondary" | "note"> | null {
   const reason = facts.failureReason ?? status.last_error?.reason;
   const stopped = STOPPED_REASONS.includes(reason ?? "");
   const deferred = facts.runStatus === "deferred";
@@ -333,7 +351,7 @@ function failurePresentation(
   } else if (facts.runStatus === "surface_failed" && !copyStarted) {
     note = words.browserFailed(name);
   } else {
-    note = cause.known ? describeCause(status, cause) : words.unknownStop;
+    note = cause.known ? describeCause(status, retryWorded(cause, name, facts)) : words.unknownStop;
   }
   // DataConnect closing mid-copy is a recorded cause, so the "doesn't know why" sentence does not apply.
   const cutOffByClose = !cause.known && reason === CUT_OFF_REASON && note === words.unknownStop;
@@ -345,19 +363,22 @@ function failurePresentation(
     title = words.nothingCopied(name);
   }
 
-  // The same decision the source page and the list read: a stop whose own entry rules out a manual start gets none here
-  // either, and the person goes to the source's page instead. An armed retry never decides it: the server admits a manual start.
-  const noManualSync = cause.stop !== undefined && stopRulesOutManualStart(cause.stop);
+  // The same fact the source page and the list read: the retry is shown unless the server refused a manual start, and
+  // then the person goes to the source's page instead. A stop's recovery hint and an armed retry never decide it; a stop
+  // with no button of its own keeps its preferred recovery on the source's page, one link away.
+  const refused = facts.manualStart?.admitted === false;
   let primary: PrimaryAction = view;
+  let secondary: OutcomeLink | undefined;
   if (repair) {
     primary = { href: setupHref(status, { repair: true }), label: repair };
-  } else if (!cause.slowDown && !noManualSync) {
+  } else if (!cause.slowDown && !refused) {
     primary = retryAction(status, view);
+    secondary = cause.stop?.button === false ? view : undefined;
   }
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
-  return { title, primary, note: deferred ? words.browserBusy : note };
+  return { title, primary, ...(secondary ? { secondary } : {}), note: deferred ? words.browserBusy : note };
 }
 
 function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
@@ -489,7 +510,7 @@ export function firstSyncOutcome(
 
   const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));
   if (failure) {
-    return { kind: "failed", ...failure, secondary: retained, collected, technical };
+    return { kind: "failed", ...failure, secondary: retained ?? failure.secondary, collected, technical };
   }
 
   const live = liveOutcome(status, name, facts);

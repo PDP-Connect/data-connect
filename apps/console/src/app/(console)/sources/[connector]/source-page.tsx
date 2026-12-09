@@ -107,7 +107,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartRefused, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -148,21 +148,13 @@ function addSourceHrefForConnector(connectorId: string): string {
 
 function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
   return {
+    confirmed: true,
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
     otherSources: shared ? ["Claude Code personal", "Claude Code work"] : [],
+    targetDigest: `sha256:${"b".repeat(64)}`,
     targetVersion: "1.5.0",
   };
-}
-
-function canStartSyncFromSummary(source: RefConnectorSummary): boolean {
-  return source.source_kind !== "local_device" &&
-    source.source_kind !== "manual" &&
-    !isConnectorNotInstalled(source) &&
-    source.status !== "paused" &&
-    source.status !== "revoked" &&
-    source.source_visibility !== "setup_failed" &&
-    !source.revoked_at;
 }
 
 /**
@@ -890,6 +882,7 @@ export function ConnectorPageView({
   const primaryAction = derivePrimaryRowAction({
     connectorId,
     hasLocalDeviceProgress: Boolean(overview.localDeviceProgress),
+    manualStart: source.manual_start,
   });
   const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
@@ -901,7 +894,7 @@ export function ConnectorPageView({
   const statusOptions = { language, now: renderedAt, offset, updateReady, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   // The status words decide whether any manual start is offered; this page adds none of its own against them.
-  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !sourceStatus.noManualSync;
+  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartRefused(source);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
   // Each kind is worded once: Details leaves out a count the main line above already said.
@@ -934,7 +927,7 @@ export function ConnectorPageView({
             <ConnectionDeviceRecoverySteps connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
           </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : <ConnectorHeaderActions
             browserSessionRepairHref={browserSessionRepairHref}
-            canStartSync={!archived && canStartSyncFromSummary(source) && !(sourceStatus.row === 16 && sourceStatus.action === null) && !sourceStatus.noManualSync}
+            canStartSync={!archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true)}
             connectionId={connectorInstanceId}
             connectorId={connectorId}
             credentialUpdateHref={credentialUpdateHref}
@@ -1135,7 +1128,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
     coverageHorizons, latestKnownGaps, streams, collectionFactsByStream, collectionOwnerActionByStream,
     connectorNotInstalled, coverageAsOf, providerOrigin, scheduleError, sourceInstancesError,
     configRevisions, configuration, displayName } = model;
-  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress) });
+  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress), manualStart: model.source.manual_start });
   const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);

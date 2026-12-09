@@ -55,6 +55,8 @@ const hourly: NonNullable<FirstSyncFacts["schedule"]> = {
   interval_seconds: 3600,
   next_due_at: "2026-12-01T14:00:00Z",
 };
+/** One hour before the hourly schedule's next run: the shared armed-schedule rule needs a next run still ahead. */
+const BEFORE_NEXT_RUN = new Date("2026-12-01T13:00:00Z");
 const noCounts: FirstSyncFacts = { kinds: null, schedule: undefined, timelineComplete: true };
 const withOrders: FirstSyncFacts = { kinds: [{ count: 1204, kind: "orders" }, { count: 0, kind: "returns" }], schedule: hourly };
 const expired = { kind: "skip_result", stream: "returns", reason: "session_expired", message: "internal_code: Staged stream state was not committed" };
@@ -242,9 +244,12 @@ test("a positive partial result with missing gap details keeps a visible warning
 
 test("partial: a retry promise needs a runnable schedule, automatic recovery, and no person", () => {
   const expected = "DataConnect will try again when it next checks Amazon.";
-  const result = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [retryable], ...facts });
+  const result = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(status(), "Amazon", { ...withOrders, now: BEFORE_NEXT_RUN, gaps: [retryable], ...facts });
   assert.equal(result({}).note, expected);
   assert.equal(result({}).primary?.label, "Open records");
+  // The same armed rule as every other page: a next run that has passed, or a page that cannot say what time it is, promises nothing.
+  assert.equal(result({ now: new Date("2026-12-01T15:00:00Z") }).note, null);
+  assert.equal(result({ now: undefined }).note, null);
   for (const schedule of [null, undefined, { ...hourly, enabled: false }, { ...hourly, next_due_at: null }, { ...hourly, human_attention_needed: true }, { ...hourly, ineligibility_reason: "policy" }]) {
     assert.equal(result({ schedule }).note, null);
   }
@@ -601,29 +606,60 @@ test("a file import says importing, not syncing, and its headings carry no full 
   assert.equal(headingWords("Wait..."), "Wait...");
 });
 
-test("a first sync that stops on a hinted reason keeps the shared sentence, and offers a retry only where the shared words do", () => {
-  const hinted = (action: string) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action } } as never });
+test("a first sync that stops on a hinted reason keeps the shared sentence, and the retry unless the server refused a manual start", () => {
+  const hinted = (action: string, facts: Partial<FirstSyncFacts> = {}) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action } } as never, ...facts });
   const ordinary = firstSyncOutcome(failed, "Amazon", noCounts).primary;
   assert.deepEqual(ordinary, { action: "retry", label: "Try again" });
   // A block lifts by waiting and a retry may help: the page's own next step stays beside the sentence.
   const blocked = hinted("upstream_unblock");
   assert.equal(blocked.note, "Amazon blocked this sync.");
   assert.deepEqual(blocked.primary, ordinary);
-  // A retry the schedule has armed never takes the retry away: the server admits a manual start, as it does on the source page.
-  const armedBlocked = firstSyncOutcome(failed, "Amazon", { ...noCounts, schedule: hourly, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action: "upstream_unblock" } } as never });
-  assert.deepEqual(armedBlocked.primary, ordinary);
-  // No manual start in the shared words (the source said retrying will not help, the runtime retries, or only an update helps): the
-  // page offers none either, and sends the person to the source's own page instead of posting a retry.
-  const noRetry: ReadonlyArray<[string, string]> = [
+  // A stop with no button of its own keeps the retry (the server admits a start unless it said otherwise) and links its
+  // preferred recovery on the source's page, one step away.
+  const noButton: ReadonlyArray<[string, string]> = [
     ["update_selector", "Amazon changed its site, and this data source can't read it yet."],
     ["retry_on_connector_upgrade", "This data source needs an update before it can sync again."],
     ["not_retriable", "Amazon said this sync can't succeed by trying again."],
     ["retry_by_runtime", "Amazon asked DataConnect to try again later."],
   ];
-  for (const [action, note] of noRetry) {
-    const outcome = hinted(action);
-    assert.equal(outcome.note, note, action);
-    assert.equal("action" in outcome.primary!, false, `${action}: no retry action`);
-    assert.equal(outcome.primary!.label, "View data source", action);
+  for (const [action, note] of noButton) {
+    for (const manualStart of [undefined, null, { admitted: true as const }]) {
+      const outcome = hinted(action, { manualStart });
+      assert.equal(outcome.note, note, action);
+      assert.deepEqual(outcome.primary, ordinary, `${action}: the retry stays`);
+      assert.equal(outcome.secondary?.label, "View data source", `${action}: the preferred recovery is one link away`);
+    }
+    // The server refused: no retry anywhere, and the person goes to the source's page, for every stop.
+    const refused = hinted(action, { manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: null } });
+    assert.equal(refused.note, note, action);
+    assert.equal("action" in refused.primary!, false, `${action}: no retry action`);
+    assert.equal(refused.primary!.label, "View data source", action);
   }
+  assert.equal("action" in hinted("upstream_unblock", { manualStart: { admitted: false, reason: "run_already_active", until: null } }).primary!, false, "a blocked stop's retry also follows the answer");
 });
+
+test("a first sync says the retry is coming only while the shared schedule rule says so: armed, unarmed and unavailable", () => {
+  const stopped = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "some_source_code", message: "x", recovery_hint: { action: "upstream_unblock" } } as never, ...facts });
+  const promise = "Amazon blocked this sync. DataConnect will try again on its own.";
+  // Armed: an enabled automatic schedule with a next run still ahead of the time the facts were read.
+  assert.equal(stopped({ schedule: hourly, now: BEFORE_NEXT_RUN }).note, promise);
+  // Unarmed: no schedule, a paused or ineligible one, one that needs the person, or a next run that has passed.
+  for (const schedule of [null, { ...hourly, enabled: false }, { ...hourly, human_attention_needed: true }, { ...hourly, ineligibility_reason: "policy" }, { ...hourly, next_due_at: null }]) {
+    assert.equal(stopped({ schedule, now: BEFORE_NEXT_RUN }).note, "Amazon blocked this sync.", JSON.stringify(schedule));
+  }
+  assert.equal(stopped({ schedule: hourly, now: new Date("2026-12-01T15:00:00Z") }).note, "Amazon blocked this sync.");
+  // Unavailable: the schedule read failed (undefined), or the page cannot say when it read: no promise either way.
+  assert.equal(stopped({ schedule: undefined, now: BEFORE_NEXT_RUN }).note, "Amazon blocked this sync.");
+  assert.equal(stopped({ schedule: hourly }).note, "Amazon blocked this sync.");
+  // A stop the scheduler resumes whoever started the run (a busy stop) promises it while the schedule is armed ...
+  const busy = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "ingest_endpoint_saturated", ...facts });
+  assert.match(busy({ schedule: hourly, now: BEFORE_NEXT_RUN }).note ?? "", /DataConnect will try again on its own\./);
+  assert.doesNotMatch(busy({ schedule: null, now: BEFORE_NEXT_RUN }).note ?? "", /on its own/);
+  // ... but what started the run is unknown to this page, so a stop that only a scheduled run retries (a save fault) promises nothing.
+  const fault = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "ingest_response_invalid", schedule: hourly, now: BEFORE_NEXT_RUN });
+  assert.doesNotMatch(fault.note ?? "", /on its own/);
+  // A stop that is never retried (the source said no) promises nothing even with the schedule armed.
+  const never = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "x", message: "x", recovery_hint: { action: "not_retriable" } } as never, schedule: hourly, now: BEFORE_NEXT_RUN });
+  assert.doesNotMatch(never.note ?? "", /on its own/);
+});
+

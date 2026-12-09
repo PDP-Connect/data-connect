@@ -72,12 +72,14 @@ export interface ScanRule {
   readonly extensions?: readonly string[];
   /** Each way `source` breaks the rule, as a short line a person can find (a quoted snippet). None means clean. */
   readonly violations: (source: string, file: string) => readonly string[];
+  /** Violations still reported in files listed for older debt. */
+  readonly violationsInAllowlistedFile?: ScanRule["violations"];
   /** Files that may break the rule for good, each with the reason (the home itself, a fixture). */
   readonly exempt?: Readonly<Record<string, string>>;
 }
 
 export interface ScanResult {
-  /** Files that break the rule, are not exempt and are not listed: file -> what breaks it. */
+  /** Files with findings the allowlist and exemptions do not cover: file -> what breaks it. */
   readonly unlisted: ReadonlyMap<string, readonly string[]>;
   /** Listed files that no longer break the rule. */
   readonly stale: readonly string[];
@@ -159,11 +161,15 @@ export function checkScanRule(rule: ScanRule, root = REPO_ROOT): ScanResult {
   const listed = readAllowlist(rule.rule, root);
   const scanned = scopeFiles(rule, root);
   const breaking = new Map<string, readonly string[]>();
+  const unlisted = new Map<string, readonly string[]>();
   for (const file of scanned) {
-    const found = rule.violations(readFileSync(join(root, file), "utf8"), file);
+    const source = readFileSync(join(root, file), "utf8");
+    const found = rule.violations(source, file);
     if (found.length) breaking.set(file, found);
+    if (file in exempt) continue;
+    const uncovered = listed.has(file) ? rule.violationsInAllowlistedFile?.(source, file) : found;
+    if (uncovered?.length) unlisted.set(file, uncovered);
   }
-  const unlisted = new Map([...breaking].filter(([file]) => !(file in exempt) && !listed.has(file)));
   const stale = [...listed.keys()].filter((file) => existsSync(join(root, file)) && !breaking.has(file)).sort();
   const misplaced = [...listed]
     .filter(([file, area]) => !existsSync(join(root, file)) || areaOf(file) !== area)

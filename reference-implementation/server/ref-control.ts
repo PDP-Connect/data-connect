@@ -84,6 +84,7 @@ import type {
   BrowserSurfaceRuntimeManagement,
   ConnectorImplementationState,
 } from "../runtime/controller.ts";
+import type { ManualStartAdmission } from "../runtime/manual-start-admission.ts";
 import type { ConnectionCoverageHorizon } from "../runtime/coverage-horizon.ts";
 import {
   type ClassifiedRunForOwnerState,
@@ -879,6 +880,8 @@ interface ScheduleLike {
 
 export interface ControllerLike {
   getBrowserSurfaceRuntimeAllocatorScopeId?: () => string | null;
+  /** See `Controller.manualStartAdmission` in runtime/controller.ts. */
+  manualStartAdmission?: (connectorId: string, connectorInstanceId: string) => Promise<ManualStartAdmission>;
   /** See `Controller.inspectConnectorImplementations` in runtime/controller.ts. */
   inspectConnectorImplementations?: (
     connectors: readonly { readonly connectorId: string; readonly manifest?: ConnectorManifest }[]
@@ -1005,6 +1008,15 @@ export interface ConnectorSummary {
    */
   readonly connector_implementation: ConnectorImplementationSummary | null;
   readonly connector_instance_id: string;
+  /**
+   * Whether an ordinary manual start of this connection would be admitted now, from the controller's own
+   * `runNow` preconditions (`Controller.manualStartAdmission`): `{ admitted: true }`, or `{ admitted: false,
+   * reason, until }` with the code `runNow` would refuse with and, when known, when the refusal ends. This is
+   * the only fact a surface may read to show or hide "Sync now"; the last run's stop is a suggestion, never a
+   * refusal. `null`: no answer (a device-backed or inactive connection, a controller that cannot answer, or a
+   * check that failed), which is unknown, not admitted and not refused.
+   */
+  readonly manual_start: ManualStartAdmission | null;
   /**
    * Provider coverage-horizon/provenance disclosures for this connection —
    * see `runtime/coverage-horizon.ts`. PURE PASS-THROUGH: this field is
@@ -6992,6 +7004,8 @@ interface ConnectorSummarySynthesisInput {
   /** Pre-resolved by the caller; see `ConnectorSummary.connector_implementation`. */
   readonly connectorImplementation: ConnectorImplementationSummary | null;
   readonly connectorInstanceId: string;
+  /** Pre-resolved by the caller; see `ConnectorSummary.manual_start`. */
+  readonly manualStart: ManualStartAdmission | null;
   /** Current owner boundary; null if the state read failed. */
   readonly declaredLocalCollectionScope: string | null;
   /** The connection's collection-revision fence; null off the local device path or when that read failed. */
@@ -7571,6 +7585,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     connector_display_name: connectorDisplayName,
     connector_id: connectorId,
     connector_implementation: input.connectorImplementation,
+    manual_start: input.manualStart,
     connector_instance_id: connectorInstanceId,
     // Read from `ConnectorCoverageHorizonStore` by the caller
     // (`projectConnectorSummaryForInstance`/`loadPageProductEvidence`) and
@@ -8285,6 +8300,7 @@ async function projectConnectorSummaryForInstance(
     credentialMetadata,
     coverageHorizons,
     browserSurfaceRepair,
+    manualStart,
   ] = await Promise.all([
     schedulePromise,
     hydrateRunSummaries ? getLatestRunSummaryForConnectionId(connectorInstanceId) : Promise.resolve(null),
@@ -8353,6 +8369,11 @@ async function projectConnectorSummaryForInstance(
           .getCurrentCoverageHorizons(connectorInstanceId)
           .catch(() => []),
     loadBrowserSurfaceRepair({ connectorId, connectorInstanceId, instance, manifest }),
+    // Only a connection the controller starts itself and would admit (active, not device-backed) has an answer.
+    // A check that fails leaves the answer unknown; it never becomes "admitted" or "refused".
+    !localDeviceBacked && instance.status === "active" && controller?.manualStartAdmission
+      ? controller.manualStartAdmission(connectorId, connectorInstanceId).catch((): ManualStartAdmission | null => null)
+      : Promise.resolve<ManualStartAdmission | null>(null),
   ]);
   const declaredLocalCollectionScope = localDeviceBacked
     ? await getDefaultConnectorStateStore()
@@ -8419,6 +8440,7 @@ async function projectConnectorSummaryForInstance(
     collectionRate,
     connectorId,
     connectorImplementation,
+    manualStart,
     browserSurfaceRepair,
     connectorInstanceId,
     declaredLocalCollectionScope,

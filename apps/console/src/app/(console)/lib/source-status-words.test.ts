@@ -8,7 +8,7 @@ import { toSourceInstanceView, toSourcesView, sourceRowMenuItems } from "../sour
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { countNoun, gapDetailSentences } from "./not-copied-words.ts";
-import { ASK_TO_UPDATE, CUT_OFF_BY_CLOSE, NO_UPDATE_READY, stopNeedsUpdate, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
+import { ASK_TO_UPDATE, CUT_OFF_BY_CLOSE, canStartSync, NO_UPDATE_READY, stopNeedsUpdate, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, unrecognisedStopReason, type SourceStatusRow } from "./source-status-words.ts";
 import { resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP } from "./sync-cause.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -788,28 +788,65 @@ test("a partial outage with an automatic retry scheduled keeps the outage cause 
   assert.equal(result.needsYou, false);
 });
 
-test("a failure back-off never takes the manual start away, finished or not; only a real source-pressure cooldown does", () => {
+test("a failure back-off never takes the manual start away; only the server's refusal does, finished run or not", () => {
   const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
   const schedule = Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 1, next_run_at: next, reason_class: "upstream_unavailable", recommended_health_state: "cooling_off" } }) as never;
   const gap = [{ kind: "skip_result", stream: "friends", reason: "upstream_unavailable" }];
   const outage = (last_run: never, extra: Partial<RefConnectorSummary> = {}) => source({ connector_display_name: "Steam", owner_state: healthyState, collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never, last_run, schedule, ...extra });
+  const failedOutage = failedRun({ code: "upstream_unavailable", message: "x", retryable: true });
   const finished = sourceStatusWords(outage(partialRun(gap)), { now: NOW });
   // The words still say a retry is coming; the manual start stays open.
   assert.match(finished.words, /will try again on its own/);
-  assert.equal(finished.noManualSync, undefined);
-  // A run that failed in the same cooling-off schedule keeps it open too: the server admits the run.
-  const failedRunOutage = sourceStatusWords(outage(failedRun({ code: "upstream_unavailable", message: "x", retryable: true })), { now: NOW });
-  assert.match(failedRunOutage.words, /on its own/);
-  assert.equal(failedRunOutage.noManualSync, undefined);
-  // The wait the server enforces (pending pressure gaps in a cooldown) takes it away, for a failed or a finished run, and drops the row's own button.
-  const pressure = { connection_health: health({ state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next } as never) };
-  assert.equal(sourceStatusWords(outage(failedRun({ code: "upstream_unavailable", message: "x", retryable: true }), pressure), { now: NOW }).noManualSync, true);
-  const refusedFinished = sourceStatusWords(outage(partialRun(gap), pressure), { now: NOW });
-  assert.equal(refusedFinished.noManualSync, true);
+  assert.equal(canStartSync(outage(partialRun(gap))), true);
+  // A run that failed in the same cooling-off schedule keeps it open too: the server admits the run (or has said nothing).
+  for (const manual_start of [undefined, null, { admitted: true as const }]) {
+    const failedRunOutage = sourceStatusWords(outage(failedOutage, { manual_start }), { now: NOW });
+    assert.match(failedRunOutage.words, /on its own/);
+    assert.equal(canStartSync(outage(failedOutage, { manual_start })), true, JSON.stringify(manual_start));
+  }
+  // What the server refuses takes it away, for a failed or a finished run, and drops the row's own button.
+  const refusal = { manual_start: { admitted: false as const, reason: "provider_pressure_cooldown", until: next } };
+  assert.equal(canStartSync(outage(failedOutage, refusal)), false);
+  const refusedFinished = sourceStatusWords(outage(partialRun(gap), refusal), { now: NOW });
+  assert.equal(canStartSync(outage(partialRun(gap), refusal)), false);
   assert.equal(refusedFinished.action, null);
-  // A cooldown whose time has passed refuses nothing.
-  const over = { connection_health: health({ state: "cooling_off", reason_code: "source_pressure", next_attempt_at: new Date(NOW.getTime() - 1000).toISOString() } as never) };
-  assert.equal(sourceStatusWords(outage(failedRun({ code: "upstream_unavailable", message: "x", retryable: true }), over), { now: NOW }).noManualSync, undefined);
+  // The console never reads the health snapshot or the clock to decide this: a cooling-off health with no refusal refuses nothing.
+  const cooling = { connection_health: health({ state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next } as never) };
+  assert.equal(canStartSync(outage(failedOutage, cooling)), true);
+});
+
+// The state table of "what the server says about a manual start" by "what the newest stop suggests": the stop's words and its
+// preferred button are the stop's; whether any "Sync now" exists is the server's answer alone.
+const ADMISSION_STATES: ReadonlyArray<[string, RefConnectorSummary["manual_start"], boolean]> = [
+  ["unknown (no answer)", undefined, false],
+  ["unknown (null: device-backed, inactive or the check failed)", null, false],
+  ["admitted (idle, an elapsed cooldown, a retry armed, no schedule)", { admitted: true }, false],
+  ["provider pressure", { admitted: false, reason: "provider_pressure_cooldown", until: "2026-12-01T13:00:00.000Z" }, true],
+  ["a run already active", { admitted: false, reason: "run_already_active", until: null }, true],
+  ["no implementation", { admitted: false, reason: "connector_not_installed", until: null }, true],
+];
+const SUGGESTING_STOPS: ReadonlyArray<[string, Record<string, unknown>, string | null]> = [
+  ["blocked", { recovery_hint: { action: "upstream_unblock" } }, "Sync again"],
+  ["retry_by_runtime", { recovery_hint: { action: "retry_by_runtime" } }, null],
+  ["not_retriable", { recovery_hint: { action: "not_retriable" } }, null],
+  ["update_selector", { recovery_hint: { action: "update_selector" } }, null],
+];
+
+test("a stop's preferred button is a suggestion: only the server's answer shows or hides Sync now, in every state", () => {
+  for (const [stateLabel, manual_start, refused] of ADMISSION_STATES) for (const [stopLabel, hint, preferred] of SUGGESTING_STOPS) for (const schedule of [undefined, ARMED]) {
+    const label = `${stateLabel} / ${stopLabel} / ${schedule ? "armed" : "no schedule"}`;
+    const error = { code: "some_new_source_code", retryable: false, ...hint };
+    const base = failedAfterSource(error);
+    const summary = { ...base, last_run: { ...(base.last_run as object), trigger_kind: "manual" } as never, ...(schedule ? { schedule } : {}), manual_start };
+    const answer = sourceAnswer(summary, HINT_OPTIONS);
+    assert.equal(canStartSync(summary), !refused, label);
+    assert.equal(answer.genericStart, true, label);
+    if (refused) {
+      assert.notEqual(answer.action?.kind, "sync_now", label);
+    } else if (preferred && !schedule) {
+      assert.equal(answer.action?.label, preferred, label);
+    }
+  }
 });
 
 test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
@@ -1329,7 +1366,7 @@ test("not_retriable says retrying will not help and offers no step, whatever the
     assert.equal(answer.sentence.text, words, label);
     assert.equal(answer.action, null, label);
     assert.equal(answer.needsYou, false, label);
-    assert.equal(answer.noManualSync, true, label);
+    assert.equal(answer.genericStart, true, label);
     assert.doesNotMatch(answer.sentence.text, /recognise|know why|try again at the next check|on its own/i, label);
   }
 });
@@ -1348,25 +1385,22 @@ test("retry_by_runtime says the source asked for a later retry, and promises one
     assert.equal(armed.sentence.text, `${head} ${RETRY_BY_ITSELF}`, trigger_kind);
     assert.equal(armed.action, null, trigger_kind);
     assert.equal(armed.needsYou, false, trigger_kind);
-    assert.equal(armed.noManualSync, true, trigger_kind);
   }
   // Nothing is scheduled: no promise, no step, and never "doesn't recognise".
   const unarmed = sourceAnswer(stoppedWithHint("retry_by_runtime", run("scheduled")), HINT_OPTIONS);
   assert.equal(unarmed.sentence.text, head);
   assert.equal(unarmed.action, null);
   assert.equal(unarmed.needsYou, false);
-  assert.equal(unarmed.noManualSync, true);
+  assert.equal(unarmed.genericStart, true, "no schedule and a runtime hint: the server's answer decides Sync now, not the hint");
   // A stop that does offer its button carries no such decision.
   const offered = sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind: "manual" }), HINT_OPTIONS);
   assert.equal(offered.action?.label, "Sync again");
-  assert.equal(offered.noManualSync, undefined);
 });
 
 test("a blocked stop with a retry armed hides only the row's own button; the manual start stays open", () => {
   const blocked = (trigger_kind: string) => sourceAnswer(stoppedWithHint("upstream_unblock", { trigger_kind }, { schedule: ARMED }), HINT_OPTIONS);
   for (const trigger_kind of ["scheduled", "manual"]) {
     const answer = blocked(trigger_kind);
-    assert.equal(answer.noManualSync, undefined, trigger_kind);
     assert.match(answer.sentence.text, /blocked this sync/, trigger_kind);
   }
   // A blocked stop is retried whenever a schedule is armed, whoever started it, so the row names the retry and adds no button.
@@ -1460,20 +1494,23 @@ function pausedWithStop(connector_error: unknown, run: Record<string, unknown> =
   return { ...paused, last_run: { ...(base.last_run as object), ...run } as never, rendered_verdict: base.rendered_verdict };
 }
 
-test("a paused schedule keeps Resume and adds no run-now when the newest stop is not_retriable, runtime-only or needs an update", () => {
+test("a paused schedule keeps Resume, and a run-now follows the server's answer whatever the newest stop suggests", () => {
   for (const recovery_hint of ["not_retriable", "retry_by_runtime", "update_selector", "retry_on_connector_upgrade"]) {
-    const answer = sourceAnswer(pausedWithStop({ code: "some_new_source_code", retryable: false, recovery_hint }), { now: NOW });
+    const stopped = pausedWithStop({ code: "some_new_source_code", retryable: false, recovery_hint });
+    const answer = sourceAnswer(stopped, { now: NOW });
     assert.equal(answer.row, 10, recovery_hint);
-    assert.equal(answer.noManualSync, true, recovery_hint);
+    const refusedSummary = { ...stopped, manual_start: { admitted: false as const, reason: "run_already_active", until: null } };
+    assert.equal(sourceAnswer(refusedSummary, { now: NOW }).row, 10, recovery_hint);
+    assert.equal(canStartSync(stopped), true, recovery_hint);
+    assert.equal(canStartSync(refusedSummary), false, recovery_hint);
   }
 });
 
 test("a paused schedule still allows a run-now after an ordinary stop or a finished sync", () => {
   const ordinary = sourceAnswer(pausedWithStop({ code: "some_new_source_code", retryable: false }), { now: NOW });
   assert.equal(ordinary.row, 10);
-  assert.equal(ordinary.noManualSync, undefined);
-  const finished = sourceAnswer(pausedWithStop({ code: "x", recovery_hint: { action: "not_retriable" } }, { status: "succeeded" }), { now: NOW });
-  assert.equal(finished.noManualSync, undefined);
+  const finishedSummary = pausedWithStop({ code: "x", recovery_hint: { action: "not_retriable" } }, { status: "succeeded" });
+  assert.equal(canStartSync(finishedSummary), true, "a finished sync with no refusal still allows a run-now");
 });
 
 const UPDATE_STOPS = [
