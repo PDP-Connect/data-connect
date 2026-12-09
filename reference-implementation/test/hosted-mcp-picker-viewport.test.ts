@@ -91,7 +91,7 @@ const caps: ConsentPickerCapabilities = {
   isInternalConnectorId: () => false,
   listActiveBindingsForGrant: async () => bindings,
   listRegisteredConnectorIds: async () => [STEAM_ID],
-  listStreamsWithRecords: async () => ["owned_games", "recent_games"],
+  listKnownEmptyStreams: async () => [],
   projectBindingForWire: (binding) => ({
     connection_id: binding.connectorInstanceId ?? null,
     display_name: (binding as Binding)._display,

@@ -92,7 +92,7 @@ export async function runRefCall(
     return statusExitCode(resp.status);
   }
 
-  const text = await readBody(resp);
+  const text = await readBody(resp, path);
   let parsed: unknown = null;
   if (text) {
     try {
@@ -109,7 +109,10 @@ export async function runRefCall(
         typeof parsed === "object" &&
         (errBody?.error_description || errBody?.error?.message || errBody?.message)) ||
       `HTTP ${resp.status} ${resp.statusText || ""}`.trim();
-    throw new PdppHttpError(String(message), resp.status, parsed);
+    throw new PdppHttpError(String(message), resp.status, parsed, {
+      reference_trace_id: resp.headers?.get?.("PDPP-Reference-Trace-Id") || null,
+      request_id: resp.headers?.get?.("Request-Id") || null,
+    });
   }
 
   if (parsed !== null && parsed !== "") {
@@ -179,11 +182,20 @@ function statusExitCode(status: number): number {
   return 1;
 }
 
-async function readBody(resp: Response): Promise<string> {
-  if (typeof resp.text === "function") {
-    return await resp.text();
+async function readBody(resp: Response, path: string): Promise<string> {
+  if (typeof resp.text !== "function") {
+    return "";
   }
-  return "";
+  try {
+    return await resp.text();
+  } catch (e) {
+    if (resp.status >= 400) {
+      // An unreadable body does not erase an already received HTTP failure or its IDs.
+      return "";
+    }
+    // biome-ignore lint/style/useErrorCause: PdppUsageError's constructor (message, details) has no cause param; the original error's message is interpolated into the thrown message instead.
+    throw new PdppUsageError(`Network request to ${path} failed: ${(e as Error).message}`);
+  }
 }
 
 function readAll(stream: NodeJS.ReadableStream | undefined): Promise<string> {

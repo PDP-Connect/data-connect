@@ -8,18 +8,46 @@ export function formatCount(count: number, language: string): string {
   return new Intl.NumberFormat(language).format(count);
 }
 
-/** The displayed number uses the reader's language; the noun forms default to English. */
-export function countWords(
-  count: number,
-  forms: { readonly one: string; readonly other: string },
-  language: string,
-  formsLanguage = "en",
-): string {
+interface CountForms {
+  readonly one: string;
+  readonly other: string;
+}
+
+/** Select a form without displaying a number. The words default to English. */
+export function countForm(count: number, forms: CountForms, formsLanguage = "en"): string {
   // Exact one preserves established English wording, even when a fraction rounds to 1.
   const singular = formsLanguage === "en"
     ? count === 1
     : count >= 0 && new Intl.PluralRules(formsLanguage).select(count) === "one";
-  return `${formatCount(count, language)} ${singular ? forms.one : forms.other}`;
+  return singular ? forms.one : forms.other;
+}
+
+/** The displayed number uses the reader's language; the noun forms default to English. */
+export function countWords(
+  count: number,
+  forms: CountForms,
+  language: string,
+  formsLanguage = "en",
+): string {
+  const form = countForm(count, forms, formsLanguage);
+  return `${formatCount(count, language)} ${form}`;
+}
+
+/**
+ * "2 of 5 types": part of a whole, the noun agreeing with the whole. The number uses the reader's language.
+ *
+ * Self-contained on purpose: the server-drawn approval page puts this function's source into its script, so it names nothing
+ * outside itself. No inner named function: a build step that names functions would put a helper call in this source that the page does not have.
+ */
+export function countOfWords(
+  part: number,
+  whole: number,
+  forms: { readonly one: string; readonly other: string },
+  language: string,
+  tail = "",
+): string {
+  const number = new Intl.NumberFormat(language);
+  return `${number.format(part)} of ${number.format(whole)} ${whole === 1 ? forms.one : forms.other}${tail}`;
 }
 
 export function joinList(items: readonly string[], language: string): string {

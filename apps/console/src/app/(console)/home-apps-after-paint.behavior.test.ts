@@ -103,7 +103,8 @@ async function standing(result: Awaited<ReturnType<Awaited<typeof page>["default
   const home = suspense.props.children;
   const fragment = await home.type(home.props);
   const children = fragment.props.children;
-  return Array.isArray(children) ? children[1] : children;
+  // The page body is the fragment's last child; notices such as the stay-on notice come before it.
+  return Array.isArray(children) ? children.at(-1) : children;
 }
 async function appsHtml(result: Parameters<typeof standing>[0]) {
   const slot = (await standing(result)).props.appsSlot;
@@ -198,7 +199,9 @@ test("known source and app rows do not wait for the dataset summary", async () =
       assert.match(after, /Spotify/);
       assert.match(after, /Atlas/);
       if (fail) {
-        assert.match(after, /Couldn’t load the Home summary\./);
+        // The known source rows are on screen, so the failed summary is out of date, not missing.
+        assert.match(after, /Couldn’t update this\./);
+        assert.doesNotMatch(after, /Couldn’t load the Home summary/);
         assert.match(after, /href="\/"[^>]*>Try again/);
       } else {
         assert.doesNotMatch(after, /Couldn’t load the Home summary/);
@@ -358,7 +361,8 @@ test("each person's Home shows only that person's apps", async () => {
   assert.doesNotMatch(second, /Ana/);
 });
 
-const FILLED_LINK = /<a[^>]*class="[^"]*pdpp-btn(?![^"]*pdpp-btn--ghost)[^"]*"[^>]*>[^<]*<\/a>/g;
+// A filled button: the pdpp-btn token without the ghost variant (an outlined Try again is not a primary button).
+const FILLED_LINK = /<a[^>]*class="(?![^"]*pdpp-btn--ghost)[^"]*\bpdpp-btn\b(?!-)[^"]*"[^>]*>[^<]*<\/a>/g;
 
 test("with sources and no apps, the Apps section's own call is the one primary button, to /connect", async () => {
   const { default: Page } = await page;

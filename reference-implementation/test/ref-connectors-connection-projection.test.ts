@@ -2784,7 +2784,10 @@ test("a restart that cuts short the last automatic try reads end to end as savin
     await emitSpineEvent({ ...base, data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: WORK_INSTANCE_ID, seq: 1, ...(resumeTry ? { saving_resume_try: resumeTry } : {}) }, event_type: "run.started", occurred_at: at, status: "started" });
     await emitSpineEvent({ ...base, data: { connector_instance_id: WORK_INSTANCE_ID, ...(end.reason ? { reason: end.reason } : {}) }, event_type: end.status === "abandoned" ? "run.abandoned" : "run.failed", occurred_at: at, status: end.status });
   };
-  const summary = async () => (await listConnectorSummaries(null, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID);
+  // The server's own answer, as the controller gives it for an installed connector: a sync would be accepted.
+  const admits = { manualStartAdmissions: async (items: readonly { connectorInstanceId: string }[]) => new Map(items.map(item => [item.connectorInstanceId, { admitted: true as const }])) } as never;
+  const summaryFrom = async (controller: never | null) => (await listConnectorSummaries(controller, { scope: defaultOwnerScope })).find(row => row.connection_id === WORK_INSTANCE_ID);
+  const summary = () => summaryFrom(admits);
   const consoleLib = new URL("../../apps/console/src/app/(console)/lib/", import.meta.url);
   const wordsPath: string = new URL("source-status-words.ts", consoleLib).href;
   const { sourceAnswer } = await import(wordsPath) as { sourceAnswer: (source: unknown, options: { now: Date; viewerIsRunOwner?: boolean }) => { words: string; needsYou: boolean; action: { kind?: string } | null; problem: boolean } };
@@ -2800,7 +2803,7 @@ test("a restart that cuts short the last automatic try reads end to end as savin
   const spent = await summary();
   assert.equal(spent?.saving_resume_tries, 3, "the ordinal the scheduler stamped on the interrupted run");
   assert.equal(spent?.saving_chain_spent, true, "the third try was the last, and nothing resumes it");
-  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID))?.saving_chain_spent, true, "the source's own page reads the same fact");
+  assert.equal((await getConnectorSummaryForRoute(WORK_INSTANCE_ID, admits))?.saving_chain_spent, true, "the source's own page reads the same fact");
   const answer = await words();
   assert.match(answer.words, /could not save/);
   assert.match(answer.words, /tried again 3 times and still could not save/);
@@ -2808,6 +2811,12 @@ test("a restart that cuts short the last automatic try reads end to end as savin
   assert.equal(answer.needsYou, true, "the tries are spent: the next step is the person's");
   assert.equal(answer.problem, true, "the last try is a fault for Home to count");
   assert.equal(answer.action?.kind, "sync_now", "only the person can start the next sync");
+
+  // With no answer from the server (no controller to ask) the button is not offered, and the step is still the person's.
+  const unasked = sourceAnswer(await summaryFrom(null), { now: new Date("2026-06-11T00:00:00.000Z"), viewerIsRunOwner: true });
+  assert.equal((await summaryFrom(null))?.manual_start, null, "no controller, no answer");
+  assert.notEqual(unasked.action?.kind, "sync_now", "no start is offered without an answer");
+  assert.equal(unasked.needsYou, true, "the tries are spent: the next step is still the person's");
 
   // A person's sync after it starts a fresh chain: the fact ends with the chain it belonged to.
   await run("chain-5", "2026-06-10T13:00:00.000Z", { status: "failed", reason: "session_expired" });

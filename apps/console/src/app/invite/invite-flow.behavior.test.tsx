@@ -268,6 +268,12 @@ test("does not wait for provider lookup before allowing password sign-in", async
       assert.match(container.textContent ?? "", /Checking for a sign-in service/);
       await act(async () => button(container, "Set a password").click());
       assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+      // The password box says what it takes before anyone types, and can show what was typed.
+      const password = container.querySelector<HTMLInputElement>("#invite-password");
+      assert.ok(password);
+      assert.equal(container.querySelector("#invite-password-hint")?.textContent, "At least 15 characters.");
+      await act(async () => button(container, "Show").click());
+      assert.equal(password.type, "text");
       resolveProvider(Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" }));
       await act(async () => Promise.resolve());
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
@@ -323,6 +329,9 @@ test("shows one unavailable state for a rejected invite and a refreshed page", a
     (container) => {
       assert.match(container.querySelector("h1")?.textContent ?? "", expectedCopy4);
       assert.equal(container.querySelector("form"), null);
+      const signIn = container.querySelector('a[href="/owner/login"]');
+      assert.equal(signIn?.textContent, "Sign in");
+      assert.match(signIn?.className ?? "", /pdpp-btn/, "Sign in looks pressable");
     },
     `#token=${token}`,
     () => assert.fail("A rejected invite must not read provider metadata")

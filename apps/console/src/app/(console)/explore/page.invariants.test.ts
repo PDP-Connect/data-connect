@@ -3,6 +3,10 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { JSDOM } from "jsdom";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ExploreBurstHeading } from "./explore-burst-heading.tsx";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -55,14 +59,13 @@ const RECORD_DETAIL_IMPORTS_HELPER_RE =
 const RECORD_DETAIL_NO_STREAM_HREF_APPEND_RE =
   /const streamHref = buildStreamRecordsHref\(recordsBasePath, entry\);\s*return \[streamHref, encodeURIComponent\(entry\.recordId\)\]\.join\("\/"\);/;
 const INSPECTOR_STREAM_HREF_RE =
-  /streamRecordsHref=\{!feedStateOnly && data\.peek \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
+  /streamRecordsHref=\{!feedStateOnly && data\.peek\?\.readUrl \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
 const INSPECTOR_STREAM_LINK_RE =
   /<a className="rr-x-stream-all" href=\{streamRecordsHref\}>\{browseKindLinkText\(streamLabel \?\? humanizeFieldLabel\(record\.stream\)\)\}<\/a>/;
 const CANVAS_PASSES_RECORDS_BASE_RE =
   /<RecordInspector[\s\S]*record=\{feedStateOnly \? null : data\.peek\}[\s\S]*relationships=\{peekRelationships\}/;
 const HEADER_FULL_STREAM_USES_HELPER_RE =
   /const fullListHref =[\s\S]*buildCompleteStreamHref\(\s*recordsBasePath,[\s\S]*connectionId: scopedConnection\.connectionId,[\s\S]*connectorId: scopedConnection\.connectorId,[\s\S]*stream: selectedStreams\[0\] \?\? ""[\s\S]*fullListHref=\{fullListHref\}/;
-const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\} · \{sourceName\}<\/div>/;
 // R2: feed rows MUST render a per-record time-of-day in the LIVE FeedRow (the
 // console renders explore-canvas.tsx FeedRow, not the operator-ui card). Pin the
 // semantic contract: the row carries the time wrapper, labels non-semantic rows
@@ -357,14 +360,31 @@ test("Explore row titles use the human title rule and keep one context line", as
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
-test("Explore burst headers humanize stream keys without changing stream identity", async () => {
-  const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-
-  assert.match(
-    src,
-    BURST_STREAM_LABEL_RE,
-    "burst headers must render a human label instead of exposing a raw stream key"
-  );
+test("Explore burst headers humanize stream keys without changing stream identity", () => {
+  const entry = {
+    stream: "raw_record_kind",
+    connectionId: "connection-2",
+    connectionDisplayName: "work@example.com",
+    sourceName: "Example service",
+  };
+  const calls: Array<[string, string | null | undefined]> = [];
+  const html = renderToStaticMarkup(createElement(ExploreBurstHeading, {
+    entry,
+    kindOf: (stream, connectionId) => {
+      calls.push([stream, connectionId]);
+      return stream === "raw_record_kind" && connectionId === "connection-2" ? "Messages" : "Other content";
+    },
+  }));
+  const dom = new JSDOM(html);
+  try {
+    const heading = dom.window.document.querySelector(".rr-x-burst__head");
+    assert.deepEqual(calls, [["raw_record_kind", "connection-2"]], "lookup uses the exact stream and connection identity");
+    assert.equal(heading?.textContent, "Messages · work@example.com");
+    assert.equal(heading?.querySelectorAll("wbr").length, 2);
+    assert.doesNotMatch(heading?.textContent ?? "", /raw_record_kind/u);
+  } finally {
+    dom.window.close();
+  }
 });
 
 test("Explore rows omit retrieval labels and match excerpts", async () => {

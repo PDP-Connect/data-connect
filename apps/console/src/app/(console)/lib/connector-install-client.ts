@@ -65,6 +65,10 @@ export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError 
 export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError {}
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 const UPDATE_PATH = "/v1/owner/connector-install/update";
+const REMOVE_DEFINITION_PATH = "/v1/owner/connector-install/definitions/remove";
+
+export class ConnectorDefinitionChangedError extends ResourceServerHttpError {}
+export class ConnectorDefinitionInUseError extends ResourceServerHttpError {}
 
 const UPDATE_BATCH_PATH = "/v1/owner/connector-install/update-batch";
 
@@ -119,6 +123,11 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       if (code === UPDATE_RELEASE_CHANGED) throw new ConnectorUpdateReleaseChangedError(path, response.status, message);
       if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
       if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
+    }
+    if (path === REMOVE_DEFINITION_PATH && response.status === 409) {
+      const code = refErrorCode(body);
+      if (code === "connector_definition_changed") throw new ConnectorDefinitionChangedError(path, response.status, message);
+      if (code === "connector_definition_in_use") throw new ConnectorDefinitionInUseError(path, response.status, message);
     }
     throw new ResourceServerHttpError(path, response.status, message);
   }
@@ -344,6 +353,13 @@ export async function updateConnector(connectorId: string, expectDigest?: string
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);
+}
+
+export async function removeConnectorDefinition(connectorId: string, revision: string): Promise<void> {
+  await connectorInstallFetch(REMOVE_DEFINITION_PATH, {
+    body: JSON.stringify({ connector_id: connectorId, definition_revision: revision }),
+    method: "POST",
+  });
 }
 
 export async function getConnectorUpdateBatch(): Promise<ConnectorUpdateBatch | null> {

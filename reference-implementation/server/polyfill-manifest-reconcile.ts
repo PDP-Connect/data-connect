@@ -47,6 +47,7 @@ const JSON_EXTENSION_RE = /\.json$/;
 // loosely below since their full signatures land with the auth.js
 // migration slice. Until then we narrow the surface used here.
 import { getConnectorManifest, normalizeConnectorManifestForStorage, registerConnector } from "./auth.ts";
+import { markShippedConnectorDefinitionIfEqual } from "./connector-definition-store.ts";
 import { pinnedLocalCollectorManifest } from "./local-collector-profiles.ts";
 // records.js is also still JavaScript. The invalidation helper is
 // scoped to the reconciliation flip path; see the design notes under
@@ -603,10 +604,6 @@ async function reconcileMissingManifestEntry(
   return { registered: 1 };
 }
 
-function reconcileUnchangedManifestEntry(): EntryDelta {
-  return { unchanged: 1 };
-}
-
 async function reconcileChangedManifestEntry(
   shipped: PolyfillManifest,
   persisted: unknown,
@@ -704,9 +701,15 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
     // continues to gate background runs independently.
     return reconcileMissingManifestEntry(loadedEntry.shipped, connectorId, entryName, ctx);
   }
-  const { storedManifest } = normalizeConnectorManifestForStorage(loadedEntry.shipped);
+  const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(loadedEntry.shipped);
   if (manifestsEqual(storedManifest, persisted)) {
-    return reconcileUnchangedManifestEntry();
+    // Do not restamp a racing replacement, or re-register/repair unchanged data.
+    try {
+      return await markShippedConnectorDefinitionIfEqual(storageId, storedManifest) ? { unchanged: 1 } : { skipped: 1 };
+    } catch (error) {
+      ctx.log(`[manifest-reconcile] could not record shipped origin for ${connectorId}: ${errorMessage(error)}`);
+      return { errors: 1 };
+    }
   }
   // Default path: the manifest changed shape but the diff is ordinary
   // catalog evolution (description, semantic_fields, schema additions,

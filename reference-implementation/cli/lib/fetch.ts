@@ -25,16 +25,19 @@ export async function fetchJson(url: string, opts: RequestInit = {}): Promise<Fe
   try {
     resp = await fetch(url, opts);
   } catch (error) {
-    // PdppCliError's constructor carries context via `details` (see errors.ts),
-    // not the native Error `cause` chain; the message already folds in the
-    // underlying error, and CLI errors are rendered to a human terminal
-    // (handleError in index.ts prints `.message`), not re-thrown for
-    // programmatic unwrapping.
-    // biome-ignore lint/style/useErrorCause: see comment above
-    throw new PdppCliError(`Network request failed: ${error instanceof Error ? error.message : String(error)}`);
+    throw networkReadError(error);
   }
 
-  const text = await resp.text();
+  let text: string;
+  try {
+    text = await resp.text();
+  } catch (error) {
+    if (resp.ok) {
+      throw networkReadError(error);
+    }
+    // An unreadable body does not erase an already received HTTP failure or its IDs.
+    text = "";
+  }
   let body: unknown = null;
   if (text) {
     try {
@@ -57,6 +60,12 @@ export async function fetchJson(url: string, opts: RequestInit = {}): Promise<Fe
   return { body, headers: resp.headers, status: resp.status };
 }
 
+// Keep the existing user-facing network error for both phases of a request.
+function networkReadError(error: unknown): PdppCliError {
+  // biome-ignore lint/style/useErrorCause: CLI displays the plain message, including the cause text
+  return new PdppCliError(`Network request failed: ${error instanceof Error ? error.message : String(error)}`);
+}
+
 // Accepts `true` because callers pass a resolveOwnerToken/resolveClientToken
 // result straight through, and a bare `--token` flag with no value resolves
 // to the literal `true` (see args.ts CliFlagValue) rather than a string —
@@ -77,17 +86,22 @@ export function bodyDataArray(body: unknown): unknown[] {
   return [];
 }
 
-// The pagination cursor on the same `{ data: [...], next_cursor }` page
-// shape bodyDataArray reads; null when the response has no next page (or is
-// not a paginated page at all).
-export function bodyNextCursor(body: unknown): string | null {
-  if (body && typeof body === "object") {
-    const cursor = (body as { next_cursor?: unknown }).next_cursor;
-    if (typeof cursor === "string") {
-      return cursor;
-    }
+/** Validate the records envelope before any command prints it or follows its continuation. */
+export function readRecordsPage(
+  body: unknown,
+  requestedCursor?: string | true | null,
+  seen?: ReadonlySet<string>,
+): { data: unknown[]; nextCursor: string | null } {
+  const page = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  const cursor = page.next_cursor ?? null;
+  const validCursor = cursor === null || (typeof cursor === "string" && cursor.trim().length > 0);
+  if (page.object !== "list" || !Array.isArray(page.data) || !validCursor || page.has_more !== (cursor !== null)) {
+    throw new PdppCliError("Invalid list response");
   }
-  return null;
+  if (cursor !== null && (cursor === String(requestedCursor ?? "") || seen?.has(cursor))) {
+    throw new PdppCliError("Invalid list response");
+  }
+  return { data: page.data, nextCursor: cursor };
 }
 
 export interface OwnerSessionHeadersOpts {

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChildProcess } from "node:child_process";
-import { collectChildProcessOutput } from "./child-process-output.ts";
+import type { Readable } from "node:stream";
+import { collectChildProcessOutput, collectReporterOutput } from "./child-process-output.ts";
 import { PROCESS_GROUP_KILL_GRACE_MS, terminateProcessGroup } from "./file-process-group.ts";
 import {
   type FileProcessTimeoutReason,
@@ -26,6 +27,8 @@ export interface NodeTestResult {
   filePath: string;
   /** True when the child did not exit on its own: watchdog kill or signal. */
   killed?: boolean;
+  /** Terminal accounting comes only from the canonical reporter's pipe. */
+  accountingOutput?: string;
   output: string;
   failureReason?:
     | { kind: "hard-timeout"; afterMs: number }
@@ -54,6 +57,7 @@ interface FileCloseInput {
   hardDeadlineMs: number;
   idleBudgetMs: number;
   output: string;
+  accountingOutput?: string;
   /**
    * This run's directory for the raw output tails of killed files (created on
    * first use). Omit it where the log is public (CI): the tail is then neither
@@ -87,21 +91,26 @@ function killedLine(input: FileCloseInput): string | undefined {
 export async function fileResultFromClose(input: FileCloseInput): Promise<NodeTestResult> {
   const line = killedLine(input);
   if (line === undefined) {
+    const accountingOutput = input.accountingOutput === undefined ? undefined : withoutProgressEvents(input.accountingOutput);
+    // Raw stdio contributes to liveness and (on a locally killed file) the
+    // private diagnostic tail; it cannot become canonical test accounting.
+    const display = accountingOutput ?? input.output;
     return {
       durationMs: input.durationMs,
       exitCode: input.code ?? 1,
       filePath: input.filePath,
-      output: `\n==> ${input.filePath}\n${withoutProgressEvents(input.output)}`,
+      output: `\n==> ${input.filePath}\n${display}`,
+      ...(accountingOutput === undefined ? {} : { accountingOutput }),
     };
   }
   const fields = [line, `elapsed: ${input.durationMs}ms`, `signal: ${input.signal ?? "none"}`];
   if (input.rawTailDir !== undefined) {
-    const lastTest = lastStartedTestName(input.output);
+    const lastTest = lastStartedTestName(input.accountingOutput ?? "");
     const header = Buffer.from(`last test started: ${lastTest === undefined ? "none" : JSON.stringify(lastTest)}\n`);
     const path = await writeKilledFileTail(
       input.rawTailDir,
       input.filePath,
-      Buffer.concat([header, newestBytes(input.output, KILLED_OUTPUT_TAIL_BYTES - header.length)])
+      Buffer.concat([header, newestBytes((input.accountingOutput ?? "") + input.output, KILLED_OUTPUT_TAIL_BYTES - header.length)])
     );
     fields.push(`raw output tail: ${path ?? "not saved"}`);
   }
@@ -133,6 +142,9 @@ export interface SuperviseFileChildOptions {
   /** Where a killed file's raw output tail goes; omit to keep none (see FileCloseInput). */
   rawTailDir?: string | undefined;
   startedAt?: number;
+  /** Present (null if unavailable) only for the canonical reporter. */
+  reporterPipe?: Readable | null;
+  onReporterChunk?: (chunk: string) => void;
   watchdog?: Pick<FileProcessWatchdogOptions, "cancel" | "now" | "schedule">;
 }
 
@@ -152,6 +164,8 @@ export function superviseFileChild({
   killGraceMs = PROCESS_GROUP_KILL_GRACE_MS,
   rawTailDir,
   startedAt = Date.now(),
+  reporterPipe,
+  onReporterChunk,
   watchdog: watchdogOptions,
 }: SuperviseFileChildOptions): Promise<NodeTestResult> {
   return new Promise<NodeTestResult>((resolve, reject) => {
@@ -170,6 +184,12 @@ export function superviseFileChild({
       },
     });
     const outputPromise = collectChildProcessOutput(child, watchdog.markProgress);
+    const accountingPromise = reporterPipe === undefined
+      ? Promise.resolve(undefined)
+      : collectReporterOutput(child, reporterPipe, (chunk) => {
+        watchdog.markProgress();
+        onReporterChunk?.(chunk);
+      });
     let settled = false;
 
     child.on("error", (error) => {
@@ -186,8 +206,8 @@ export function superviseFileChild({
       settled = true;
       watchdog.clear();
       // Join the group kill: `close` can fire while a descendant still lives.
-      Promise.all([outputPromise, groupTerminated])
-        .then(([output]) =>
+      Promise.all([outputPromise, accountingPromise, groupTerminated])
+        .then(([output, accountingOutput]) =>
           resolve(
             fileResultFromClose({
               code,
@@ -196,6 +216,7 @@ export function superviseFileChild({
               hardDeadlineMs,
               idleBudgetMs,
               output,
+              ...(accountingOutput === undefined ? {} : { accountingOutput }),
               rawTailDir,
               signal,
               timeoutReason: watchdog.timeoutReason(),

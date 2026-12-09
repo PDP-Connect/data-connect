@@ -654,7 +654,7 @@ if (POSTGRES_URL) {
 // spans months. Ordering the merged feed by emitted_at made "the bottom stay at
 // the bottom": records sorted by COLLECTION time, not when the conversation
 // actually happened. The fix orders by each record's SEMANTIC time
-// (manifest consent_time_field/cursor_field, here `create_time`), keyset-paged
+// (the manifest's event-time role, here `create_time`), keyset-paged
 // on semantic time, while MEMBERSHIP stays anchored on the ingest sequence id.
 //
 // This test seeds records whose SEMANTIC order is the INVERSE of their INGEST /
@@ -687,7 +687,7 @@ const SEM_MANIFEST = withFixtureSourceDeclaration(
         primary_key: ["id"],
         schema: {
           properties: {
-            create_time: { format: "date-time", type: ["string", "null"] },
+            create_time: { format: "date-time", type: ["string", "null"], x_pdpp_role: "event-time" },
             id: { type: "string" },
             title: { type: ["string", "null"] },
           },

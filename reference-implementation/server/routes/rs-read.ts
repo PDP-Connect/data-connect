@@ -27,7 +27,7 @@
 // configured, evaluated against `ctx.getSemanticBackend()` and the `opts`
 // feature flags at mount time, identical to the inline behaviour.
 
-import { BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL } from "../browse-content.ts";
+import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL } from "../browse-content.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
   type BlobsReadDependencies,
@@ -191,10 +191,14 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
 }
 
 function clientCursorContext(tokenInfo: TokenInfo, stream: string, params: Record<string, unknown>) {
-  const { cursor: _cursor, changes_since: _changes, limit: _limit, filter, ...query } = params;
+  const { filter, ...query } = params;
+  delete query.cursor;
+  delete query.changes_since;
+  delete query.limit;
   // Introspection derives this member from bearer expiry, which can vary
   // between tokens for the same immutable grant.
-  const { expires_at: _bearerExpiry, ...grant } = tokenInfo.grant ?? {};
+  const grant = { ...tokenInfo.grant };
+  delete grant.expires_at;
   return { filters: clientFilterBinding(filter), grant, query, stream };
 }
 
@@ -2236,7 +2240,12 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         const { actorType, actorId, traceId, scenarioId } = ctx.buildQueryActorContext(tokenInfo);
         ctx.setReferenceTraceId(res, traceId);
 
-        const requestParams = { ...req.query, ...(isTextBrowse(req) && { [BROWSE_TEXT_INTERNAL]: true }) } as Record<string, unknown>;
+        const browseText = isTextBrowse(req);
+        const requestParams = {
+          ...req.query,
+          ...(browseText && { [BROWSE_TEXT_INTERNAL]: true }),
+          ...(browseText && req.headers[BROWSE_PLACEMENT_HEADER] === "1" && { [BROWSE_PLACEMENT_INTERNAL]: true }),
+        } as Record<string, unknown>;
         const rawView = req.query.view;
         const queryEventData = {
           has_changes_since: !!requestParams.changes_since,

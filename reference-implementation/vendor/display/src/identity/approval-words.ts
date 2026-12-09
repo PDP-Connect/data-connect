@@ -58,6 +58,11 @@ export interface ConnectionAccount {
   accountIdentity?: string | null | undefined;
   addedAt?: string | null | undefined;
   firstSeenAt?: string | null | undefined;
+  /**
+   * Records saved from a data source that was removed. Its date is not when anything was added and it is no second
+   * account, so it is named only by the account it stated, and it never numbers a live account of the same name.
+   */
+  archived?: boolean | undefined;
 }
 
 function accountTime(value: string | null | undefined): number | null {
@@ -115,6 +120,10 @@ export function connectionAccountLabels(accounts: readonly ConnectionAccount[]):
   const result = new Map<string, string>();
   for (const account of accounts) {
     if (result.has(account.id)) continue;
+    if (account.archived) {
+      result.set(account.id, statedConnectionAccount(account));
+      continue;
+    }
     const label = preferredAccountLabel(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
@@ -200,7 +209,52 @@ export function approvalAppName(clientName: string | null | undefined, fallback:
   return name;
 }
 
-export function approvalHeadline(app: string, sources: readonly string[]): string {
+/**
+ * Whether DataConnect itself vouches for who is asking: the request was checked, and the app is either set up on this
+ * server or proved the address of its identity document. Every page that names an app takes this one answer, with the
+ * same inputs it gives {@link approvalIdentity}, so the headline and the identity section cannot disagree.
+ */
+export function approvalNameVouched({ verifiedHost, setUpOnServer, checked = true }: {
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  checked?: boolean;
+}): boolean {
+  return checked && (setUpOnServer === true || Boolean(verifiedHost));
+}
+
+/**
+ * The name an approval headline may use. A name the app gave about itself is never a headline DataConnect asserts:
+ * it is returned only when {@link approvalNameVouched} holds, so an app that proved nothing (or whose request could not
+ * be checked) is "An app", and its claimed name stays in the identity section as "Says it is <name>."
+ */
+export function approvalHeadlineName(input: {
+  name?: string | null;
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  checked?: boolean;
+}): string | null {
+  return approvalNameVouched(input) ? input.name ?? null : null;
+}
+
+/**
+ * How a sentence refers to the app. Sentences that say what the app may do, keep or has done name it only when
+ * {@link approvalHeadlineName} returned a name, so they never repeat a name the headline left out. Without one the
+ * sentence says "this app" ("This app" where it starts the sentence).
+ */
+export function approvalSentenceName(vouched: string | null | undefined, position: "start" | "middle" = "start"): string {
+  const name = vouched?.trim();
+  if (name && name !== unknownAppName) return approvalAppName(name, "");
+  return position === "start" ? "This app" : "this app";
+}
+
+/**
+ * The headline of every approval page. The name an app gave is never stated as a fact here: pass the result of
+ * {@link approvalHeadlineName}, which is no name unless DataConnect vouches for it, and the headline says "An app".
+ * Who the app says it is goes under the headline.
+ */
+export function approvalHeadline(name: string | null | undefined, sources: readonly string[]): string {
+  const given = name?.trim();
+  const app = given && given !== unknownAppName ? approvalAppName(given, "") : "An app";
   let target = sources[0] || "your data";
   if (sources.length > 1) {
     target = `data from ${countWords(sources.length, approvalSummaryWords.source, APPROVAL_LANGUAGE)}`;
@@ -218,30 +272,58 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** Where the person goes after approving, when this request's app details could not be read. */
+export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
+/** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
+export const couldNotCheckWhy = "This request's app details could not be read, so who is asking was not checked.";
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
+
+/** What the app says it is: only the name it gave, never stated as a fact. None given reads "An app that gave no name." */
+export function saysItIs(name?: string | null): string {
+  const label = approvalAppName(name, unknownAppName);
+  return label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`;
+}
 
 function identityWords(title: string, address = "", warning = "") {
   const sentence = title.endsWith(".") ? title : `${title}.`;
   return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
 }
 
-export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost }: {
+/** Whether a return host is this computer: the browser comes back to the machine the person is using. */
+function returnsHere(host: string | null | undefined): boolean {
+  return host === "this computer" || host === "localhost" || host === "localhost." ||
+    host === "::1" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(host ?? "");
+}
+
+/**
+ * Who is asking, from the facts one pending request carries. Every field says where it came from:
+ * - `checked: false` means this request's own details could not be read, so nothing is claimed about it.
+ * - `name` is only a name the app gave; none shows "An app that gave no name".
+ * - `verifiedHost` is only the address of the identity document DataConnect fetched and checked.
+ * - `returnHost` is only the address this request's own callback names, so it is never taken from the verified address.
+ */
+export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost, checked = true }: {
   name?: string | null;
   verifiedHost?: string | null;
   setUpOnServer?: boolean;
   returnHost?: string | null;
+  checked?: boolean;
 }) {
   const label = approvalAppName(name, unknownAppName);
+  // Nothing was read for this request, so no address is claimed; the name is only what the request said.
+  if (!checked) {
+    return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
+  }
   if (setUpOnServer) return identityWords(`${label} · set up on this server`);
-  const local = returnHost === "this computer" || returnHost === "localhost" || returnHost === "localhost." ||
-    returnHost === "::1" || returnHost === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(returnHost ?? "");
-  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
+  const address = returnsHere(returnHost)
+    ? "After you approve, you come back to this computer."
+    : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return identityWords(label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`, address, unverifiedAppWarning);
+  return identityWords(saysItIs(name), address, unverifiedAppWarning);
 }
 
 export function appConnectionsLine(count: number): string {
@@ -267,21 +349,28 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
   return place ? [connectedAppAddress(place), connections].filter(Boolean).join(" · ") : noAppAddress;
 }
 
-export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin }: {
+/**
+ * What a saved app's page says about it. A saved app has no request in flight, so it never says where a sign-in goes
+ * now: only what DataConnect checked, and whether its registration names one place to return to.
+ */
+export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
   verifiedHost: string | null;
   place: string | null;
   grouped: boolean;
   returnsToVerifiedOrigin: boolean;
+  /** False when the name shown was made from the app's address, not given by the app. */
+  nameGiven?: boolean;
 }): string {
-  if (verifiedHost) return `DataConnect checked that ${verifiedHost} runs this app.`;
+  if (verifiedHost) return `DataConnect checked this app’s details at ${verifiedHost}.`;
   const remove = "If you don't recognize it, remove its access.";
+  const named = nameGiven ? "This app gave its own name." : "This app gave no name.";
   if (place === "this computer") {
     const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
-    return `A program on this computer connected under this name. ${localRemove}`;
+    return `${named} It is registered to return to this computer. ${localRemove}`;
   }
-  if (!place) return `This app gave its own name and no address. ${remove}`;
-  const address = `Its access goes to ${place}.`;
-  return returnsToVerifiedOrigin ? address : `This app gave its own name. ${address} ${remove}`;
+  if (!place) return `${named.replace(/\.$/u, "")} and no address. ${remove}`;
+  const address = `It is registered to return to ${place}.`;
+  return returnsToVerifiedOrigin ? address : `${named} ${address} ${remove}`;
 }
 
 // The year is always written: "now" is the start of 1970, so no stored date is in the current year.
