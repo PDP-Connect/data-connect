@@ -23,7 +23,7 @@
   --site-hair: var(--scale-1);
 
   /* Type: rem throughout, clamp bounds included (agreed literals). Weights come from the app's rungs. */
-  --site-display: clamp(2.75rem, 1.2rem + 6.6vw, 6.5rem);
+  --site-display: clamp(2.75rem, 1.2rem + 6.6vw, 5.75rem);
   --site-display--line-height: 1;
   --site-display--weight: var(--text-hero--font-weight);
   --site-display--letter-spacing: -0.045em;
@@ -45,11 +45,12 @@
   --site-moment--line-height: 1.28;
   --site-moment--letter-spacing: -0.02em;
   --site-figure: clamp(2rem, 1.5rem + 1.6vw, 2.75rem);
-  --site-step-number: clamp(3.5rem, 2.6rem + 3vw, 5.5rem);
+  --site-step-number: clamp(2.75rem, 2.2rem + 1.8vw, 3.75rem);
+  --site-step-column: 4.5rem;
   --site-code: 0.8125rem;
   --site-code--line-height: 1.9;
   --site-measure: 58ch;
-  --site-measure-wide: 44rem;
+  --site-measure-wide: 46rem;
   --site-measure-h2: 20ch;
   --site-measure-close: 16ch;
 
@@ -93,14 +94,27 @@
   --site-focus: var(--shadow-focus);
 
   /* The opening's stage. */
-  --site-stage-height: 39rem;
+  /* The stage is shorter on a short screen, so the answer card shows without scrolling. */
+  --site-stage-height: clamp(31rem, 100svh - 27rem, 39rem);
   --site-stage-card: 33rem;
-  --site-stage-card-share: 42%;
+  --site-stage-card-share: 40%;
+  --site-tile-spread: 1.07;
+  --site-tile-edge: 3.5%;
   --site-stage-inset: var(--scale-16);
   --site-tile-0: 40px;
   --site-tile-1: 52px;
   --site-tile-2: 68px;
   --site-tile-band: 40px;
+  /* How present a resting tile is, by its size: on paper they stay clear, at night they dim. */
+  --site-tile-rest-far: 0.7;
+  --site-tile-rest: 0.82;
+  --site-tile-rest-near: 0.94;
+  --site-tile-rest-colour: 0.7;
+  --site-client-tile: 44px;
+  --site-client-width: 5.75rem;
+  --site-client-pad: 14%;
+  --site-clients-label: 19rem;
+  --site-add-width: 31rem;
   --site-drift: -9px;
   --site-rise: 28px;
   --site-moment-time: 7.5s;
@@ -119,6 +133,9 @@
   --site-paint-image-4: url("/paint/phone-light-clay.webp");
   --site-ink-image: url("/paint/ink-light.webp");
   --site-ink-size: 180% 180%;
+  /* The headline's painted words take the painting's whole width, so they run from rose to green. */
+  --site-ink-size-display: 100% 260%;
+  --site-ink-colour: 1.35;
   --site-ink-size-number: 600% 300%;
   --site-ink-pad: 0.14em;
   --site-ink-fallback: var(--foreground);
@@ -130,6 +147,11 @@
   --site-paint-image-3: url("/paint/phone-dark-dusk.webp");
   --site-paint-image-4: url("/paint/phone-dark-clay.webp");
   --site-ink-image: url("/paint/ink-dark.webp");
+  --site-ink-colour: 1;
+  --site-tile-rest-far: 0.42;
+  --site-tile-rest: 0.55;
+  --site-tile-rest-near: 0.66;
+  --site-tile-rest-colour: 0.25;
 
   /* Dark: the hairline and one fill step carry the frame. */
   --site-frame-fill: var(--muted);
@@ -172,6 +194,8 @@
 
 @media (min-width: 1280px) {
   :root {
+    --site-stage-card-share: 42%;
+    --site-tile-spread: 1.04;
     --section-gap: var(--scale-160);
     --site-radius-paint: 40px;
   }

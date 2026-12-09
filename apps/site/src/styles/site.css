@@ -103,7 +103,39 @@
   gap: var(--scale-8);
 }
 
-.site-bar__github span {
+.site-bar__github {
+  display: none;
+}
+
+/* Light or dark, by the visitor's own hand. The glyph shown is the theme a press leads to. */
+.site-bar__theme {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--site-cta-height-small);
+  height: var(--site-cta-height-small);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.site-bar__theme:hover {
+  background: var(--site-paper-shade);
+  color: var(--foreground);
+}
+
+.site-theme__glyph {
+  width: var(--scale-18);
+  height: var(--scale-18);
+}
+
+html[data-theme="dark"] .site-theme__glyph[data-for="light"],
+html:not([data-theme="dark"]) .site-theme__glyph[data-for="dark"],
+html[data-theme="dark"] .site-window__shot[data-shot="light"],
+html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   display: none;
 }
 
@@ -269,6 +301,9 @@
 
 .site-display .site-ink {
   display: block;
+  background-position: 50% 25%;
+  background-size: var(--site-ink-size-display);
+  filter: saturate(var(--site-ink-colour));
 }
 
 @media (forced-colors: active) {
@@ -345,20 +380,10 @@
   text-align: center;
 }
 
-.site-open .site-kicker {
-  padding: var(--scale-6) var(--scale-14) var(--scale-6) var(--scale-12);
-  border: var(--site-hair) solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--card);
-}
-
-.site-open .site-display {
-  margin-top: var(--scale-24);
-}
-
 .site-open__lede {
   max-width: var(--site-measure-wide);
-  margin-top: var(--scale-24);
+  margin-top: var(--scale-20);
+  text-wrap: balance;
 }
 
 .site-open__acts {
@@ -432,8 +457,8 @@
   border-radius: var(--site-radius-tile);
   background: var(--card);
   box-shadow: var(--site-shadow-tile);
-  filter: saturate(0.25);
-  opacity: 0.55;
+  filter: saturate(var(--site-tile-rest-colour));
+  opacity: var(--site-tile-rest);
   transition: filter 0.6s, opacity 0.6s, scale 0.6s cubic-bezier(0.3, 1.5, 0.5, 1), box-shadow 0.6s;
 }
 
@@ -861,20 +886,97 @@
   height: auto;
 }
 
-.site-points {
+/* The pictures share one cell; the chosen page's picture shows. */
+.site-window__shots {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--scale-24);
-  margin-top: var(--scale-40);
-  list-style: none;
 }
 
-.site-point {
-  padding-top: var(--scale-16);
+.site-window__shots .site-window__shot {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0s 0.3s;
+}
+
+.site-app:has(input[value="0"]:checked) .site-window__shot[data-n="0"],
+.site-app:has(input[value="1"]:checked) .site-window__shot[data-n="1"],
+.site-app:has(input[value="2"]:checked) .site-window__shot[data-n="2"] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.45s ease;
+}
+
+/* A caption under the window that is also the way to that page. The chosen one carries a line of the painting. */
+.site-views {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-8);
+  min-width: 0;
+  margin: var(--scale-32) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.site-view {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-6);
+  align-content: start;
+  padding: var(--scale-16) 0 var(--scale-8);
   border-top: var(--site-hair) solid var(--border-strong);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 0.2s;
 }
 
-.site-point__title,
+.site-view::before {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--site-hair) * -1);
+  height: var(--scale-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: 30% 60%;
+  background-size: var(--site-ink-size);
+  content: "";
+  scale: 0 1;
+  transform-origin: left;
+  transition: scale 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.site-view:has(:checked) {
+  color: var(--foreground);
+}
+
+.site-view:has(:checked)::before {
+  scale: 1 1;
+}
+
+.site-view:has(:focus-visible) {
+  border-radius: var(--site-radius-small);
+  box-shadow: var(--site-focus);
+}
+
+.site-view__title {
+  color: var(--foreground);
+  font-size: var(--site-h3);
+  line-height: var(--site-h3--line-height);
+  font-weight: var(--site-h2--weight);
+  letter-spacing: var(--site-h3--letter-spacing);
+}
+
+.site-view__body {
+  font-size: var(--site-small);
+  text-wrap: pretty;
+}
+
+.site-view:hover .site-view__body {
+  color: var(--foreground);
+}
+
 .site-fact__title,
 .site-step__title {
   font-size: var(--site-h3);
@@ -883,7 +985,6 @@
   letter-spacing: var(--site-h3--letter-spacing);
 }
 
-.site-point__body,
 .site-fact__body,
 .site-step__body {
   margin-top: var(--scale-6);
@@ -894,21 +995,19 @@
 
 /* ---------------------------------------------------------------- Use it with */
 
+/* The AI apps, as rows: who they are for on the left, their marks on the right. No boxes, so a short row is not a hole. */
 .site-clients {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--scale-12);
   margin-top: var(--scale-40);
 }
 
 .site-clients__group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--scale-16);
-  padding: var(--scale-20);
-  border: var(--site-frame-border);
-  border-radius: var(--site-radius-card);
-  background: var(--card);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-20);
+  padding-block: var(--scale-24);
+  border-top: var(--site-hair) solid var(--border-strong);
 }
 
 .site-clients__title {
@@ -931,29 +1030,86 @@
 .site-clients__apps {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--scale-6);
-  margin: auto 0 0;
+  gap: var(--scale-20) var(--scale-4);
+  margin: 0;
 }
 
-.site-clients__app {
-  padding: var(--scale-4) var(--scale-12);
-  border-radius: var(--radius-pill);
-  background: var(--site-paper-shade);
-  font-size: var(--site-small);
+/* One AI app: its mark as a tile, the way the opening shows a service, and its name beneath. */
+.site-client {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--scale-10);
+  width: var(--site-client-width);
+  font-size: var(--site-tiny);
   font-weight: var(--weight-label);
-  white-space: nowrap;
+  text-align: center;
+}
+
+.site-client__mark {
+  display: block;
+  width: var(--site-client-tile);
+  height: var(--site-client-tile);
+  overflow: hidden;
+  border-radius: var(--site-radius-tile);
+  background: var(--card);
+  box-shadow: var(--site-shadow-tile);
+  transition: translate 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s;
+}
+
+.site-client:hover .site-client__mark {
+  box-shadow: var(--site-shadow-awake);
+  translate: 0 calc(var(--scale-2) * -1);
+}
+
+.site-client__mark .pdpp-connector-icon {
+  width: var(--site-full);
+  height: var(--site-full);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* An official picture of a mark, where the mark is not usable as SVG. A bare one gets room; a one-colour one
+   turns light at night, as the app's own one-colour marks do. */
+.site-client__picture {
+  display: block;
+  width: var(--site-full);
+  height: var(--site-full);
+  object-fit: contain;
+}
+
+.site-client__picture[data-bare="true"] {
+  padding: var(--site-client-pad);
+}
+
+html[data-theme="dark"] .site-client__picture[data-ink="true"] {
+  filter: invert(1);
+}
+
+/* ---------------------------------------------------------------- Three steps, and the third one shown */
+
+.site-how {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-40);
+  margin-top: var(--scale-48);
 }
 
 .site-steps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--scale-32);
-  margin-top: var(--scale-48);
   list-style: none;
 }
 
+.site-step {
+  display: grid;
+  grid-template-columns: var(--site-step-column) minmax(0, 1fr);
+  align-items: start;
+}
+
 .site-step__number {
-  display: block;
+  grid-row: span 2;
   width: fit-content;
   background-size: var(--site-ink-size-number);
   font-size: var(--site-step-number);
@@ -965,23 +1121,148 @@
 .site-step:nth-child(2) .site-step__number { background-position: 50% 60%; }
 .site-step:nth-child(3) .site-step__number { background-position: 100% 40%; }
 
-.site-step__title {
-  margin-top: var(--scale-16);
+.site-how__picture {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  margin: 0;
+  padding: var(--scale-24) var(--scale-16);
 }
 
-.site-step__address {
-  width: fit-content;
-  max-width: var(--site-full);
-  margin-top: var(--scale-12);
-  padding: var(--scale-6) var(--scale-12);
-  overflow: hidden;
+/* The app's Connect page, in small: the address, then what to press in the AI app you picked. */
+.site-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: var(--site-full);
+  max-width: var(--site-add-width);
+  padding: var(--scale-20);
+}
+
+.site-add__label {
+  color: var(--muted-foreground);
+  font-size: var(--site-tiny);
+  font-weight: var(--weight-label);
+}
+
+.site-add__address,
+.site-add__command {
+  margin-top: var(--scale-8);
+  padding: var(--scale-10) var(--scale-12);
+  overflow-x: auto;
   border: var(--site-frame-border);
   border-radius: var(--scale-10);
-  background: var(--card);
+  background: var(--site-paper-shade);
   font-family: var(--font-mono);
   font-size: var(--site-tiny);
-  text-overflow: ellipsis;
   white-space: nowrap;
+  scrollbar-width: none;
+}
+
+/* On a phone the four apps sit two by two, so none is hidden off the side. */
+.site-add__apps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--scale-2);
+  min-width: 0;
+  margin: var(--scale-20) 0 0;
+  padding: var(--scale-4);
+  border: var(--site-hair) solid var(--site-glass-line);
+  border-radius: var(--site-radius-bubble);
+  background: var(--site-paper-shade);
+}
+
+.site-add__app {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--site-cta-height-small);
+  padding-inline: var(--scale-12);
+  border-radius: var(--site-radius-bubble);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  font-weight: var(--weight-label);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.3s;
+}
+
+.site-add__app:hover {
+  color: var(--foreground);
+}
+
+.site-add__app:has(:checked) {
+  background: var(--card);
+  box-shadow: var(--site-shadow-tile);
+  color: var(--foreground);
+}
+
+.site-add__app:has(:focus-visible) {
+  box-shadow: var(--site-focus);
+}
+
+/* Every app's steps sit in one cell, so the card is as tall as the longest and never jumps. */
+.site-add__panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: var(--scale-20);
+}
+
+.site-add__panel {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0s 0.25s;
+}
+
+.site-add:has(input[value="0"]:checked) .site-add__panel[data-n="0"],
+.site-add:has(input[value="1"]:checked) .site-add__panel[data-n="1"],
+.site-add:has(input[value="2"]:checked) .site-add__panel[data-n="2"],
+.site-add:has(input[value="3"]:checked) .site-add__panel[data-n="3"] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.35s ease 0.05s;
+}
+
+.site-add__steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-12);
+  list-style: none;
+  counter-reset: add;
+}
+
+.site-add__step {
+  display: grid;
+  grid-template-columns: var(--scale-24) minmax(0, 1fr);
+  gap: var(--scale-12);
+  font-size: var(--site-small);
+  text-wrap: pretty;
+  counter-increment: add;
+}
+
+.site-add__step::before {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--scale-24);
+  height: var(--scale-24);
+  border-radius: var(--radius-pill);
+  background: var(--site-paper-shade);
+  color: var(--muted-foreground);
+  font-size: var(--site-tiny);
+  font-weight: var(--weight-label);
+  content: counter(add);
+}
+
+.site-add__command {
+  margin-top: var(--scale-12);
+}
+
+.site-add__help {
+  margin-top: var(--scale-8);
+  font-size: var(--site-small);
 }
 
 /* ---------------------------------------------------------------- Your own server: the painting at night */
@@ -1225,8 +1506,8 @@
     gap: var(--scale-16);
   }
 
-  .site-bar__github span {
-    display: inline;
+  .site-bar__github {
+    display: inline-flex;
   }
 
   .site-moment {
@@ -1234,25 +1515,31 @@
     padding: var(--scale-24);
   }
 
-  .site-areas,
-  .site-clients {
+  .site-areas {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--scale-16);
   }
 
-  .site-area,
-  .site-clients__group {
+  .site-area {
     padding: var(--scale-24);
   }
 
-  .site-points,
+  .site-how__picture {
+    padding: var(--scale-48) var(--scale-32);
+  }
+
+  .site-add {
+    padding: var(--scale-24);
+  }
+
+  .site-add__apps {
+    display: flex;
+    border-radius: var(--radius-pill);
+  }
+
   .site-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: var(--scale-32);
-  }
-
-  .site-steps {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .site-trust__picture {
@@ -1280,12 +1567,7 @@
   }
 
   .site-open {
-    gap: var(--scale-56);
-    padding-top: var(--scale-72);
-  }
-
-  .site-open .site-display {
-    margin-top: var(--scale-32);
+    padding-top: var(--scale-48);
   }
 
   .site-areas {
@@ -1303,18 +1585,31 @@
     padding-inline: var(--scale-16);
   }
 
-  .site-points,
-  .site-clients {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .site-views {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--scale-32);
+    margin-top: var(--scale-40);
   }
 
   .site-clients {
     margin-top: var(--scale-56);
   }
 
+  .site-clients__group {
+    grid-template-columns: var(--site-clients-label) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--scale-32);
+  }
+
+  .site-how {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: center;
+    gap: var(--scale-64);
+    margin-top: var(--scale-80);
+  }
+
   .site-steps {
-    gap: var(--scale-48);
-    margin-top: var(--scale-72);
+    gap: var(--scale-40);
   }
 
   .site-band__inner {
@@ -1381,7 +1676,8 @@
   .site-tile {
     position: absolute;
     top: calc(var(--y) * 1%);
-    left: calc(var(--x) * 1%);
+    /* Spread from the middle, so on a narrower stage the inner tiles clear the card. */
+    left: clamp(var(--site-tile-edge), calc(50% + (var(--x) - 50) * var(--site-tile-spread) * 1%), calc(var(--site-full) - var(--site-tile-edge)));
     translate: -50% -50%;
   }
 
@@ -1389,8 +1685,8 @@
   .site-tile[data-size="1"] { width: var(--site-tile-1); height: var(--site-tile-1); }
   .site-tile[data-size="2"] { width: var(--site-tile-2); height: var(--site-tile-2); }
 
-  .site-tile[data-size="0"] .site-tile__body { opacity: 0.42; }
-  .site-tile[data-size="2"] .site-tile__body { opacity: 0.66; }
+  .site-tile[data-size="0"] .site-tile__body { opacity: var(--site-tile-rest-far); }
+  .site-tile[data-size="2"] .site-tile__body { opacity: var(--site-tile-rest-near); }
 
   .site-tile[data-awake="true"] .site-tile__body {
     opacity: 1;
@@ -1407,8 +1703,13 @@
 }
 
 @media (min-width: 1280px) {
+  /* Wide enough for the headline on one line. */
+  .site-display .site-ink {
+    display: inline;
+  }
+
   .site-window {
-    padding: var(--scale-80) var(--scale-96) 0;
+    padding: var(--scale-64) var(--scale-64) 0;
   }
 
   .site-band__inner {
@@ -1526,9 +1827,10 @@
 
     .site-head,
     .site-area,
-    .site-point,
+    .site-views,
     .site-clients__group,
     .site-step,
+    .site-how__picture,
     .site-band__text,
     .site-terminal,
     .site-fact,

@@ -6,22 +6,51 @@
 // shipped connector. The page is rendered on the server; the stage, the moving paint, the download label and the
 // copy button are the only script.
 
+import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, approvalPickerNote } from "@pdpp/display";
 import { Check } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { ConnectorMark } from "../../../console/src/app/(console)/components/connector-mark.tsx";
+import { assistantInstructions, claudeCodeCommand } from "../../../console/src/app/(console)/connect/assistant-instructions.ts";
 import { Row, RowGroup } from "../../../console/src/app/(console)/components/row.tsx";
+import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
 import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SOURCE_COUNT, STAGE_TILES, type Source, type StageMoment } from "./life.ts";
 import { type MomentView, momentViews, sliceView } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
 import { Stage } from "./stage.tsx";
+import { ThemeToggle } from "./theme-toggle.tsx";
 
 const REPO = "https://github.com/PDP-Connect/data-connect";
 const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
 const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
 const CONFORMANCE = `${REPO}/tree/integration/docs/pdpp-core-evidence`;
+
+/** The pages of the app the site shows, from the practice scene for Sam (public/shots/MAKING.md). */
+const APP_VIEWS = [
+  {
+    alt: "DataConnect’s Today page: new records from Sam’s services in one list, beside the apps allowed to read them.",
+    body: "What is new from every service since yesterday, beside the apps you have allowed to read it.",
+    key: "today",
+    title: "Today",
+  },
+  {
+    alt: "DataConnect’s Explore page: Sam’s messages, orders, runs, songs and chats on one timeline with a search box.",
+    body: "Messages, orders, workouts and chats from every service on one timeline you can search.",
+    key: "explore",
+    title: "Everything, searchable",
+  },
+  {
+    alt: "DataConnect’s Data sources page: Sam’s services in one list, each one synced just now.",
+    body: "Sign in to a service once. Each one refreshes on its own schedule, so your copy keeps growing while you sleep.",
+    key: "sources",
+    title: "Always current",
+  },
+] as const;
+
+/** The address a person pastes into their AI app. Theirs differs; this one only shows its shape. */
+const EXAMPLE_ADDRESS = "https://your-address/mcp";
 
 /** The command from the README's "Run on your own server". */
 const DOCKER_LINES = [
@@ -82,6 +111,17 @@ function GitHubMark() {
       <path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.59.24 2.76.12 3.05.74.8 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z" />
     </svg>
   );
+}
+
+/** An AI app's mark, from client-marks.ts: the app's own component where the mark is SVG, else the official picture. */
+function ClientMark({ name }: { name: string }) {
+  const picture = (CLIENT_PICTURES as Readonly<Record<string, { src: string; background: string; ink?: boolean }>>)[name];
+  if (picture) {
+    return <img alt="" className="site-client__picture" data-bare={picture.background === "none"} data-ink={picture.ink === true} height={176} loading="lazy" src={picture.src} width={176} />;
+  }
+  const mark = (CLIENT_MARKS as Readonly<Record<string, { connectorId?: string; icon?: ConnectorIconLike }>>)[name];
+  const key = name.toLowerCase().replace(/\s+/g, "_");
+  return <ConnectorMark connectorId={mark?.connectorId ?? key} icon={mark?.icon} name={name} />;
 }
 
 /** A source's own mark, at the size its place gives it. */
@@ -186,6 +226,7 @@ export default async function Page() {
           </a>
         </nav>
         <div className="site-bar__acts">
+          <ThemeToggle className="site-bar__theme" />
           <a className="site-bar__github" href={REPO}>
             <GitHubMark />
             <span>GitHub</span>
@@ -197,13 +238,12 @@ export default async function Page() {
       <main id="top">
         <section aria-labelledby="open-title" className="site-open">
           <div className="site-open__text">
-            <p className="site-kicker">Open source. Runs on your computer.</p>
             <h1 className="site-display" id="open-title">
               Your AI, meet <span className="site-ink">your life.</span>
             </h1>
             <p className="site-lede site-open__lede">
-              DataConnect gathers your messages, health, money, music and code from {SOURCE_COUNT} services onto your own computer. Then ChatGPT, Claude or any
-              AI you choose can finally work with all of it.
+              DataConnect gathers your messages, health, money, music and code from {SOURCE_COUNT} services onto your own computer, so ChatGPT, Claude or any AI
+              you choose can finally work with all of it.
             </p>
             <p className="site-open__acts">
               <DownloadLink className="site-cta" />
@@ -212,7 +252,7 @@ export default async function Page() {
                 Star on GitHub
               </a>
             </p>
-            <p className="site-open__note">Free. Apache-2.0. Self-host it with one Docker command.</p>
+            <p className="site-open__note">Free and open source. Runs on your computer, or on your own server with one Docker command.</p>
           </div>
 
           <figure className="site-open__picture site-paint" data-paint="sand">
@@ -273,38 +313,37 @@ export default async function Page() {
             </h2>
             <p className="site-lede">Search everything you have ever done, see what changed today, and decide exactly who gets to read what.</p>
           </div>
-          <figure className="site-window site-paint" data-paint="sage">
-            <PaintCanvas />
-            <div className="site-window__frame">
-              <div aria-hidden="true" className="site-window__bar">
-                <span />
-                <span />
-                <span />
+          {/* Three pages of the app. Each caption is also the control that shows its page; no script. */}
+          <div className="site-app">
+            <figure className="site-window site-paint" data-paint="sage">
+              <PaintCanvas />
+              <div className="site-window__frame">
+                <div aria-hidden="true" className="site-window__bar">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <div className="site-window__shots">
+                  {APP_VIEWS.flatMap((view, index) =>
+                    (["light", "dark"] as const).map((theme) => (
+                      // One picture per page and theme; the stylesheet shows the one for the chosen page and the page's theme.
+                      <img alt={view.alt} className="site-window__shot" data-n={index} data-shot={theme} height={1500} key={`${view.key}-${theme}`} loading="lazy" src={`/shots/${view.key}-${theme}.webp`} width={2400} />
+                    )),
+                  )}
+                </div>
               </div>
-              <picture>
-                <source media="(prefers-color-scheme: dark)" srcSet="/shots/app-dark.webp" />
-                <img alt="DataConnect’s Home: today’s new records from Gmail, Spotify, Steam, Chase and H-E-B in one list, beside the apps allowed to read them." className="site-window__shot" height={1500} loading="lazy" src="/shots/app-light.webp" width={2400} />
-              </picture>
-            </div>
-          </figure>
-          <ul className="site-points">
-            <li className="site-point">
-              <h3 className="site-point__title">One timeline</h3>
-              <p className="site-point__body">Messages, orders, workouts and chats from every service, side by side and searchable.</p>
-            </li>
-            <li className="site-point">
-              <h3 className="site-point__title">Always current</h3>
-              <p className="site-point__body">Each source refreshes on its own schedule, so your copy keeps growing while you sleep.</p>
-            </li>
-            <li className="site-point">
-              <h3 className="site-point__title">Every read, listed</h3>
-              <p className="site-point__body">See which app read which records, and when. Take its access away in one click.</p>
-            </li>
-            <li className="site-point">
-              <h3 className="site-point__title">Reachable anywhere</h3>
-              <p className="site-point__body">Keep it local, or give it an address with Tailscale, ngrok or your own domain.</p>
-            </li>
-          </ul>
+            </figure>
+            <fieldset className="site-views">
+              <legend className="sr-only">A page of the app</legend>
+              {APP_VIEWS.map((view, index) => (
+                <label className="site-view" key={view.key}>
+                  <input className="sr-only" defaultChecked={index === 0} name="app-view" type="radio" value={index} />
+                  <span className="site-view__title">{view.title}</span>
+                  <span className="site-view__body">{view.body}</span>
+                </label>
+              ))}
+            </fieldset>
+          </div>
         </section>
 
         <section aria-labelledby="with-title" className="site-section" id="with">
@@ -327,7 +366,10 @@ export default async function Page() {
                 </dt>
                 <dd className="site-clients__apps">
                   {group.apps.map((app) => (
-                    <span className="site-clients__app" key={app}>
+                    <span className="site-client" key={app}>
+                      <span aria-hidden="true" className="site-client__mark">
+                        <ClientMark name={app} />
+                      </span>
                       {app}
                     </span>
                   ))}
@@ -335,32 +377,75 @@ export default async function Page() {
               </div>
             ))}
           </dl>
-          <ol className="site-steps">
-            <li className="site-step">
-              <span aria-hidden="true" className="site-step__number site-ink">
-                1
-              </span>
-              <h3 className="site-step__title">Download DataConnect</h3>
-              <p className="site-step__body">Install the desktop app, or start it on a server you own.</p>
-            </li>
-            <li className="site-step">
-              <span aria-hidden="true" className="site-step__number site-ink">
-                2
-              </span>
-              <h3 className="site-step__title">Sign in to your services</h3>
-              <p className="site-step__body">Your records are copied to your computer. No account with us, and nothing passes through us.</p>
-            </li>
-            <li className="site-step">
-              <span aria-hidden="true" className="site-step__number site-ink">
-                3
-              </span>
-              <h3 className="site-step__title">Add it to your AI</h3>
-              <p className="site-step__body">Paste one address into your AI app, approve what it may read, and ask it anything about your life.</p>
-              <p className="site-step__address">
-                <code>https://your-address/mcp</code>
-              </p>
-            </li>
-          </ol>
+          <div className="site-how">
+            <ol className="site-steps">
+              <li className="site-step">
+                <span aria-hidden="true" className="site-step__number site-ink">
+                  1
+                </span>
+                <h3 className="site-step__title">Download DataConnect</h3>
+                <p className="site-step__body">Install the desktop app, or start it on a server you own.</p>
+              </li>
+              <li className="site-step">
+                <span aria-hidden="true" className="site-step__number site-ink">
+                  2
+                </span>
+                <h3 className="site-step__title">Sign in to your services</h3>
+                <p className="site-step__body">Your records are copied to your computer. No account with us, and nothing passes through us.</p>
+              </li>
+              <li className="site-step">
+                <span aria-hidden="true" className="site-step__number site-ink">
+                  3
+                </span>
+                <h3 className="site-step__title">Add it to your AI</h3>
+                <p className="site-step__body">
+                  DataConnect gets an address through Tailscale, ngrok or your own domain. Paste it into your AI app, approve what it may read, and ask anything
+                  about your life.
+                </p>
+              </li>
+            </ol>
+            <figure className="site-how__picture site-paint" data-paint="dusk">
+              {/* The app's own words for this step (its Connect page), so the site cannot drift from what the app tells you. */}
+              <div className="site-frame site-add">
+                <p className="site-add__label">Server address</p>
+                <p className="site-add__address">
+                  <code>{EXAMPLE_ADDRESS}</code>
+                </p>
+                <fieldset className="site-add__apps">
+                  <legend className="sr-only">Your AI app</legend>
+                  {assistantInstructions.map((assistant, index) => (
+                    <label className="site-add__app" key={assistant.name}>
+                      <input className="sr-only" defaultChecked={index === 0} name="add-to" type="radio" value={index} />
+                      {assistant.name}
+                    </label>
+                  ))}
+                </fieldset>
+                <div className="site-add__panels">
+                  {assistantInstructions.map((assistant, index) => (
+                    <div className="site-add__panel" data-n={index} key={assistant.name}>
+                      <ol className="site-add__steps">
+                        {assistant.steps.map((step) => (
+                          <li className="site-add__step" key={step}>
+                            {step}
+                          </li>
+                        ))}
+                      </ol>
+                      {assistant.name === "Claude Code" ? (
+                        <p className="site-add__command">
+                          <code>{claudeCodeCommand(EXAMPLE_ADDRESS)}</code>
+                        </p>
+                      ) : null}
+                      {assistant.help ? (
+                        <a className="site-more site-add__help" href={assistant.help}>
+                          {assistant.name}’s own guide
+                        </a>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </figure>
+          </div>
         </section>
 
         <section aria-labelledby="host-title" className="site-band site-paint" data-paint="night" data-theme="dark" id="host">

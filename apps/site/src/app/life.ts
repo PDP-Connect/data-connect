@@ -159,10 +159,10 @@ export const STAGE_TILES: readonly string[] = [
   "meta", "ynab", "linkedin", "apple_photos", "discord_browser",
 ];
 
-/** Apps that accept a server the person adds themselves (MCP), by who uses them. Names only, no marks. */
+/** Apps that accept a server the person adds themselves (MCP), by who uses them. Their marks are in client-marks.ts. */
 export const CLIENT_GROUPS: readonly { readonly title: string; readonly line: string; readonly apps: readonly string[] }[] = [
   { apps: ["ChatGPT", "Claude", "Gemini", "Perplexity", "Le Chat"], line: "The assistants most people already have open.", title: "Everyday assistants" },
-  { apps: ["Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity", "VS Code"], line: "Your history, in the terminal and the editor.", title: "Coding agents" },
+  { apps: ["Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity"], line: "Your history, in the terminal and the editor.", title: "Coding agents" },
   { apps: ["Open WebUI", "LM Studio", "LibreChat", "AnythingLLM"], line: "Local models, with nothing leaving the house.", title: "Self-hosted AI" },
   { apps: ["Proton Lumo", "Maple AI"], line: "Hosted assistants built not to keep what you say.", title: "Private by design" },
 ];
