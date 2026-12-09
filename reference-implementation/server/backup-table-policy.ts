@@ -393,7 +393,7 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   },
   people_oidc_identities: {
     classification: "backup_required",
-    reason: "Provider identities must stay attached to their original people across restores, with the client they were linked under: a restored backup from before that column is filled in from the active client at startup, and links with no client count as stale.",
+    reason: "Provider identities must stay attached to their original people across restores, with the client they were linked under: a link made before that column existed has no client until that person next signs in through the service, and links with no client count as stale.",
   },
   owner_show_on_today_preferences: {
     classification: "backup_required",

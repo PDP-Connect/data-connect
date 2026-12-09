@@ -136,10 +136,11 @@ function purgeOperations(subject: string, now: number): Array<[string, readonly 
     // What the service sent about them goes with the link; "not let back in" stays, so the rule still keeps them out.
     record("DELETE FROM people_oidc_last_groups WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)", [subject]);
     record("DELETE FROM people_oidc_rule_joins WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)", [subject]);
+    // Only the links made for this person. A link they made as an admin is the Activity history of the person it
+    // was for, who is still here; the people row stays as a tombstone below, so that row's helper_id stays valid.
     record(
-      `DELETE FROM people_sign_in_help_links
-       WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?) OR helper_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
-      [subject, subject]
+      "DELETE FROM people_sign_in_help_links WHERE person_id IN (SELECT person_id FROM people WHERE subject_id = ?)",
+      [subject]
     );
     record(
       `UPDATE people_oidc_config SET tested_person_id = NULL, tested_oidc_subject = NULL,
