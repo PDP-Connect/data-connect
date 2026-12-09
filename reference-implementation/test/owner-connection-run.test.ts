@@ -372,15 +372,38 @@ interface StartEnvelope {
 
 async function readStartEnvelope(startPath: string): Promise<StartEnvelope> {
   const deadline = Date.now() + 2000;
+  let lastParseError: SyntaxError | undefined;
   while (Date.now() < deadline) {
     if (existsSync(startPath)) {
-      return JSON.parse(readFileSync(startPath, "utf8"));
+      const contents = readFileSync(startPath, "utf8");
+      try {
+        return JSON.parse(contents);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        lastParseError = error;
+      }
     }
     // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  throw new Error(`START envelope was not written: ${startPath}`);
+  throw new Error(`START envelope was not readable: ${startPath}`, { cause: lastParseError });
 }
+
+test("START reading waits for an empty or partial fixture file to become valid JSON", async () => {
+  const work = mkdtempSync(join(tmpdir(), "pdpp-owner-run-start-"));
+  const startPath = join(work, "start.json");
+  const envelope = { scope: { streams: [{ name: "saved_tracks", resources: ["track_1"] }] } };
+  try {
+    for (const partial of ["", '{"scope":']) {
+      writeFileSync(startPath, partial);
+      const start = readStartEnvelope(startPath);
+      writeFileSync(startPath, JSON.stringify(envelope));
+      assert.deepEqual(await start, envelope);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
 
 // data is `unknown` on the real SpineEventRecord; this suite reads a fixed
 // set of run-audit-specific keys off it, modeled locally.
