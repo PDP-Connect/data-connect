@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatCount } from "@pdpp/display/plain-words";
+import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { personDayWindow } from "@pdpp/display/date-words"
 import { Row, RowGroup } from "../components/row.tsx"
 import { ConnectorMark } from "../components/connector-mark.tsx"
@@ -14,8 +16,8 @@ import {
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
-import { copiedRecords, resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
-import { runStatusWithGaps } from "../lib/run-gaps.ts"
+import { resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
+import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../lib/source-status-words.ts"
 type FoldedSyncs = {
   first: SyncEntry
   checked: number
@@ -36,6 +38,11 @@ function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, na
 /** The history row opens the data source's page and does not do the step itself, so the button says that. */
 export function historyActionLabel(label: string): string {
   return `Open source to ${label.charAt(0).toLowerCase()}${label.slice(1)}`
+}
+
+export function historyRunHasUncopiedRecords(row: SyncEntry, source?: HistorySource): boolean {
+  const gapClasses = row.id && source?.lastRunId === row.id ? source.latestGapClasses ?? [] : [];
+  return nonRetriedHistoryGap(row.missing, gapClasses);
 }
 
 export function HistoryRuns({
@@ -85,10 +92,10 @@ export function HistoryRuns({
     const name = sourceName(sources, row.connection_id, row.connector_id)
     const source = sources.find(source => source.id === row.connection_id)
     const step = needs(row) && newest(row, source) ? source?.currentAnswer?.action : undefined
-    const withGaps = runStatusWithGaps(row.outcome, Boolean(row.missing?.length)) === "succeeded_with_gaps"
+    const incomplete = historyRunHasUncopiedRecords(row, source)
     const outcome =
       row.outcome === "finished"
-        ? `${withGaps ? "Finished with gaps · " : ""}${copiedRecords(row.records).replace(/^c/, "C")}`
+        ? `${incomplete ? FINISHED_PARTIAL_SYNC : "Finished"} · ${runCountPhrase("finished", row.records, language).replace(/^c/, "C")}`
         : row.outcome === "syncing"
           ? "Syncing now"
           : unfinishedRunLine(row, source, name, {
@@ -141,7 +148,7 @@ export function HistoryRuns({
           .map(item => item.row)
           .sort((a, b) => b.at.localeCompare(a.at))
           .filter(row => {
-            const checked = row.outcome === "finished" && !row.missing?.length
+            const checked = row.outcome === "finished" && !row.missing?.length && !historyRunHasUncopiedRecords(row, sources.find(source => source.id === row.connection_id))
             const couldNotStart = row.outcome === "could_not_start"
             if (row.records !== 0 || !(checked || couldNotStart)) return true
 
@@ -163,10 +170,10 @@ export function HistoryRuns({
                 summary.checked === 1
                   ? "Checked once · Nothing to copy"
                   : summary.checked > 1
-                    ? `Checked ${summary.checked.toLocaleString("en-US")} times · Nothing to copy`
+                    ? `Checked ${formatCount(summary.checked, language)} times · Nothing to copy`
                     : null,
                 summary.couldNotStart
-                  ? `${summary.couldNotStart.toLocaleString("en-US")} could not start`
+                  ? `${formatCount(summary.couldNotStart, language)} could not start`
                   : null,
                 partial.has(row.connection_id) ? "Latest syncs only" : null,
               ].filter(Boolean).join(" · ")

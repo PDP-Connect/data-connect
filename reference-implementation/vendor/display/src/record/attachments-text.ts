@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { COUNT_LANGUAGE, countWords, formatCount, joinList } from "../text/plain-words.ts";
 import { ATTACHMENTS_ROLE } from "./declared-field-roles.ts";
 
 export { ATTACHMENTS_ROLE } from "./declared-field-roles.ts";
@@ -29,7 +30,7 @@ function nameOf(item: unknown, nameKey: string | undefined): string | undefined 
 
 /**
  * What a record that carries files says in place of text. The file names the manifest declares (at
- * most two), then "and N more" counting every other file, named or not: "report.pdf, photo.jpg and 3
+ * most two), then "and N more" counting every other file, named or not: "report.pdf, photo.jpg, and 3
  * more", "report.pdf and 2 more". With no declared name on any file, the count ("3 files", "1 file");
  * a bare reference is never printed. No verb: the author line says who. One function, so a list and
  * the conversation word it the same way. Undefined when nothing is declared or the declared lists
@@ -57,13 +58,13 @@ export function attachmentsText(data: Record<string, unknown>, declared: readonl
   }
   const shown = names.slice(0, SHOWN_NAMES);
   if (shown.length === 0) {
-    return total === 1 ? "1 file" : `${total} files`;
+    return countWords(total, { one: "file", other: "files" }, COUNT_LANGUAGE);
   }
   const rest = total - shown.length;
   if (rest > 0) {
-    return `${shown.join(", ")} and ${rest} more`;
+    shown.push(`${formatCount(rest, COUNT_LANGUAGE)} more`);
   }
-  return shown.length === 2 ? `${shown[0]} and ${shown[1]}` : (shown[0] as string);
+  return joinList(shown, COUNT_LANGUAGE);
 }
 
 function asObject(value: unknown): Record<string, unknown> | undefined {

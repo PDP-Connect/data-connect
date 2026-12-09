@@ -52,7 +52,7 @@ test("a sentence another production file already shows is reported, with where e
   const found = rule.violations(`const ask = "${SIGN_OUT_ALL_DEVICES_CONFIRM}";`, NEW_FILE);
   assert.equal(found.length, 1);
   assert.match(found[0] as string, /Sign out all devices, including this one\?/u);
-  assert.match(found[0] as string, /owner-sessions-setting\.tsx/u);
+  assert.match(found[0] as string, /sign-out-words\.ts/u);
 });
 
 test("a template literal that repeats a known sentence is reported too", () => {

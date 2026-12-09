@@ -5,6 +5,7 @@
 // count the run's committed batches already recorded: a missing count is not
 // evidence of zero. A terminal event that does carry a count still sets it.
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -38,7 +39,7 @@ function terminal(withCount: number | undefined) {
 test("SQLite: a terminal event without records_emitted keeps the running count", () => {
   initDb(makeTemporaryDbPath("pdpp-run-count-"));
   try {
-    for (const item of [START, ...BATCHES, terminal(undefined)]) writeSqliteRunHistoryForSpineEvent(item);
+    for (const item of [START, ...BATCHES, terminal(undefined)]) writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), item);
     const row = getDb().prepare("SELECT records_emitted, status FROM run_history WHERE run_id = 'run-count'").get() as { records_emitted: number; status: string };
     assert.equal(row.status, "succeeded");
     assert.equal(row.records_emitted, 7000);
@@ -50,7 +51,7 @@ test("SQLite: a terminal event without records_emitted keeps the running count",
 test("SQLite: a terminal event that carries a count sets it", () => {
   initDb(makeTemporaryDbPath("pdpp-run-count-"));
   try {
-    for (const item of [START, ...BATCHES, terminal(7010)]) writeSqliteRunHistoryForSpineEvent(item);
+    for (const item of [START, ...BATCHES, terminal(7010)]) writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), item);
     const row = getDb().prepare("SELECT records_emitted FROM run_history WHERE run_id = 'run-count'").get() as { records_emitted: number };
     assert.equal(row.records_emitted, 7010);
   } finally {
@@ -70,7 +71,7 @@ test("PostgreSQL: a terminal event without records_emitted keeps the running cou
       try {
         for (const item of [START, ...BATCHES, terminal(undefined)]) {
           // biome-ignore lint/performance/noAwaitInLoops: events must apply in order.
-          await writePostgresRunHistoryForSpineEvent(client, item);
+          await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client, item);
         }
       } finally {
         client.release();

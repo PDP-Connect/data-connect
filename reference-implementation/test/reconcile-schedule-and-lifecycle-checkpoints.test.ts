@@ -47,6 +47,8 @@ import {
 import { invalidateConnectorSummariesCache } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-29T00:00:00.000Z";
@@ -135,7 +137,7 @@ async function seedConnectorAndInstancePostgres(): Promise<void> {
 }
 
 async function requireEvidence(): Promise<Record<string, unknown>> {
-  const evidence = await getConnectorSummaryEvidence(INSTANCE_ID);
+  const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, INSTANCE_ID);
   if (evidence === null) {
     throw new TypeError(`Expected summary evidence for ${INSTANCE_ID}`);
   }
@@ -180,7 +182,7 @@ async function seedAndConvergeTerminalEventPostgres(): Promise<void> {
       }),
     ]
   );
-  await rebuildConnectorSummaryEvidence();
+  await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 }
 
 test("SQLite: a schedule mutation with a swallowed dirty marker is still detected and repaired via connector_schedules.updated_at", () =>
@@ -188,7 +190,7 @@ test("SQLite: a schedule mutation with a swallowed dirty marker is still detecte
     seedConnectorAndInstanceSqlite();
     // First maintenance pass: no schedule row yet, converges the row to
     // schedule_checkpoint = 'absent'.
-    await reconcileConnectorSummaryEvidence();
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const firstEvidence = await requireEvidence();
     assert.equal(firstEvidence.schedule_checkpoint, "absent", "no schedule row yet: checkpoint is the absent sentinel");
 
@@ -216,7 +218,7 @@ test("SQLite: a schedule mutation with a swallowed dirty marker is still detecte
 
     // A second maintenance pass, with the best-effort marker cleared, must
     // still detect the drift from the canonical checkpoint and source receipt.
-    const result = await reconcileConnectorSummaryEvidence();
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.ok(
       result.candidateReasonCounts.schedule_mismatch >= 1,
       "the schedule mutation is classified as schedule_mismatch even though dirty was cleared"
@@ -229,7 +231,7 @@ test("SQLite: a schedule mutation with a swallowed dirty marker is still detecte
     );
 
     // Stability: a third pass with no further schedule change repairs zero.
-    const stableResult = await reconcileConnectorSummaryEvidence();
+    const stableResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(
       stableResult.candidateReasonCounts.schedule_mismatch ?? 0,
       0,
@@ -240,7 +242,7 @@ test("SQLite: a schedule mutation with a swallowed dirty marker is still detecte
 test("SQLite: a run-lifecycle event with a swallowed dirty marker is still detected and repaired via spine_events.event_seq", () =>
   withSqlite(async () => {
     seedConnectorAndInstanceSqlite();
-    await reconcileConnectorSummaryEvidence();
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const firstEvidence = await requireEvidence();
     assert.equal(firstEvidence.run_lifecycle_event_seq, null, "no spine events yet: lifecycle checkpoint is null");
 
@@ -265,7 +267,7 @@ test("SQLite: a run-lifecycle event with a swallowed dirty marker is still detec
       "premise: the best-effort dirty marker was cleared after the lifecycle mutation"
     );
 
-    const result = await reconcileConnectorSummaryEvidence();
+    const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.ok(
       result.candidateReasonCounts.lifecycle_checkpoint_lag >= 1,
       "the run-lifecycle event is classified as lifecycle_checkpoint_lag even though dirty was cleared"
@@ -273,7 +275,7 @@ test("SQLite: a run-lifecycle event with a swallowed dirty marker is still detec
     const repaired = await requireEvidence();
     assert.equal(repaired.run_lifecycle_event_seq, 1, "the repaired row absorbs the live spine_events.event_seq");
 
-    const stableResult = await reconcileConnectorSummaryEvidence();
+    const stableResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(
       stableResult.candidateReasonCounts.lifecycle_checkpoint_lag ?? 0,
       0,
@@ -311,7 +313,7 @@ if (POSTGRES_URL) {
         "premise: the best-effort dirty marker was cleared after the schedule mutation"
       );
 
-      const result = await reconcileConnectorSummaryEvidence();
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       assert.ok(
         result.candidateReasonCounts.schedule_mismatch >= 1,
         "the schedule mutation is classified as schedule_mismatch even though dirty was cleared"
@@ -323,7 +325,7 @@ if (POSTGRES_URL) {
         "the repaired row absorbs the live connector_schedules.updated_at"
       );
 
-      const stableResult = await reconcileConnectorSummaryEvidence();
+      const stableResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       assert.equal(
         stableResult.candidateReasonCounts.schedule_mismatch ?? 0,
         0,
@@ -338,7 +340,7 @@ if (POSTGRES_URL) {
       // Converge a terminal event first and confirm the row reaches a stable
       // local baseline before testing the run-lifecycle checkpoint.
       await seedAndConvergeTerminalEventPostgres();
-      await reconcileConnectorSummaryEvidence();
+      await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       const firstEvidence = await requireEvidence();
       assert.ok(
         typeof firstEvidence.run_lifecycle_event_seq === "number",
@@ -377,7 +379,7 @@ if (POSTGRES_URL) {
         "premise: the best-effort dirty marker was cleared after the lifecycle mutation"
       );
 
-      const result = await reconcileConnectorSummaryEvidence();
+      const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       assert.ok(
         result.candidateReasonCounts.lifecycle_checkpoint_lag >= 1,
         "the run-lifecycle event is classified as lifecycle_checkpoint_lag even though dirty was cleared"
@@ -389,7 +391,7 @@ if (POSTGRES_URL) {
         "the repaired row absorbs the live spine_events.event_seq"
       );
 
-      const stableResult = await reconcileConnectorSummaryEvidence();
+      const stableResult = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
       assert.equal(
         stableResult.candidateReasonCounts.lifecycle_checkpoint_lag ?? 0,
         0,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type BindValue, iterateDynamicSqlAcknowledged } from "../lib/db.ts";
+import { requireStorageScope, type SystemScope } from "./person-scope.ts";
 
 /**
  * Provider-neutral keyset traversal for complete reconciliation.
@@ -63,11 +64,31 @@ function readSqliteKeysetPage(table: string, afterId: string | null, limit: numb
   return rows.map((row) => String(row.connector_instance_id));
 }
 
-export function readConnectorInstanceIdPage(afterId: string | null, limit: number): Promise<readonly string[]> {
+/**
+ * The two keyset readers below list every connection on the install, whoever
+ * owns it, so they take the install-wide scope and refuse anything else.
+ */
+function requireInstallWide(system: SystemScope): void {
+  if (requireStorageScope(system).kind !== "system") {
+    throw new TypeError("an install-wide scope is required");
+  }
+}
+
+export function readConnectorInstanceIdPage(
+  system: SystemScope,
+  afterId: string | null,
+  limit: number
+): Promise<readonly string[]> {
+  requireInstallWide(system);
   return readKeysetPage("connector_instances", afterId, limit);
 }
 
-export function readEvidenceIdPage(afterId: string | null, limit: number): Promise<readonly string[]> {
+export function readEvidenceIdPage(
+  system: SystemScope,
+  afterId: string | null,
+  limit: number
+): Promise<readonly string[]> {
+  requireInstallWide(system);
   return readKeysetPage("connector_summary_evidence", afterId, limit);
 }
 

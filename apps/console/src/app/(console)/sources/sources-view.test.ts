@@ -8,6 +8,7 @@ import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { buttonClass } from "../components/button.tsx";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { sourceStatusWords } from "../lib/source-status-words.ts";
@@ -214,7 +215,7 @@ test("sources loading placeholder uses the list skeleton shape", async () => {
   assert.doesNotMatch(loading, /rr-s-loading__panel|passport|master-detail/);
 });
 
-function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false, interactive = false): string {
+function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false, interactive = false, language = "en-US"): string {
   const router = {
     back() {},
     forward() {},
@@ -228,7 +229,7 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
     createElement(
       AppRouterContext.Provider,
       { value: router as never },
-      createElement(SourcesView, {
+      createElement(PersonDateProvider, { settings: { language, zone: 0 }, children: createElement(SourcesView, {
         instances,
         interactive,
         pagingInPlay,
@@ -237,7 +238,7 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
         resumeScheduleAction: noopFormAction,
         revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
-      })
+      }) })
     )
   );
 }
@@ -383,6 +384,7 @@ test("only disconnected data sources: say so and show them, never an empty page 
   assert.ok(base);
   const one = renderSourcesView([{ ...base, id: "gone", revoked: true }]);
   assert.match(one, /No data sources are connected\./);
+  assert.match(one, /Your records are kept\./);
   // Round 8 (F37): "disconnected" once in the summary and once in the row, not in a line and a note as well.
   assert.ok((one.match(/disconnected/gi) ?? []).length <= 2, "summary and row only");
   assert.doesNotMatch(one, /No data sources on this page/);
@@ -626,4 +628,11 @@ test("one record count follows the status inside the row's responsive detail gro
   assert.match(html, /rr-g-row__details[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-g-row__time[^>]*>7,431 records<\/span>/);
   assert.doesNotMatch(html, /aria-label="[^"]*7,431 records/);
   assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /data-time-flow/);
+});
+
+test("a source row groups its record count in the reader’s language", () => {
+  const source = buildSourcesDemoSummaries("healthy")[0];
+  assert.ok(source);
+  const rows = toSourcesView([{ ...source, total_records: 7431, total_records_state: "known", stream_records: [] }], { language: "de-DE", now: NOW });
+  assert.match(renderedCopy(renderSourcesView(rows, false, false, "de-DE")), /7\.431 records/);
 });

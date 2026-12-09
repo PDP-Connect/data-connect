@@ -1,0 +1,7 @@
+# Files in settings-deployment that still break "raw-controls". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/settings/developer-mode-setting.tsx
+apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings.tsx
+apps/console/src/app/(console)/settings/owner-password-setting.tsx
+apps/console/src/app/(console)/settings/people/people-invite.tsx
+apps/console/src/app/(console)/settings/provider-setup.tsx
+apps/console/src/app/(console)/settings/recovery-key-setting.tsx

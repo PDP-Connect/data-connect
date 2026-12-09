@@ -1,14 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords } from "@pdpp/display/plain-words";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { clockLabel, sentenceDayLabel, personDay } from "../../history/day-cut.ts";
 import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
-import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
-import { copiedRecords } from "../../lib/sync-cause.ts";
-import { recordCountLabel } from "../../lib/record-count-label.ts";
+import { classifySourceGap, CUT_OFF_BY_CLOSE, type SourceGapClass } from "../../lib/source-status-words.ts";
+import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
+import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
   at: string | null; started: string | null; completed: string | null;
@@ -19,7 +20,10 @@ export interface OneSyncModel {
   cause: string | null; rawError: string | null; trigger: string | null;
   total: number | null; kinds: { kind: string; count: number }[] | null;
   /** `reason`: the plain cause DataConnect knows for this kind not copying, or null when it does not know. */
-  missing: { name: string; canRetry: boolean; reason?: string | null }[];
+  missing: { name: string; canRetry: boolean; stream?: string | null; reason?: string | null }[];
+  /** Raw own-run evidence plus a confirmed retry schedule on the same exact latest run. */
+  knownGaps?: unknown;
+  retryArmed?: boolean;
   /** One plain-word label (or null) per item DataConnect set aside in this run. */
   setAside?: (string | null)[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
@@ -82,7 +86,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
   const then = (ending: string) => (starter ? `${starter}. ${ending}` : ending);
   switch (f.outcome) {
     case "finished":
-      return then(`${it} finished${f.finishedWithGaps ? " with gaps" : ""}.${f.took ? ` It took ${f.took}.` : ""}`);
+      return then(f.finishedWithGaps ? `${it} finished. Some records weren't copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
       return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
     case "needs_you":
@@ -111,19 +115,13 @@ export function missingRowReason(outcome: OneSyncModel["outcome"], reason: strin
   return reason ?? (outcome === "stopped" ? "Not copied because the sync was stopped." : "DataConnect doesn’t know why.");
 }
 
-/** The same for records no kind is named for. */
-export function missingRecordsSentence(outcome: OneSyncModel["outcome"], reason: string | null | undefined): string {
-  if (reason) return `Some records were not copied. ${reason}`;
-  return outcome === "stopped" ? "The rest was not copied because the sync was stopped." : "Some records were not copied. DataConnect doesn’t know why.";
-}
-
-export function durationWords(started: string | null, completed: string | null): string | null {
+export function durationWords(started: string | null, completed: string | null, language = "en-US"): string | null {
   if (!(started && completed)) { return null; }
   const minutes = Math.max(0,Math.round((Date.parse(completed)-Date.parse(started))/60_000));
   if (minutes < 1) { return "a few seconds"; }
-  if (minutes < 60) { return `${minutes} minute${minutes === 1 ? "" : "s"}`; }
+  if (minutes < 60) { return countWords(minutes, { one: "minute", other: "minutes" }, language); }
   const hours = Math.floor(minutes/60); const rest = minutes%60;
-  return `${hours} hour${hours === 1 ? "" : "s"}${rest ? ` ${rest} minute${rest === 1 ? "" : "s"}` : ""}`;
+  return `${countWords(hours, { one: "hour", other: "hours" }, language)}${rest ? ` ${countWords(rest, { one: "minute", other: "minutes" }, language)}` : ""}`;
 }
 export function recordKindName(kind: string): string { return humanizeFieldLabel(kind); }
 export function oneSyncPractice(state: string, now = Date.now()): OneSyncModel {
@@ -137,9 +135,9 @@ export function oneSyncKindNames(sources: HistorySource[], connection: string | 
 }
 
 /** The whole source's stored total while syncing, not progress in this run. */
-export function storedSourceCountSentence(model: OneSyncModel): string | null {
+export function storedSourceCountSentence(model: OneSyncModel, language = "en-US"): string | null {
   const total = model.currentSource?.storedTotal;
-  return model.outcome === "syncing" && total != null ? `${recordCountLabel(total)} in ${model.name}.` : null;
+  return model.outcome === "syncing" && total != null ? `${countWords(total, { one: "record", other: "records" }, language)} in ${model.name}.` : null;
 }
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
@@ -171,22 +169,79 @@ export function currentStateBeyond(
 }
 
 /** What a run copied, as a clause. A cut-off run's count is only what was reported before the cut, so it is a floor. */
-export function runCountPhrase(outcome: OneSyncModel["outcome"], count: number): string {
-  if (outcome !== "interrupted" || count === 0) return copiedRecords(count);
-  return `copied at least ${count.toLocaleString("en-US")} record${count === 1 ? "" : "s"}`;
+export function runCountPhrase(outcome: OneSyncModel["outcome"], count: number, language = "en-US"): string {
+  if (count === 0) return "Nothing to copy";
+  const records = countWords(count, { one: "record", other: "records" }, language);
+  return outcome === "interrupted" ? `copied at least ${records}` : `copied ${records}`;
 }
 /** Null when there is nothing true to say: a cut-off run that reported no count did not find "nothing to copy". */
-export function runCountSentence(outcome: OneSyncModel["outcome"], count: number): string | null {
+export function runCountSentence(outcome: OneSyncModel["outcome"], count: number, language = "en-US"): string | null {
   if (count === 0) return outcome === "interrupted" ? null : "Nothing to copy.";
-  return `${runCountPhrase(outcome, count).replace(/^c/, "C")}.`;
+  return `${runCountPhrase(outcome, count, language).replace(/^c/, "C")}.`;
+}
+
+const classOrder: Record<SourceGapClass, number> = { needs_person: 3, not_retried: 2, automatic_retry: 1, informational: 0 };
+export function oneSyncSections(m: OneSyncModel) {
+  type Row = { kind: string | null; name: string; count: number; gap?: SourceGapClass; reason?: string; action?: string; canRetry?: boolean; setAside?: string[] };
+  const items = new Map<string | null, Row>();
+  const names = new Map<string, string>();
+  for (const item of m.kinds ?? []) {
+    if (!(item.count > 0 && isOwnerRecordKind(item.kind, m.currentSource?.kinds))) continue;
+    const name = m.kindNames?.[item.kind] ?? recordKindName(item.kind);
+    names.set(name, item.kind);
+    const prior = items.get(item.kind);
+    items.set(item.kind, { kind: item.kind, name, count: (prior?.count ?? 0) + item.count });
+  }
+  const byName = (name: string) => names.get(name) ?? (name === "records" ? null : `label:${name}`);
+  const rawStreams = new Set<string | null>();
+  const serviceName = m.currentSource?.serviceName ?? m.name;
+  for (const gap of normalizeKnownGaps(m.knownGaps)) {
+    const kind = gap.stream ?? null;
+    rawStreams.add(kind);
+    const { kind: type, cause } = classifySourceGap({ gap, name: serviceName, viewerIsRunOwner: m.viewerIsRunOwner ?? false });
+    if (type === "informational") continue;
+    const name = kind ? m.kindNames?.[kind] ?? recordKindName(kind) : "records";
+    const prior = items.get(kind);
+    const chosen = !prior?.gap || classOrder[type] > classOrder[prior.gap];
+    const setAside = gap.reason === SET_ASIDE_GAP_REASON ? [...prior?.setAside ?? [], name] : prior?.setAside ?? [];
+    items.set(kind, {
+      ...prior, kind, name, count: prior?.count ?? 0, setAside,
+      ...(chosen ? {
+        gap: type,
+        ...(cause?.known ? { reason: cause.sentence } : {}),
+        ...(cause?.action ? { action: cause.action } : {}),
+        canRetry: gap.recovery_hint?.retryable === true,
+      } : {}),
+    });
+  }
+  for (const item of m.missing) {
+    const kind = item.stream === undefined ? byName(item.name) : item.stream;
+    if (rawStreams.has(kind)) continue;
+    const current = m.currentSource?.lastRunId === m.id ? m.currentSource.latestGapClasses?.filter(gap => gap.stream === kind) ?? [] : [];
+    const gap = current.some(value => value.kind === "needs_person") ? "needs_person"
+      : current.some(value => value.kind === "not_retried") ? "not_retried"
+      : current.some(value => value.kind === "automatic_retry") ? "automatic_retry"
+      : current.length ? "informational" : "not_retried";
+    if (gap === "informational") continue;
+    const prior = items.get(kind);
+    items.set(kind, { ...prior, kind, name: item.name, count: prior?.count ?? 0, gap, canRetry: item.canRetry, ...(item.reason ? { reason: item.reason } : {}) });
+  }
+  const rows = Array.from(items.values());
+  return {
+    needsYou: rows.filter(row => row.gap === "needs_person"),
+    brought: rows.filter(row => row.gap !== "needs_person" && row.count > 0),
+    stillToCome: rows.filter(row => row.count === 0 && row.gap === "automatic_retry"),
+    notCopied: rows.filter(row => row.count === 0 && row.gap === "not_retried"),
+    incomplete: rows.some(row => row.gap === "not_retried"),
+  };
 }
 
 /**
  * The saved-record count as its own fact beside the sync's sentence. A failed sync keeps the count it saved before it
  * stopped; with none saved it says nothing, since "nothing to copy" would be a claim about the source.
  */
-export function runCountFact(outcome: OneSyncModel["outcome"], total: number | null): string | null {
+export function runCountFact(outcome: OneSyncModel["outcome"], total: number | null, language = "en-US"): string | null {
   if (total === null) return null;
-  if (outcome === "finished" || outcome === "stopped" || outcome === "interrupted") return runCountSentence(outcome, total);
-  return total > 0 ? runCountSentence(outcome, total) : null;
+  if (outcome === "finished" || outcome === "stopped" || outcome === "interrupted") return runCountSentence(outcome, total, language);
+  return total > 0 ? runCountSentence(outcome, total, language) : null;
 }
