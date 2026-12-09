@@ -3,7 +3,7 @@
 
 "use client";
 
-import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
@@ -55,6 +55,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
   const { fields, feedback } = settings;
+  const saveReason = saveBlockedReason({ canTest, fields, registrationBlocked, tested: settings.tested });
 
   function onTest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -168,6 +169,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
             canSave={settings.tested && !registrationBlocked}
             canTest={canTest}
             save={settings.enable}
+            saveReason={saveReason}
             saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
           />
           {feedback ? <ProviderProblem value={feedback} /> : null}
@@ -180,19 +182,51 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
 
 const noConfirmation = "Set a password before testing these sign-in settings.";
 
+const REQUIRED_BOXES = [
+  { field: "issuer", name: "Provider address" },
+  { field: "clientId", name: "App ID" },
+  { field: "label", name: "Name on the button" },
+] as const;
+
+/**
+ * What the greyed save button waits for, as one line; null when nothing the person can do is missing
+ * (the button is live, or the line above already says why testing is not possible).
+ */
+function saveBlockedReason({
+  canTest,
+  fields,
+  registrationBlocked,
+  tested,
+}: {
+  canTest: boolean;
+  fields: Record<"issuer" | "clientId" | "label", string>;
+  registrationBlocked: boolean;
+  tested: boolean;
+}): string | null {
+  const empty = REQUIRED_BOXES.filter(({ field }) => fields[field].trim() === "");
+  if (empty.length === REQUIRED_BOXES.length) return "Fill in the three boxes above first.";
+  if (empty.length) return `Fill in ${empty.map(({ name }) => name).join(" and ")} first.`;
+  if (!tested) return canTest ? "Run Test sign-in first." : null;
+  return registrationBlocked ? "Give these people a password, or remove them, first." : null;
+}
+
 function ProviderFormActions({
   busy,
   canSave,
   canTest,
   save,
   saveLabel,
+  saveReason,
 }: {
   busy: boolean;
   canSave: boolean;
   canTest: boolean;
   save: () => Promise<void>;
   saveLabel: string;
+  saveReason: string | null;
 }) {
+  const reasonId = useId();
+  const showReason = !canSave && saveReason !== null;
   return (
     <>
       {canTest ? null : <p>{noConfirmation}</p>}
@@ -200,10 +234,15 @@ function ProviderFormActions({
         <Button disabled={busy || !canTest} tone="outlined" type="submit">
           Test sign-in
         </Button>
-        <Button disabled={busy || !canSave} onClick={save}>
+        <Button aria-describedby={showReason ? reasonId : undefined} disabled={busy || !canSave} onClick={save}>
           {saveLabel}
         </Button>
       </div>
+      {showReason ? (
+        <p className="rr-g-second" id={reasonId}>
+          {saveReason}
+        </p>
+      ) : null}
     </>
   );
 }

@@ -527,6 +527,24 @@ function parseApprovedSourceIndexes(body: Readonly<Record<string, unknown>> | un
   return indexes;
 }
 
+// A page that showed a source's type choices marks it (`narrow_choice_<index>`). Such a source with every type
+// unticked shares nothing, as the page's own count says, so it is dropped instead of falling back to the types
+// first asked for. A source with no marker (another client, or no choices shown) keeps its meaning.
+function withoutSourcesLeftEmpty(
+  indexes: number[] | undefined,
+  body: Readonly<Record<string, unknown>> | undefined
+): number[] | undefined {
+  if (!(indexes && body)) {
+    return indexes;
+  }
+  return indexes.filter((index) => {
+    if (body[`narrow_choice_${index}`] === undefined) {
+      return true;
+    }
+    return asStringArray(body[`narrow_streams_${index}`]).length > 0;
+  });
+}
+
 function isApproveAllConfirmed(body: Readonly<Record<string, unknown>> | undefined): boolean {
   const confirm = body?.confirm_approve_all;
   return confirm === true || confirm === "true" || confirm === "1" || confirm === "on";
@@ -542,7 +560,7 @@ function parseBatchApproveSelection(body: Readonly<Record<string, unknown>> | un
     confirmedApproveAll?: boolean;
     sourceNarrowing?: Record<number, SourceNarrowing>;
   } = {};
-  const approvedSourceIndexes = parseApprovedSourceIndexes(body);
+  const approvedSourceIndexes = withoutSourcesLeftEmpty(parseApprovedSourceIndexes(body), body);
   if (approvedSourceIndexes) {
     out.approvedSourceIndexes = approvedSourceIndexes;
   }

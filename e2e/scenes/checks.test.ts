@@ -94,7 +94,7 @@ test("approval order finds the keep sentence with the real app name in the middl
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
         <h2>What it can read</h2>
         <div data-account-head>Steam</div>
-        <div><button>Allow</button><button>Don't allow</button></div>
+        <div><button>Allow</button><button>Don’t allow</button></div>
       </main>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const expected = { mode: "review", sources: 1 } as const
@@ -114,7 +114,7 @@ test("approval order needs the same five lengths, in order, on a picker", async 
     <fieldset>${choices}</fieldset>
     <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
     <div data-account-head>Steam</div>
-    <div style="position:fixed;bottom:0"><p>1 data source</p><button>Allow</button><button>Don't allow</button></div>`
+    <div style="position:fixed;bottom:0"><p>1 data source</p><button>Allow</button><button>Don’t allow</button></div>`
   const lengthProblems = async (choices: string) => {
     await page.setContent(html(choices))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
@@ -141,7 +141,7 @@ test("approval order measures the whole pinned region against 132px", async () =
         <h2>For how long</h2>
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
       </div>
-      <div class="rr-g-page__submit" data-sticky="" style="padding:12px 0"><p style="margin:0;height:20px">1 data source</p><button>Allow</button><button>Don't allow</button><a href="#" style="display:block;height:${below}px">Technical details</a></div>
+      <div class="rr-g-page__submit" data-sticky="" style="padding:12px 0"><p style="margin:0;height:20px">1 data source</p><button>Allow</button><button>Don’t allow</button><a href="#" style="display:block;height:${below}px">Technical details</a></div>
     </div>`
   try {
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
@@ -164,7 +164,7 @@ test("approval order measures a pin that does not use the grammar's class", asyn
     <div data-account-head>Steam</div>
     <h2>For how long</h2>
     <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
-    <div id="pin" style="position:fixed;left:0;right:0;bottom:0;height:${height}px;background:#fff"><p style="margin:0">1 data source</p><button>Allow</button><button>Don't allow</button></div>`
+    <div id="pin" style="position:fixed;left:0;right:0;bottom:0;height:${height}px;background:#fff"><p style="margin:0">1 data source</p><button>Allow</button><button>Don’t allow</button></div>`
   try {
     const expected = { mode: "pinned-review", sources: 1 } as const
     await page.setContent(html(100))
@@ -192,7 +192,7 @@ test("approval order does not subtract ordinary container padding from the pinne
         <h2>For how long</h2>
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
       </div>
-      <div id="pin"><p>1 data source</p><button>Allow</button><button>Don't allow</button></div>`)
+      <div id="pin"><p>1 data source</p><button>Allow</button><button>Don’t allow</button></div>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const expected = { mode: "pinned-review", sources: 1 } as const
     assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 140px/.test(problem)))
@@ -246,7 +246,7 @@ const decisionPage = (options: BarOptions = {}) => {
       ${options.alert === "bar" ? `<p role="alert">${alertText}</p>` : ""}
       ${options.noSummary ? "" : `<p style="${options.summaryStyle ?? ""}">${options.summary ?? "34 data sources \u00b7 until you remove it"}</p>`}
       ${options.cover ? '<div style="position:absolute;top:12px;left:0;right:0;height:24px;background:#fff"></div>' : ""}
-      <div class="buttons"><button${options.allowDisabled ? " disabled" : ""}>Allow</button><button>Don't allow</button></div>
+      <div class="buttons"><button${options.allowDisabled ? " disabled" : ""}>Allow</button><button>Don’t allow</button></div>
     </div>
   </div></div>
   <script>
@@ -337,7 +337,7 @@ test("decision bar recognizes the hosted grid above a separately scrolling picke
       <form data-hosted-mcp-picker-form>
         <div class="hosted-ui-picker-scroll"><section><h2>For how long</h2><p>Until you remove it.</p></section><div style="height:1800px">Sources</div></div>
         <div class="hosted-ui-decision-actions" data-approval-bar="flow">
-          <p>34 data sources · until you remove it</p><button type="button">Allow</button><button type="button">Don't allow</button>
+          <p>34 data sources · until you remove it</p><button type="button">Allow</button><button type="button">Don’t allow</button>
         </div>
       </form>
       <script>
@@ -389,11 +389,11 @@ test("decision bar sweep restores its original scroll position and focus", async
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const scroller = page.locator(".rr-g-page__scroll")
     await scroller.evaluate(element => { element.scrollTop = 120 })
-    await page.getByRole("button", { name: "Don't allow" }).focus()
+    await page.getByRole("button", { name: "Don’t allow" }).focus()
     const before = await scroller.evaluate(element => element.scrollTop)
     await decisionVisibleProblems(page)
     assert.equal(await scroller.evaluate(element => element.scrollTop), before)
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Don't allow")
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Don’t allow")
   } finally {
     await page.close()
   }
@@ -531,7 +531,7 @@ test("a line that starts with ! and an emoji are found in owner text", () => {
 })
 
 const GRAMMAR_PASSING = [
-  ["one filled button and outlined ones of its height", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Allow</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Don't allow</button>`],
+  ["one filled button and outlined ones of its height", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Allow</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Don’t allow</button>`],
   ["a fold behind Technical details", `<details><summary>Technical details</summary><p>ids</p></details>`],
   ["rows made taller by a wrapped second line", `<ul style="list-style:none;padding:0"><li style="min-height:56px">A</li><li style="min-height:56px">B</li><li style="min-height:56px">C<br/>second line<br/>third</li></ul>`],
   ["a row whose button is at the end of its line", `<ul style="list-style:none;padding:0"><li style="display:flex;justify-content:space-between;align-items:center"><span>Steam</span><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],

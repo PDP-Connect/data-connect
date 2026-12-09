@@ -4,6 +4,7 @@
 
 import { PendingButton } from "../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
+import { approvalLabels } from "@pdpp/display";
 import { formatCount } from "@pdpp/display/plain-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import Link from "next/link";
@@ -82,7 +83,7 @@ export function PendingApprovalRow({
                 <input name="approval_id" type="hidden" value={approval.approval_id} />
                 <input name="deny_confirmation" type="hidden" value="yes" />
                 <PendingButton tone="danger" type="submit" pendingLabel="Working…">
-                  Don't allow
+                  {approvalLabels.deny}
                 </PendingButton>
                 <Button tone="outlined" onClick={() => setConfirming(false)} type="button">
                   Cancel
@@ -92,7 +93,7 @@ export function PendingApprovalRow({
           </div>
         ) : (
           <Button tone="link" onClick={() => setConfirming(true)} type="button">
-            Don't allow
+            {approvalLabels.deny}
           </Button>
         )}
       </div>
