@@ -515,7 +515,7 @@ async function capture(
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             for (const action of scenePage.actions ?? []) {
-              const control = page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first()
+              const control = page.getByRole(action.role, { name: action.name, exact: action.exact ?? action.role === "button" }).first()
               if (action.fill === undefined) await control.click({ timeout: 8_000 })
               else await control.fill(action.fill, { timeout: 8_000 })
               await page.waitForLoadState(waitUntil)

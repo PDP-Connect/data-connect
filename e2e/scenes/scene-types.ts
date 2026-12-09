@@ -209,7 +209,7 @@ export interface ScenePage {
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
   /** Click through to a review, or change the selection before the photograph. */
-  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio" | "textbox"; readonly name: string; /** Type this into the control instead of clicking it. */ readonly fill?: string }[]
+  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "menuitem" | "radio" | "textbox"; readonly name: string; /** Match the whole name (the default for a button) or part of it. */ readonly exact?: boolean; /** Type this into the control instead of clicking it. */ readonly fill?: string }[]
   /** Start an approval challenge and open its server-rendered picker. */
   readonly pickerForm?: boolean
   /** Copy the setup command and pair the collector, then optionally upload the practice records. */
