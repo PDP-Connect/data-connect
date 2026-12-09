@@ -381,7 +381,7 @@ test("the source page of a stop that needs an update asks a member to get an adm
   const model = buildRecoveryDemoModel(16, true);
   const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "selector_broke", retryable: false, recovery_hint: { action: "update_selector" } } };
   const withStop = { ...model, source: { ...model.source, last_run: failed } };
-  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateReady: true, viewerCanUpdateConnectors: false }));
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model: withStop, now: NOW.toISOString(), updateDemo: null, updateReady: true, viewerCanUpdateConnectors: false }));
   assert.match(html, /Ask an admin to update it\./);
   assert.doesNotMatch(html, />Update<\/(button|a)>/, "no Update a member cannot use");
 });
