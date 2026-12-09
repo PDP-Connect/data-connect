@@ -60,7 +60,7 @@ async function accountMenuBoxes(name: string, width: number) {
     <div style="display:flex;justify-content:space-between;align-items:center;height:56px;padding:0 16px"><span>DataConnect</span>
     <div style="display:flex;flex-shrink:0;gap:8px;align-items:center;margin-left:auto"><div style="min-width:0;flex:0 1 auto">
     <details class="account headerAccount"><summary class="summary headerSummary"><span class="name">${name}</span></summary></details></div></div></div></body></html>` }))
-  await page.goto(`https://scene.example${path}`)
+  await page.goto("https://scene.example/")
   await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
   try {
     const facts = await page.evaluate(pageChecks, true)
@@ -653,12 +653,6 @@ test("raw evidence is allowed in the technical view and flagged in the decision 
   } finally {
     await page.close()
   }
-})
-
-test("the account menu's fold is not a finding; any other fold outside Technical details still is", async () => {
-  const account = `<details><summary>Maya Rivera</summary><form action="/owner/logout" method="post"><button>Sign out</button></form></details>`
-  assert.equal((await rules(account)).has("fold-outside-technical"), false)
-  assert.equal((await rules(`<details><summary>Maya Rivera</summary><p>Signed in</p></details>`)).has("fold-outside-technical"), true)
 })
 
 test("only the marked account menu is exempt: a fold around it, or an unmarked fold with a logout form, is still a finding", async () => {
