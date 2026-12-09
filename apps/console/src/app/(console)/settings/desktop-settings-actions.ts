@@ -6,6 +6,7 @@
 import { getAppConfig, getAppConfigEnvelope, patchAppConfig, type AppConfig, type AppConfigPatch } from "../lib/app-config-client.ts"
 import { getAutostart, setAutostart, type AutostartState } from "../lib/autostart-client.ts"
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
+import { REPORTED_FAILURE_WORDS, settingFailureWords } from "./desktop-settings-words.ts"
 
 export type AppConfigActionResult =
   | { ok: true; config: AppConfig }
@@ -14,10 +15,6 @@ export type AppConfigActionResult =
 export type AutostartActionResult =
   | { ok: true; enabled: boolean }
   | { ok: false; message: string }
-
-function actionMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Unexpected desktop settings request failure."
-}
 
 export async function loadAppConfigAction(): Promise<AppConfig> {
   await requireDashboardAccess("/settings")
@@ -38,7 +35,7 @@ export async function saveAppConfigAction(config: AppConfig): Promise<AppConfigA
     const saved = await patchAppConfig({ field, value: config[field] } as AppConfigPatch, current.revision)
     return { config: saved.config, ok: true }
   } catch (err) {
-    return { message: actionMessage(err), ok: false }
+    return { message: settingFailureWords(err), ok: false }
   }
 }
 
@@ -49,7 +46,7 @@ export async function saveAppConfigFieldAction(patch: AppConfigPatch): Promise<A
     const saved = await patchAppConfig(patch, current.revision)
     return { config: saved.config, ok: true }
   } catch (err) {
-    return { message: actionMessage(err), ok: false }
+    return { message: settingFailureWords(err), ok: false }
   }
 }
 
@@ -62,12 +59,12 @@ export async function setAutostartAction(enabled: boolean): Promise<AutostartAct
   await requireDashboardAccess("/settings")
   try {
     const state = await setAutostart(enabled)
-    // Keep a failure explicit if an older server returns it in state.
+    // Keep a failure explicit if an older server returns it in state, in words for the person.
     if (state.error) {
-      return { message: state.error, ok: false }
+      return { message: REPORTED_FAILURE_WORDS, ok: false }
     }
     return { enabled: state.enabled, ok: true }
   } catch (err) {
-    return { message: actionMessage(err), ok: false }
+    return { message: settingFailureWords(err), ok: false }
   }
 }
