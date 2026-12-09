@@ -18,7 +18,7 @@
  */
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { type ListGroupData, RowGroups } from "./row.tsx";
 import { SupportCopy } from "./support-copy.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
@@ -29,6 +29,8 @@ export type PageKind = "list" | "thing" | "task" | "check" | "technical" | "docu
 type FrameProps = {
   kind: PageKind;
   title: ReactNode;
+  /** Source headings are not record excerpts: both lines wrap without truncation. */
+  sourceHeading?: { under: string | null };
   /** The breadcrumb line: only when the page is not in the menu. */
   trail?: readonly Crumb[] | undefined;
   /** A Thing's mark (its logo tile), drawn 40px left of the name. */
@@ -83,6 +85,23 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
+/** A form disclosure for settings already in use, closed unless `open`; an unset label leaves setup unfolded. */
+export function SettingsDisclosure({ label, open, onToggle, ref, children }: {
+  label: string | undefined;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
+  ref?: Ref<HTMLDetailsElement>;
+  children: ReactNode;
+}) {
+  if (label === undefined) return <>{children}</>;
+  return (
+    <details ref={ref} open={open || undefined} onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}>
+      <summary>{label}</summary>
+      <div className="rr-g-stack">{children}</div>
+    </details>
+  );
+}
+
 export function TechnicalDisclosure({ label, children, open }: { label: string; children: ReactNode; open?: boolean }) {
   return (
     <details className="rr-g-technical" open={open || undefined}>
@@ -92,7 +111,13 @@ export function TechnicalDisclosure({ label, children, open }: { label: string; 
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
+/** Explicit punctuation break points; the label itself stays unchanged when copied. */
+function SourceNameBreaks({ value }: { value: string }) {
+  return value.split(/(?<=[@.])/u).map((part, index) =>
+    <span key={`${index}:${part}`}>{part}{/[@.]$/u.test(part) ? <wbr /> : null}</span>);
+}
+
+function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
     <>
@@ -101,7 +126,10 @@ function PageFrame({ kind, title, trail, mark, intro, count, state, action, subm
         <div className="rr-g-page__title-row">
           <div className="rr-g-page__name">
             {mark ? <span className="rr-g-page__mark">{mark}</span> : null}
-            <h1 className="rr-g-page__title">{title}</h1>
+            {sourceHeading ? <div className="rr-g-page__source-name">
+              <h1 className="rr-g-page__title">{title}</h1>
+              {sourceHeading.under ? <p className="rr-g-page__source-account"><bdi><SourceNameBreaks value={sourceHeading.under} /></bdi></p> : null}
+            </div> : <h1 className="rr-g-page__title">{title}</h1>}
           </div>
           {action ? <div>{action}</div> : null}
         </div>

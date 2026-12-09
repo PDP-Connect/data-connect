@@ -112,6 +112,7 @@ test("server file errors explain the reason and a successful check shows plain f
     await act(async () =>
       root.render(
         React.createElement(ManualUploadForm, {
+          fileLabel: "Strava account export",
           name: "Strava",
           existingSources: [],
           setup: {
@@ -160,7 +161,8 @@ test("server file errors explain the reason and a successful check shows plain f
     });
     const result = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
     assert.ok(result.includes("activities.csv"));
-    assert.ok(result.includes("Activity CSV"));
+    assert.ok(result.includes("Strava account export"));
+    assert.ok(!result.includes("Activity CSV"));
     assert.ok(result.includes("2 records"));
     assert.doesNotMatch(result, INTERNAL_FILE_CHECK_TEXT);
     assert.equal(container.querySelector('button[value="preview"]'), null);
