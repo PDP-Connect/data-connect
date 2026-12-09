@@ -1,12 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
+import { humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
+import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
+import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
-import { DEFAULT_LANGUAGE, personDate, personDateTime } from "../history/day-cut.ts";
-import { recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
+import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
+import { recordCalendarDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
@@ -180,18 +182,20 @@ export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone, l
  * time of day and reads as a date; within a week of `now`, an instant reads relative, as in every list.
  */
 export function exploreRecordMoment(value: string, now: number | undefined, zone: ViewerTimeZone, language: string): string {
-  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, zone, language, now);
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return "";
-  if (now !== undefined && Math.abs(ms - now) < 7 * 24 * 60 * 60 * 1000) return formatRelative(new Date(ms), now);
-  return personDateTime(ms, zone, language, now);
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return "";
+  const options = { now: now ?? Date.now(), zone, language };
+  if (read.kind === "instant" && now !== undefined && readTimeDayDistance(read, now, zone) < 7) {
+    return formatReadRelativeTime(read, options);
+  }
+  return formatReadDateTime(read, zone, language, options.now);
 }
 
 /** Relative times describe instants. A written calendar value stays on its original day. */
 export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZone, language: string): string {
-  const date = new Date(value);
-  const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
-  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone, language, now);
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return "";
+  return read.kind === "calendar-day" ? formatReadDate(read, zone, language, now) : formatReadRelativeTime(read, { now, zone, language });
 }
 
 export function exploreCountLine(args: {

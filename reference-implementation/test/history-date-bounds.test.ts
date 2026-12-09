@@ -85,6 +85,25 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
       assert.equal(page.has_more,index<2);
     }
     assert.deepEqual(seen,["equal-2","equal-1","equal-0"]);
+
+    for (const [id, at, day, time_zone, offset] of [
+      ["spring", "2026-03-08T04:30:00.000Z", "2026-03-07", "America/New_York", -240],
+      ["fall", "2026-11-01T07:30:00.000Z", "2026-11-01", "America/Los_Angeles", -480],
+    ] as const) {
+      const event = { actorType:"runtime", connectorId:"mail", connectorInstanceId:"equal-account",
+        data:{}, eventType:"run.completed", occurredAt:at, runId:id, status:"succeeded" };
+      if (client) await writePostgresRunHistoryForSpineEvent(client,event);
+      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+      const range = { first:"1970-01-01", last:day, time_zone, offset,
+        connection_id:"equal-account", subject_id:"owner_local" };
+      const days = await readSyncHistory({...range, days:1},backend,query);
+      assert.equal(days.mode,"days");
+      assert.equal(days.data[0]?.last_at,at);
+      assert.equal(days.data[0]?.day,day);
+      const detail = await readSyncHistory({...range, day},backend,query);
+      assert.equal(detail.mode,"syncs");
+      if (detail.mode === "syncs") assert.deepEqual(detail.data.map(row=>row.id),[id]);
+    }
   } finally {client?.release();await pool?.end();}
 }
 

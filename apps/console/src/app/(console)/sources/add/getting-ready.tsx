@@ -34,10 +34,10 @@ export function GettingReadyBody({ name, onRetry, view }: {
   // One action at a time: Add before the press, then Try again or Check again after a failure.
   const label = view.kind === "idle" ? gettingReadyCopy.add(name) : view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry;
   const action = <Button onClick={onRetry} tone="filled" type="button">{label}</Button>;
-  if (view.kind === "idle") return action;
+  const message = view.kind === "idle" ? gettingReadyCopy.needsAdding(name) : gettingReadyCopy.failure[view.kind](name);
   return (
-    <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
-      <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
+    <div className="grid max-w-xl gap-3" data-testid={view.kind === "idle" ? undefined : "getting-ready-failed"} role={view.kind === "idle" ? undefined : "alert"}>
+      <p className="text-foreground">{message}</p>
       {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
       {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
       <div>{action}</div>
