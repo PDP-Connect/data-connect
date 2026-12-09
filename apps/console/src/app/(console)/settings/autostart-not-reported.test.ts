@@ -21,6 +21,7 @@ class ResourceServerHttpError extends Error {
 
 mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getOwnerToken: async () => "test-token",
     getRsInternalUrl: () => "http://resource-server",
     ReferenceServerUnreachableError: class extends Error {},
