@@ -20,6 +20,8 @@ Object.assign(globalThis, {
   HTMLElement: dom.window.HTMLElement,
   HTMLInputElement: dom.window.HTMLInputElement,
   IS_REACT_ACT_ENVIRONMENT: true,
+  // next/link reads `self` when it mounts (the sign-in form links to the service's help).
+  self: dom.window,
   window: dom.window,
 });
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
@@ -188,4 +190,54 @@ test("the Connect sign-in gate: always for a required capture, only while the sa
   assert.deepEqual(signInGate(capture(true)), { enforced: true, fields });
   assert.deepEqual(signInGate(capture(false)), { enforced: false, fields, whenChecked: "remember" });
   assert.equal(signInGate(null), undefined);
+});
+
+// The real Connect sign-in form, not a hand-wired copy: the gate must be handed to the button in connect-bodies.tsx,
+// and its save box name must be the one the optional form draws.
+async function mountedSignInBody(required: boolean, run: (c: HTMLElement) => Promise<void>) {
+  const { createRoot } = await import("react-dom/client");
+  const { SignInConnectBody } = await import("./connect-bodies.tsx");
+  const fields = [spec("email", "Email", true), spec("password", "Password", true, { secret: true, type: "password" })];
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <SignInConnectBody
+          canConnect
+          capture={{ checkboxName: "remember", fields, required }}
+          service={{ accounts: [], connectorKey: "example", icon: null, name: "Example", tier: null }}
+        />,
+      ),
+    );
+    await run(container);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+}
+
+test("SignInConnectBody with an optional capture: ticking the save box and filling one box greys its own Connect button", async () => {
+  await mountedSignInBody(false, async (c) => {
+    assert.equal(submit(c).disabled, false);
+    await act(async () => c.querySelector<HTMLInputElement>('input[name="remember"]')!.click());
+    assert.equal(submit(c).disabled, false, "ticked but nothing typed is a blank submission");
+    await type(c, "email", "someone@example.test");
+    assert.equal(submit(c).disabled, true);
+    assert.equal(reasonOf(c), "Fill in Password first.");
+    await type(c, "password", "synthetic-secret");
+    assert.equal(submit(c).disabled, false);
+  });
+});
+
+test("SignInConnectBody with a required capture: Connect is greyed until the boxes are filled", async () => {
+  await mountedSignInBody(true, async (c) => {
+    assert.equal(submit(c).disabled, true);
+    assert.equal(reasonOf(c), "Fill in Email first.");
+    await type(c, "email", "someone@example.test");
+    assert.equal(reasonOf(c), "Fill in Password first.");
+    await type(c, "password", "synthetic-secret");
+    assert.equal(submit(c).disabled, false);
+  });
 });
