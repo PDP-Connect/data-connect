@@ -23,6 +23,9 @@ async function startOwnerFeedServer(t) {
   const { createSqliteAcquisitionBatchStore } = await import(
     "../../../../../../reference-implementation/server/stores/acquisition-batch-store.ts"
   );
+  const { personScopeFromCheckedSubject } = await import(
+    "../../../../../../reference-implementation/server/person-scope.ts"
+  );
   const { reconcileConnectorSummaryEvidence } = await import(
     "../../../../../../reference-implementation/server/connector-summary-evidence-engine.ts"
   );
@@ -45,11 +48,11 @@ async function startOwnerFeedServer(t) {
   });
   await server.startupBackfillDone;
   asUrl = `http://localhost:${server.asPort}`;
-  return { closeDb, getDb, createSqliteAcquisitionBatchStore, reconcileConnectorSummaryEvidence, server };
+  return { closeDb, getDb, createSqliteAcquisitionBatchStore, personScopeFromCheckedSubject, reconcileConnectorSummaryEvidence, server };
 }
 
 test("Add catalog helper and real ref-client exhaust the real HTTP owner feed beyond 100 catalog IDs", async (t) => {
-  const { createSqliteAcquisitionBatchStore, getDb, reconcileConnectorSummaryEvidence } =
+  const { createSqliteAcquisitionBatchStore, getDb, personScopeFromCheckedSubject, reconcileConnectorSummaryEvidence } =
     await startOwnerFeedServer(t);
   const db = getDb();
   const now = "2026-11-01T00:00:00.000Z";
@@ -96,16 +99,19 @@ test("Add catalog helper and real ref-client exhaust the real HTTP owner feed be
   }
   db.prepare(`INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at,
     semantic_time, version, deleted) VALUES('goodreads', 'read-a', 'books', 'book', '{}', ?, ?, 1, 0)`).run(now, now);
-  createSqliteAcquisitionBatchStore().insertOwnerArtifactBatch({
-    artifactSha256: "catalog-fixture-sha",
-    connectorId: "goodreads",
-    connectorInstanceId: "read-a",
-    createdAt: now,
-    updatedAt: now,
-    ownerSubjectId: "owner_local",
-    status: "committed",
-    uploadedFileName: "books.csv",
-  });
+  createSqliteAcquisitionBatchStore().insertOwnerArtifactBatch(
+    personScopeFromCheckedSubject("owner_local", "owner_session"),
+    {
+      artifactSha256: "catalog-fixture-sha",
+      connectorId: "goodreads",
+      connectorInstanceId: "read-a",
+      createdAt: now,
+      updatedAt: now,
+      ownerSubjectId: "owner_local",
+      status: "committed",
+      uploadedFileName: "books.csv",
+    }
+  );
   await reconcileConnectorSummaryEvidence(null);
   const requests = [];
   const realFetch = globalThis.fetch;
