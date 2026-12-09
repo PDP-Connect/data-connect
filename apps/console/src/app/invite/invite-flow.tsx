@@ -409,7 +409,7 @@ export function InviteFlow() {
     case "signed-in":
       return (
         <TaskPage
-          intro="This invite is for someone else. Send them the link, or sign out to use it yourself."
+          intro="Sign out to accept this invite."
           submit={
             <div className="rr-g-buttons">
               <Link className={buttonClass({ tone: "filled" })} href="/" prefetch={false}>
@@ -446,7 +446,7 @@ export function InviteFlow() {
       return (
         <TaskPage
           intro={provider.kind === "available" ? "Use a sign-in service your home already uses, or set a password." : undefined}
-          title="Choose how you’ll sign in"
+          title="How do you want to sign in?"
         >
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
@@ -482,7 +482,7 @@ export function InviteFlow() {
       );
     case "password":
       return (
-        <TaskPage title="Your name and password">
+        <TaskPage title="Set a password">
           <PasswordForm accept={accept} busy={busy} invite={screen.invite} problem={problem} />
         </TaskPage>
       );
@@ -549,7 +549,7 @@ function SaveRecoveryCode({ code, signedIn }: { code: string; signedIn: boolean 
   const failure = copied ? copyFailureLine(copied) : null;
   return (
     <TaskPage
-      intro="If you lose your password and have no device still signed in, you’ll need this code. This is the only time this code is shown."
+      intro="If you lose your password and have no device still signed in, you’ll need this code."
       submit={
         saved ? (
           <Link

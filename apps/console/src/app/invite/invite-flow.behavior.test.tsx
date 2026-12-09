@@ -130,7 +130,7 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
 
       await act(async () => button(container, "Continue").click());
       // No sign-in service is set up, so there is nothing to choose: straight to name and password.
-      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
       assert.equal(container.querySelector('form[action="/owner/provider/invite"]'), null);
       assert.equal(container.querySelector('[role="status"]'), null);
       const signInName = container.querySelector<HTMLInputElement>('[name="signInName"]');
@@ -170,7 +170,7 @@ test("offers provider sign-in through a native same-origin form when configured"
     async (container, dom) => {
       assert.equal(providerReads, 0);
       await act(async () => button(container, "Continue").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+      assert.equal(container.querySelector("h1")?.textContent, "How do you want to sign in?");
       assert.equal(providerReads, 1);
       const form = container.querySelector<HTMLFormElement>('form[action="/owner/provider/invite"]');
       assert.ok(form);
@@ -184,7 +184,7 @@ test("offers provider sign-in through a native same-origin form when configured"
       assert.equal(form.querySelector('button[type="submit"]')?.textContent?.trim(), "Continue with Vana");
       assert.equal(button(container, "Set a password").getAttribute("data-tone"), "outlined");
       await act(async () => button(container, "Set a password").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
     },
     `#token=${token}`,
     () => {
@@ -287,7 +287,7 @@ test("a retry that finds no sign-in service moves on to name and password", asyn
       await act(async () => button(container, "Continue").click());
       assert.match(container.textContent ?? "", /Couldn’t check/);
       await act(async () => button(container, "Try again").click());
-      assert.equal(container.querySelector("h1")?.textContent, "Your name and password");
+      assert.equal(container.querySelector("h1")?.textContent, "Set a password");
     },
     `#token=${token}`,
     () => {
@@ -309,7 +309,7 @@ test("a lookup that never answers ends after its time limit and leaves password 
       assert.equal(container.querySelector("h1")?.textContent, "Sam invited you to DataConnect", "it waits on the first page");
       assert.equal(button(container, "Checking…").disabled, true);
       await act(async () => t.mock.timers.tick(5000));
-      assert.equal(container.querySelector("h1")?.textContent, "Choose how you’ll sign in");
+      assert.equal(container.querySelector("h1")?.textContent, "How do you want to sign in?");
       assert.match(container.textContent ?? "", /Couldn’t check/);
       assert.ok(button(container, "Set a password"));
     },
@@ -338,10 +338,8 @@ test("keeps a signed-in recipient on the guard until they explicitly sign out", 
     },
     async (container) => {
       assert.match(container.textContent ?? "", expectedCopy3);
-      assert.match(
-        container.textContent ?? "",
-        /This invite is for someone else\. Send them the link, or sign out to use it yourself\./
-      );
+      assert.match(container.textContent ?? "", /Sign out to accept this invite\./);
+      assert.doesNotMatch(container.textContent ?? "", /This invite is for someone else/);
       assert.equal(container.querySelector("h1")?.textContent, "You’re signed in as Sam");
       // Back to DataConnect first, Sign out second.
       const actions = Array.from(container.querySelectorAll("a[href='/'], button")).map((item) => item.textContent);
@@ -482,7 +480,7 @@ test("treats exact provider-origin errors as unavailable", async () => {
       `#token=${token}`,
       () => Response.json({ error: { code } }, { status })
     );
-    assert.equal(result?.title, "Your name and password", "no sign-in service: the method step is skipped");
+    assert.equal(result?.title, "Set a password", "no sign-in service: the method step is skipped");
     assert.equal(result?.statusText, null, `HTTP ${status} ${code} should not show a provider error`);
     assert.equal(result?.providerForm, false);
     assert.equal(result?.passwordField, true);
@@ -764,7 +762,7 @@ test("the password rule is stated before any error, and Show reveals the passwor
   );
 });
 
-test("the recovery step says it is shown once, offers Copy and Download as two buttons, and uses the product checkbox", async () => {
+test("the recovery step gives the approved sentence, offers Copy and Download as two buttons, and uses the product checkbox", async () => {
   await withInvite(
     (path) =>
       path === previewPath
@@ -777,7 +775,8 @@ test("the recovery step says it is shown once, offers Copy and Download as two b
       passwordField.value = "a synthetic password for the invite";
       await act(async () => button(container, "Continue").click());
       const text = container.textContent ?? "";
-      assert.match(text, /This is the only time this code is shown\./);
+      assert.match(text, /If you lose your password and have no device still signed in, you’ll need this code\./);
+      assert.doesNotMatch(text, /only time this code is shown/);
       assert.doesNotMatch(text, /download a copy of your data/i);
       const code = container.querySelector('.rr-g-copy code');
       assert.equal(code?.textContent, "SYNTHETIC-RECOVERY-CODE");
