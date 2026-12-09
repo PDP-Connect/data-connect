@@ -97,7 +97,7 @@ Use the shared home when a screen needs one of these words, values, or controls.
 | `dialog` | Building a one-off dialog instead of using the shared dialog. | `reference-implementation/vendor/brand-react/src/dialog.tsx` | `apps/console/src/app/scan-rules/dialog.rule.ts` | pending |
 | `raw-controls` | Using raw controls where the console already has a shared control. | `apps/console/src/app/(console)/components/` | `apps/console/src/app/scan-rules/raw-controls.rule.ts` | pending |
 | `z-index` | Setting layer order outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/primitive.css` | `apps/console/src/app/scan-rules/z-index.rule.ts` | pending |
-| `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/semantic.css` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
+| `breakpoints` | Adding one-off breakpoints outside the brand design-variable files. | `reference-implementation/vendor/brand/styles/tokens/breakpoints.json` | `apps/console/src/app/scan-rules/breakpoints.rule.ts` | pending |
 | `vendor-tokens` | Writing app styling values that belong in the brand design-variable files. | `apps/console/src/styles/ink-carbon.css` | `apps/console/src/app/scan-rules/vendor-tokens.rule.ts` | pending |
 | `connector-names` | Branching on a connector name in app or display code. | the connector's manifest (no data file, no alias list) | `apps/console/src/app/scan-rules/connector-names.rule.ts` | pending |
 | `not-copied` | Writing a separate message for a copy that did not happen. | to be chosen | `apps/console/src/app/scan-rules/not-copied.rule.ts` | pending |
