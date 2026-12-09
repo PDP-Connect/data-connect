@@ -13,6 +13,7 @@ import {
   applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   listPeopleRetainedBytes,
+  listPersonRetainedBytes,
   listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeTop,
   markRetainedSizeConnectionDirty,
@@ -127,11 +128,11 @@ async function contract(dialect: Dialect) {
   assert.equal(measured.get("person_partial"), 0, "rebuild measures canonical data rather than projection-only deltas");
   assert.equal(measured.get("person_dirty"), 0);
   const measuredOwner = personScopeFromCheckedSubject("person_a", "read_authority");
-  assert.deepEqual(await listPeopleRetainedBytes(measuredOwner), new Map([["person_a", original]]));
+  assert.deepEqual(await listPersonRetainedBytes(measuredOwner), new Map([["person_a", original]]));
   await exec(dialect, "INSERT INTO people (person_id, subject_id, name, created_at) VALUES (?, ?, ?, ?)",
     ["person_without_connections", "person_without_connections", "No connections", 0]);
   const emptyOwner = personScopeFromCheckedSubject("person_without_connections", "read_authority");
-  assert.deepEqual(await listPeopleRetainedBytes(emptyOwner), new Map([["person_without_connections", 0]]));
+  assert.deepEqual(await listPersonRetainedBytes(emptyOwner), new Map([["person_without_connections", 0]]));
   const measuredRow = await storedSize(dialect, "cin_people_a");
   assert.ok(measuredRow?.measured_at);
 

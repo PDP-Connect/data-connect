@@ -27,6 +27,7 @@ import {
   postgresPersonConnectionFilter,
   requirePersonScope,
   requireStorageScope,
+  requireSystemScope,
   sqlitePersonConnectionFilter,
   type StorageScope,
   type SystemScope,
@@ -671,11 +672,8 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
  * that holds nothing and a person with no connection store nothing: a known 0, not "never measured", so adding an
  * empty source keeps the person's size without a pass.
  */
-export async function listPeopleRetainedBytes(scope: StorageScope): Promise<Map<string, number | null>> {
-  const rosterScope = requireStorageScope(scope);
-  const personOnly = rosterScope.kind === "person";
-  const rows = await sqlAll<{ subject_id: string; measured_bytes: number | string | null }>(
-    `SELECT ci.owner_subject_id AS subject_id,
+function peopleRetainedBytesSql(personOnly: boolean): string {
+  return `SELECT ci.owner_subject_id AS subject_id,
             CASE WHEN COUNT(*) = SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END)
                  THEN COALESCE(SUM(r.measured_bytes), 0) END AS measured_bytes
        FROM connector_instances ci
@@ -685,12 +683,25 @@ export async function listPeopleRetainedBytes(scope: StorageScope): Promise<Map<
      UNION ALL
      SELECT p.subject_id AS subject_id, 0 AS measured_bytes
        FROM people p
-      WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)${personOnly ? " AND p.subject_id = ?" : ""}`,
-    personOnly ? [rosterScope.personId, rosterScope.personId] : [],
-  );
+      WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)${personOnly ? " AND p.subject_id = ?" : ""}`;
+}
+
+type PeopleRetainedBytesRow = { subject_id: string; measured_bytes: number | string | null };
+
+function toPeopleRetainedBytes(rows: readonly PeopleRetainedBytesRow[]): Map<string, number | null> {
   return new Map(rows.map((row) => [
     row.subject_id, row.measured_bytes == null ? null : Number(row.measured_bytes),
   ]));
+}
+
+export async function listPeopleRetainedBytes(scope: SystemScope): Promise<Map<string, number | null>> {
+  requireSystemScope(scope);
+  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(false)));
+}
+
+export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<string, number | null>> {
+  const { personId } = requirePersonScope(scope);
+  return toPeopleRetainedBytes(await sqlAll<PeopleRetainedBytesRow>(peopleRetainedBytesSql(true), [personId, personId]));
 }
 
 export async function listRetainedSizeConnections({ connectorInstanceId }: ConnectionFilter = {}) {
