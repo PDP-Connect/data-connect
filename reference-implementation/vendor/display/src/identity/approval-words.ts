@@ -13,7 +13,6 @@ export const approvalLabels = {
   allow: "Allow",
   deny: "Don't allow",
   technical: "Technical details",
-  unverified: "not verified",
 };
 
 export const APPROVAL_SECTION_ORDER = ["identity", "duration", "after", "read"] as const;
@@ -26,7 +25,7 @@ export function approvalSections<T>(sections: Record<ApprovalSection, T>): T[] {
 }
 
 export const unverifiedAppWarning =
-  "DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.";
+  "Approve only if you started this yourself a moment ago.";
 
 /** Under "What it can read" when the person chooses what to share. */
 export const approvalPickerNote = "Anything you leave unticked stays private.";
@@ -200,11 +199,72 @@ export function approvalRefused(app: string, byOwner = true): string {
   return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
 }
 
-export function approvalReturnTo(host: string | null | undefined, unreadable = false): string {
-  if (unreadable) {
-    return "Could not check where the app sends you back.";
+export const unknownAppName = "An app that gave no name";
+export const noAppAddress = "No address given";
+/** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
+const noAppAddressSentence = `${noAppAddress}.`;
+
+function identityWords(title: string, address = "", warning = "") {
+  const sentence = title.endsWith(".") ? title : `${title}.`;
+  return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
+}
+
+export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost }: {
+  name?: string | null;
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  returnHost?: string | null;
+}) {
+  const label = approvalAppName(name, unknownAppName);
+  if (setUpOnServer) return identityWords(`${label} · set up on this server`);
+  const local = returnHost === "this computer" || returnHost === "localhost" || returnHost === "localhost." ||
+    returnHost === "::1" || returnHost === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(returnHost ?? "");
+  const address = local ? "It runs on this computer." : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
+  if (verifiedHost) {
+    // A distinct callback is relevant even when the app proved its identity.
+    return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return host ? `Sends you back to ${host}` : "";
+  return identityWords(label === unknownAppName ? `${unknownAppName}.` : `Says it is ${label}.`, address, unverifiedAppWarning);
+}
+
+export function appConnectionsLine(count: number): string {
+  return `${count.toLocaleString("en-US")} connection${count === 1 ? "" : "s"}`;
+}
+
+export function localAppName(name: string): string {
+  return `${name} on this computer`;
+}
+
+export function appNameSharedLine(name: string): string {
+  return `Another app also calls itself ${name}.`;
+}
+
+function connectedAppAddress(host: string): string {
+  return `Connected through ${host}`;
+}
+
+export function connectedAppIdentity(verifiedHost: string | null, place: string | null, count: number): string {
+  if (verifiedHost) return `${connectedAppAddress(verifiedHost)} · verified`;
+  const connections = count > 1 ? appConnectionsLine(count) : "";
+  if (place === "this computer") return connections;
+  return place ? [connectedAppAddress(place), connections].filter(Boolean).join(" · ") : noAppAddress;
+}
+
+export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin }: {
+  verifiedHost: string | null;
+  place: string | null;
+  grouped: boolean;
+  returnsToVerifiedOrigin: boolean;
+}): string {
+  if (verifiedHost) return `DataConnect checked that ${verifiedHost} runs this app.`;
+  const remove = "If you don't recognize it, remove its access.";
+  if (place === "this computer") {
+    const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
+    return `A program on this computer connected under this name. ${localRemove}`;
+  }
+  if (!place) return `This app gave its own name and no address. ${remove}`;
+  const address = `Its access goes to ${place}.`;
+  return returnsToVerifiedOrigin ? address : `This app gave its own name. ${address} ${remove}`;
 }
 
 const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {
