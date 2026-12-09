@@ -31,6 +31,16 @@ test("a return to this computer says where the browser returns, never who runs t
   }
 });
 
+// Every address on this device reads the same, by the one rule the gates use (isThisDeviceHost); the usual port is not said.
+test("a return address is said as a place: this computer for any address on this device, else the host without its usual port", () => {
+  for (const host of ["127.0.0.1:17912", "127.0.0.2:3000", "[::1]:8080", "localhost:3000"]) {
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "After you approve, you come back to this computer.", host);
+  }
+  for (const [host, said] of [["tools.example:443", "tools.example"], ["tools.example:8443", "tools.example:8443"], ["127.evil.example", "127.evil.example"]] as const) {
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, `After you approve, you go back to ${said}.`, host);
+  }
+});
+
 test("a request whose own details could not be read says so and claims nothing", () => {
   const identity = pendingClientIdentity("Notes", null, true);
   assert.equal(identity.title, "Could not check who is asking.");

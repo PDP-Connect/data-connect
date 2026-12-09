@@ -15,6 +15,7 @@
  * exception: `getOwnerToken()` admits the current request before it mints the
  * owner bearer, and holds nothing across requests (see `getOwnerToken`).
  */
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 import "server-only";
 import { unstable_rethrow } from "next/navigation";
 
@@ -46,7 +47,7 @@ async function getRequestOrigin(): Promise<string | null> {
 
     const protocol =
       headerList.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
-      (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+      (isThisDeviceHost(URL.parse(`http://${host}`)?.hostname) ? "http" : "https");
 
     return `${protocol}://${host}`;
   } catch (error) {

@@ -301,6 +301,7 @@ test("a single connected app shows its origin and verification line", () => {
   const app = { ...base, name: "ChatGPT", place: "only.example", verified: false, verifiedHost: null };
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
   assert.ok(html.includes("Connected through only.example"));
+  assert.doesNotMatch(html, /not verified/);
 });
 
 test("same-name grants do not prove the selected assistant is connected", () => {
@@ -311,7 +312,7 @@ test("same-name grants do not prove the selected assistant is connected", () => 
   }));
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
   assert.doesNotMatch(html, /ChatGPT is connected|It can read Mail/);
-  assert.match(html, /Apps listed as ChatGPT/);
+  assert.match(html, /Apps that say they are ChatGPT/);
   assert.doesNotMatch(html, />ChatGPT can already read</);
   for (const app of apps) {
     assert.ok(html.includes(`/apps/${app.hrefId}`));
@@ -471,6 +472,7 @@ test("a local app is named as such without an identity warning", () => {
   assert.ok(row);
   assert.ok(row.includes("ChatGPT on this computer"));
   assert.ok(!row.includes("Identity not verified"));
+  assert.ok(!row.includes("not verified"));
 });
 
 test("an assistant with a relative or schemeless address still renders", () => {
