@@ -76,7 +76,8 @@ test("inviting stays off through an ownership failure and opens when the same in
   });
   assert.ok(await issueOwnerToken("stray-invite-test", { clientId: "pdpp_cli" }));
   try {
-    const check = await request("/owner/people/first-invite", { signInName: "ada" }, admin);
+    // The check is where the admin gives the name their invitations show.
+    const check = await request("/owner/people/first-invite", { name: "Ada", signInName: "ada" }, admin);
     assert.equal(check.status, 200);
     const result = await check.json() as { invitingAllowed: boolean; ownership: { unowned: { tokens: number } } };
     assert.equal(result.invitingAllowed, false);
@@ -87,7 +88,7 @@ test("inviting stays off through an ownership failure and opens when the same in
   } finally {
     await sqlAll("DELETE FROM tokens WHERE subject_id = ? RETURNING subject_id", ["stray-invite-test"]);
   }
-  const passed = await request("/owner/people/first-invite", { signInName: "ada" }, admin);
+  const passed = await request("/owner/people/first-invite", { name: "Ada", signInName: "ada" }, admin);
   assert.equal(passed.status, 200);
   assert.equal((await passed.json() as { invitingAllowed: boolean }).invitingAllowed, true);
 });
@@ -243,7 +244,7 @@ test("a name left as the invitation made it stays the admin's; an edited name is
   ]);
 });
 
-test("a seeded Admin is unnamed and someone who typed Admin keeps it on all three surfaces", async () => {
+test("an admin with no name cannot invite until they add one; then the invitation, the menu and the list show it", async () => {
   async function verifyName(cookie: string, token: string, expected: string | null) {
     const preview = await request(previewPath, { token });
     assert.equal(preview.status, 200);
@@ -255,23 +256,54 @@ test("a seeded Admin is unnamed and someone who typed Admin keeps it on all thre
 
     const roster = await request("/owner/people?view=management", undefined, cookie);
     assert.equal(roster.status, 200);
-    const { people } = await roster.json() as { people: { current: boolean; name: string }[] };
-    assert.equal(people.find((person) => person.current)?.name, expected ?? "Account");
+    const { people } = await roster.json() as { people: { current: boolean; name: string; role: string }[] };
+    const self = people.find((person) => person.current);
+    assert.equal(self?.name, expected ?? "Account");
+    assert.equal(self?.role, "admin", "Admin is the role, shown as the badge");
   }
+  const inviteCount = async () => (await sqlAll<{ n: number | string }>("SELECT COUNT(*) AS n FROM people_invites"))[0]?.n;
+  const unname = () => sqlAll(
+    "UPDATE people SET name = 'Admin', name_source = 'default' WHERE subject_id = ? RETURNING subject_id",
+    [world.people.A.subject],
+  );
 
-  const { token } = await issue("Robin");
-  await verifyName(admin, token, null);
+  try {
+    // The install's first admin starts with the placeholder: no name to show, and no invitation until they choose one.
+    assert.equal((await unname()).length, 1);
+    const invitesBefore = await inviteCount();
+    const refused = await request(invitePath, { name: "Robin" }, admin);
+    assert.equal(refused.status, 409);
+    assert.deepEqual(await refused.json(), {
+      error: {
+        code: "your_name_required",
+        message: "Add your name in Settings, then My sign-in, before inviting someone. The invitation shows it.",
+      },
+    });
+    assert.equal(await inviteCount(), invitesBefore, "nothing was made");
 
-  const signInName = "chosen-admin";
-  const accepted = await request(acceptPath, { token, name: "Admin", signInName, password });
-  assert.equal(accepted.status, 201);
-  const chosen = await createPeopleStore().findBySignInName(signInName);
-  assert.ok(chosen);
-  const promoted = await request(`/owner/people/${chosen.personId}/role`, { role: "admin" }, admin);
-  assert.equal(promoted.status, 204);
-  const chosenAdmin = await signInAs(world.asUrl, signInName, password);
-  const invited = await issue("Another person", chosenAdmin);
-  await verifyName(chosenAdmin, invited.token, "Admin");
+    assert.equal((await request("/owner/me/name", { name: "Sam Rivera" }, admin)).status, 204);
+    const { token } = await issue("Robin");
+    await verifyName(admin, token, "Sam Rivera");
+
+    // An invitation made before this rule, by an admin who still has the placeholder, names no one.
+    assert.equal((await unname()).length, 1);
+    await verifyName(admin, token, null);
+    assert.equal((await request("/owner/me/name", { name: "Ada" }, admin)).status, 204);
+
+    // Someone who typed "Admin" as their own name keeps it.
+    const signInName = "chosen-admin";
+    const accepted = await request(acceptPath, { token, name: "Admin", signInName, password });
+    assert.equal(accepted.status, 201);
+    const chosen = await createPeopleStore().findBySignInName(signInName);
+    assert.ok(chosen);
+    const promoted = await request(`/owner/people/${chosen.personId}/role`, { role: "admin" }, admin);
+    assert.equal(promoted.status, 204);
+    const chosenAdmin = await signInAs(world.asUrl, signInName, password);
+    const invited = await issue("Another person", chosenAdmin);
+    await verifyName(chosenAdmin, invited.token, "Admin");
+  } finally {
+    assert.equal((await request("/owner/me/name", { name: "Ada" }, admin)).status, 204);
+  }
 });
 
 test("each person changes only their own name, and every reader shows it", async () => {

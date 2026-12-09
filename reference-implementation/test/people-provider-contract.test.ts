@@ -167,7 +167,7 @@ async function withProviderWorld(
 		// Starting a test gives the draft a new revision; Enable names that one.
 		const testedRevision = (await tested.json() as { revision: string }).revision;
 		assert.equal((await post("/owner/provider/enable", { revision: testedRevision }, admin)).status, 204);
-		assert.equal((await post("/owner/people/first-invite", { signInName: "sam" }, admin)).status, 200);
+		assert.equal((await post("/owner/people/first-invite", { name: "Sam", signInName: "sam" }, admin)).status, 200);
 
 		await run({
 			admin, authorize, fixture, get, origin, people, post,

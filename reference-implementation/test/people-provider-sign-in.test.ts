@@ -373,7 +373,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const machineRefusal = await get(machineCancellation.href, machineAttempt.browser);
 		assert.equal(machineRefusal.status, 400);
 		assert.deepEqual(await machineRefusal.json(), { error: { code: "provider_cancelled" } });
-		const ownership = await post("/owner/people/first-invite", { signInName: "sam" }, admin);
+		const ownership = await post("/owner/people/first-invite", { name: "Sam Rivera", signInName: "sam" }, admin);
 		assert.equal(ownership.status, 200);
 		assert.equal((await body<{ invitingAllowed: boolean }>(ownership)).invitingAllowed, true);
 		const invite = await post("/owner/people/invites", { name: "Maya" }, admin);

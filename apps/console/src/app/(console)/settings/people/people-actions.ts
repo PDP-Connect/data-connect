@@ -84,7 +84,11 @@ export async function cancelInvite(id: string): Promise<PeopleActionResult> {
   return { ok: true };
 }
 
-export async function checkFirstInvite(signInName: string, displayName: string): Promise<CheckFirstInviteResult> {
+/**
+ * `onlyIfUnnamed`: the page showed no name of the admin's own, so the server saves the typed one only while that is
+ * still so. A name chosen since, in another tab, stays, and the answer carries it.
+ */
+export async function checkFirstInvite(signInName: string, displayName: string, onlyIfUnnamed = false): Promise<CheckFirstInviteResult> {
   if (typeof displayName !== "string" || !displayName.trim() || displayName.trim().length > 100) {
     return { ok: false, message: "Enter a name between 1 and 100 characters." };
   }
@@ -94,7 +98,11 @@ export async function checkFirstInvite(signInName: string, displayName: string):
       message: "Use 2 to 32 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     };
   }
-  const response = await postPeople("/owner/people/first-invite", { name: displayName.trim(), signInName });
+  const response = await postPeople("/owner/people/first-invite", {
+    name: displayName.trim(),
+    signInName,
+    ...(onlyIfUnnamed === true ? { onlyIfUnnamed: true } : {}),
+  });
   if (!response.ok) {
     return failure(response, "Couldn't turn on invitations. Try again.");
   }

@@ -47,7 +47,7 @@ export async function seedSecondDesktopAdmin(
 	const firstInvite = await requestDesktopOwner(
 		origin,
 		"/owner/people/first-invite",
-		{ signInName: desktopOwnerSignInName },
+		{ name: "Ada", signInName: desktopOwnerSignInName },
 		admin,
 	);
 	if (firstInvite.status !== 200) assert.fail(`first-invite ${firstInvite.status}: ${await firstInvite.text()}`);

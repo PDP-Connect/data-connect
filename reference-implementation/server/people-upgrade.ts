@@ -19,7 +19,7 @@
  */
 
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
-import { sqlAll, withSqlitePeopleFence, type SqliteFenceTransaction } from "./stores/people-store.ts";
+import { personDisplayName, sqlAll, withSqlitePeopleFence, type SqliteFenceTransaction } from "./stores/people-store.ts";
 import type {
 	FenceTransaction,
 	PeopleStore,
@@ -366,9 +366,22 @@ export interface FirstInviteOptions {
 	readonly checkpoint?: (step: FirstInviteStep) => void | Promise<void>;
 	/** The name people see for the admin. Saved with the sign-in name, before the check passes. */
 	readonly displayName?: string;
+	/**
+	 * Save `displayName` only while the admin still has no name of their own: the page asked for one because it
+	 * showed none, and a name chosen since, in another tab, stays. The answer then carries the stored name.
+	 */
+	readonly onlyIfUnnamed?: boolean;
 }
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+const SAVE_CHECKED_NAME = "UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?";
+/** No name of their own: what personDisplayName reads as none, the install's placeholder. */
+const ONLY_WHILE_UNNAMED = " AND name_source = 'default'";
+const READ_STORED_NAME = "SELECT name, name_source FROM people WHERE subject_id = ?";
+type StoredName = { name: string | null; name_source: PersonRecord["nameSource"] };
+/** The admin's own name as stored, or "" while they have none. */
+const storedName = (row: StoredName | undefined) => (row ? (personDisplayName({ name: row.name ?? "", nameSource: row.name_source }) ?? "") : "");
 
 /** Record that inviting is allowed, once: the first pass's time is kept. Takes the time twice. */
 const MARK_INVITING_ALLOWED = `INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
@@ -408,13 +421,14 @@ export async function runFirstInviteCheck(
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
 				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
 			}
-			if (options.displayName) tx.exec("UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?", [options.displayName, admin.subjectId]);
+			if (options.displayName) tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, admin.subjectId]);
 			const ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			if (ownership.passed) {
 				const now = nowSeconds();
 				tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 			}
-			return { displayName: options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
+			const named = tx.query<StoredName>(READ_STORED_NAME, [admin.subjectId])[0];
+			return { displayName: options.onlyIfUnnamed ? storedName(named) : options.displayName || (actor.name ?? ""), invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
 		});
 	}
 	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
@@ -447,7 +461,7 @@ export async function runFirstInviteCheck(
 			]);
 		}
 		if (options.displayName) {
-			await tx.exec("UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?", [options.displayName, admin.subjectId]);
+			await tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, admin.subjectId]);
 		}
 		await checkpoint("name_saved");
 		const ownership = await checkOwnership(tx, admin.subjectId);
@@ -456,8 +470,9 @@ export async function runFirstInviteCheck(
 			const now = nowSeconds();
 			await tx.exec(MARK_INVITING_ALLOWED, [now, now]);
 		}
+		const named = options.onlyIfUnnamed ? (await tx.query<StoredName>(READ_STORED_NAME, [admin.subjectId]))[0] : undefined;
 		return {
-			displayName: options.displayName || (stored?.name ?? ""),
+			displayName: options.onlyIfUnnamed ? storedName(named) : options.displayName || (stored?.name ?? ""),
 			invitingAllowed: ownership.passed,
 			kind: "ok",
 			ownership,

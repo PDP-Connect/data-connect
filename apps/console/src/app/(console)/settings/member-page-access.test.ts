@@ -86,7 +86,7 @@ test("each server management page opens for the admin and answers Page not found
       },
       redirect: "manual",
     });
-  const first = await post("/owner/people/first-invite", { signInName: "ada" }, admin);
+  const first = await post("/owner/people/first-invite", { name: "Ada", signInName: "ada" }, admin);
   assert.equal(first.status, 200);
   assert.equal((await first.json() as { invitingAllowed: boolean }).invitingAllowed, true);
   cookie = admin;
