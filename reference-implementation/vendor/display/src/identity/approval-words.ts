@@ -314,8 +314,12 @@ export const approvalDurationChoiceLabels = {
   custom: "Pick a date",
 } as const;
 
-/** The label of the date field shown with "Pick a date". Access lasts through the end of that day in UTC. */
-export const approvalEndDateLabel = "End date (UTC)";
+/**
+ * The label of the date field shown with "Pick a date". With scripts the page sends the person's time zone and the
+ * day ends there; without them the day ends in UTC, and the label says so.
+ */
+export const approvalEndDateLabel = "End date";
+export const approvalEndDateLabelUtc = "End date (UTC)";
 /** Why Allow is greyed while "Pick a date" is chosen without a date the server accepts. */
 export const approvalChooseEndDate = "Choose an end date first.";
 
@@ -352,6 +356,8 @@ export interface ApprovalClock {
   offsetMinutes?: number;
   /** Include the exact cutoff time even when it is more than two days away. */
   includeTime?: boolean;
+  /** The person's language for the date and time ("en-US"); the approval pages' own words use "en-GB". */
+  language?: string;
 }
 
 /**
@@ -371,14 +377,59 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
   const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
   const showTime = soon || clock.includeTime === true;
-  const shown = new Intl.DateTimeFormat("en-GB", {
+  const shown = new Intl.DateTimeFormat(clock.language ?? "en-GB", {
     day: "numeric",
     month: "short",
-    ...(showTime ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : {}),
+    ...(showTime ? (clock.language === undefined ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }) : {}),
     ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
     ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
   } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
   return `until ${shown}`;
+}
+
+/**
+ * What a picked end day says on every approval page before you allow: "Until the end of 9 Dec 2026." when the
+ * day ends in the person's own time zone, "Until the end of 9 Dec 2026, UTC time." when the page sent no zone and
+ * the day ends in UTC. `day` is `YYYY-MM-DD`; a day not on the calendar gives "".
+ *
+ * Self-contained on purpose (no outside names, no inner functions): the server-drawn page puts this function's
+ * source into its script.
+ */
+export function approvalEndOfDay(day: string, inUtc: boolean): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(day);
+  if (!match) return "";
+  const shown = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (!Number.isFinite(shown.getTime()) || shown.toISOString().slice(0, 10) !== day) return "";
+  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(shown);
+  return `Until the end of ${date}${inUtc ? ", UTC time" : ""}.`;
+}
+
+/**
+ * The days "Pick a date" accepts, as `YYYY-MM-DD` in `timeZone`: from today there (the day still has time left)
+ * through the last day that ends within `maxDays` of `nowMs`. The date field's bounds and the server's check both
+ * come from this one function, so the field never offers a day the server refuses, or the reverse.
+ *
+ * Self-contained on purpose (no outside names, no inner functions): the server-drawn page puts this function's
+ * source into its script, where the person's zone is known.
+ */
+export function approvalEndDayBounds(nowMs: number, timeZone: string, maxDays: number): { min: string; max: string } {
+  const format = new Intl.DateTimeFormat("en-US", { day: "2-digit", month: "2-digit", timeZone, year: "numeric" });
+  const days: string[] = [];
+  for (const ms of [nowMs, nowMs + maxDays * 86_400_000]) {
+    let year = "";
+    let month = "";
+    let day = "";
+    for (const part of format.formatToParts(new Date(ms))) {
+      if (part.type === "year") year = part.value.padStart(4, "0");
+      else if (part.type === "month") month = part.value;
+      else if (part.type === "day") day = part.value;
+    }
+    days.push(`${year}-${month}-${day}`);
+  }
+  // The day that contains the limit ends after it, so the last day allowed is the one before it.
+  const last = new Date(`${days[1]}T00:00:00.000Z`);
+  last.setUTCDate(last.getUTCDate() - 1);
+  return { min: days[0] ?? "", max: last.toISOString().slice(0, 10) };
 }
 
 /** {@link approvalEnd} as a sentence: "Until 3 Mar 2027." */

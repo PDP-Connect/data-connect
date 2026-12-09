@@ -186,25 +186,53 @@ test("an app that can read many data sources lists them all on its page", async 
   assert.equal(html.match(/data-row="source"/g)?.length, 31);
 });
 
-test("the app's page says when access ends in the words of the Allow bar: fixed end, no end, under two days", async () => {
+test("when the sources end at different times, each source row says its own end, with its time", async () => {
+  const app = buildAppPractice("several").apps.find((item) => item.state === "reading");
+  const row = app?.sourceAccess[0];
+  assert.ok(app && row);
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  mock.timers.enable({ apis: ["Date"], now });
+  try {
+    const ends = ["2026-12-09T23:59:59.999Z", "2027-06-01T12:00:00Z"];
+    const differing = {
+      ...app,
+      sourceAccess: ends.map((expires_at, index) => ({
+        ...structuredClone(row), expires_at, in_force: true, name: `Data source ${index + 1}`, short_lived: false,
+        source: { ...row.source, connection_id: `ends-${index}` },
+      })),
+    };
+    const html = (await renderApp({ app: differing, recent: { language: "en-US", offset: 540, now, rows: [], sources: [], timeZone: "Asia/Tokyo" } })).replace(/\s/gu, " ");
+    assert.doesNotMatch(html, /Can read your data until/, "no single end to say at the top");
+    assert.ok(html.includes("Ends Dec 10 at 8:59 AM"), "the first source's end, on the reader's calendar");
+    assert.ok(html.includes("Ends Jun 1, 2027 at 9:00 PM"), "the second source's end, with its year");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("the app's page says when access ends with its time, in the reader's zone and language: fixed end, no end, under two days", async () => {
   const app = buildAppPractice("several").apps.find((item) => item.state === "reading");
   assert.ok(app);
   const now = Date.parse("2026-12-03T12:00:00Z");
   mock.timers.enable({ apis: ["Date"], now });
+  // ICU may put a narrow space before AM/PM; compare with plain spaces.
+  const plain = (text: string) => text.replace(/\s/gu, " ");
+  const withEnd = (end: string | null) => ({ ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: end, in_force: true })) });
   try {
     const ends = { fixed: now + 90 * 24 * 60 * 60 * 1000, none: null, soon: Date.parse("2026-12-04T14:05:00Z") } as const;
     for (const [name, end] of Object.entries(ends)) {
-      const ending = { ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: end === null ? null : new Date(end).toISOString(), in_force: true })) };
-      const html = await renderApp({ app: ending, recent: { language: "en-US", offset: 0, now, rows: [], sources: [], timeZone: "UTC" } });
-      const phrase = approvalEnd(end, { now, timeZone: "UTC" });
+      const html = plain(await renderApp({ app: withEnd(end === null ? null : new Date(end).toISOString()), recent: { language: "en-US", offset: 0, now, rows: [], sources: [], timeZone: "UTC" } }));
+      const phrase = plain(approvalEnd(end, { includeTime: true, language: "en-US", now, timeZone: "UTC" }));
       assert.ok(html.includes(`Can read your data ${phrase}.`), `${name}: "Can read your data ${phrase}."`);
     }
-    assert.equal(approvalEnd(ends.fixed, { now, timeZone: "UTC" }), "until 3 Mar 2027");
-    assert.equal(approvalEnd(ends.soon, { now, timeZone: "UTC" }), "until 4 Dec, 14:05");
+    assert.equal(plain(approvalEnd(ends.fixed, { includeTime: true, language: "en-US", now, timeZone: "UTC" })), "until Mar 3, 2027, 12:00 PM", "a far end keeps its time");
+    assert.equal(plain(approvalEnd(ends.soon, { includeTime: true, language: "en-US", now, timeZone: "UTC" })), "until Dec 4, 2026, 2:05 PM");
     // The person's own time: the same instant is a different day for a person ahead of UTC.
-    const ahead = { ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: "2027-03-03T20:00:00Z", in_force: true })) };
-    const html = await renderApp({ app: ahead, recent: { language: "en-US", offset: 780, now, rows: [], sources: [], timeZone: "Pacific/Auckland" } });
-    assert.ok(html.includes("Can read your data until 4 Mar 2027."));
+    const auckland = plain(await renderApp({ app: withEnd("2027-03-03T20:00:00Z"), recent: { language: "en-US", offset: 780, now, rows: [], sources: [], timeZone: "Pacific/Auckland" } }));
+    assert.ok(auckland.includes("Can read your data until Mar 4, 2027, 9:00 AM."));
+    // A day picked on the page without scripts ends at the end of that day in UTC: 9 Dec ends on 10 Dec in Tokyo.
+    const tokyo = plain(await renderApp({ app: withEnd("2026-12-09T23:59:59.999Z"), recent: { language: "en-US", offset: 540, now, rows: [], sources: [], timeZone: "Asia/Tokyo" } }));
+    assert.ok(tokyo.includes("Can read your data until Dec 10, 2026, 8:59 AM."), "the stored moment on the reader's calendar");
   } finally {
     mock.timers.reset();
   }

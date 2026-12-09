@@ -9,7 +9,7 @@ import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appNameSharedLine, localAppName } from "@pdpp/display";
-import { appAccessEndingSoon, appIdentityLine } from "./app-access-words.ts";
+import { appAccessNextEnd, appIdentityLine } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
@@ -75,7 +75,7 @@ export function appRowData(
     appIdentityLine(app),
     lastReadPhrase((grouped ?? app).lastRead, relativeOptions),
     sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
-    grouped ? "" : appAccessEndingSoon(app, clock, now, language),
+    grouped ? "" : appAccessNextEnd(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${relativeTime(app.stoppedAt, relativeOptions)}` : ""}`

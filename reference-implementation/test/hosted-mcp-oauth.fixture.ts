@@ -880,6 +880,7 @@ export function pickerConsentAcceptBody({
   chosen,
   accessMode = "continuous",
   grantExpiry = model.grantExpiry.defaultId,
+  grantExpiryZone,
   reviewDigest,
   streamFields,
 }: {
@@ -888,6 +889,8 @@ export function pickerConsentAcceptBody({
   chosen: Array<{ source: PickerConsentSource; streams: PickerConsentStream[] }>;
   accessMode?: string;
   grantExpiry?: string;
+  /** The person's zone a picked day ends in, as the app's page sends it. */
+  grantExpiryZone?: string;
   reviewDigest?: string;
   streamFields?: Record<string, string[]>;
 }): Record<string, unknown> {
@@ -899,6 +902,7 @@ export function pickerConsentAcceptBody({
       accessMode,
       clientId,
       grantExpiry,
+      grantExpiryZone: grantExpiryZone ?? null,
       sources: chosen.map(({ source, streams }) => ({
         sourceKey: source.id,
         streams: streams.map((stream) => ({
@@ -908,6 +912,7 @@ export function pickerConsentAcceptBody({
       })),
     }),
     grant_expiry: grantExpiry,
+    ...(grantExpiryZone === undefined ? {} : { grant_expiry_zone: grantExpiryZone }),
     review_digest: reviewDigest ?? model.reviewDigest,
     source_id: chosen.map(({ source }) => source.id),
     stream: chosen.flatMap(({ streams }) => streams.map((stream) => stream.id)),
@@ -971,7 +976,7 @@ export function buildHostedMcpPickerForm({
   challenge: string;
   sourceSelections: SourceSelection[];
   accessMode?: string;
-  grantDuration?: { digestTerms: { accessMode: string; grantExpiry: string }; endDate?: string; value: string };
+  grantDuration?: { digestTerms: { accessMode: string; grantExpiry: string; grantExpiryZone?: string }; endDate?: string; value: string; zone?: string };
   grantExpiry?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
@@ -992,6 +997,9 @@ export function buildHostedMcpPickerForm({
     if (grantDuration.endDate !== undefined) {
       params.append("grant_end_date", grantDuration.endDate);
     }
+    if (grantDuration.zone !== undefined) {
+      params.append("grant_expiry_zone", grantDuration.zone);
+    }
   }
   for (const { connectorId, connectionId = null, streamNames } of sourceSelections) {
     params.append("selection", encodeHostedMcpSelection({ connectionId, connectorId }));
@@ -1010,6 +1018,7 @@ export function buildHostedMcpPickerForm({
       accessMode: grantDuration?.digestTerms.accessMode ?? accessMode ?? "continuous",
       clientId: client.client_id,
       grantExpiry: grantDuration?.digestTerms.grantExpiry ?? grantExpiry ?? "",
+      grantExpiryZone: grantDuration?.digestTerms.grantExpiryZone ?? null,
       sources: sourceSelections.map(({ connectorId, connectionId = null, streamNames }) => ({
         sourceKey: hostedMcpSourceKey({ connectionId, connectorId }),
         streamNames: [...streamNames].sort(),

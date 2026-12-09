@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import { approvalEndOfDay, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import { startOfNextZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import "./helpers/configured-console-origin.ts";
 import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -245,9 +246,12 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const response = await postPickerConsentChallenge(asUrl, challenge, "accept", shape(model, { ...base, chosen }));
       return { approvedAt, response, verifier };
     }
-    const acceptBody = (model: PickerConsentModel, base: Record<string, unknown>, fields: { accessMode?: string; grantExpiry?: string; digestTerms: { accessMode: string; grantExpiry: string }; duration?: string }) => {
+    const acceptBody = (model: PickerConsentModel, base: Record<string, unknown>, fields: { accessMode?: string; grantExpiry?: string; digestTerms: { accessMode: string; grantExpiry: string; grantExpiryZone?: string }; duration?: string }) => {
       const chosen = base.chosen as ReturnType<typeof everyPickerConsentSource>;
-      const built = pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, accessMode: fields.digestTerms.accessMode, grantExpiry: fields.digestTerms.grantExpiry });
+      const built = pickerConsentAcceptBody({
+        chosen, clientId: client.client_id, model, accessMode: fields.digestTerms.accessMode, grantExpiry: fields.digestTerms.grantExpiry,
+        ...(fields.digestTerms.grantExpiryZone === undefined ? {} : { grantExpiryZone: fields.digestTerms.grantExpiryZone }),
+      });
       delete built.access_mode;
       delete built.grant_expiry;
       if (fields.accessMode !== undefined) built.access_mode = fields.accessMode;
@@ -329,10 +333,9 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
 
       const reviewed = await approveReviewed(asUrl, client, spotify, "custom-reviewed", { grantDuration: pickDay(date) });
       assert.equal(Date.parse(String(reviewed.expiresAt)), Date.parse(end), "two-step: the saved review issues exactly the picked day");
-      const cutoff = new Intl.DateTimeFormat("en-GB", {
-        day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
-      }).format(new Date(end));
-      assert.ok(reviewed.page.replace(/<[^>]+>/g, " ").includes(`Until ${cutoff} UTC.`), `the review states ${cutoff} UTC before issuance`);
+      // No zone (the page without scripts): the review says the day ends in UTC time, and the saved review is the grant.
+      const sentence = approvalEndOfDay(date, true);
+      assert.ok(reviewed.page.replace(/<[^>]+>/g, " ").includes(sentence), `the review states "${sentence}" before issuance`);
 
       const { response, verifier } = await acceptOnChallenge("custom-accept", (model, base) => ({
         ...acceptBody(model, base, { digestTerms: pickDay(date).digestTerms, duration: "custom" }),
@@ -341,6 +344,41 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       assert.equal(response.status, 200, JSON.stringify(response.body));
       const [accepted] = await grantsFromCode(asUrl, client, verifier, stringField(response.body, "redirect_url"));
       assert.equal(Date.parse(String(accepted?.expires_at)), Date.parse(end), "console accept: the same end");
+    });
+
+    await t.test("Pick a date with the person's zone: the picker and the console's accept route save the end of the day there", async () => {
+      const zone = "Asia/Tokyo";
+      const date = zoneDayOfMs(Date.now() + 40 * 86_400_000, zone);
+      const end = new Date(startOfNextZoneDayMs(date, zone) - 1).toISOString();
+      const zoned = { digestTerms: { accessMode: "continuous", grantExpiry: date, grantExpiryZone: zone }, endDate: date, value: "custom", zone };
+      const direct = await issueDirect("custom-zone-direct", { grantDuration: zoned });
+      assert.equal(direct.response.status, 302, await direct.response.clone().text());
+      const [directGrant] = await grantsFromCode(asUrl, client, direct.verifier, direct.response.headers.get("location"));
+      assert.equal(new Date(String(directGrant?.expires_at)).toISOString(), end, "picker: the end of the picked day in Tokyo");
+
+      // The app's page posts the day as grant_expiry with the zone beside it.
+      const { response, verifier } = await acceptOnChallenge("custom-zone-accept", (model, base) => ({
+        ...acceptBody(model, base, { digestTerms: { accessMode: "continuous", grantExpiry: date, grantExpiryZone: zone } }),
+        access_mode: "continuous",
+        grant_expiry: date,
+        grant_expiry_zone: zone,
+      }));
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const [accepted] = await grantsFromCode(asUrl, client, verifier, stringField(response.body, "redirect_url"));
+      assert.equal(new Date(String(accepted?.expires_at)).toISOString(), end, "console accept: the same end");
+
+      // The zone is digested: the same day under another zone, or with none, is refused and stores nothing.
+      const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+      const { zone: _sent, ...unzoned } = zoned;
+      for (const [tag, grantDuration] of [
+        ["paris", { ...zoned, zone: "Europe/Paris" }],
+        ["none", unzoned],
+        ["unknown", { ...zoned, zone: "Mars/Olympus_Mons" }],
+      ] as const) {
+        const swapped = await issueDirect(`custom-zone-${tag}`, { grantDuration });
+        assert.equal(swapped.response.status, 400, `${tag}: refused`);
+      }
+      assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
     });
 
     await t.test("Pick a date refuses a missing, past, too distant or unreal day, and a word in place of a day; nothing is issued", async () => {

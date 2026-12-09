@@ -31,7 +31,7 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
-import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
+import { grantExpiryDateBounds, isNamedTimeZone, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
   approvalRefused,
@@ -50,6 +50,9 @@ import {
   approvalChooseEndDate,
   approvalDurationChoiceLabels,
   approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalEndDayBounds,
+  approvalEndOfDay,
   approvalPickerNote,
   approvalIdentity,
   approvalReviewNote,
@@ -737,7 +740,6 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const [durationChoice, setDurationChoice] = useState(model.grantExpiry.defaultId);
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
-  const invalidExpiry = durationChoice === "custom" && (!expiry || expiry < grantExpiryDateBounds().min || expiry > grantExpiryDateBounds().max);
   const submitting = useRef(false);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
@@ -763,6 +765,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       document.removeEventListener("visibilitychange", refreshClock);
     };
   }, []);
+  // "Pick a date" ends at the end of the picked day in the person's zone, which is sent with the day; before the
+  // browser's clock is read, or when its zone is not a named one, the day ends in UTC and the page says so.
+  const endZone = clock?.timeZone && isNamedTimeZone(clock.timeZone) ? clock.timeZone : "";
+  const endBounds = grantExpiryDateBounds(clock?.now, endZone || "UTC");
+  const invalidExpiry = durationChoice === "custom" && (!expiry || expiry < endBounds.min || expiry > endBounds.max);
 
   // The bar's height is the same pinned or not, so the answer holds until the window or the bar's words change.
   useEffect(() => {
@@ -947,6 +954,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     return {
       accessMode,
       grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,
+      ...(durationChoice === "custom" && endZone ? { grantExpiryZone: endZone } : {}),
       reviewDigest: model.reviewDigest,
       sources,
       streamFields,
@@ -996,7 +1004,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const choiceLength = durationChoice === "once" ? approvalDurationChoiceLength["24h"]
     : durationChoice === "custom" ? undefined
       : approvalDurationChoiceLength[durationChoice as keyof typeof approvalDurationChoiceLength];
-  const customExpiry = durationChoice === "custom" ? resolveGrantExpiry(expiry, "continuous", clock?.now) : null;
+  const customExpiry = durationChoice === "custom" ? resolveGrantExpiry(expiry, "continuous", clock?.now, endZone || undefined) : null;
   const customEnd = customExpiry && "expiresAt" in customExpiry ? customExpiry.expiresAt : undefined;
   const fixedExpiry = durationChoice === "once" || durationChoice === "custom"
     ? null
@@ -1006,9 +1014,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     : fixedExpiry && "expiresAt" in fixedExpiry ? fixedExpiry.expiresAt : null;
   const durationSentence = review
     ? review.facts.expiresAt
-      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, clock) : exactCutoffSentence(review.facts.expiresAt)
+      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, { ...clock, includeTime: true }) : exactCutoffSentence(review.facts.expiresAt)
       : approvalDuration(review.facts.accessMode, null)
-    : durationChoice === "custom" ? customEnd ? exactCutoffSentence(customEnd, clock?.timeZone || undefined) : ""
+    : durationChoice === "custom" ? customEnd ? approvalEndOfDay(expiry, !endZone) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
@@ -1078,8 +1086,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const duration = (
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
-      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} />}
-      {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min, language)} to {humanDate(grantExpiryDateBounds().max, language)}.</p> : null}
+      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} now={clock?.now} />}
+      {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       <p>{durationSentence}</p>
     </section>
   );
@@ -1303,12 +1311,16 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 // only appears when it says something the picker itself can't — "Until I remove it"
 // disables and greys the date input, so that state needs a plain-text
 // confirmation the picker alone doesn't give.
-function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: {
+function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bounds, zone, now }: {
   choice: string;
   setChoice: (value: string) => void;
   expiry: string;
   setExpiry: (value: string) => void;
   options: ConsentScreenModel["grantExpiry"]["options"];
+  /** The days "Pick a date" accepts in `zone` ("" for UTC), as the server checks them. */
+  bounds: { min: string; max: string };
+  zone: string;
+  now: number | undefined;
 }) {
   const { language } = usePersonDate();
   // Quick-fill chips come from the server's own bounded option set, so the
@@ -1320,13 +1332,14 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
         onClick={() => {
           setChoice(option.id);
           if (option.days !== null) setExpiry(todayPlusDays(option.days));
-          if (option.id === "custom" && !expiry) setExpiry(todayPlusDays(90));
+          // The day the "90d" length would end on, in the person's zone: the first day of a window that starts then.
+          if (option.id === "custom" && !expiry) setExpiry(approvalEndDayBounds((now ?? Date.now()) + 90 * 86_400_000, zone || "UTC", 0).min);
         }}>
         {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry, language) : option.label}
       </Button>)}
     {choice === "custom" ? <label className={styles.dateControl}>
-      <span>{approvalEndDateLabel}</span>
-      <CalendarDateInput aria-label={approvalEndDateLabel} className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} />
+      <span>{zone ? approvalEndDateLabel : approvalEndDateLabelUtc}</span>
+      <CalendarDateInput aria-label={zone ? approvalEndDateLabel : approvalEndDateLabelUtc} className={styles.dateInput} min={bounds.min} max={bounds.max} value={expiry} onChange={event => setExpiry(event.target.value)} />
     </label> : null}
   </div>;
 }

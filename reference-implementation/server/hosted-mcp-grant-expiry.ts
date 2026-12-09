@@ -35,7 +35,8 @@
  * "24 hours" choice of one list.
  */
 
-import { approvalChooseEndDate, approvalDurationChoiceLabels } from "@pdpp/display";
+import { approvalChooseEndDate, approvalDurationChoiceLabels, approvalEndDayBounds } from "@pdpp/display";
+import { isRealCalendarDay, isValidTimeZone, startOfNextZoneDayMs } from "@pdpp/display/zone";
 
 /** An expiry option the picker offers. `days: null` means no scheduled end. */
 export interface GrantExpiryOption {
@@ -97,6 +98,20 @@ export const HOSTED_MCP_GRANT_DURATION_CHOICES: readonly GrantDurationChoice[] =
  */
 export const HOSTED_MCP_CUSTOM_GRANT_DURATION_ID = "custom" as const satisfies GrantDurationChoice["id"];
 export const GRANT_END_DATE_FIELD = "grant_end_date";
+/**
+ * The person's named time zone ("Asia/Tokyo"), sent with a picked day by a page that runs scripts. The day then
+ * ends at its last instant in that zone; without it the day ends in UTC. It is digested with the day, so a change
+ * to either needs a new confirmation.
+ */
+export const GRANT_EXPIRY_ZONE_FIELD = "grant_expiry_zone";
+
+/** The refusal for a zone that is not a named zone this server knows. */
+export const GRANT_EXPIRY_ZONE_ERROR = "This page sent a time zone this server does not know. Reload the page and pick the day again.";
+
+/** A named zone ("Europe/Paris", "UTC") the server knows; never an offset such as "+05:30". */
+export function isNamedTimeZone(zone: string): boolean {
+  return zone.length <= 128 && /^[A-Za-z][A-Za-z0-9_+/-]*$/u.test(zone) && isValidTimeZone(zone);
+}
 
 /** The choice selected when the page loads. */
 export const HOSTED_MCP_DEFAULT_GRANT_DURATION_ID = HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID as GrantDurationChoice["id"];
@@ -137,7 +152,11 @@ export function expandGrantDuration(
     // Only a whole date is an answer. A missing date, or a value that is not one ("90d"), is refused rather than
     // read as a quick-fill id or the default, so the saved end is always the day the person picked.
     const date = typeof body[GRANT_END_DATE_FIELD] === "string" ? body[GRANT_END_DATE_FIELD].trim() : "";
-    const dated = date ? resolveDatedExpiry(date, nowMs) : null;
+    const zone = readZone(body[GRANT_EXPIRY_ZONE_FIELD]);
+    if (zone === false) {
+      return { error: GRANT_EXPIRY_ZONE_ERROR };
+    }
+    const dated = date ? resolveDatedExpiry(date, nowMs, zone ?? "UTC") : null;
     if (!dated) {
       return { error: approvalChooseEndDate };
     }
@@ -164,14 +183,27 @@ const MAX_DATED_EXPIRY_DAYS = 5 * 365;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Calendar bounds whose end-of-day expiry the server accepts. Dependency-free for approval UIs. */
-export function grantExpiryDateBounds(nowMs = Date.now()): { min: string; max: string } {
-  const day = new Date(nowMs).toISOString().slice(0, 10);
-  const tomorrow = Date.parse(`${day}T00:00:00.000Z`) + DAY_MS;
-  return {
-    min: new Date(tomorrow).toISOString().slice(0, 10),
-    max: new Date(nowMs + MAX_DATED_EXPIRY_DAYS * DAY_MS - DAY_MS).toISOString().slice(0, 10),
-  };
+/** The longest dated expiry, in days, for a page that works out its own bounds in the person's zone. */
+export const GRANT_EXPIRY_MAX_DAYS = MAX_DATED_EXPIRY_DAYS;
+
+/**
+ * The days "Pick a date" accepts in `timeZone` (UTC when the page sent none): today through the last day that ends
+ * within five years. The date field's `min` and `max` and the server's check are this one result.
+ */
+export function grantExpiryDateBounds(nowMs = Date.now(), timeZone = "UTC"): { min: string; max: string } {
+  return approvalEndDayBounds(nowMs, timeZone, MAX_DATED_EXPIRY_DAYS);
+}
+
+/** The posted zone: undefined when none was sent, false when one was sent that is not a named zone. */
+function readZone(value: unknown): string | undefined | false {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const zone = typeof value === "string" ? value.trim() : "";
+  if (!zone && typeof value === "string") {
+    return undefined;
+  }
+  return isNamedTimeZone(zone) ? zone : false;
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -184,29 +216,28 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * but not one this server will grant, so a rejected date never reads as an
  * unrecognized keyword.
  *
- * Resolved to the END of the chosen day (UTC), because an owner who picks
- * "December 2" means access lasts through December 2, not until its first
- * instant.
+ * Resolved to the END of the chosen day in `timeZone` (the person's zone, or
+ * UTC when the page sent none), because an owner who picks "December 2" means
+ * access lasts through December 2, not until its first instant. The end is the
+ * last millisecond before the next day starts there, so a day with a clock
+ * change (23 or 25 hours) still ends at its own midnight. Today is allowed;
+ * yesterday is refused, on the same calendar as the date field's bounds.
  */
-function resolveDatedExpiry(raw: string, nowMs: number): { error: string } | { expiresAt: string } | null {
+function resolveDatedExpiry(raw: string, nowMs: number, timeZone: string): { error: string } | { expiresAt: string } | null {
   if (!ISO_DATE_RE.test(raw)) {
     return null;
   }
-  const parsed = Date.parse(`${raw}T23:59:59.999Z`);
-  if (Number.isNaN(parsed)) {
+  if (!isRealCalendarDay(raw)) {
     return { error: "That is not a date this server can use. Pick another." };
   }
-  const parsedDate = new Date(parsed);
-  if (parsedDate.toISOString().slice(0, 10) !== raw) {
-    return { error: "That is not a date this server can use. Pick another." };
+  const bounds = grantExpiryDateBounds(nowMs, timeZone);
+  if (raw < bounds.min) {
+    return { error: "Choose today or a later day." };
   }
-  if (parsed <= nowMs) {
-    return { error: "Choose an end date in the future." };
-  }
-  if (parsed - nowMs > MAX_DATED_EXPIRY_DAYS * DAY_MS) {
+  if (raw > bounds.max) {
     return { error: "Choose an end date within five years, or choose no end date." };
   }
-  return { expiresAt: new Date(parsed).toISOString() };
+  return { expiresAt: new Date(startOfNextZoneDayMs(raw, timeZone) - 1).toISOString() };
 }
 
 /** Look up an offered option by its form value. */
@@ -238,8 +269,15 @@ export function findGrantExpiryOption(id: unknown): GrantExpiryOption | null {
 export function resolveGrantExpiry(
   submitted: unknown,
   accessMode: string,
-  nowMs: number = Date.now()
-): { error: string } | { expiresAt: string | null } {
+  nowMs: number = Date.now(),
+  submittedZone?: unknown
+): { error: string } | { expiresAt: string | null; zone?: string } {
+  // A zone that is sent must be one the server knows, whatever the length: a page that sent it meant a day to end
+  // there, and guessing UTC instead could end access hours before or after what the person read.
+  const zone = readZone(submittedZone);
+  if (zone === false) {
+    return { error: GRANT_EXPIRY_ZONE_ERROR };
+  }
   // A single_use grant has a fixed 24-hour end set at approval (auth.ts, where
   // the grant row is issued), so the picker does not offer this control for it
   // and ignores any value.
@@ -251,9 +289,10 @@ export function resolveGrantExpiry(
   // options are a shortcut for common windows, not the only windows allowed:
   // the consent screen offers a real date picker, and an owner who names a
   // Tuesday in March should get that Tuesday rather than a validation error.
-  const dated = resolveDatedExpiry(raw, nowMs);
+  // `zone` is returned only here: it is part of what was chosen (and digested) only for a picked day.
+  const dated = resolveDatedExpiry(raw, nowMs, zone ?? "UTC");
   if (dated) {
-    return dated;
+    return "error" in dated || !zone ? dated : { ...dated, zone };
   }
   const option = findGrantExpiryOption(raw || HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID);
   if (!option) {

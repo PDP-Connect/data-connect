@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalCopies, approvalHeadline, approvalLabels, approvalSelectionLimits, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { zoneDayOfMs } from "@pdpp/display/zone";
+import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -1364,30 +1366,29 @@ test("every duration posts the displayed terms and custom dates enforce server b
   fireEvent.click(v.getByRole("button",{name:"Select all"}));
   fireEvent.click(v.getByRole("button",{name:label}));
   let date;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if(expiry==="custom") {
-   const input=v.getByLabelText("End date (UTC)");
-   assert.ok(v.getByText("End date (UTC)"));
-   const tomorrow=new Date();tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
-   assert.equal(input.min,tomorrow.toISOString().slice(0,10));
-   const max=new Date();max.setUTCDate(max.getUTCDate()+1824);assert.equal(input.max,max.toISOString().slice(0,10));
-   fireEvent.change(input,{target:{value:"2000-01-01"}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
-   date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
+   // The page knows the person's zone, so the day ends there and the field does not say UTC.
+   const input=v.getByLabelText("End date");
+   assert.ok(v.getByText("End date"));
+   const bounds=approvalEndDayBounds(Date.now(),zone,5*365);
+   assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field's bounds are the server's for the person's zone");
+   assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
+   const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
+   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
+   date=bounds.min;fireEvent.change(input,{target:{value:date}});
+   assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
    assert.ok(v.getByText(/^If you allow now, access ends \d/u), "the preview names a prospective deadline");
    assert.equal(v.queryByText(/has to ask again|can read for up to|renew/iu),null);
   }
   else if (expiry === "never") assert.ok(v.getByText("Until you remove it."));
-  else if (expiry === "custom") {
-   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-   const cutoff = new Intl.DateTimeFormat("en-GB", {
-    day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: zone, year: "numeric",
-   }).format(new Date(date + "T23:59:59.999Z"));
-   assert.ok(v.getByText(`Until ${cutoff}${zone === "UTC" ? " UTC" : ""}.`));
-  }
+  else if (expiry === "custom") assert.ok(v.getByText(approvalEndOfDay(date, false)));
   else assert.ok(v.getByText(/^If you allow now, access ends \d/u));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
-  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);cleanup();
+  assert.equal(sent.accessMode,mode);assert.equal(sent.grantExpiry,expiry==="custom"?date:expiry);
+  assert.equal(sent.grantExpiryZone,expiry==="custom"?zone:undefined,"the zone goes with a picked day, and only with one");cleanup();
  }
 });
 
@@ -1770,20 +1771,30 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
   }
 });
 
-test("a custom date preview uses the saved end instant in the owner's time zone", async () => {
+test("a picked day ends at the end of that day in the owner's time zone, and the zone is sent with it", async () => {
   const savedZone = process.env.TZ;
   try {
+    // 12:00 UTC on 1 Mar is already 01:00 on 2 Mar in Auckland.
     process.env.TZ = "Pacific/Auckland";
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
-    const view = pickerRegressionView(buildConsentDemoModel("one"));
+    let sent;
+    const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent = decision; return { ok: false, message: "Captured." }; });
     await act(async () => {});
     fireEvent.click(view.getByRole("button", { name: "Select all" }));
     fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
-    fireEvent.change(view.getByLabelText("End date (UTC)"), { target: { value: "2027-03-03" } });
-    assert.ok(view.getByText("End date (UTC)"));
-    assert.ok(view.getByText("Until 4 Mar 2027, 12:59."));
+    const input = view.getByLabelText("End date");
+    fireEvent.change(input, { target: { value: "2027-03-01" } });
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "yesterday in Auckland, though still today in UTC");
+    fireEvent.change(input, { target: { value: "2027-03-02" } });
+    assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
+    fireEvent.change(input, { target: { value: "2027-03-03" } });
+    assert.ok(view.getByText("Until the end of 3 Mar 2027."));
     const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
-    assert.ok(bar?.textContent?.includes("until 4 Mar 2027, 12:59"));
+    assert.ok(bar?.textContent?.includes("until the end of 3 Mar 2027"));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+    assert.deepEqual([sent.grantExpiry, sent.grantExpiryZone], ["2027-03-03", "Pacific/Auckland"]);
+    // The server resolves what was sent to the end of 3 Mar in Auckland (NZDT, UTC+13).
+    assert.deepEqual(resolveGrantExpiry(sent.grantExpiry, "continuous", Date.now(), sent.grantExpiryZone), { expiresAt: "2027-03-03T10:59:59.999Z", zone: "Pacific/Auckland" });
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
@@ -1806,7 +1817,7 @@ test("an approval review uses the same date style for the data limit and the acc
     await act(async () => {});
     const screen = view.container.textContent;
     assert.match(screen, /From 4 Mar 2027/);
-    assert.match(screen, /Until 4 Mar 2027/);
+    assert.match(screen, /Until 4 Mar 2027, 12:00\./, "the requested end keeps its time");
     assert.doesNotMatch(screen, /Mar 4, 2027/);
   } finally {
     mock.timers.reset();

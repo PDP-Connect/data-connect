@@ -23,7 +23,8 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalChooseEndDate, approvalConfirmFirst, approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalChooseEndDate, approvalConfirmFirst, approvalCopies, approvalEnd, approvalEndDateLabel, approvalEndDateLabelUtc, approvalEndOfDay, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { startOfNextZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -33,6 +34,7 @@ import { fileURLToPath } from "node:url";
 
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { computeHostedMcpDecisionDigest } from "../server/hosted-mcp-decision-digest.ts";
+import { GRANT_EXPIRY_ZONE_ERROR, grantExpiryDateBounds } from "../server/hosted-mcp-grant-expiry.ts";
 import { startServer } from "../server/index.ts";
 import { getDb } from "../server/db.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -51,6 +53,7 @@ interface JsdomModule {
 interface PickerClockOverride {
   now: () => number;
   onInterval?: (callback: () => void) => void;
+  /** The zone the page's browser reports, read at each call so a test can move it; null reports none. */
   timeZone?: string | null;
 }
 
@@ -236,13 +239,13 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
               value: (callback: () => void) => { clock.onInterval?.(callback); return 1; },
             });
           }
-          if (clock.timeZone === null) {
+          if (clock.timeZone !== undefined) {
             const browserIntl = (window as { Intl?: typeof Intl }).Intl;
             if (browserIntl) {
               const resolvedOptions = browserIntl.DateTimeFormat.prototype.resolvedOptions;
               Object.defineProperty(browserIntl.DateTimeFormat.prototype, "resolvedOptions", {
                 configurable: true,
-                value(this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone: "" }; },
+                value(this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone: clock.timeZone ?? "" }; },
               });
             }
           }
@@ -488,11 +491,14 @@ const DAY = 86_400_000;
 const utcDay = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
 const grantRows = () => getDb().prepare("SELECT access_mode, expires_at FROM grants").all() as Array<{ access_mode: string; expires_at: string | null }>;
 
-test("with scripts on, Pick a date waits for a day the server accepts, and the grant ends at the end of that day in UTC", async () => {
-  const p = await openPickerDom();
+test("with scripts on, Pick a date sends the person's zone: the page says the day, and the grant ends at the end of that day there", async () => {
+  // The browser reports Tokyo; the page sends it with the day, and the server resolves the day there.
+  const clock: PickerClockOverride = { now: () => Date.now(), timeZone: "Asia/Tokyo" };
+  const p = await openPickerDom(1, true, undefined, clock);
   try {
     const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
-    const window = p.dom.window as MinimalWindow;
+    const window = p.dom.window as MinimalWindow & { dispatchEvent: (event: MinimalDomEvent) => boolean };
+    const tokyoDay = (days: number) => zoneDayOfMs(Date.now() + days * DAY, "Asia/Tokyo");
     const box = mustExist(p.sourceBoxIn(mustExist(p.sources()[0], "source")), "source checkbox");
     box.checked = true;
     p.fire(box, "change");
@@ -502,38 +508,67 @@ test("with scripts on, Pick a date waits for a day the server accepts, and the g
     const custom = mustExist(p.form.querySelector('input[name="grant_duration"][value="custom"]'), "Pick a date");
     custom.checked = true;
     p.fire(custom, "change");
-    assert.equal(endDate.value, new Date(Date.now() + 90 * DAY).toISOString().slice(0, 10), "the day starts 90 days ahead, as on the app's page");
-    for (const bad of ["", utcDay(-1), utcDay(6 * 365)]) {
+    assert.equal(endDate.value, tokyoDay(90), "the day starts 90 days ahead in the person's calendar, as on the app's page");
+    assert.equal(endDate.getAttribute("aria-label"), approvalEndDateLabel, "the field no longer says UTC");
+    assert.deepEqual([endDate.getAttribute("min"), endDate.getAttribute("max")], Object.values(grantExpiryDateBounds(Date.now(), "Asia/Tokyo")), "the field's bounds are the server's for that zone");
+    for (const bad of ["", tokyoDay(-1), tokyoDay(6 * 365)]) {
       endDate.value = bad;
       p.fire(endDate, "change");
       assert.equal(allow.disabled, true, `${JSON.stringify(bad)}: Allow is greyed`);
       assert.equal(note(), approvalChooseEndDate);
     }
-    const date = utcDay(45);
-    const end = `${date}T23:59:59.999Z`;
+    // Today in Tokyo is a day the person may pick.
+    endDate.value = tokyoDay(0);
+    p.fire(endDate, "change");
+    assert.notEqual(note(), approvalChooseEndDate, "today is accepted");
+    const date = tokyoDay(45);
+    const end = new Date(startOfNextZoneDayMs(date, "Asia/Tokyo") - 1).toISOString();
+    assert.notEqual(end, `${date}T23:59:59.999Z`, "Tokyo's end of the day is not UTC's");
     endDate.value = date;
     p.fire(endDate, "change");
     tickConfirmation(p); // The person ticks "This is what I want to share." once the day is picked.
-    const digest = mustExist(await p.awaitDecisionDigest(), "the page hashes the picked day");
+    const confirmBox = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the tick");
+    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, approvalEndOfDay(date, false), "the page names the day, not UTC");
+
+    // A new zone is a new choice: coming back to the page re-reads it and unticks the confirmation.
+    clock.timeZone = "Europe/Paris";
+    window.dispatchEvent(new window.Event("focus"));
+    assert.equal(confirmBox.checked, false, "a zone change unticks the confirmation");
+    assert.equal(allow.disabled, true);
+    clock.timeZone = "Asia/Tokyo";
+    window.dispatchEvent(new window.Event("focus"));
+    assert.equal(confirmBox.checked, false, "it stays unticked until the person ticks again");
+    tickConfirmation(p);
+    const digest = mustExist(await p.awaitDecisionDigest(), "the page hashes the picked day and its zone");
     assert.equal(allow.disabled, false);
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-    const until = approvalEnd(Date.parse(end), { includeTime: true, timeZone: timeZone || "UTC" });
-    const sentence = `${until.replace(/^./u, (letter) => letter.toUpperCase())}${timeZone && timeZone !== "UTC" ? "" : " UTC"}.`;
-    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, sentence, "the page states the instant access ends");
 
     const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
     body.set("decision", "allow");
-    assert.deepEqual([body.getAll("grant_duration"), body.getAll("grant_end_date"), body.get("decision_digest")], [["custom"], [date], digest]);
-    const stale = new URLSearchParams(body);
-    stale.set("grant_end_date", utcDay(46));
-    assert.equal((await fetch(url, { body: stale, method: "POST", redirect: "manual" })).status, 400, "another day than the hashed one is refused");
+    assert.deepEqual(
+      [body.getAll("grant_duration"), body.getAll("grant_end_date"), body.getAll("grant_expiry_zone"), body.get("decision_digest")],
+      [["custom"], [date], ["Asia/Tokyo"], digest]
+    );
+    for (const [field, value, why] of [
+      ["grant_end_date", tokyoDay(46), "another day than the hashed one"],
+      ["grant_expiry_zone", "Europe/Paris", "another zone than the hashed one"],
+      ["grant_expiry_zone", "", "the same day without its zone"],
+    ] as const) {
+      const stale = new URLSearchParams(body);
+      stale.set(field, value);
+      assert.equal((await fetch(url, { body: stale, method: "POST", redirect: "manual" })).status, 400, `${why} is refused`);
+    }
+    const unknown = new URLSearchParams(body);
+    unknown.set("grant_expiry_zone", "Mars/Olympus_Mons");
+    const refused = await fetch(url, { body: unknown, method: "POST", redirect: "manual" });
+    assert.equal(refused.status, 400);
+    assert.ok((await refused.text()).includes(GRANT_EXPIRY_ZONE_ERROR), "a zone the server does not know is a validation error");
     assert.equal(grantRows().length, 0);
     const approved = await fetch(url, { body, method: "POST", redirect: "manual" });
     assert.equal(approved.status, 302, await approved.clone().text());
     const grants = grantRows();
     assert.equal(grants.length, 1);
     assert.equal(grants[0]?.access_mode, "continuous");
-    assert.equal(Date.parse(String(grants[0]?.expires_at)), Date.parse(end), "the grant keeps exactly the picked day");
+    assert.equal(new Date(String(grants[0]?.expires_at)).toISOString(), end, "the grant keeps exactly the end of the picked day in Tokyo");
   } finally {
     await p.close();
   }
@@ -561,16 +596,23 @@ test("without scripts, Pick a date carries the picked day into the saved review 
     assert.ok((await missing.text()).includes(approvalChooseEndDate), "the person is told to choose a day");
     assert.equal(grantRows().length, 0);
 
+    assert.equal(endDate.getAttribute("aria-label"), approvalEndDateLabelUtc, "without scripts the field says the day ends in UTC");
+    // Today and yesterday on the UTC calendar: yesterday is refused, today is reviewed.
+    endDate.value = utcDay(-1);
+    const yesterday = await post(formBody());
+    assert.equal(yesterday.status, 400, "yesterday (UTC) is refused");
+    endDate.value = utcDay(0);
+    const today = await post(formBody());
+    assert.equal(today.status, 200, "today (UTC) is accepted and reviewed");
+    assert.equal(grantRows().length, 0);
+
     const date = utcDay(30);
     const end = `${date}T23:59:59.999Z`;
     endDate.value = date;
     const review = await post(formBody());
     assert.equal(review.status, 200, "the first native submit shows the exact decision");
     const { window: confirmation } = new JSDOM(await review.text()) as { window: MinimalWindow };
-    const cutoff = new Intl.DateTimeFormat("en-GB", {
-      day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
-    }).format(new Date(end));
-    assert.ok((confirmation.document.querySelector("body")?.textContent ?? "").includes(`Until ${cutoff} UTC.`), "the review names the picked day's end");
+    assert.ok((confirmation.document.querySelector("body")?.textContent ?? "").includes(approvalEndOfDay(date, true)), "the review names the picked day, in UTC time");
     const confirm = mustExist(confirmation.document.querySelector('form[action="/oauth/authorize/mcp-package/confirm"]'), "confirm form");
     mustExist(confirmation.document.querySelector('input[name="confirm_reviewed_decision"]'), "the review page's tick").checked = true;
     const confirmed = new URLSearchParams(Array.from(new confirmation.FormData(confirm)));

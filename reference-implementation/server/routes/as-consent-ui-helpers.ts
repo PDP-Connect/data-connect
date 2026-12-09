@@ -31,6 +31,9 @@ import {
   approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
   approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalEndDayBounds,
+  approvalEndOfDay,
   approvalEnd,
   humanizeFieldLabel,
   approvalDuration,
@@ -55,6 +58,8 @@ import { approvalSections } from "../../vendor/display/src/identity/approval-wor
 import { createHash } from "node:crypto";
 import {
   GRANT_END_DATE_FIELD,
+  GRANT_EXPIRY_MAX_DAYS,
+  GRANT_EXPIRY_ZONE_FIELD,
   grantExpiryDateBounds,
   HOSTED_MCP_CUSTOM_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
@@ -3796,9 +3801,10 @@ export async function renderHostedMcpSourceSelection(
             </span>
           </label>`;
   }).join("");
-  // "Pick a date" posts the day in its own field; the server turns it into the end of that day in UTC, within the
-  // same bounds the date field shows. The field stays visible where a browser cannot hide it, and is ignored
-  // unless "Pick a date" is chosen.
+  // "Pick a date" posts the day in its own field; the server turns it into the end of that day, within the same
+  // bounds the date field shows. Without scripts the day ends in UTC (these bounds and this label); the page script
+  // sends the person's zone in the hidden field and moves the bounds and the label to it. The field stays visible
+  // where a browser cannot hide it, and is ignored unless "Pick a date" is chosen.
   const endDateBounds = grantExpiryDateBounds();
   const customOption = `<label class="hosted-ui-access-mode-option">
             <input type="radio" name="grant_duration" value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" data-access-mode="continuous" data-grant-expiry="" data-length="${ui.escapeHtml(approvalDurationChoiceLength.custom)}" data-duration-ms="" />
@@ -3808,7 +3814,8 @@ export async function renderHostedMcpSourceSelection(
           </label>`;
   // The day sits in the "Pick a date" row, so choosing it adds no line above the facts that follow.
   const customRow = `<div class="hosted-ui-custom-length">${customOption}
-          <input type="date" class="hosted-ui-end-date" name="${GRANT_END_DATE_FIELD}" value="" min="${endDateBounds.min}" max="${endDateBounds.max}" aria-label="${ui.escapeHtml(approvalEndDateLabel)}" title="${ui.escapeHtml(approvalEndDateLabel)}" />
+          <input type="date" class="hosted-ui-end-date" name="${GRANT_END_DATE_FIELD}" value="" min="${endDateBounds.min}" max="${endDateBounds.max}" aria-label="${ui.escapeHtml(approvalEndDateLabelUtc)}" title="${ui.escapeHtml(approvalEndDateLabelUtc)}" />
+          <input type="hidden" name="${GRANT_EXPIRY_ZONE_FIELD}" value="" data-hosted-mcp-end-zone />
         </div>`;
   const accessModeControl = rows.length
     ? `
@@ -4126,11 +4133,39 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
+  ${approvalEndOfDay.toString()}
+  ${approvalEndDayBounds.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const checkDates = ${JSON.stringify(approvalCheckDates)};
   const chooseEndDate = ${JSON.stringify(approvalChooseEndDate)};
-  // "Pick a date": the day the person picked, within the bounds the server drew on the field.
+  // "Pick a date": the day the person picked, within the bounds of the person's own calendar.
   const endDate = form.querySelector('input[name="${GRANT_END_DATE_FIELD}"]');
+  const endZone = form.querySelector("[data-hosted-mcp-end-zone]");
+  const maxEndDays = ${GRANT_EXPIRY_MAX_DAYS};
+  const endDateLabels = ${JSON.stringify({ utc: approvalEndDateLabelUtc, zone: approvalEndDateLabel })};
+  // The browser's named zone, checked the way the server checks it; "" (the day ends in UTC) when it has none.
+  const personZone = () => {
+    try {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+      if (zone.length > 128 || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(zone)) return "";
+      new Intl.DateTimeFormat("en-US", { timeZone: zone });
+      return zone;
+    } catch {
+      return "";
+    }
+  };
+  // Today through five years in the person's zone: the same days the server accepts for that zone.
+  const applyEndBounds = () => {
+    if (!endDate) return;
+    const zone = personZone();
+    const bounds = approvalEndDayBounds(Date.now(), zone || "UTC", maxEndDays);
+    endDate.min = bounds.min;
+    endDate.max = bounds.max;
+    const label = zone ? endDateLabels.zone : endDateLabels.utc;
+    endDate.setAttribute("aria-label", label);
+    endDate.title = label;
+  };
+  applyEndBounds();
   const customChosen = () => form.querySelector('input[name="grant_duration"]:checked')?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}";
   const pickedEndDate = () => {
     const value = endDate ? endDate.value.trim() : "";
@@ -4163,11 +4198,9 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     let timeZone = "";
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
     if (chosen.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}") {
-      // A picked day ends at its last instant in UTC; say that instant in the person's zone when it is known.
+      // A picked day ends at the end of that day in the zone the page sends, or in UTC when it sends none.
       const picked = pickedEndDate();
-      if (!picked) return "";
-      const until = approvalEnd(Date.parse(picked + "T23:59:59.999Z"), { includeTime: true, timeZone: timeZone || "UTC" });
-      return until ? until.replace(/^./u, letter => letter.toUpperCase()) + (timeZone && timeZone !== "UTC" ? "" : " UTC") + "." : "";
+      return picked ? approvalEndOfDay(picked, !personZone()) : "";
     }
     if (!timeZone || !(durationMs > 0)) return length.replace(/^./u, letter => letter.toUpperCase()) + ".";
     const now = Date.now();
@@ -4247,13 +4280,15 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     }
     selected.sort((a, b) => (a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0));
     const durationInput = form.querySelector('input[name="grant_duration"]:checked');
-    return {
+    // The zone is part of a picked day, and only of a picked day: the server digests it only then.
+    const zone = customChosen() ? personZone() : "";
+    return Object.assign({
       accessMode: durationInput ? durationInput.dataset.accessMode : "continuous",
       clientId,
       // The server digests the posted day itself as the expiry for "Pick a date".
       grantExpiry: customChosen() ? pickedEndDate() : durationInput ? durationInput.dataset.grantExpiry : "",
       sources: selected,
-    };
+    }, zone ? { grantExpiryZone: zone } : {});
   };
 
   // Must produce byte-identical JSON to the server's canonicalization:
@@ -4297,7 +4332,10 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   let tickedFor = "";
   const refreshDecision = async () => {
     const run = ++digestRun;
+    applyEndBounds();
     const decision = readDecision();
+    // The posted zone is the one this digest covers.
+    if (endZone) endZone.value = decision.grantExpiryZone || "";
     if (confirmBox) {
       const chosen = JSON.stringify(canonicalize(decision));
       if (!confirmBox.checked) tickedFor = "";
@@ -4378,15 +4416,17 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   form.addEventListener("change", (event) => {
     // Choosing "Pick a date" with no day yet starts from the same day the app's page starts from.
     if (endDate && !endDate.value && event.target?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" && customChosen()) {
-      endDate.value = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+      // The day the "90d" length would end on, in the person's zone: the first day of a window that starts then.
+      endDate.value = approvalEndDayBounds(Date.now() + 90 * 86_400_000, personZone() || "UTC", 0).min;
     }
     // The decision moved, so the one-shot submit retry is owed again.
     delete form.dataset.decisionRetried;
     refreshDecision();
   });
   setInterval(refreshDurationPreview, 60_000);
-  addEventListener("focus", refreshDurationPreview);
-  document.addEventListener("visibilitychange", refreshDurationPreview);
+  // Coming back to the page re-reads the zone too: a new zone is a new choice, so it unticks the confirmation.
+  addEventListener("focus", refreshDecision);
+  document.addEventListener("visibilitychange", refreshDecision);
 
   // Enter in a field (the search box, a date) must never decide. Browsers
   // submit a form on Enter through its first submit button, which is Allow;
