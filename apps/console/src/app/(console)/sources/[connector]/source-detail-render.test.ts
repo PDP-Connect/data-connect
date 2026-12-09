@@ -220,7 +220,8 @@ test("an archived entry's page names it, says where it came from, offers no sync
   // "Connect an app": the approval chooser offers an archived entry that holds records, so an app can be given it.
   assert.doesNotMatch(text, /Sync now|\bConnect\b(?! an app)|Needs your action|Add another|Schedule|Set up again|Pause/);
   assert.ok(dom.window.document.querySelector('a[href="/connect-an-app"]'), "it offers to connect an app");
-  assert.match(text, /Apps that can read this ?No app can read this yet\./, "it says which apps can read it: here, none yet");
+  assert.match(text, /Apps that can read this ?No app can read this\./, "it says which apps can read it: here, none");
+  assert.doesNotMatch(text, /No app can read this yet/, "no \"yet\" on an archived entry's page");
 });
 
 test("unresolved device commands do not offer an empty steps panel", async () => {

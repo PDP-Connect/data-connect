@@ -49,22 +49,18 @@ export function isRecoveredFragmentBinding(binding: unknown): boolean {
 }
 
 /**
- * Whether `instance` is an archived entry `ownerSubjectId` may grant an app for `connectorId`: their own recovered
- * fragment of that service, paused as the before-invite check left it (records saved from a data source that was
- * removed). It never collects, so it is never active; the approval chooser offers it by its own id only.
+ * Whether `instance` is an archived entry an app may be granted for `connectorId`: a recovered fragment of that
+ * service, paused as the before-invite check left it (records saved from a data source that was removed). It never
+ * collects, so it is never active; the approval chooser offers it by its own id only.
+ *
+ * Whose it is stays the caller's check: each caller compares the row's owner with the person it already acts for, so
+ * this takes no person.
  */
 export function isGrantableArchivedEntry(
-	instance: { connectorId: string; ownerSubjectId: string | null; sourceBinding: unknown; status: string } | null | undefined,
-	ownerSubjectId: string,
+	instance: { readonly connectorId?: unknown; readonly sourceBinding?: unknown; readonly status?: unknown } | null | undefined,
 	connectorId: string,
 ): boolean {
-	return (
-		instance != null &&
-		instance.ownerSubjectId === ownerSubjectId &&
-		instance.connectorId === connectorId &&
-		instance.status === "paused" &&
-		isRecoveredFragmentBinding(instance.sourceBinding)
-	);
+	return instance != null && instance.connectorId === connectorId && instance.status === "paused" && isRecoveredFragmentBinding(instance.sourceBinding);
 }
 
 /**

@@ -135,8 +135,8 @@ export const routeScenes = [
       { picker: { as: "p", client: "Scene Assistant" } },
     ],
     pages: [
-      { also: ["Saved from a data source that was removed."], expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}" },
-      { also: ["Saved from a data source that was removed."], expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}" },
+      { absent: ["Account 1", "Account 2"], also: ["Saved from a data source that was removed."], expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}" },
+      { absent: ["Account 1", "Account 2"], also: ["Saved from a data source that was removed."], expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}" },
     ],
   }),
   defineScene({

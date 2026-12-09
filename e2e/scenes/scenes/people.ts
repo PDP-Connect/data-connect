@@ -139,16 +139,17 @@ export const peopleScenes = [
       },
       {
         // Its own page: which apps can read it, and an app offered, since the approval chooser offers it.
-        absent: ["Sync now"],
-        also: ["No app can read this yet.", "Connect an app"],
+        absent: ["Sync now", "No app can read this yet."],
+        also: ["No app can read this.", "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
         path: "/data-sources/{conn:removed}",
       },
       {
-        // Home lists connected data sources only; the archived entry is not one. Its records still count among today's.
-        absent: ["Archived", "Saved from a data source that was removed."],
-        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1"],
+        // Home lists connected data sources only; the archived entry is not one. Its records still count among today's,
+        // and the feed names them "Steam (removed)": never by a date or a number, and the live Steam gets no number.
+        absent: ["Archived", "Saved from a data source that was removed.", "Account 1", "Account 2"],
+        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1", "Steam (removed)"],
         expect: "Today",
         name: "before-invite-unowned-home",
         path: "/",

@@ -19,6 +19,7 @@ import { isThisDeviceHost } from "../this-device-host.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
+import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import {
   connectionAccountLabels,
   approvalAppName,
@@ -114,13 +115,10 @@ export interface ConsentPickerCapabilities {
     connectorId: string;
   }) => Promise<ConsentPickerBinding[]>;
   /**
-   * The owner's archived entries of the connector: records saved from a data source that was removed. The picker
-   * offers one only when it holds records; the submit check admits one only by its own id. Absent: none offered.
+   * Every one of the owner's connections of the connector, archived entries included (records saved from a data
+   * source that was removed). It names accounts, and it is where the picker finds the archived entries it offers
+   * (see `isGrantableArchivedEntry`). Absent: no archived entry is offered.
    */
-  listArchivedBindingsForGrant?: (opts: {
-    ownerSubjectId: string;
-    connectorId: string;
-  }) => Promise<ConsentPickerBinding[]>;
   listBindingsForLabels?: (opts: {
     ownerSubjectId: string;
     connectorId: string;
@@ -1044,17 +1042,19 @@ async function buildConnectorPickerRows(
     scope: resolveStreamScopeCapability(stream),
   }));
   let connections: ConsentPickerBinding[];
-  let archived: ConsentPickerBinding[];
+  let inventory: readonly ConsentPickerBinding[] | undefined;
   try {
-    [connections, archived] = await Promise.all([
+    [connections, inventory] = await Promise.all([
       caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId }),
-      caps.listArchivedBindingsForGrant?.({ connectorId, ownerSubjectId }) ?? Promise.resolve([]),
+      caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }),
     ]);
   } catch {
     // Do not render an empty picker as though a failed storage lookup proved
     // that the owner has no active connection.
     throw new ActiveBindingLookupError();
   }
+  // The owner's own archived entries: an app may be given one only by choosing it (see `isGrantableArchivedEntry`).
+  const archived = (inventory ?? []).filter((row) => row.ownerSubjectId === ownerSubjectId && isGrantableArchivedEntry(row, connectorId));
   if (connections.length === 0 && archived.length === 0) {
     // No active connection for this connector at all: the owner has never
     // held any of its data, and the AS has no eligible instance to satisfy a
@@ -1067,7 +1067,7 @@ async function buildConnectorPickerRows(
     // holdings.
     return [];
   }
-  const accountInventory = await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }) ?? connections;
+  const accountInventory = inventory ?? connections;
   const labels = labelsForConnectionBindings(connectorId, connectorLabel, accountInventory, caps.projectBindingForWire);
   const offered = [
     ...connections.map((conn) => ({ conn, isArchived: false })),

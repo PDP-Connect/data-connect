@@ -12,7 +12,7 @@ import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appIdentityLine, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { appIdentityLine, NO_APP_CAN_READ, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
 import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
@@ -40,7 +40,7 @@ export function appsReadingSource(
   return groupGrantAccessByApp(registrations, now, [], inventory).filter((app) => app.state === "reading");
 }
 
-export async function SourceApps({ connectionId }: { connectionId: string }) {
+export async function SourceApps({ archived = false, connectionId }: { archived?: boolean; connectionId: string }) {
   const offset = await readPersonOffset();
   const language = await readPersonLanguage();
   const [read, inventory, lastReads] = await Promise.all([
@@ -56,6 +56,7 @@ export async function SourceApps({ connectionId }: { connectionId: string }) {
   return (
     <SourceAppsList
       apps={apps}
+      archived={archived}
       connectionId={connectionId}
       lastReads={lastReads.available ? lastReads.data : undefined}
       offset={offset}
@@ -63,7 +64,12 @@ export async function SourceApps({ connectionId }: { connectionId: string }) {
     />
   );
 }
-export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
+/**
+ * `archived`: the page of an archived entry. Apps approved for it before its data source was removed still read it and
+ * are listed. With none, it says "No app can read this." and offers to connect an app: the approval chooser offers an
+ * archived entry that holds records.
+ */
+export function SourceAppsList({ apps, archived = false, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; archived?: boolean; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
   const ranked = sourceAppRecency(apps, connectionId, lastReads);
   const byId = new Map(ranked.map((row) => [row.app.hrefId, row]));
   // Presentation preserves the order in which each group first appears, so any
@@ -93,6 +99,8 @@ export function SourceAppsList({ apps, connectionId, lastReads, offset = 0, lang
             <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
           ) : null}
         </>
+      ) : archived ? (
+        <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ} />
       ) : (
         <EmptyRows add={{ href: "/connect-an-app", label: "Connect an app" }} note={NO_APP_CAN_READ_YET} />
       )}

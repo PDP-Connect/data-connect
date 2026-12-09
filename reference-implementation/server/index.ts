@@ -209,7 +209,6 @@ import { projectStorageDisplayName, resolveRequestConnectionId } from "./connect
 import {
   AmbiguousConnectionError,
   listActiveBindingsForGrant,
-  listArchivedBindingsForGrant,
   projectBindingForWire,
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
@@ -5465,7 +5464,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hostedMcpSourceKey,
     isInternalConnectorId,
     listActiveBindingsForGrant,
-    listArchivedBindingsForGrant,
     listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
       listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,

@@ -11,6 +11,8 @@ import { appActiveConnections, appSourceName } from "./app-access.ts";
 
 /** The empty state when no app can read a source, on the Apps list and on a source page. */
 export const NO_APP_CAN_READ_YET = "No app can read this yet.";
+/** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
+export const NO_APP_CAN_READ = "No app can read this.";
 
 export function appServiceLabel(name: string, accountCount: number): string {
   if (accountCount > 1) return `${name} (${formatCount(accountCount, "en-US")} accounts)`;

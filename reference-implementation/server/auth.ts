@@ -2442,7 +2442,8 @@ async function resolveEligibleInstanceIdsForApproval(
     explicitIds.map(async (connectorInstanceId) => {
       // An archived entry the person chose by its own id: their recovered fragment of this service. It is paused for
       // good, so the active-only resolver below would refuse it; nothing else paused is admitted.
-      if (isGrantableArchivedEntry(await connectorInstanceStore.get(connectorInstanceId), subjectId, storageBinding.connector_id)) {
+      const entry = await connectorInstanceStore.get(connectorInstanceId);
+      if (entry?.ownerSubjectId === subjectId && isGrantableArchivedEntry(entry, storageBinding.connector_id)) {
         return [connectorInstanceId, connectorInstanceId] as const;
       }
       try {

@@ -68,6 +68,7 @@ import {
   validateAuthorizePkce,
 } from "./as-consent-ui-helpers.ts";
 import type { FetchClientLogoOptions } from "../client-logo-cache.ts";
+import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import { createConsentChallengeStore, type ConsentChallengeRecord, type ConsentChallengeStore, type NativeConsentReview } from "../stores/consent-challenge-store.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
@@ -461,8 +462,10 @@ async function accumulateSourceEntry(
     active = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
     // An archived entry (records saved from a removed data source) is grantable only when chosen by its own id.
     if (connectionId && !active.some((row) => row.connectorInstanceId === connectionId)) {
-      const archived = (await caps.listArchivedBindingsForGrant?.({ connectorId, ownerSubjectId })) ?? [];
-      archivedChoice = archived.find((row) => row.connectorInstanceId === connectionId) || null;
+      const inventory = (await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId })) ?? [];
+      archivedChoice = inventory.find((row) =>
+        row.connectorInstanceId === connectionId && row.ownerSubjectId === ownerSubjectId && isGrantableArchivedEntry(row, connectorId)
+      ) || null;
     }
   } catch {
     oauthError(res, 500, "server_error", "Unable to verify active connection state");
