@@ -49,11 +49,11 @@ test("a gap the run recorded still counts when the persisted missing list is pre
   };
   status = { ...base, known_gaps: [setAside] } as unknown as RunStatusEnvelope;
   const empty = await text("gap-sync");
-  assert.match(empty.text, /Finished with gaps\./, "an empty persisted list does not hide the run's own gap");
+  assert.match(empty.text, /finished with gaps\./, "an empty persisted list does not hide the run's own gap");
   assert.match(empty.text, /set it aside/);
   status = { ...base, known_gaps: [{ ...setAside, stream: undefined }] } as unknown as RunStatusEnvelope;
   const noStream = await text("gap-sync");
-  assert.match(noStream.text, /Finished with gaps\./, "a gap with no stream counts");
+  assert.match(noStream.text, /finished with gaps\./, "a gap with no stream counts");
   assert.ok(noStream.model.missing.some((item) => item.name === "records"));
   status = { ...base, known_gaps: [] } as unknown as RunStatusEnvelope;
   assert.doesNotMatch((await text("gap-sync")).text, /with gaps|set it aside/);
