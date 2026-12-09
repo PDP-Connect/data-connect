@@ -311,6 +311,10 @@
 			"AS POST /owner/login",
 			"RS POST /v1/owner/recovery-kit/export"
 		],
+		"console action (console)/settings/your-name-actions.ts#saveYourName": [
+			"AS GET /owner/session",
+			"AS POST /owner/me/name"
+		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer",
@@ -1178,6 +1182,7 @@
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"AS POST /owner/me/name",
 			"AS POST /owner/password/change",
 			"AS POST /owner/sessions/:publicId/revoke",
 			"AS POST /owner/sessions/revoke-all",
@@ -2345,6 +2350,10 @@
 			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@1",
 			"app/(console)/lib/recovery-key-client.ts#exportRecoveryKitCode@2"
 		],
+		"console action (console)/settings/your-name-actions.ts#saveYourName": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/your-name-actions.ts#saveYourName@1"
+		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
@@ -2858,7 +2867,9 @@
 			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",
 			"app/(console)/settings/owner-sessions-actions.ts#postOwnerSessionAction@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
-			"app/(console)/settings/reachability-client.ts#requestReachability@1"
+			"app/(console)/settings/reachability-client.ts#requestReachability@1",
+			"app/(console)/settings/your-name-actions.ts#saveYourName@1",
+			"app/(console)/settings/your-name-data.ts#loadYourName@1"
 		],
 		"console page /settings/people": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",

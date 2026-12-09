@@ -1,0 +1,68 @@
+"use client"
+
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { useState, type FormEvent } from "react"
+import { Button } from "../components/button.tsx"
+import { Field } from "../components/field.tsx"
+import { recheckOwnerAccount } from "../components/owner-account-context.ts"
+import type { SaveYourNameResult } from "./your-name-actions.ts"
+
+/**
+ * "Your name": the signed-in person names themself. The server keeps it as their own choice and shows it in the
+ * account menu, the People list and the invitations they send. `save` is the `saveYourName` server action.
+ */
+export function YourNameSetting({
+  name,
+  save,
+}: {
+  name: string | null
+  save: (name: string) => Promise<SaveYourNameResult>
+}) {
+  const [value, setValue] = useState(name ?? "")
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ text: string; role: "status" | "alert" } | null>(null)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setMessage(null)
+    try {
+      const result = await save(value)
+      if (result.ok) {
+        setValue(value.trim())
+        setMessage({ text: "Saved.", role: "status" })
+        recheckOwnerAccount()
+      } else {
+        setMessage({ text: result.message, role: "alert" })
+      }
+    } catch {
+      setMessage({ text: "Could not save your name. Try again.", role: "alert" })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form aria-label="Your name" className="rr-g-form" onSubmit={event => void submit(event)}>
+      <Field help="Shown in your account menu, to the people here, and on invitations you send." id="your-name" label="Your name">
+        <input
+          autoComplete="name"
+          id="your-name"
+          maxLength={100}
+          onChange={event => setValue(event.target.value)}
+          required
+          type="text"
+          value={value}
+        />
+      </Field>
+      {message ? <p role={message.role}>{message.text}</p> : null}
+      <div className="rr-g-form__submit">
+        <Button disabled={busy} type="submit">
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </form>
+  )
+}

@@ -10,6 +10,7 @@
  *   GET  /owner/recover                    the "Forgot password?" page
  *   POST /owner/recover                    recovery code + new password; ends that person's sessions and tokens
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
+ *   POST /owner/me/name                    signed in: change your own name ("Your name"); takes no person id
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
  */
@@ -44,12 +45,14 @@ import {
 	cancelPeopleInvite,
 	changePersonAccess,
 	createPeopleInvite,
+	INVALID_PERSON_NAME_MESSAGE,
 	listPeopleInvites,
 	PERSON_REMOVAL_RETENTION_SECONDS,
 	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
 	personDisplayName,
+	personNameFromInput,
 	previewPeopleInvite,
 	redeemPeopleInvite,
 	SIGN_IN_NAME_PATTERN,
@@ -295,6 +298,26 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		deps.loginRateLimiter.recordSuccess(req as never, signInName || undefined);
 		showNewCode(req, res, newCode);
+	});
+
+	// A person names themself. The session decides whose name changes: nothing in the request can name anyone
+	// else, so there is no person id to check. A paused or removed person has no live session, and the store
+	// refuses them too, for a request that was already on its way.
+	post("/owner/me/name", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		const name = personNameFromInput(field(req, "name"));
+		if (name === null) {
+			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
+			return;
+		}
+		if (!(await deps.people.setOwnName(current.sub, name))) {
+			error(res, 403, "person_unavailable", "Sign in again to change your name.");
+			return;
+		}
+		res.setHeader("Cache-Control", "no-store");
+		res.status(204).end();
 	});
 
 	post("/owner/recovery-code", async (req, res) => {
@@ -614,9 +637,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 
 	post("/owner/people/invites", requireAdmin, async (req, res: S) => {
 		if (!deps.csrfAuthorized(req, res)) return;
-		const name = field(req, "name").trim();
-		if (!name || name.length > 100) {
-			error(res, 400, "invalid_name", "Enter a name of 1 to 100 characters.");
+		const name = personNameFromInput(field(req, "name"));
+		if (name === null) {
+			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
 			return;
 		}
 		// S5 reads the fragment on the invite page and submits it in the request body.
@@ -674,10 +697,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			unavailableInvite(res);
 			return;
 		}
-		const name = field(req, "name").trim();
+		// Left empty, the invitation's name is kept; typed, it follows the name rule.
+		const typedName = field(req, "name").trim();
+		const name = typedName === "" ? "" : personNameFromInput(typedName);
 		const signInName = field(req, "signInName").trim().toLowerCase();
 		const password = field(req, "password");
-		if (name.length > 100 || !SIGN_IN_NAME_PATTERN.test(signInName)) {
+		if (name === null || !SIGN_IN_NAME_PATTERN.test(signInName)) {
 			error(res, 400, "invalid_invite_profile", "Enter a valid name and sign-in name.");
 			return;
 		}

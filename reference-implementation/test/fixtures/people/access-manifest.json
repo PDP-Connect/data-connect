@@ -1728,6 +1728,17 @@
 			"result": "not_applicable",
 			"reason": "Public: the caller proves itself with a person's sign-in name and recovery code, and it changes only that person's password and sessions (people-sign-in.test.ts)."
 		},
+		"AS POST /owner/me/name": {
+			"class": "person",
+			"evidence": "test",
+			"result": "green_guard",
+			"reason": "Takes no person id: the caller's own session decides whose name changes. The two-person test has B send A's person id, subject and sign-in name with the request, and only B's name changes; a paused or removed person is refused.",
+			"test": {
+				"file": "test/people-invites.test.ts",
+				"name": "each person changes only their own name, and every reader shows it"
+			},
+			"readAuthority": "pending:S2"
+		},
 		"AS POST /owner/recovery-code": {
 			"class": "person",
 			"evidence": "read",
@@ -3036,6 +3047,13 @@
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
+		},
+		"console action (console)/settings/your-name-actions.ts#saveYourName": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. It sends only the typed name: POST /owner/me/name takes no person id and changes the caller's own name."
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
 			"class": "person",

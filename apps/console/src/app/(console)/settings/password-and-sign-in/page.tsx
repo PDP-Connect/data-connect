@@ -12,6 +12,9 @@ import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { settingsTrail } from "../settings-trail.ts"
+import { saveYourName } from "../your-name-actions.ts"
+import { loadYourName } from "../your-name-data.ts"
+import { YourNameSetting } from "../your-name-setting.tsx"
 
 export const metadata: Metadata = { title: "Password and sign-in" }
 
@@ -23,9 +26,16 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
     : ownerSessions.enabled
       ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
       : [false, null, false] as const
+  // Each signed-in person names themself here; the practice pages have no person to name.
+  const yourName = !practice && ownerSessions.enabled ? await loadYourName() : undefined
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
+        {yourName !== undefined ? (
+          <RowGroup id="your-name" label="Your name">
+            <YourNameSetting name={yourName} save={saveYourName} />
+          </RowGroup>
+        ) : null}
         {ownerPasswordState?.source ? (
           <RowGroup id="owner-password" label="Password">
             <OwnerPasswordSetting

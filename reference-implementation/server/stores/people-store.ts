@@ -33,6 +33,18 @@ export function personDisplayName(person: Pick<PersonRecord, "name" | "nameSourc
 	return person.nameSource === "default" ? null : person.name;
 }
 
+/**
+ * THE NAME RULE for a name a person or an admin types (an invitation's name, a name typed while joining, "Your name"):
+ * surrounding spaces are dropped, and 1 to 100 characters remain. Null when the typed text breaks the rule.
+ */
+export function personNameFromInput(typed: string): string | null {
+	const name = typed.trim();
+	return name.length >= 1 && name.length <= 100 ? name : null;
+}
+
+/** What a person is told when a typed name breaks the name rule. */
+export const INVALID_PERSON_NAME_MESSAGE = "Enter a name of 1 to 100 characters.";
+
 /** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
 export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
 
@@ -282,6 +294,12 @@ export interface PeopleStore {
 	findBySubject: (subjectId: string) => Promise<PersonRecord | null>;
 	list: () => Promise<readonly PersonRecord[]>;
 	readInvitingAllowedAt: () => Promise<number | null>;
+	/**
+	 * A person's own choice of name ("Your name"): stored as typed, so it is shown everywhere and a sign-in service
+	 * never replaces it. False when no live person has that subject (removed, paused, purged or unknown).
+	 * `name` must already pass `personNameFromInput`.
+	 */
+	setOwnName: (subjectId: string, name: string) => Promise<boolean>;
 	/**
 	 * Spend the recovery code and set a new password in one step. Returns false
 	 * when the code does not match (including a code already spent). Ends the
@@ -1004,6 +1022,16 @@ export function createPeopleStore(): PeopleStore {
 				[recoveryCodeHash, subjectId],
 			);
 			if (changed !== 1) throw new Error("No person has that subject.");
+		},
+		async setOwnName(subjectId, name) {
+			if (personNameFromInput(name) !== name) throw new Error("A name must pass the name rule before it is stored.");
+			return (
+				(await run(
+					`UPDATE people SET name = ?, name_source = 'typed'
+					WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL`,
+					[name, subjectId],
+				)) === 1
+			);
 		},
 		async setSignInName(subjectId, signInName) {
 			try {
