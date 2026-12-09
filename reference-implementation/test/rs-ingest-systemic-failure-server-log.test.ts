@@ -24,9 +24,17 @@
 
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { emitSpineEvent, listSpineCorrelations } from "../lib/spine.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { __setIngestFaultHookForTest } from "../server/records.ts";
+import { writeSqliteRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
+import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 function withoutOwnerPassword(t: TestContext): void {
   const previous = process.env.PDPP_OWNER_PASSWORD;
@@ -229,4 +237,134 @@ test("a systemic ingest failure's real cause is written to the server log even t
     __setIngestFaultHookForTest(null);
     await closeServer(server);
   }
+});
+
+async function assertMutationObservation(t: TestContext, databaseUrl?: string): Promise<void> {
+  withoutOwnerPassword(t);
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" as const } : {}),
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const connectorId = "event-context-probe";
+  const instanceId = "cin_event_context_probe";
+  const runId = "run_event_context_probe";
+  try {
+    await registerManifest(asUrl, manifest(connectorId));
+    const ownerToken = await issueOwnerToken(asUrl);
+    const now = new Date().toISOString();
+    if (databaseUrl) {
+      await postgresQuery(
+        `INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name,
+         status, source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+         VALUES ($1, 'owner_local', $2, 'Event Context Probe', 'active', 'account', $3, '{}', $4, $4)`,
+        [instanceId, connectorId, instanceId, now]
+      );
+      await postgresQuery(
+        `INSERT INTO run_history (run_id, connector_instance_id, connector_id, source_json, status, known_gaps_json, started_at, attempt)
+         VALUES ($1, $2, $3, '{}'::jsonb, 'running', '[]'::jsonb, $4, 1)`,
+        [runId, instanceId, connectorId, now]
+      );
+    } else {
+      getDb()
+        .prepare(`INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name,
+          status, source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+          VALUES (?, 'owner_local', ?, 'Event Context Probe', 'active', 'account', ?, '{}', ?, ?)`)
+        .run(instanceId, connectorId, instanceId, now, now);
+      writeSqliteRunHistoryForSpineEvent(systemScope("test ingest event context"), {
+        actorType: "runtime",
+        connectorId,
+        connectorInstanceId: instanceId,
+        data: {},
+        eventType: "run.started",
+        occurredAt: now,
+        runId,
+        status: "started",
+      });
+    }
+    __setIngestFaultHookForTest((point: string) => {
+      if (point === "after-records-mutation") {
+        throw new Error("synthetic transient store failure");
+      }
+    });
+    const query = new URLSearchParams({
+      connector_id: connectorId,
+      connector_instance_id: instanceId,
+      run_id: runId,
+    });
+    const resp = await fetchJson(`${rsUrl}/v1/ingest/items?${query}`, {
+      body: JSON.stringify({ data: { id: "correlation-row" }, key: "correlation-row" }),
+      headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
+      method: "POST",
+    });
+    assert.equal(resp.status, 503);
+    const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
+    const requestId = resp.headers.get("Request-Id");
+    assert.ok(traceId);
+    assert.ok(requestId);
+    type EventIdentity = {
+      connector_instance_id: string;
+      event_type: string;
+      request_id: string;
+      run_id: string;
+    };
+    const events = databaseUrl
+      ? (await postgresQuery<EventIdentity>(
+        "SELECT event_type, request_id, run_id, connector_instance_id FROM spine_events WHERE trace_id = $1",
+        [traceId]
+      )).rows
+      : getDb()
+          .prepare("SELECT event_type, request_id, run_id, connector_instance_id FROM spine_events WHERE trace_id = ?")
+          .all(traceId) as EventIdentity[];
+    for (const eventType of ["mutation.requested", "mutation.rejected"]) {
+      const event = events.find((row) => row.event_type === eventType);
+      assert.ok(event, `missing ${eventType}`);
+      assert.equal(event.request_id, requestId, eventType);
+      assert.equal(event.run_id, runId, eventType);
+      assert.equal(event.connector_instance_id, instanceId, eventType);
+    }
+    await emitSpineEvent({
+      actor_id: connectorId,
+      actor_type: "runtime",
+      data: { connector_instance_id: instanceId, reason: "fixture_run_stopped" },
+      event_type: "run.failed",
+      object_id: runId,
+      object_type: "run",
+      run_id: runId,
+      status: "failed",
+      subject_id: "owner_local",
+    });
+    const { summaries } = await listSpineCorrelations("run", { limit: 10, subjectId: "owner_local" });
+    const run = summaries.find((summary) => summary.run_id === runId);
+    assert.ok(run);
+    assert.equal(run.failure?.event_type, "run.failed");
+    assert.equal(run.failure?.reason, "fixture_run_stopped");
+  } finally {
+    __setIngestFaultHookForTest(null);
+    await closeServer(server);
+    if (databaseUrl) {
+      await closePostgresStorage();
+    }
+  }
+}
+
+test("SQLite ingest HTTP 503 observes the requesting run, request and instance", async (t) => {
+  await assertMutationObservation(t);
+});
+
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+test("PostgreSQL ingest HTTP 503 observes the requesting run, request and instance", { skip: !POSTGRES_URL }, async (t) => {
+  assert.ok(POSTGRES_URL);
+  await withTemporaryPostgresDatabase(
+    {
+      closeConnections: closePostgresStorage,
+      connectionString: POSTGRES_URL,
+      databaseName: `pdpp_test_ingest_event_identity_${process.pid}`,
+    },
+    async (databaseUrl) => assertMutationObservation(t, databaseUrl)
+  );
 });
