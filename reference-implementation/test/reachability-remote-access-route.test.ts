@@ -389,7 +389,10 @@ test("what other programs are given is an https origin only, and the ways and st
   assert.equal(world.last()!.request.way, "a-way-this-app-never-heard-of:session", "a way id is the library's, passed on untouched");
   world.last()!.set(onAt("http://plain.example"));
   assert.deepEqual(world.route.publishedOrigins(), [], "a plain-http address is never given out");
-  world.last()!.set(onAt("https://user:secret@on.example"));
+  const withLogin = new URL("https://on.example");
+  withLogin.username = "placeholder-user";
+  withLogin.password = "placeholder-not-secret";
+  world.last()!.set(onAt(withLogin.href));
   assert.deepEqual(world.route.publishedOrigins(), ["https://on.example"], "an origin carries no credentials");
   const paid = { facts: [{ affectsConsent: true, asOf: null, group: "cost", id: "cost", known: true, label: "Cost", source: "provider", value: "USD 5 a month" }], generation: 1, id: "allow", kind: "approve", reason: "first-time", revision: "r1", words: { body: null, help: null, title: "Allow" } };
   world.last()!.set({ status: "needs-you", step: paid as never });
