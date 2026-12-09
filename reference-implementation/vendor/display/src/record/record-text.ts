@@ -8,11 +8,11 @@ const STRUCTURED_DECLARATION = /^(?:const|let|var)\s+[$\w]+\s*=\s*(?:\{[\s\S]*\}
 const COMPACT_CODE = /^(?:[\w$.]+=(?:[[{(]|[^=]+;$)|[\w$.]+\([^)]*\);$|\(.*=>.*\)|[.#]?[\w.-]+\{[\w-]+:)/;
 const LEADING_COMMENTS = /^(?:(?:\/\/[^\r\n]*(?:\r\n?|\n)|\/\*[\s\S]*?\*\/)\s*)+/;
 
-/** Page source is technical data unless the schema declares formatted text for reading. */
+/** Page source is technical data unless the schema declares the field as text for reading. */
 export function isPageCode(value: unknown, schema?: unknown): boolean {
   if (typeof value !== "string") return false;
   if (schema && typeof schema === "object" && "contentMediaType" in schema &&
-    schema.contentMediaType === "text/markdown") return false;
+    (schema.contentMediaType === "text/markdown" || schema.contentMediaType === "text/plain")) return false;
 
   const text = value.trim();
   // A tag, comment, or assignment prefix can be part of a message. Require evidence from the whole value.

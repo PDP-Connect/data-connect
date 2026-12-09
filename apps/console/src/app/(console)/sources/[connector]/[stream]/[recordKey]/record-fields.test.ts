@@ -82,3 +82,18 @@ test("a line comment must be followed by page code before the field is set aside
     ["prose", data.prose], ["path", data.path], ["address", data.address],
   ]);
 });
+
+test("a field declared as plain text stays readable even when it looks like page code", () => {
+  const data = {
+    doctype: "<!doctype html> is how a page starts",
+    declaration: "<?xml version=\"1.0\"?> opens an XML file",
+    tagged: "<div>hello</div>",
+    page: "<!doctype html><html><body>Imported page</body></html>",
+  };
+  const plain = { type: "string", contentMediaType: "text/plain" };
+  assert.deepEqual(
+    recordFieldEntries(data, [], { doctype: plain, declaration: plain, tagged: plain }),
+    [["doctype", data.doctype], ["declaration", data.declaration], ["tagged", data.tagged]],
+  );
+  assert.deepEqual(recordFieldEntries(data, []), []);
+});
