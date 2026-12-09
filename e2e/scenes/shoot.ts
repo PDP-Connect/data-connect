@@ -495,6 +495,7 @@ async function capture(
               // A dialog the action opened fades in; the photograph waits for it to stop.
               await settleAnimations(page)
             }
+            if (scenePage.reloadAfterActions) await page.reload({ timeout: 60_000, waitUntil })
             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
               for (const question of scenePage.ask) {
                 const box = page.getByPlaceholder("Message")

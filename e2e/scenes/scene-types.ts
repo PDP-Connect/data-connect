@@ -193,6 +193,11 @@ export interface ScenePage {
   readonly holdFirstAction?: boolean
   /** The page's actions change what the server holds (they make an invitation, pass a check), so each size and theme starts with a fresh world. */
   readonly changesWorld?: true
+  /**
+   * Load the page again after its actions, before the shot. The account menu reads who is signed in when a page
+   * loads, so a name the actions saved (the before-invite check's "Your name") shows in it only on the next load.
+   */
+  readonly reloadAfterActions?: true
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
   /** Fail a Next server action made by the press, to photograph the page's submit error. */

@@ -82,6 +82,7 @@ export const peopleScenes = [
       expect: "Everything here is yours.",
       heading: "Before you invite someone",
       name: "before-invite-pass",
+      reloadAfterActions: true,
       path: "/settings/people/before-invite",
     }],
   }),
