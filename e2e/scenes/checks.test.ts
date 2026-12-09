@@ -427,7 +427,8 @@ test("history scenes use the viewer's date when UTC is already tomorrow", () => 
   const tz = process.env.TZ
   process.env.TZ = "America/Chicago"
   const seeded: Seeded = {
-    approvals: {}, connections: {}, grants: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+    approvals: {}, connections: {}, grants: {}, invites: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+    closePeople: async () => {}, personState: async () => ({ cookies: [], origins: [] }),
     sceneNow: () => Date.parse("2026-12-01T02:00:00Z"),
   }
   try {

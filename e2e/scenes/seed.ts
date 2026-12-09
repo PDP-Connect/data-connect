@@ -37,7 +37,17 @@ export interface Seeded {
   readonly traces: Record<string, string>
   readonly runStatus: Record<string, string>
   readonly sceneNow: () => number
+  /** Invitation tokens by the `as` of an invite step. */
+  readonly invites: Record<string, string>
+  /** The admin's sign-in name, once an `adminSignInName` step chose it. */
+  readonly adminSignInName?: string
+  /** A signed-in browser state for a person who joined (by their invitation's `as`). */
+  readonly personState: (person: string) => Promise<StorageState>
+  /** Close the people's browsers. */
+  readonly closePeople: () => Promise<void>
 }
+
+type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>
 
 const MANIFESTS = "reference-implementation/test/fixtures/shipped-manifests/connectors"
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "abandoned", "surface_failed", "skipped", "partial"])
@@ -56,7 +66,7 @@ function parseOffset(text: string): number {
   return (match[1] === "-" ? -1 : 1) * Number(match[2]) * unit
 }
 
-export async function signIn(context: BrowserContext, stack: Stack): Promise<void> {
+export async function signIn(context: BrowserContext, stack: Stack, signInName?: string, password = stack.password): Promise<void> {
   if (stack.localRevealProof) {
     await context.addCookies([{ name: "pdpp_owner_credential_reveal", value: stack.localRevealProof, url: stack.baseUrl, httpOnly: true }])
   }
@@ -64,10 +74,24 @@ export async function signIn(context: BrowserContext, stack: Stack): Promise<voi
   await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)
   // Still signed in: the login page sends the owner on.
   if (new URL(page.url()).pathname.startsWith("/owner/login")) {
-    await page.locator("input[type=password]").fill(stack.password)
+    // With more than one person the page also asks whose sign-in this is.
+    const name = page.locator("input[name=signInName]")
+    if (await name.count()) {
+      if (!signInName) throw new SceneError("scene", "The sign-in page asks for a sign-in name and the scene gave none", "Add an adminSignInName step before inviting people")
+      await name.fill(signInName)
+    }
+    await page.locator("input[type=password]").fill(password)
     await Promise.all([page.waitForURL(url => !url.pathname.startsWith("/owner/login")), page.keyboard.press("Enter")])
   }
   await page.close()
+}
+
+/** The CSRF pair for a form post: the cookie the sign-in page sets, sent back as `_csrf`. */
+async function csrfToken(context: BrowserContext, stack: Stack): Promise<string> {
+  await context.request.get(`${stack.asUrl}/owner/login`)
+  const token = (await context.cookies()).find(cookie => /(?:^|__Host-)pdpp_owner_csrf$/.test(cookie.name))?.value
+  if (!token) throw new SceneError("scene", "The sign-in page set no CSRF cookie", "Check the server's owner sign-in")
+  return token
 }
 
 async function call(request: APIRequestContext, method: string, url: string, data?: unknown) {
@@ -118,8 +142,10 @@ export function autoScript(manifest: Record<string, any>, as: string): Script {
   return { messages }
 }
 
-export async function seedScene(scene: Scene, stack: Stack, context: BrowserContext): Promise<Seeded> {
-  const request = context.request
+export async function seedScene(scene: Scene, stack: Stack, adminContext: BrowserContext): Promise<Seeded> {
+  // Who acts: the admin, until an `actAs` step hands the steps to a person's own browser.
+  let context = adminContext
+  let request = context.request
   const connections: Record<string, string> = {}
   const keys: Record<string, string> = {}
   const runs: Record<string, string> = {}
@@ -515,6 +541,39 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
   }
 
+  const invites: Record<string, string> = {}
+  const people: Record<string, { context: BrowserContext; signInName: string; password: string }> = {}
+  let adminSignInName: string | undefined
+  /** A people route that takes the admin's session and the CSRF pair. */
+  async function adminPost(path: string, data: Record<string, unknown>, what: string, hint: string) {
+    const _csrf = await csrfToken(adminContext, stack)
+    return must(await call(adminContext.request, "POST", `${stack.asUrl}${path}`, { ...data, _csrf }), what, hint)
+  }
+  async function accept(step: Extract<SceneStep, { accept: unknown }>["accept"]) {
+    const token = invites[step.invite]
+    if (!token) throw new SceneError("scene", `Unknown invitation "${step.invite}"`, "Add an invite step first")
+    // The invited person's own browser: signed out until joining signs them in.
+    const browser = adminContext.browser()
+    if (!browser) throw new SceneError("scene", "The admin's browser context has no browser", "Seed with a context from browser.newContext()")
+    const person = await browser.newContext()
+    const _csrf = await csrfToken(person, stack)
+    const preview = must(await call(person.request, "POST", `${stack.asUrl}/owner/invite/preview`, { _csrf, token }), "Opening the invitation", "Was it used, cancelled or expired?")
+    must(
+      await call(person.request, "POST", `${stack.asUrl}/owner/invite/accept`, { _csrf, name: step.name ?? preview.name, password: step.password, signInName: step.signInName, token }),
+      `Joining as ${step.signInName}`,
+      "The password must be long enough and not a common one; the sign-in name must be free"
+    )
+    people[step.invite] = { context: person, password: step.password, signInName: step.signInName }
+  }
+  async function personAccess(step: Extract<SceneStep, { personAccess: unknown }>["personAccess"]) {
+    const person = people[step.person]
+    if (!person) throw new SceneError("scene", `Unknown person "${step.person}"`, "Add an accept step first")
+    const listed = must(await call(adminContext.request, "GET", `${stack.asUrl}/owner/people?view=management`), "Reading People", "Is the admin signed in?")
+    const id = (listed.people as { id: string; signInName: string | null }[]).find(entry => entry.signInName === person.signInName)?.id
+    if (!id) throw new SceneError("scene", `People does not list ${person.signInName}`, "Check the accept step")
+    await adminPost(`/owner/people/${encodeURIComponent(id)}/access`, { action: step.action }, `${step.action} ${person.signInName}`, "Only an active person can be paused or removed")
+  }
+
   async function setOffset(next: number) {
     offset = next
     await writeFile(stack.clockFile, JSON.stringify({ offsetMs: offset }))
@@ -522,7 +581,28 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   }
 
   for (const step of scene.steps) {
-    if ("connect" in step) await connect(step)
+    if ("adminSignInName" in step) {
+      await adminPost("/owner/people/first-invite", { signInName: step.adminSignInName }, "The check before a first invitation", "Every data source and record must belong to the admin")
+      adminSignInName = step.adminSignInName
+      // Signed out by the change? Sign in again with the new name, as the admin would.
+      await signIn(adminContext, stack, adminSignInName)
+    }
+    else if ("invite" in step) {
+      const made = await adminPost("/owner/people/invites", { name: step.invite.name }, `Inviting ${step.invite.name}`, "Add an adminSignInName step first")
+      const token = new URLSearchParams(new URL(String(made.link)).hash.slice(1)).get("token")
+      if (!token) throw new SceneError("scene", "The invitation link has no token", "Check the invite response")
+      invites[step.invite.as] = token
+    }
+    else if ("accept" in step) await accept(step.accept)
+    else if ("personAccess" in step) await personAccess(step.personAccess)
+    else if ("actAs" in step) {
+      const next = step.actAs === "admin" ? adminContext : people[step.actAs]?.context
+      if (!next) throw new SceneError("scene", `Unknown person "${step.actAs}"`, "Add an accept step first")
+      context = next
+      request = next.request
+      api = null
+    }
+    else if ("connect" in step) await connect(step)
     else if ("draft" in step) await draft(step)
     else if ("register" in step) for (const key of step.register) await register(key)
     else if ("uninstall" in step) {
@@ -622,7 +702,17 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     const result = await approve(requestUri)
     return String(result.token)
   }
-  return { approvals, approveRequest, readAsApp, connections, grants, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
+  async function personState(name: string) {
+    const person = people[name]
+    if (!person) throw new SceneError("scene", `Unknown person "${name}"`, "Name a person from an accept step in signedInAs")
+    // A clock step can outlive the session; sign in again as the person would.
+    await signIn(person.context, stack, person.signInName, person.password)
+    return person.context.storageState()
+  }
+  async function closePeople() {
+    for (const person of Object.values(people)) await person.context.close().catch(() => null)
+  }
+  return { adminSignInName, approvals, approveRequest, closePeople, invites, personState, readAsApp, connections, grants, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
 }
 
 /** Let held runs finish so shutdown does not leave a connector waiting. */

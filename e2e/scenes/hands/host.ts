@@ -84,7 +84,7 @@ try {
         mkdirSync(join(stack.dataDir, "scene-queue", "defaults"), { recursive: true })
         for (const manifest of readShippedManifests(options.codeRoot).values())
           writeFileSync(join(stack.dataDir, "scene-queue", "defaults", `${String(manifest.connector_key)}.json`), JSON.stringify(autoScript(manifest, "added")))
-        await signIn(owner, stack)
+        await signIn(owner, stack, seeded.adminSignInName)
         const viewport = SIZES[options.size]
         const person: BrowserContext = await browser.newContext({
           colorScheme: "light",

@@ -107,6 +107,10 @@ export interface ShotRecord {
   /** Verified summary response order for the held Home fixture. */
   homeSummary?: { readyBeforeResponse: true; responseStatus: number }
   codeRev: string
+  /** The scene could not reach the state its page is for, and why (Scene.notReached). */
+  notReached?: string
+  /** Who was signed in for the photograph, when not the admin: a person's invitation name, or "signed out". */
+  viewer?: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
 
@@ -219,6 +223,7 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
     .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
+    .replace(/\{invite:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.invites[as] ?? `missing-${as}`))
     .replace(/\{date\}/g, () => {
       const now = seeded.sceneNow()
       return personDay(now, -new Date(now).getTimezoneOffset())
@@ -387,14 +392,30 @@ async function capture(
   const failures: SceneFailure[] = []
   const storageState = await owner.storageState()
   const pages = scene.pages.filter(page => !options.pageFilter || options.pageFilter.test(page.path))
+  // Who looks at each page: the admin, a person who joined, or nobody signed in.
+  const viewerStates = new Map<string, Awaited<ReturnType<BrowserContext["storageState"]>>>()
+  for (const viewer of new Set(pages.flatMap(page => (page.signedInAs && !page.signedOut ? [page.signedInAs] : []))))
+    viewerStates.set(viewer, await seeded.personState(viewer))
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
-      await simulatePublicPostOrigin(context, stack.baseUrl, scene.publicOrigin)
-      await context.addInitScript(NAME_SHIM)
-      await context.clock.setFixedTime(new Date(seeded.sceneNow()))
+      const openContext = async (state: typeof storageState | undefined) => {
+        const made = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
+        await simulatePublicPostOrigin(made, stack.baseUrl, scene.publicOrigin)
+        await made.addInitScript(NAME_SHIM)
+        await made.clock.setFixedTime(new Date(seeded.sceneNow()))
+        return made
+      }
+      const adminContext = await openContext(storageState)
+      const viewerContexts = new Map<string, BrowserContext>()
       for (const [index, scenePage] of pages.entries()) {
+        const viewer = scenePage.signedOut ? "" : scenePage.signedInAs
+        let context = adminContext
+        if (viewer !== undefined) {
+          const known = viewerContexts.get(viewer)
+          context = known ?? await openContext(viewer ? viewerStates.get(viewer) : undefined)
+          if (!known) viewerContexts.set(viewer, context)
+        }
         let path = fillPath(scenePage.path, seeded)
         if (scenePage.pickerForm) {
           const authorize = new URL(path, stack.baseUrl)
@@ -478,7 +499,15 @@ async function capture(
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             for (const action of scenePage.actions ?? []) {
-              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
+              if ("fill" in action) {
+                await page.getByLabel(action.fill, { exact: true }).first().fill(action.text.replace(/\{password\}/g, stack.password), { timeout: 8_000 })
+                continue
+              }
+              if ("open" in action) {
+                await page.locator("details:not([open]) > summary", { hasText: action.open }).first().click({ timeout: 8_000 })
+                continue
+              }
+              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" || action.role === "menuitem" }).first().click({ timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
             }
             if (scenePage.ask && process.env.SCENES_ASK_E2E === "1") {
@@ -596,6 +625,8 @@ async function capture(
               .slice(callsBefore)
               .reduce<Record<string, number>>((counts, call) => ({ ...counts, [call.dependency]: (counts[call.dependency] ?? 0) + 1 }), {}),
             title: scene.title,
+            ...(scene.notReached ? { notReached: scene.notReached } : {}),
+            ...(viewer === undefined ? {} : { viewer: viewer || "signed out" }),
             url: path,
           }
           if (loading && !prolongedLoading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
@@ -690,7 +721,8 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
-      await context.close()
+      await adminContext.close()
+      for (const made of viewerContexts.values()) await made.close()
     }
   }
   return { records, failures }
@@ -738,7 +770,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               await signIn(owner, stack)
               const seeded = await seedScene(current, stack, owner)
               // A clock step can outlive the owner session; sign in again as the owner would.
-              await signIn(owner, stack)
+              await signIn(owner, stack, seeded.adminSignInName)
               const observedRows = await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
               const factsFile = `facts/${current.id}${suffix}.json`
               const facts = await worldFacts(stack, owner.request, seeded.connections).catch((error: Error) => ({ error: error.message }))
@@ -774,6 +806,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
                   scene: current.id,
                 })
               await releaseHolds(stack)
+              await seeded.closePeople()
               } catch (error) {
                 if (error instanceof Error && process.env.SCENE_DEBUG) error.message += `\n${stack.diagnostic()}`
                 throw error
