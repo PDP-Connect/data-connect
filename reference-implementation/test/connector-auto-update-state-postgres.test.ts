@@ -21,7 +21,7 @@ import {
 import { ownersOfSources, settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { writePostgresRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
-import { readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
+import { assertStoredAutoUpdateTimes, readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
 import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -157,6 +157,19 @@ test("real PostgreSQL: the owner switch, the gate that keeps a swap inside it, a
     // An owner row that cannot be read reads as off: nothing installs on a guess.
     await postgresQuery("UPDATE connector_auto_update_state SET state_json = '{ nope' WHERE state_key = 'owner'");
     assert.equal(await store.enabled(), false);
+  } finally {
+    await cleanState();
+    await closePostgresStorage();
+  }
+});
+
+test("real PostgreSQL: automatic-update display and decision times read as strict instants", {
+  skip: POSTGRES_SKIP,
+}, async () => {
+  await initPostgresStorage(storageConfig());
+  try {
+    await cleanState();
+    await assertStoredAutoUpdateTimes(createDbAutoUpdateStateStore(), `${CONNECTOR}_decision_times`);
   } finally {
     await cleanState();
     await closePostgresStorage();

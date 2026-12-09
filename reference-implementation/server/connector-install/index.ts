@@ -1914,13 +1914,13 @@ export function createConnectorInstallService(options: {
         name: "verifying-rollback-sync",
         previousSucceeded,
         since: intent.startedAt,
-        updatedAt: state.phase?.updatedAt ?? at,
+        updatedAt: state.phase?.updatedAt ?? null,
         version: state.phase?.version ?? intent.toVersion,
       },
       previous: undefined,
       skipped:
         rollbackCount >= 2 && state.attempts?.[intent.fromDigest]?.olderFailed && !isSkippedDigest(state, intent.fromDigest)
-          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? at, cause: "two_tries" as const, digest: intent.fromDigest, version: state.phase?.version ?? null }]
+          ? [...(state.skipped ?? []), { at: state.phase?.updatedAt ?? null, cause: "two_tries" as const, digest: intent.fromDigest, version: state.phase?.version ?? null }]
           : state.skipped,
       updatedAt: at,
       updatedVersion: restored.version,
