@@ -149,6 +149,9 @@ export class RemoteAccessRoute {
    * turns that route off instead: it must not stay reachable while the install has no sign-in.
    */
   async boot(): Promise<RouteSnapshot | null> {
+    // A call while a check runs joins it: a Turn off before the first check starts one (see `stop`), and the
+    // server's own call can arrive while it runs.
+    if (this.recovering && this.booting) return this.booting as Promise<RouteSnapshot | null>;
     const booting = (async () => {
       this.recovering = true;
       try {
@@ -417,14 +420,16 @@ export class RemoteAccessRoute {
   /**
    * The owner turned remote access off: the route is removed and the chosen way forgotten. It never waits for a
    * startup check that failed: the library turns off what an earlier run left without it. A restart still
-   * check in any phase (settling, reading the saved way, waiting for its listener, opening) opens nothing more,
-   * and the route stays off.
+   * check in any phase (before it starts, settling, reading the saved way, waiting for its listener, opening)
+   * opens nothing more, and the route stays off.
    */
   async stop(): Promise<RouteSnapshot> {
-    if (this.recovering && !this.released) {
+    // Before the first check starts the page already says "Checking", so Turn off in that window wins too: it
+    // starts the check with `offAsked` set, which settles what was left and opens nothing.
+    if ((this.recovering || !this.booted) && !this.released) {
       this.offAsked = true;
       try {
-        await this.booting?.catch(() => undefined);
+        await (this.booting ?? this.boot()).catch(() => undefined);
         return await this.exclusive(() => this.stopRoute(), false);
       } finally {
         this.offAsked = false;
